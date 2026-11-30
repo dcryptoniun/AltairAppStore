@@ -208,6 +208,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                         "q-prog-{}",
                                         task.id
                                     )))
+                                    .loading(task.status.is_active() && task.progress <= 0.5)
                                     .value(task.progress),
                                 )
                                 .when_some(task.error.as_ref(), |this, err| {

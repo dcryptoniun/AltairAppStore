@@ -1,9 +1,10 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, filter_chip, loading_banner};
+use crate::components::{active_task_pill, badge_pill, filter_chip, loading_banner};
 use crate::state::{AltairState, LibraryFilter};
-use altair_core::{InstalledApp, PackageSourceKind};
+use altair_core::{InstalledApp, PackageSourceKind, QueueTask};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -222,7 +223,8 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 .children(filtered.into_iter().take(150).map(|app| {
                     let key = app.winget_id.as_deref().unwrap_or(&app.id);
                     let selected = state.selected_library_ids.contains(key);
-                    render_library_row(app, selected, view.clone(), cx)
+                    let active_task = state.active_task_for_installed(app);
+                    render_library_row(app, selected, active_task, view.clone(), cx)
                 })),
         )
 }
@@ -253,6 +255,7 @@ fn lib_filter_chip(
 fn render_library_row(
     app: &InstalledApp,
     selected: bool,
+    active_task: Option<&QueueTask>,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Div {
@@ -381,7 +384,10 @@ fn render_library_row(
                             },
                             cx.theme().secondary,
                         ))
-                        .when(has_upd, |this| {
+                        .when_some(active_task, |this, task| {
+                            this.child(active_task_pill(task, cx))
+                        })
+                        .when(active_task.is_none() && has_upd, |this| {
                             let id = key_upd.clone();
                             let nm = name_upd.clone();
                             this.child(
@@ -442,24 +448,36 @@ fn render_library_row(
                                         .update(cx, |this, cx| this.preview_leftovers(&n, &p, cx));
                                 }),
                         )
-                        .when(src != PackageSourceKind::Unknown, |this| {
-                            this.child(
-                                Button::new(SharedString::from(format!("lib-uninst-{key}")))
-                                    .danger()
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Trash)
-                                    .on_click(move |_, window, cx| {
-                                        let id = key_uninst.clone();
-                                        let nm = name_uninst.clone();
-                                        v_uninst.update(cx, |this, cx| {
-                                            this.enqueue_uninstall(&nm, &id, src, window, cx)
-                                        });
-                                    }),
-                            )
-                        }),
+                        .when(
+                            active_task.is_none() && src != PackageSourceKind::Unknown,
+                            |this| {
+                                this.child(
+                                    Button::new(SharedString::from(format!("lib-uninst-{key}")))
+                                        .danger()
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Trash)
+                                        .on_click(move |_, window, cx| {
+                                            let id = key_uninst.clone();
+                                            let nm = name_uninst.clone();
+                                            v_uninst.update(cx, |this, cx| {
+                                                this.enqueue_uninstall(&nm, &id, src, window, cx)
+                                            });
+                                        }),
+                                )
+                            },
+                        ),
                 ),
         )
+        .when_some(active_task, |this, task| {
+            this.child(
+                div().pt_2().child(
+                    Progress::new(SharedString::from(format!("lib-prog-{key}")))
+                        .loading(task.progress <= 0.5)
+                        .value(task.progress),
+                ),
+            )
+        })
 }
 
 fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {

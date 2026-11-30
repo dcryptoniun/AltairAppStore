@@ -54,9 +54,66 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
         .take(6)
         .collect();
 
+    let pending_updates = state.actionable_updates().len();
+    let v_go_upd = view.clone();
+    let v_disc_ref = view.clone();
+
     v_flex()
         .gap_6()
         .w_full()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} curated apps • {} installed on PC",
+                                    state.catalog_stats.curated_count,
+                                    state.installed.len()
+                                )),
+                        )
+                        .when(pending_updates > 0, |this| {
+                            this.child(
+                                Button::new("disc-upd-pill")
+                                    .outline()
+                                    .xsmall()
+                                    .icon(IconName::ArrowUp)
+                                    .label(format!("{pending_updates} update(s) ready"))
+                                    .on_click(move |_, _, cx| {
+                                        v_go_upd.update(cx, |app, cx| {
+                                            app.navigate(Screen::Updates, cx);
+                                        });
+                                    }),
+                            )
+                        }),
+                )
+                .child(
+                    Button::new("disc-refresh")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::RefreshCw)
+                        .loading(state.scanning_inventory)
+                        .label(if state.scanning_inventory {
+                            "Refreshing..."
+                        } else {
+                            "Refresh"
+                        })
+                        .on_click(move |_, _, cx| {
+                            v_disc_ref.update(cx, |app, cx| {
+                                app.refresh_installed_inventory(true, cx);
+                            });
+                        }),
+                ),
+        )
         .when(state.scanning_inventory, |this| {
             this.child(loading_banner(
                 "Scanning installed Windows apps and checking for updates...",

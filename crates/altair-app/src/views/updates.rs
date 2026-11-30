@@ -1,8 +1,9 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, loading_banner};
+use crate::components::{active_task_pill, badge_pill, loading_banner};
 use crate::state::AltairState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -112,6 +113,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let avail = app.available_version.clone().unwrap_or_default();
                     let name = app.name.clone();
                     let src = app.source;
+                    let active_task = state.active_task_for_installed(app);
                     let v_upd = view.clone();
                     let v_skip = view.clone();
                     let v_ign = view.clone();
@@ -128,89 +130,102 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         .border_1()
                         .border_color(cx.theme().border)
                         .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .gap_3()
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_1()
-                                        .child(
-                                            h_flex()
-                                                .gap_2()
-                                                .items_center()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_semibold()
-                                                        .text_color(cx.theme().foreground)
-                                                        .child(app.name.clone()),
-                                                )
-                                                .child(badge_pill(
-                                                    &format!("{} → {avail}", app.installed_version),
-                                                    cx.theme().accent,
-                                                    cx.theme().accent.opacity(0.16),
-                                                ))
-                                                .when(app.is_self_updating, |this| {
-                                                    this.child(badge_pill(
-                                                        "Self-Updater",
-                                                        cx.theme().warning,
-                                                        cx.theme().warning.opacity(0.16),
-                                                    ))
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(format!("{pkg_id} • {}", src.display_name())),
-                                        ),
-                                )
+                            v_flex()
+                                .gap_2()
                                 .child(
                                     h_flex()
-                                        .gap_1p5()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_3()
                                         .child(
-                                            Button::new(SharedString::from(format!("upd-skip-{pkg_id}")))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("Skip Version")
-                                                .on_click(move |_, _, cx| {
-                                                    let p = pkg2.clone();
-                                                    let v = av2.clone();
-                                                    v_skip.update(cx, |this, cx| {
-                                                        this.skip_version(&p, &v, cx)
-                                                    });
-                                                }),
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_1()
+                                                .child(
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(app.name.clone()),
+                                                        )
+                                                        .child(badge_pill(
+                                                            &format!("{} → {avail}", app.installed_version),
+                                                            cx.theme().accent,
+                                                            cx.theme().accent.opacity(0.16),
+                                                        ))
+                                                        .when(app.is_self_updating, |this| {
+                                                            this.child(badge_pill(
+                                                                "Self-Updater",
+                                                                cx.theme().warning,
+                                                                cx.theme().warning.opacity(0.16),
+                                                            ))
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(format!("{pkg_id} • {}", src.display_name())),
+                                                ),
                                         )
-                                        .child(
-                                            Button::new(SharedString::from(format!("upd-ign-{pkg_id}")))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("Ignore")
-                                                .on_click(move |_, _, cx| {
-                                                    let p = pkg3.clone();
-                                                    v_ign.update(cx, |this, cx| {
-                                                        this.ignore_package(&p, cx)
-                                                    });
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!("upd-go-{pkg_id}")))
-                                                .primary()
-                                                .small()
-                                                .icon(IconName::ArrowUp)
-                                                .label("Update")
-                                                .on_click(move |_, window, cx| {
-                                                    let p = pkg1.clone();
-                                                    let n = name.clone();
-                                                    v_upd.update(cx, |this, cx| {
-                                                        this.enqueue_upgrade_raw(&n, &p, src, window, cx)
-                                                    });
-                                                }),
-                                        ),
-                                ),
+                                        .child(if let Some(task) = active_task {
+                                            h_flex().child(active_task_pill(task, cx))
+                                        } else {
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(
+                                                    Button::new(SharedString::from(format!("upd-skip-{pkg_id}")))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Skip Version")
+                                                        .on_click(move |_, _, cx| {
+                                                            let p = pkg2.clone();
+                                                            let v = av2.clone();
+                                                            v_skip.update(cx, |this, cx| {
+                                                                this.skip_version(&p, &v, cx)
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new(SharedString::from(format!("upd-ign-{pkg_id}")))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Ignore")
+                                                        .on_click(move |_, _, cx| {
+                                                            let p = pkg3.clone();
+                                                            v_ign.update(cx, |this, cx| {
+                                                                this.ignore_package(&p, cx)
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new(SharedString::from(format!("upd-go-{pkg_id}")))
+                                                        .primary()
+                                                        .small()
+                                                        .icon(IconName::ArrowUp)
+                                                        .label("Update")
+                                                        .on_click(move |_, window, cx| {
+                                                            let p = pkg1.clone();
+                                                            let n = name.clone();
+                                                            v_upd.update(cx, |this, cx| {
+                                                                this.enqueue_upgrade_raw(&n, &p, src, window, cx)
+                                                            });
+                                                        }),
+                                                )
+                                        }),
+                                )
+                                .when_some(active_task, |this, task| {
+                                    this.child(
+                                        Progress::new(SharedString::from(format!("upd-prog-{pkg_id}")))
+                                            .loading(task.progress <= 0.5)
+                                            .value(task.progress),
+                                    )
+                                }),
                         )
                 }))
                 .into_any_element()

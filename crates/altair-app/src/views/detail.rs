@@ -1,6 +1,6 @@
 use crate::app::AltairApp;
-use crate::components::{app_squircle_icon, badge_pill, loading_banner};
-use crate::state::{AltairState, AppDetailTab};
+use crate::components::{active_task_pill, app_squircle_icon, badge_pill, loading_banner};
+use crate::state::{AltairState, AppDetailTab, Screen};
 use altair_core::{BadgeKind, CatalogApp, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -185,7 +185,25 @@ pub fn render_app_detail(
                             v_flex()
                                 .gap_2()
                                 .items_end()
-                                .child(h_flex().gap_2().child(if let Some(inst) = installed {
+                                .child(h_flex().gap_2().child(if let Some(task) = active_task {
+                                    let v_q = view.clone();
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(active_task_pill(task, cx))
+                                        .child(
+                                            Button::new("detail-view-q")
+                                                .outline()
+                                                .small()
+                                                .label("View Queue")
+                                                .on_click(move |_, _, cx| {
+                                                    v_q.update(cx, |this, cx| {
+                                                        this.navigate(Screen::Queue, cx)
+                                                    });
+                                                }),
+                                        )
+                                        .into_any_element()
+                                } else if let Some(inst) = installed {
                                     let has_upd = inst.has_pending_update();
                                     let id_for_uninst =
                                         inst.winget_id.clone().unwrap_or_else(|| inst.id.clone());
@@ -252,59 +270,51 @@ pub fn render_app_detail(
                                         })
                                         .into_any_element()
                                 }))
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .when(app.sources.scoop.is_some(), |this| {
-                                            this.child(
-                                                Button::new("detail-scoop")
-                                                    .outline()
-                                                    .xsmall()
-                                                    .label("Install Portable (Scoop)")
-                                                    .on_click(move |_, window, cx| {
-                                                        let slug = app_slug2.clone();
-                                                        v_portable.update(cx, |this, cx| {
-                                                            this.enqueue_install_by_slug(
-                                                                &slug, true, false, window, cx,
-                                                            )
-                                                        });
-                                                    }),
-                                            )
-                                        })
-                                        .when(installed.is_none(), |this| {
-                                            this.child(
-                                                Button::new("detail-interactive")
-                                                    .outline()
-                                                    .xsmall()
-                                                    .label("Interactive Wizard")
-                                                    .on_click(move |_, window, cx| {
-                                                        let slug = app_slug3.clone();
-                                                        v_interactive.update(cx, |this, cx| {
-                                                            this.enqueue_install_by_slug(
-                                                                &slug, false, true, window, cx,
-                                                            )
-                                                        });
-                                                    }),
-                                            )
-                                        }),
-                                )
+                                .when(active_task.is_none(), |this| {
+                                    this.child(
+                                        h_flex()
+                                            .gap_2()
+                                            .when(app.sources.scoop.is_some(), |this| {
+                                                this.child(
+                                                    Button::new("detail-scoop")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .label("Install Portable (Scoop)")
+                                                        .on_click(move |_, window, cx| {
+                                                            let slug = app_slug2.clone();
+                                                            v_portable.update(cx, |this, cx| {
+                                                                this.enqueue_install_by_slug(
+                                                                    &slug, true, false, window, cx,
+                                                                )
+                                                            });
+                                                        }),
+                                                )
+                                            })
+                                            .when(installed.is_none(), |this| {
+                                                this.child(
+                                                    Button::new("detail-interactive")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .label("Interactive Wizard")
+                                                        .on_click(move |_, window, cx| {
+                                                            let slug = app_slug3.clone();
+                                                            v_interactive.update(cx, |this, cx| {
+                                                                this.enqueue_install_by_slug(
+                                                                    &slug, false, true, window, cx,
+                                                                )
+                                                            });
+                                                        }),
+                                                )
+                                            }),
+                                    )
+                                })
                                 .when_some(active_task, |this, task| {
                                     this.child(
-                                        v_flex()
-                                            .w(px(220.0))
-                                            .gap_1()
-                                            .child(
-                                                Progress::new("detail-prog").value(task.progress),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(format!(
-                                                        "{:?} — {:.0}%",
-                                                        task.status, task.progress
-                                                    )),
-                                            ),
+                                        v_flex().w(px(230.0)).gap_1().child(
+                                            Progress::new("detail-prog")
+                                                .loading(task.progress <= 0.5)
+                                                .value(task.progress),
+                                        ),
                                     )
                                 }),
                         ),

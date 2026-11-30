@@ -174,7 +174,17 @@ pub fn render_command_palette(
                                                         ),
                                                 ),
                                         )
-                                })),
+                                }))
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .pt_1()
+                                        .border_t_1()
+                                        .border_color(cx.theme().border)
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Press Enter to open top match • Esc to close"),
+                                ),
                         ),
                 ),
         )

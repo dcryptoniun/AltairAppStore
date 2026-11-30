@@ -1,4 +1,4 @@
-use crate::components::altair_logo;
+use crate::components::{altair_logo, animate_enter, animate_fade};
 use crate::state::{AltairState, Screen, ShortcutAction};
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::views;
@@ -11,7 +11,6 @@ use altair_pm::{
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::badge::Badge;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -19,6 +18,7 @@ use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
     SidebarToggleButton,
 };
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
 };
@@ -84,11 +84,25 @@ impl AltairApp {
         subscriptions.push(cx.subscribe_in(
             &palette_input,
             window,
-            |this, state_entity, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
+            |this, state_entity, event, _, cx| match event {
+                InputEvent::Change => {
                     this.palette_query = state_entity.read(cx).value().to_string();
                     cx.notify();
                 }
+                InputEvent::PressEnter { .. } => {
+                    let q = state_entity.read(cx).value().trim().to_ascii_lowercase();
+                    if let Some(first) = this.state.curated_apps.iter().find(|a| {
+                        q.is_empty()
+                            || a.name.to_ascii_lowercase().contains(&q)
+                            || a.slug.to_ascii_lowercase().contains(&q)
+                            || a.publisher.to_ascii_lowercase().contains(&q)
+                    }) {
+                        let slug = first.slug.clone();
+                        this.state.command_palette_open = false;
+                        this.open_app_detail(&slug, cx);
+                    }
+                }
+                _ => {}
             },
         ));
 
@@ -855,13 +869,17 @@ impl AltairApp {
                 if let Some(mut drx) = done_rx.take() {
                     match drx.try_recv() {
                         Ok(result) => {
+                            let mut toast_msg: Option<String> = None;
                             let _ = this.update(cx, |app, cx| {
                                 app.cancel_flags.remove(&task_id);
+                                let mut was_cancelled = false;
                                 if let Some(t) =
                                     app.state.queue.iter_mut().find(|q| q.id == task_id)
                                 {
                                     t.finished_at = Some(Utc::now());
-                                    if t.status != QueueTaskStatus::Cancelled {
+                                    if t.status == QueueTaskStatus::Cancelled {
+                                        was_cancelled = true;
+                                    } else {
                                         match &result {
                                             Ok(()) => {
                                                 t.status = QueueTaskStatus::Completed;
@@ -874,19 +892,50 @@ impl AltairApp {
                                         }
                                     }
                                 }
-                                if result.is_ok() {
-                                    if kind == QueueTaskKind::Uninstall && clean_scan {
-                                        let leftovers = altair_pm::scan_leftovers(&app_name, "");
-                                        if !leftovers.is_empty() {
-                                            app.state.cleanup_preview =
-                                                Some((app_name.clone(), leftovers));
+                                if !was_cancelled {
+                                    match &result {
+                                        Ok(()) => {
+                                            let verb = match kind {
+                                                QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                                                    "Installed"
+                                                }
+                                                QueueTaskKind::Update => "Updated",
+                                                QueueTaskKind::Uninstall => "Uninstalled",
+                                            };
+                                            let mut msg = format!("{verb} {app_name}.");
+                                            if kind == QueueTaskKind::Uninstall && clean_scan {
+                                                let leftovers =
+                                                    altair_pm::scan_leftovers(&app_name, "");
+                                                if !leftovers.is_empty() {
+                                                    msg.push_str(&format!(
+                                                        " {} leftover folder(s) detected in Library.",
+                                                        leftovers.len()
+                                                    ));
+                                                    app.state.cleanup_preview =
+                                                        Some((app_name.clone(), leftovers));
+                                                }
+                                            }
+                                            app.state.status_banner = Some(msg.clone());
+                                            toast_msg = Some(msg);
+                                            app.refresh_installed_inventory(false, cx);
+                                        }
+                                        Err(e) => {
+                                            let msg = format!(
+                                                "{} failed for {app_name}: {e}",
+                                                kind.label()
+                                            );
+                                            app.state.status_banner = Some(msg.clone());
+                                            toast_msg = Some(msg);
                                         }
                                     }
-                                    app.refresh_installed_inventory(false, cx);
                                 }
                                 cx.notify();
                             });
-                            let _ = window_handle;
+                            if let Some(msg) = toast_msg {
+                                let _ = window_handle.update(cx, |_, window, cx| {
+                                    window.push_notification(msg, cx);
+                                });
+                            }
                             break;
                         }
                         Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
@@ -917,6 +966,7 @@ impl AltairApp {
         let nav_item =
             |label: &'static str, icon: IconName, target: Screen, badge: Option<usize>| {
                 let active = self.state.screen == target;
+                let is_updates = target == Screen::Updates;
                 let v = view.clone();
                 let item = SidebarMenuItem::new(label)
                     .icon(icon)
@@ -928,7 +978,34 @@ impl AltairApp {
                 if let Some(count) = badge
                     && count > 0
                 {
-                    item.suffix(move |_, _| Badge::new().count(count))
+                    item.suffix(move |_, cx| {
+                        let text = if count > 99 {
+                            "99+".to_string()
+                        } else {
+                            count.to_string()
+                        };
+                        div()
+                            .px_1p5()
+                            .py(px(1.5))
+                            .min_w(px(20.0))
+                            .rounded_full()
+                            .bg(if is_updates {
+                                cx.theme().danger
+                            } else {
+                                cx.theme().primary
+                            })
+                            .text_color(if is_updates {
+                                cx.theme().danger_foreground
+                            } else {
+                                cx.theme().primary_foreground
+                            })
+                            .text_xs()
+                            .font_semibold()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(text)
+                    })
                 } else {
                     item
                 }
@@ -1047,8 +1124,10 @@ impl AltairApp {
         let v_pal = cx.entity();
         let v_ref = cx.entity();
         let v_sup = cx.entity();
-        let palette_label =
-            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette);
+        let palette_label = format!(
+            "Commands ({})",
+            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette)
+        );
         let refresh_label = if self.state.scanning_inventory {
             "Refreshing...".to_string()
         } else {
@@ -1078,7 +1157,7 @@ impl AltairApp {
                         ),
                 )
                 .child(
-                    div().w(px(360.0)).max_w(px(440.0)).child(
+                    div().w(px(340.0)).max_w(px(420.0)).occlude().child(
                         Input::new(&self.search_input)
                             .cleanable(true)
                             .prefix(Icon::new(IconName::Search).small()),
@@ -1088,6 +1167,7 @@ impl AltairApp {
                     h_flex()
                         .gap_1p5()
                         .items_center()
+                        .occlude()
                         .child(
                             Button::new("tb-sponsor")
                                 .ghost()
@@ -1104,11 +1184,15 @@ impl AltairApp {
                             Button::new("tb-palette")
                                 .ghost()
                                 .xsmall()
+                                .icon(IconName::Terminal)
                                 .label(palette_label)
-                                .on_click(move |_, _, cx| {
+                                .on_click(move |_, window, cx| {
                                     v_pal.update(cx, |app, cx| {
                                         app.state.command_palette_open =
                                             !app.state.command_palette_open;
+                                        if app.state.command_palette_open {
+                                            app.palette_input.focus_handle(cx).focus(window, cx);
+                                        }
                                         cx.notify();
                                     });
                                 }),
@@ -1201,8 +1285,13 @@ impl Render for AltairApp {
                         this.palette_input.focus_handle(cx).focus(window, cx);
                     }
                     cx.notify();
-                } else if KeyboardShortcuts::matches(&shortcuts.toggle_sidebar, ctrl, shift, alt, key)
-                {
+                } else if KeyboardShortcuts::matches(
+                    &shortcuts.toggle_sidebar,
+                    ctrl,
+                    shift,
+                    alt,
+                    key,
+                ) {
                     this.toggle_sidebar(cx);
                 } else if KeyboardShortcuts::matches(&shortcuts.refresh, ctrl, shift, alt, key)
                     || (!ctrl && !shift && !alt && key.eq_ignore_ascii_case("f5"))
@@ -1267,95 +1356,150 @@ impl Render for AltairApp {
                                                 ),
                                         )
                                     })
-                                    .child(match &self.state.screen {
-                                        Screen::Discover => {
-                                            views::discover::render_discover(&self.state, view.clone(), cx)
-                                                .into_any_element()
-                                        }
-                                        Screen::Browse => {
-                                            views::browse::render_browse(&self.state, view.clone(), cx)
-                                                .into_any_element()
-                                        }
-                                        Screen::Packs => {
-                                            views::packs::render_packs(&self.state, view.clone(), cx)
-                                                .into_any_element()
-                                        }
-                                        Screen::AppDetail(slug) => views::detail::render_app_detail(
-                                            &self.state,
-                                            slug,
-                                            view.clone(),
-                                            cx,
+                                    .child({
+                                        let reduced = self.state.settings.reduced_motion;
+                                        let (anim_id, content) = match &self.state.screen {
+                                            Screen::Discover => (
+                                                "scr-discover".to_string(),
+                                                views::discover::render_discover(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Browse => (
+                                                "scr-browse".to_string(),
+                                                views::browse::render_browse(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Packs => (
+                                                "scr-packs".to_string(),
+                                                views::packs::render_packs(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::AppDetail(slug) => (
+                                                format!("scr-detail-{slug}"),
+                                                views::detail::render_app_detail(
+                                                    &self.state,
+                                                    slug,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Library => (
+                                                "scr-library".to_string(),
+                                                views::library::render_library(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Updates => (
+                                                "scr-updates".to_string(),
+                                                views::updates::render_updates(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Queue => (
+                                                "scr-queue".to_string(),
+                                                views::queue::render_queue(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Settings => (
+                                                "scr-settings".to_string(),
+                                                views::settings::render_settings(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Support => (
+                                                "scr-support".to_string(),
+                                                views::support::render_support(cx)
+                                                    .into_any_element(),
+                                            ),
+                                        };
+                                        animate_enter(
+                                            anim_id,
+                                            reduced,
+                                            div().w_full().child(content),
                                         )
-                                        .into_any_element(),
-                                        Screen::Library => {
-                                            views::library::render_library(&self.state, view.clone(), cx)
-                                                .into_any_element()
-                                        }
-                                        Screen::Updates => {
-                                            views::updates::render_updates(&self.state, view.clone(), cx)
-                                                .into_any_element()
-                                        }
-                                        Screen::Queue => {
-                                            views::queue::render_queue(&self.state, view.clone(), cx)
-                                                .into_any_element()
-                                        }
-                                        Screen::Settings => {
-                                            views::settings::render_settings(&self.state, view.clone(), cx)
-                                                .into_any_element()
-                                        }
-                                        Screen::Support => {
-                                            views::support::render_support(cx).into_any_element()
-                                        }
                                     }),
                             )
                             // Floating Queue Pill
                             .when_some(floating, |this, (active_n, total_n, avg_pct)| {
                                 let v_q = view.clone();
-                                this.child(
-                                    div()
-                                        .id("floating-queue-pill")
-                                        .absolute()
-                                        .right_5()
-                                        .bottom_5()
-                                        .px_4()
-                                        .py_2p5()
-                                        .rounded_full()
-                                        .bg(cx.theme().primary)
-                                        .text_color(cx.theme().primary_foreground)
-                                        .shadow_lg()
-                                        .cursor_pointer()
-                                        .on_click(move |_, _, cx| {
-                                            v_q.update(cx, |app, cx| {
-                                                app.navigate(Screen::Queue, cx);
-                                            });
-                                        })
-                                        .child(
-                                            h_flex()
-                                                .gap_2()
-                                                .items_center()
-                                                .child(Icon::new(IconName::ArrowDown).small())
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_semibold()
-                                                        .child(format!(
-                                                            "Installing {active_n}/{total_n} ({avg_pct:.0}%)"
-                                                        )),
-                                                ),
-                                        ),
-                                )
+                                let reduced = self.state.settings.reduced_motion;
+                                let pill_label = if avg_pct >= 1.0 {
+                                    format!("Processing {active_n}/{total_n} ({avg_pct:.0}%)")
+                                } else {
+                                    format!("Processing {active_n}/{total_n}...")
+                                };
+                                let pill = div()
+                                    .id("floating-queue-pill")
+                                    .absolute()
+                                    .right_5()
+                                    .bottom_5()
+                                    .px_4()
+                                    .py_2p5()
+                                    .rounded_full()
+                                    .bg(cx.theme().primary)
+                                    .text_color(cx.theme().primary_foreground)
+                                    .shadow_lg()
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| {
+                                        v_q.update(cx, |app, cx| {
+                                            app.navigate(Screen::Queue, cx);
+                                        });
+                                    })
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(
+                                                Spinner::new()
+                                                    .icon(IconName::LoaderCircle)
+                                                    .xsmall()
+                                                    .color(cx.theme().primary_foreground),
+                                            )
+                                            .child(
+                                                div().text_xs().font_semibold().child(pill_label),
+                                            ),
+                                    );
+                                this.child(animate_fade("floating-queue-anim", reduced, pill))
                             }),
                     ),
             )
             // Global Ctrl+K Command Palette overlay
             .when(self.state.command_palette_open, |this| {
-                this.child(views::palette::render_command_palette(
+                let reduced = self.state.settings.reduced_motion;
+                let overlay = views::palette::render_command_palette(
                     &self.state,
                     &self.palette_input,
                     &self.palette_query,
                     view,
                     cx,
-                ))
+                );
+                this.child(animate_fade("cmd-palette-anim", reduced, overlay))
             })
     }
 }
