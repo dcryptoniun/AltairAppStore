@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, filter_chip};
+use crate::components::{badge_pill, filter_chip, loading_banner};
 use crate::state::{AltairState, LibraryFilter};
 use altair_core::{InstalledApp, PackageSourceKind};
 use gpui_kit::assets::IconName;
@@ -7,6 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::path::Path;
 
 /// Screen 4: Library (Installed Apps, Adoption, Pinning, and Clean Uninstall Preview).
 pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
@@ -17,6 +18,12 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     v_flex()
         .gap_4()
         .w_full()
+        .when(state.scanning_inventory, |this| {
+            this.child(loading_banner(
+                "Scanning WinGet, Scoop, Chocolatey, and Windows Registry...",
+                cx,
+            ))
+        })
         .child(
             h_flex()
                 .justify_between()
@@ -38,9 +45,14 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(format!(
-                                    "{} shown ({} total detected on Windows)",
+                                    "{} shown ({} total detected on Windows){}",
                                     filtered.len(),
-                                    state.installed.len()
+                                    state.installed.len(),
+                                    state
+                                        .last_refresh_at
+                                        .as_deref()
+                                        .map(|t| format!(" • Last refreshed {t}"))
+                                        .unwrap_or_default()
                                 )),
                         ),
                 )
@@ -64,13 +76,13 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .icon(IconName::RefreshCw)
                                 .loading(state.scanning_inventory)
                                 .label(if state.scanning_inventory {
-                                    "Scanning WinGet + Registry..."
+                                    "Refreshing..."
                                 } else {
                                     "Refresh Inventory"
                                 })
-                                .on_click(move |_, window, cx| {
+                                .on_click(move |_, _, cx| {
                                     v_rescan.update(cx, |app, cx| {
-                                        app.refresh_installed_inventory(window, cx)
+                                        app.refresh_installed_inventory(true, cx)
                                     });
                                 }),
                         ),
@@ -248,15 +260,20 @@ fn render_library_row(
     let slug = app.catalog_slug.clone();
     let v_sel = view.clone();
     let v_det = view.clone();
+    let v_upd = view.clone();
     let v_pin = view.clone();
     let v_uninst = view.clone();
     let v_clean = view.clone();
     let key_sel = key.clone();
+    let key_upd = key.clone();
     let key_pin = key.clone();
     let key_uninst = key.clone();
+    let name_upd = app.name.clone();
     let name_uninst = app.name.clone();
     let name_clean = app.name.clone();
     let pub_clean = app.publisher.clone();
+    let install_loc = app.install_location.clone();
+    let has_upd = app.has_pending_update();
     let src = app.source;
 
     div()
@@ -364,6 +381,33 @@ fn render_library_row(
                             },
                             cx.theme().secondary,
                         ))
+                        .when(has_upd, |this| {
+                            let id = key_upd.clone();
+                            let nm = name_upd.clone();
+                            this.child(
+                                Button::new(SharedString::from(format!("lib-upd-{key}")))
+                                    .primary()
+                                    .xsmall()
+                                    .icon(IconName::ArrowUp)
+                                    .label("Update")
+                                    .on_click(move |_, window, cx| {
+                                        v_upd.update(cx, |this, cx| {
+                                            this.enqueue_upgrade_raw(&nm, &id, src, window, cx)
+                                        });
+                                    }),
+                            )
+                        })
+                        .when_some(install_loc, |this, loc| {
+                            this.child(
+                                Button::new(SharedString::from(format!("lib-dir-{key}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::FolderOpen)
+                                    .on_click(move |_, _, cx| {
+                                        cx.open_with_system(Path::new(&loc));
+                                    }),
+                            )
+                        })
                         .when_some(slug, |this, s| {
                             this.child(
                                 Button::new(SharedString::from(format!("lib-open-{key}")))

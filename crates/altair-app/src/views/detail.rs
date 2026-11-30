@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{app_squircle_icon, badge_pill};
+use crate::components::{app_squircle_icon, badge_pill, loading_banner};
 use crate::state::{AltairState, AppDetailTab};
 use altair_core::{BadgeKind, CatalogApp, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
@@ -427,7 +427,10 @@ fn render_detail_tab_body(
                         ),
                 )
             } else if state.loading_release.as_deref() == Some(&app.slug) {
-                card.child("Fetching latest release notes from GitHub...")
+                card.child(loading_banner(
+                    "Fetching latest release notes from GitHub Releases...",
+                    cx,
+                ))
             } else if let Some(repo) = &app.sources.github_repo {
                 let slug = app.slug.clone();
                 let r = repo.clone();
@@ -457,23 +460,31 @@ fn render_detail_tab_body(
             v_flex()
                 .gap_3()
                 .child(source_row(
+                    app,
                     PackageSourceKind::Winget,
                     app.sources.winget.as_deref(),
+                    view.clone(),
                     cx,
                 ))
                 .child(source_row(
+                    app,
                     PackageSourceKind::Scoop,
                     app.sources.scoop.as_deref(),
+                    view.clone(),
                     cx,
                 ))
                 .child(source_row(
+                    app,
                     PackageSourceKind::Chocolatey,
                     app.sources.choco.as_deref(),
+                    view.clone(),
                     cx,
                 ))
                 .child(source_row(
+                    app,
                     PackageSourceKind::GitHub,
                     app.sources.github_repo.as_deref(),
+                    view,
                     cx,
                 )),
         ),
@@ -512,25 +523,62 @@ fn render_detail_tab_body(
     }
 }
 
-fn source_row(kind: PackageSourceKind, id: Option<&str>, cx: &App) -> Div {
+fn source_row(
+    app: &CatalogApp,
+    kind: PackageSourceKind,
+    id: Option<&str>,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Div {
+    let can_install = id.is_some()
+        && matches!(
+            kind,
+            PackageSourceKind::Winget | PackageSourceKind::Scoop | PackageSourceKind::Chocolatey
+        );
+    let pkg_id = id.map(str::to_string);
+    let app_clone = app.clone();
+
     h_flex()
         .justify_between()
+        .items_center()
         .p_3()
         .rounded(px(8.0))
         .bg(cx.theme().secondary)
         .child(
-            div()
-                .text_sm()
-                .font_medium()
-                .text_color(cx.theme().foreground)
-                .child(kind.display_name()),
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
+                        .child(kind.display_name()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(id.unwrap_or("Not configured").to_string()),
+                ),
         )
-        .child(
-            div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(id.unwrap_or("Not configured").to_string()),
-        )
+        .when(can_install, |this| {
+            let pid = pkg_id.unwrap_or_default();
+            let a = app_clone.clone();
+            this.child(
+                Button::new(SharedString::from(format!("src-inst-{kind:?}")))
+                    .outline()
+                    .xsmall()
+                    .icon(IconName::Download)
+                    .label(format!("Install via {}", kind.display_name()))
+                    .on_click(move |_, window, cx| {
+                        let pkg = pid.clone();
+                        let app_ref = a.clone();
+                        view.update(cx, |this, cx| {
+                            this.enqueue_install_from_source(&app_ref, kind, pkg, window, cx);
+                        });
+                    }),
+            )
+        })
 }
 
 fn spec_line(label: &str, val: &str, cx: &App) -> Div {

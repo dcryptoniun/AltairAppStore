@@ -1,10 +1,11 @@
 use crate::app::AltairApp;
-use crate::components::{CardAction, filter_chip, render_app_card};
+use crate::components::{CardAction, filter_chip, loading_banner, render_app_card};
 use crate::state::AltairState;
 use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Screen 2: Categories & Browse with FTS5 search, multi-filter chips, and WinGet raw index toggle.
@@ -22,10 +23,23 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
     let v_raw = view.clone();
     let v_sort = view.clone();
     let v_sync = view.clone();
+    let v_refresh = view.clone();
 
     v_flex()
         .gap_4()
         .w_full()
+        .when(state.syncing_index, |this| {
+            this.child(loading_banner(
+                "Downloading and indexing Microsoft WinGet source2.msix catalog...",
+                cx,
+            ))
+        })
+        .when(!state.syncing_index && state.scanning_inventory, |this| {
+            this.child(loading_banner(
+                "Refreshing local installed package inventory...",
+                cx,
+            ))
+        })
         // Header row
         .child(
             h_flex()
@@ -58,6 +72,23 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                 .child(
                     h_flex()
                         .gap_2()
+                        .child(
+                            Button::new("browse-refresh-inv")
+                                .outline()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .loading(state.scanning_inventory)
+                                .label(if state.scanning_inventory {
+                                    "Refreshing..."
+                                } else {
+                                    "Refresh"
+                                })
+                                .on_click(move |_, _, cx| {
+                                    v_refresh.update(cx, |app, cx| {
+                                        app.refresh_installed_inventory(true, cx);
+                                    });
+                                }),
+                        )
                         .child(
                             Button::new("browse-sync-winget")
                                 .outline()

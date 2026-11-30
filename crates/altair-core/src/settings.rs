@@ -150,6 +150,70 @@ impl AppPaths {
     }
 }
 
+/// Configurable global keyboard shortcuts persisted in `settings.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyboardShortcuts {
+    pub command_palette: String,
+    pub toggle_sidebar: String,
+    pub refresh: String,
+    pub focus_search: String,
+}
+
+impl Default for KeyboardShortcuts {
+    fn default() -> Self {
+        Self {
+            command_palette: "ctrl+k".to_string(),
+            toggle_sidebar: "ctrl+b".to_string(),
+            refresh: "ctrl+r".to_string(),
+            focus_search: "ctrl+f".to_string(),
+        }
+    }
+}
+
+impl KeyboardShortcuts {
+    /// Checks whether a keystroke `(ctrl, shift, alt, key)` matches a shortcut binding like `"ctrl+b"` or `"f5"`.
+    pub fn matches(binding: &str, ctrl: bool, shift: bool, alt: bool, key: &str) -> bool {
+        let mut need_ctrl = false;
+        let mut need_shift = false;
+        let mut need_alt = false;
+        let mut target_key: Option<&str> = None;
+
+        for part in binding.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+            match part.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => need_ctrl = true,
+                "shift" => need_shift = true,
+                "alt" => need_alt = true,
+                _ => target_key = Some(part),
+            }
+        }
+
+        let Some(target) = target_key else {
+            return false;
+        };
+        ctrl == need_ctrl
+            && shift == need_shift
+            && alt == need_alt
+            && key.eq_ignore_ascii_case(target)
+    }
+
+    /// Formats a binding like `"ctrl+b"` into display casing `"Ctrl+B"`.
+    pub fn format_display(binding: &str) -> String {
+        binding
+            .split('+')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|part| match part.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => "Ctrl".to_string(),
+                "shift" => "Shift".to_string(),
+                "alt" => "Alt".to_string(),
+                other => other.to_ascii_uppercase(),
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    }
+}
+
 /// Complete user configuration persisted in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -200,6 +264,7 @@ pub struct AltairSettings {
     pub start_minimized_to_tray: bool,
     pub launch_at_login: bool,
     pub toast_notifications: bool,
+    pub shortcuts: KeyboardShortcuts,
 
     // User state lists
     pub pinned_packages: Vec<String>,
@@ -255,6 +320,7 @@ impl Default for AltairSettings {
             start_minimized_to_tray: false,
             launch_at_login: false,
             toast_notifications: true,
+            shortcuts: KeyboardShortcuts::default(),
 
             pinned_packages: Vec::new(),
             ignored_packages: Vec::new(),

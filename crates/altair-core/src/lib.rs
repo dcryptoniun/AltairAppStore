@@ -13,8 +13,8 @@ pub use models::{
     PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack,
 };
 pub use settings::{
-    AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, TargetArch, UpdateMode,
-    UpdateSchedule,
+    AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
+    TargetArch, UpdateMode, UpdateSchedule,
 };
 pub use theme::{
     AltairThemeColors, AltairThemeDef, ThemePolarity, parse_hex_rgba, parse_hex_u32_rgba,
@@ -65,5 +65,27 @@ mod tests {
         assert_eq!(parsed.apps.len(), 1);
         assert_eq!(parsed.apps[0].package_id, "VideoLAN.VLC");
         assert_eq!(parsed.apps[0].version.as_deref(), Some("3.0.21"));
+    }
+
+    #[test]
+    fn keyboard_shortcuts_match_and_format() {
+        assert!(KeyboardShortcuts::matches(
+            "ctrl+b", true, false, false, "b"
+        ));
+        assert!(!KeyboardShortcuts::matches(
+            "ctrl+b", false, false, false, "b"
+        ));
+        assert!(KeyboardShortcuts::matches(
+            "ctrl+shift+r",
+            true,
+            true,
+            false,
+            "r"
+        ));
+        assert!(KeyboardShortcuts::matches("f5", false, false, false, "f5"));
+        assert_eq!(
+            KeyboardShortcuts::format_display("ctrl+shift+k"),
+            "Ctrl+Shift+K"
+        );
     }
 }

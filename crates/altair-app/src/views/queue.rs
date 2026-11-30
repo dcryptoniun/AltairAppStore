@@ -150,11 +150,58 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                         .child(task.package_id.clone()),
                                                 ),
                                         )
-                                        .child(badge_pill(
-                                            &format!("{status_label} ({:.0}%)", task.progress),
-                                            status_color,
-                                            status_color.opacity(0.16),
-                                        )),
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(badge_pill(
+                                                    &format!("{status_label} ({:.0}%)", task.progress),
+                                                    status_color,
+                                                    status_color.opacity(0.16),
+                                                ))
+                                                .when(task.status.is_active(), |this| {
+                                                    let tid = task.id;
+                                                    let v_cancel = view.clone();
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "q-cancel-{tid}"
+                                                        )))
+                                                        .danger()
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Cancel")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_cancel.update(cx, |app, cx| {
+                                                                app.cancel_task(tid, cx);
+                                                            });
+                                                        }),
+                                                    )
+                                                })
+                                                .when(
+                                                    matches!(
+                                                        task.status,
+                                                        QueueTaskStatus::Failed
+                                                            | QueueTaskStatus::Cancelled
+                                                    ),
+                                                    |this| {
+                                                        let tid = task.id;
+                                                        let v_retry = view.clone();
+                                                        this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "q-retry-{tid}"
+                                                            )))
+                                                            .outline()
+                                                            .xsmall()
+                                                            .label("Retry")
+                                                            .on_click(move |_, window, cx| {
+                                                                v_retry.update(cx, |app, cx| {
+                                                                    app.retry_task(tid, window, cx);
+                                                                });
+                                                            }),
+                                                        )
+                                                    },
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     Progress::new(SharedString::from(format!(

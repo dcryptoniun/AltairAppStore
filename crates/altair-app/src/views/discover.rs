@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, app_squircle_icon, badge_pill, filter_chip, render_app_card, section_header,
+    CardAction, app_squircle_icon, badge_pill, filter_chip, loading_banner, render_app_card,
+    section_header,
 };
 use crate::state::{AltairState, Screen};
 use altair_core::{CardDensity, CatalogApp, Category};
@@ -56,6 +57,12 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
     v_flex()
         .gap_6()
         .w_full()
+        .when(state.scanning_inventory, |this| {
+            this.child(loading_banner(
+                "Scanning installed Windows apps and checking for updates...",
+                cx,
+            ))
+        })
         // Hero Spotlight Banner (240px rounded card)
         .when_some(spotlight_pack, |this, pack| {
             let v_prev = view.clone();

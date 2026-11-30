@@ -322,7 +322,11 @@ fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
     let mut results = Vec::new();
     for line in &lines[sep_idx + 1..] {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.ends_with("upgrades available.") {
+        if trimmed.is_empty()
+            || trimmed.ends_with("upgrades available.")
+            || trimmed.ends_with("upgrade available.")
+            || trimmed.starts_with("The following packages")
+        {
             continue;
         }
         // Handle multi-byte Unicode names safely via char offsets

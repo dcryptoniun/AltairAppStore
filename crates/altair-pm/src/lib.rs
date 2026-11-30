@@ -1,11 +1,14 @@
 //! Package manager providers (`WinGet`, `Scoop`, `GitHub Releases`), Registry ARP scanner, and cleanup assistant.
 
+pub mod choco;
 pub mod cleanup;
 pub mod github;
 pub mod provider;
 pub mod registry;
 pub mod scoop;
 pub mod winget;
+
+pub use choco::ChocoProvider;
 
 pub use cleanup::{LeftoverEntry, scan_leftovers};
 pub use github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release, pick_windows_asset};

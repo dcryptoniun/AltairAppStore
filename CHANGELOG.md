@@ -16,3 +16,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PC Snapshot `.toml` bundle export and import, plus safe Clean Uninstall leftover folder preview.
 - Six built-in `.toml` theme presets (*Altair Midnight OLED*, *Fluent Mica Dark/Light*, *Catppuccin Mocha*, *Tokyo Night*, *Nord*) with Mica/Acrylic/Solid backdrop switching.
 - Embedded official Altair application icon (`.png` in UI and multi-size `.ico` in Windows executable resources).
+- Configurable global keyboard shortcuts (`Ctrl+B` sidebar toggle, `Ctrl+R` / `F5` manual refresh, `Ctrl+K` command palette, `Ctrl+F` search focus) with live key rebinding in Settings.
+- TitleBar Sponsor shortcut button, Chocolatey provider (`ChocoProvider`), per-source install actions on App Detail, queue task Cancel/Retry controls, automatic post-operation inventory refresh, and spinner loading banners across views.

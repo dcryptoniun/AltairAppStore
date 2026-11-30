@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::badge_pill;
+use crate::components::{badge_pill, loading_banner};
 use crate::state::AltairState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,6 +16,12 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     v_flex()
         .gap_4()
         .w_full()
+        .when(state.scanning_inventory, |this| {
+            this.child(loading_banner(
+                "Checking WinGet & package managers for available updates...",
+                cx,
+            ))
+        })
         // Summary header card
         .child(
             div()
@@ -59,10 +65,14 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .outline()
                                         .icon(IconName::RefreshCw)
                                         .loading(state.scanning_inventory)
-                                        .label("Check Now")
-                                        .on_click(move |_, window, cx| {
+                                        .label(if state.scanning_inventory {
+                                            "Checking..."
+                                        } else {
+                                            "Check Now"
+                                        })
+                                        .on_click(move |_, _, cx| {
                                             v_check.update(cx, |app, cx| {
-                                                app.refresh_installed_inventory(window, cx)
+                                                app.refresh_installed_inventory(true, cx)
                                             });
                                         }),
                                 )

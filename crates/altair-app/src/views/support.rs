@@ -80,29 +80,22 @@ pub fn render_support(cx: &App) -> impl IntoElement {
                 .border_color(cx.theme().border)
                 .child(
                     h_flex()
-                        .gap_3()
-                        .flex_wrap()
+                        .justify_between()
                         .items_center()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Every contribution directly supports code signing and open-source maintenance."),
+                        )
                         .child(
                             Button::new("sup-gh")
                                 .primary()
                                 .icon(IconName::Heart)
-                                .label("GitHub Sponsors")
+                                .label("Sponsor on GitHub")
                                 .on_click(|_, _, cx| cx.open_url("https://github.com/sponsors/dcryptoniun")),
-                        )
-                        .child(
-                            Button::new("sup-kofi")
-                                .outline()
-                                .icon(IconName::ExternalLink)
-                                .label("Ko-fi")
-                                .on_click(|_, _, cx| cx.open_url("https://ko-fi.com")),
-                        )
-                        .child(
-                            Button::new("sup-oc")
-                                .outline()
-                                .icon(IconName::ExternalLink)
-                                .label("Open Collective")
-                                .on_click(|_, _, cx| cx.open_url("https://opencollective.com")),
                         ),
                 ),
         )

@@ -1,9 +1,12 @@
 use crate::app::AltairApp;
-use crate::components::filter_chip;
-use crate::state::AltairState;
-use altair_core::{BackdropMode, CardDensity, InstallScope, TargetArch, UpdateMode};
+use crate::components::{badge_pill, filter_chip};
+use crate::state::{AltairState, ShortcutAction};
+use altair_core::{
+    BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, TargetArch, UpdateMode,
+};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 /// Screen 8: Deep Settings & Customizations.
@@ -456,6 +459,119 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                 )),
             cx,
         ))
+        // 5. Keyboard Shortcuts
+        .child(settings_section(
+            "Keyboard Shortcuts",
+            v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Click 'Rebind' and press any key combination (e.g., Ctrl+B). F5 also triggers Manual Refresh."),
+                )
+                .child(shortcut_row(
+                    "Toggle Sidebar (Collapse / Expand)",
+                    ShortcutAction::ToggleSidebar,
+                    &s.shortcuts.toggle_sidebar,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child(shortcut_row(
+                    "Manual Inventory & Update Refresh",
+                    ShortcutAction::Refresh,
+                    &s.shortcuts.refresh,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child(shortcut_row(
+                    "Open Command Palette",
+                    ShortcutAction::CommandPalette,
+                    &s.shortcuts.command_palette,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child(shortcut_row(
+                    "Focus Global Search Bar",
+                    ShortcutAction::FocusSearch,
+                    &s.shortcuts.focus_search,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child(
+                    h_flex().justify_end().child(
+                        Button::new("sc-reset")
+                            .outline()
+                            .xsmall()
+                            .label("Reset Shortcuts to Defaults")
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |app, cx| {
+                                    app.state.settings.shortcuts = KeyboardShortcuts::default();
+                                    app.state.capturing_shortcut = None;
+                                    app.state.save_settings();
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+                ),
+            cx,
+        ))
+}
+
+fn shortcut_row(
+    label: &str,
+    action: ShortcutAction,
+    binding: &str,
+    capturing: Option<ShortcutAction>,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Div {
+    let is_capturing = capturing == Some(action);
+    h_flex()
+        .justify_between()
+        .items_center()
+        .py_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().foreground)
+                .child(label.to_string()),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(badge_pill(
+                    &if is_capturing {
+                        "Press keys... (Esc cancel)".to_string()
+                    } else {
+                        KeyboardShortcuts::format_display(binding)
+                    },
+                    if is_capturing {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().foreground
+                    },
+                    cx.theme().secondary,
+                ))
+                .child(
+                    Button::new(SharedString::from(format!("sc-rebind-{action:?}")))
+                        .outline()
+                        .xsmall()
+                        .label(if is_capturing { "Cancel" } else { "Rebind" })
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |app, cx| {
+                                app.state.capturing_shortcut =
+                                    if is_capturing { None } else { Some(action) };
+                                cx.notify();
+                            });
+                        }),
+                ),
+        )
 }
 
 fn settings_section(title: &str, body: impl IntoElement, cx: &App) -> Div {

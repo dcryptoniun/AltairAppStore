@@ -2,6 +2,7 @@ use altair_core::{BadgeKind, CatalogApp, InstalledApp, QueueTask, QueueTaskStatu
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -59,6 +60,33 @@ pub fn badge_pill(label: &str, text_color: Hsla, bg_color: Hsla) -> Div {
         .text_xs()
         .font_medium()
         .child(label.to_string())
+}
+
+/// Renders an inline loading / refreshing banner with an animated `Spinner`.
+pub fn loading_banner(message: &str, cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap_2p5()
+        .px_4()
+        .py_2p5()
+        .rounded(px(10.0))
+        .bg(cx.theme().secondary)
+        .border_1()
+        .border_color(cx.theme().primary.opacity(0.3))
+        .child(
+            Spinner::new()
+                .icon(IconName::LoaderCircle)
+                .small()
+                .color(cx.theme().primary),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_medium()
+                .text_color(cx.theme().foreground)
+                .child(message.to_string()),
+        )
 }
 
 /// Renders a section heading with optional right-aligned subtitle or count.

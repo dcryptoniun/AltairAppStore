@@ -43,6 +43,15 @@ pub enum AppDetailTab {
     Specs,
 }
 
+/// Identifies which global keyboard shortcut is currently being rebound in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutAction {
+    CommandPalette,
+    ToggleSidebar,
+    Refresh,
+    FocusSearch,
+}
+
 /// Shared application state owned by the root GPUI view.
 pub struct AltairState {
     pub paths: AppPaths,
@@ -88,6 +97,8 @@ pub struct AltairState {
     pub selected_library_ids: HashSet<String>,
     pub scanning_inventory: bool,
     pub syncing_index: bool,
+    pub last_refresh_at: Option<String>,
+    pub capturing_shortcut: Option<ShortcutAction>,
     pub status_banner: Option<String>,
     pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,
 
@@ -168,6 +179,8 @@ impl AltairState {
             selected_library_ids: HashSet::new(),
             scanning_inventory: false,
             syncing_index: false,
+            last_refresh_at: None,
+            capturing_shortcut: None,
             status_banner: None,
             cleanup_preview: None,
             queue: Vec::new(),
