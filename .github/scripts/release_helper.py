@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Release metadata, version-change detection, and CHANGELOG validation for Altair App Store."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+import unittest
+from pathlib import Path
+
+SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+WORKSPACE_VERSION_RE = re.compile(
+    r'\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"',
+    re.MULTILINE,
+)
+CHANGELOG_HEADING_RE = re.compile(
+    r"^## \[(Unreleased|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$",
+    re.MULTILINE,
+)
+
+
+def extract_workspace_version(cargo_toml: str) -> str:
+    """Extracts `[workspace.package].version` from Cargo.toml and validates SemVer."""
+    match = WORKSPACE_VERSION_RE.search(cargo_toml)
+    if not match:
+        raise ValueError("Could not find [workspace.package].version in Cargo.toml")
+    version = match.group(1).strip()
+    if not SEMVER_RE.match(version):
+        raise ValueError(f"Invalid SemVer workspace version: '{version}'")
+    return version
+
+
+def validate_changelog(changelog: str, expected_released_version: str | None = None) -> list[str]:
+    """Validates Keep a Changelog structure and returns list of errors (empty if valid)."""
+    errors: list[str] = []
+    if not changelog.strip():
+        return ["CHANGELOG.md is empty"]
+
+    matches = list(CHANGELOG_HEADING_RE.finditer(changelog))
+    if not matches:
+        return ["CHANGELOG.md has no valid '## [Unreleased]' or '## [X.Y.Z] - YYYY-MM-DD' headings"]
+
+    if matches[0].group(1) != "Unreleased":
+        errors.append("The first section heading in CHANGELOG.md must be '## [Unreleased]'")
+
+    seen: set[str] = set()
+    for m in matches:
+        label = m.group(1)
+        date = m.group(2)
+        if label in seen:
+            errors.append(f"Duplicate CHANGELOG.md heading for '[{label}]'")
+        seen.add(label)
+        if label != "Unreleased" and not date:
+            errors.append(f"Released section '## [{label}]' must include a date ('## [{label}] - YYYY-MM-DD')")
+
+    if expected_released_version is not None:
+        if expected_released_version not in seen:
+            errors.append(
+                f"CHANGELOG.md is missing a section for released version '## [{expected_released_version}] - YYYY-MM-DD'"
+            )
+        else:
+            notes = extract_release_notes(changelog, expected_released_version)
+            if not notes.strip():
+                errors.append(
+                    f"CHANGELOG.md section '## [{expected_released_version}]' must contain release notes"
+                )
+
+    return errors
+
+
+def extract_release_notes(changelog: str, version: str) -> str:
+    """Extracts the markdown body under `## [<version>]` up to the next `## [` heading or link defs."""
+    matches = list(CHANGELOG_HEADING_RE.finditer(changelog))
+    for idx, m in enumerate(matches):
+        if m.group(1) == version:
+            start = m.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(changelog)
+            body = changelog[start:end]
+            # Strip trailing Keep-a-Changelog link reference definitions
+            cleaned_lines = [
+                line
+                for line in body.splitlines()
+                if not re.match(r"^\[[^\]]+\]:\s*https?://", line.strip())
+            ]
+            return "\n".join(cleaned_lines).strip()
+    raise ValueError(f"Version '{version}' not found in CHANGELOG.md")
+
+
+def write_github_output(values: dict[str, str]) -> None:
+    """Writes key=value pairs to GITHUB_OUTPUT if running inside GitHub Actions."""
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not output_path:
+        return
+    with open(output_path, "a", encoding="utf-8") as fh:
+        for key, val in values.items():
+            if "\n" in val:
+                delimiter = "ALTAIR_EOF"
+                fh.write(f"{key}<<{delimiter}\n{val}\n{delimiter}\n")
+            else:
+                fh.write(f"{key}={val}\n")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Altair release & changelog helper")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_check = sub.add_parser("check", help="Validate Cargo.toml version and CHANGELOG.md")
+    p_check.add_argument("--cargo", default="Cargo.toml")
+    p_check.add_argument("--changelog", default="CHANGELOG.md")
+    p_check.add_argument("--require-version-section", action="store_true")
+
+    p_notes = sub.add_parser("notes", help="Extract release notes for current Cargo.toml version")
+    p_notes.add_argument("--cargo", default="Cargo.toml")
+    p_notes.add_argument("--changelog", default="CHANGELOG.md")
+    p_notes.add_argument("--out", default=None)
+
+    p_changed = sub.add_parser("version-changed", help="Compare old vs new Cargo.toml versions")
+    p_changed.add_argument("--old-cargo", required=True)
+    p_changed.add_argument("--new-cargo", default="Cargo.toml")
+
+    sub.add_parser("test", help="Run internal unit tests")
+
+    args = parser.parse_args()
+
+    if args.cmd == "test":
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(ReleaseHelperTests)
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        return 0 if result.wasSuccessful() else 1
+
+    if args.cmd == "check":
+        version = extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8"))
+        changelog_text = Path(args.changelog).read_text(encoding="utf-8")
+        expected = version if args.require_version_section else None
+        errors = validate_changelog(changelog_text, expected_released_version=expected)
+        if errors:
+            for err in errors:
+                print(f"ERROR: {err}", file=sys.stderr)
+            return 1
+        print(f"OK: Cargo.toml version {version} and CHANGELOG.md are valid.")
+        return 0
+
+    if args.cmd == "notes":
+        version = extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8"))
+        changelog_text = Path(args.changelog).read_text(encoding="utf-8")
+        notes = extract_release_notes(changelog_text, version)
+        if args.out:
+            Path(args.out).write_text(notes + "\n", encoding="utf-8")
+        write_github_output({"version": version, "tag": f"v{version}", "notes": notes})
+        print(notes)
+        return 0
+
+    if args.cmd == "version-changed":
+        old_text = Path(args.old_cargo).read_text(encoding="utf-8")
+        new_text = Path(args.new_cargo).read_text(encoding="utf-8")
+        old_ver = extract_workspace_version(old_text)
+        new_ver = extract_workspace_version(new_text)
+        changed = old_ver != new_ver
+        write_github_output(
+            {
+                "old_version": old_ver,
+                "new_version": new_ver,
+                "changed": "true" if changed else "false",
+                "tag": f"v{new_ver}",
+            }
+        )
+        print(f"old={old_ver} new={new_ver} changed={changed}")
+        return 0
+
+    return 1
+
+
+class ReleaseHelperTests(unittest.TestCase):
+    def test_extract_workspace_version(self) -> None:
+        sample = '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.2.1"\nedition = "2024"\n'
+        self.assertEqual(extract_workspace_version(sample), "0.2.1")
+
+    def test_validate_changelog_unreleased_and_release(self) -> None:
+        sample = (
+            "# Changelog\n\n"
+            "## [Unreleased]\n\n"
+            "## [0.1.0] - 2026-11-30\n\n"
+            "### Added\n- Initial release.\n\n"
+            "[Unreleased]: https://example.com/compare/v0.1.0...HEAD\n"
+        )
+        self.assertEqual(validate_changelog(sample), [])
+        self.assertEqual(validate_changelog(sample, "0.1.0"), [])
+        self.assertIn("Initial release.", extract_release_notes(sample, "0.1.0"))
+        self.assertNotIn("[Unreleased]:", extract_release_notes(sample, "0.1.0"))
+
+    def test_missing_release_section_fails(self) -> None:
+        sample = "# Changelog\n\n## [Unreleased]\n\n### Added\n- Work in progress\n"
+        errs = validate_changelog(sample, "0.2.0")
+        self.assertTrue(any("0.2.0" in e for e in errs))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

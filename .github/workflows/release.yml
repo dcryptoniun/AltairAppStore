@@ -1,9 +1,16 @@
-name: Release
+name: Release (Version-Triggered)
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Create release for current Cargo.toml version even if Cargo.toml wasn't modified in the latest commit"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,42 +19,158 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-windows-x64:
-    name: Build Windows x64 Portable Release
+  detect-version-change:
+    name: Check App Version Change & Maintainer Auth
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.eval.outputs.should_release }}
+      version: ${{ steps.eval.outputs.version }}
+      tag: ${{ steps.eval.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Evaluate version change, tag existence, and maintainer authorization
+        id: eval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          NEW_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('Cargo.toml').read_text()))")
+          TAG="v${NEW_VER}"
+
+          VERSION_CHANGED="false"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_RELEASE" = "true" ]; then
+            VERSION_CHANGED="true"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            if git cat-file -e "${BEFORE_SHA}:Cargo.toml" 2>/dev/null; then
+              git show "${BEFORE_SHA}:Cargo.toml" > /tmp/old_cargo.toml
+              OLD_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('/tmp/old_cargo.toml').read_text()))")
+              if [ "$OLD_VER" != "$NEW_VER" ]; then
+                VERSION_CHANGED="true"
+              fi
+            fi
+          fi
+
+          TAG_EXISTS="false"
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "${TAG}"; then
+            TAG_EXISTS="true"
+          fi
+
+          AUTHORIZED="false"
+          if [ "$ACTOR" = "$REPO_OWNER" ]; then
+            AUTHORIZED="true"
+          else
+            PERM=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${REPO}/collaborators/${ACTOR}/permission" | python3 -c "import sys,json; print(json.load(sys.stdin).get('permission','none'))" || echo "none")
+            if [ "$PERM" = "admin" ] || [ "$PERM" = "maintain" ]; then
+              AUTHORIZED="true"
+            fi
+          fi
+
+          SHOULD_RELEASE="false"
+          if [ "$VERSION_CHANGED" = "true" ] && [ "$TAG_EXISTS" = "false" ] && [ "$AUTHORIZED" = "true" ]; then
+            SHOULD_RELEASE="true"
+          fi
+
+          echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "version_changed=${VERSION_CHANGED} tag_exists=${TAG_EXISTS} authorized=${AUTHORIZED} should_release=${SHOULD_RELEASE}"
+
+  build-and-publish-release:
+    name: Build & Publish Windows x64 Release
+    needs: detect-version-change
+    if: needs.detect-version-change.outputs.should_release == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Cargo registry & build
         uses: Swatinem/rust-cache@v2
 
-      - name: Run tests before packaging
-        run: cargo test --workspace
+      - name: Verify Cargo.toml & CHANGELOG.md section for ${{ needs.detect-version-change.outputs.version }}
+        shell: pwsh
+        run: |
+          python .github/scripts/release_helper.py test
+          python .github/scripts/release_helper.py check --require-version-section
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          python .github/scripts/release_helper.py notes --out dist_notes.md
+
+      - name: Run fmt, clippy, and tests before releasing
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
 
       - name: Build release binary
         run: cargo build --release -p altair-app
 
-      - name: Package portable archive
+      - name: Package portable ZIP, standalone EXE & SHA-256 checksums
         shell: pwsh
+        env:
+          TAG: ${{ needs.detect-version-change.outputs.tag }}
         run: |
           $stage = "dist/altair-portable-win64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/altair.exe" "$stage/altair.exe"
+          Copy-Item "target/release/altair.exe" "dist/altair-$env:TAG-windows-x64.exe"
           New-Item -ItemType File -Force -Path "$stage/altair.portable" | Out-Null
           Copy-Item "LICENSE-MIT" "$stage/LICENSE-MIT"
           Copy-Item "LICENSE-APACHE" "$stage/LICENSE-APACHE"
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/altair-${{ github.ref_name }}-windows-x64-portable.zip" -Force
-          $hash = (Get-FileHash "dist/altair-${{ github.ref_name }}-windows-x64-portable.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  altair-${{ github.ref_name }}-windows-x64-portable.zip" | Out-File -Encoding ascii "dist/SHA256SUMS.txt"
+          Copy-Item "README.md" "$stage/README.md"
 
-      - name: Upload GitHub Release assets
+          $zipName = "altair-$env:TAG-windows-x64-portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$zipName" -Force
+
+          $hZip = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          $hExe = (Get-FileHash "dist/altair-$env:TAG-windows-x64.exe" -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$hZip  $zipName"
+            "$hExe  altair-$env:TAG-windows-x64.exe"
+          ) | Out-File -Encoding ascii "dist/SHA256SUMS.txt"
+
+          $notes = Get-Content dist_notes.md -Raw
+          $bodyLines = @(
+            "## What's Changed in $env:TAG"
+            ""
+            $notes.Trim()
+            ""
+            "---"
+            "### Downloads & Verification"
+            "- **Portable ZIP:** ``$zipName`` (extract anywhere and run ``altair.exe``)"
+            "- **Standalone EXE:** ``altair-$env:TAG-windows-x64.exe``"
+            "- **SHA-256 Checksums:** See ``SHA256SUMS.txt``"
+          )
+          ($bodyLines -join "`n") | Set-Content -Encoding utf8 "dist/release_body.md"
+
+      - name: Create annotated Git tag & GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.detect-version-change.outputs.tag }}
+          name: Altair App Store ${{ needs.detect-version-change.outputs.tag }}
+          body_path: dist/release_body.md
           generate_release_notes: true
+          draft: false
+          prerelease: false
           files: |
-            dist/altair-${{ github.ref_name }}-windows-x64-portable.zip
+            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
+            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64.exe
             dist/SHA256SUMS.txt

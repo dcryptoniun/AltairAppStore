@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "screenshots/**"
   pull_request:
     branches: [main]
 
@@ -10,6 +13,68 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  governance-and-checks:
+    name: PR Governance, Changelog & Version Guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run release helper unit tests
+        run: python3 .github/scripts/release_helper.py test
+
+      - name: Validate Cargo.toml version and CHANGELOG.md format
+        run: python3 .github/scripts/release_helper.py check
+
+      - name: Enforce maintainer-only version bumps and changelog updates on PRs
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          git show "${BASE_SHA}:Cargo.toml" > /tmp/base_cargo.toml
+          python3 .github/scripts/release_helper.py version-changed --old-cargo /tmp/base_cargo.toml --new-cargo Cargo.toml
+
+          OLD_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('/tmp/base_cargo.toml').read_text()))")
+          NEW_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('Cargo.toml').read_text()))")
+
+          if [ "$OLD_VER" != "$NEW_VER" ]; then
+            echo "Version bump detected in PR: $OLD_VER -> $NEW_VER"
+            PERM="none"
+            if [ "$PR_AUTHOR" = "$REPO_OWNER" ]; then
+              PERM="admin"
+            else
+              PERM=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${REPO}/collaborators/${PR_AUTHOR}/permission" | python3 -c "import sys,json; print(json.load(sys.stdin).get('permission','none'))" || echo "none")
+            fi
+            if [ "$PERM" != "admin" ] && [ "$PERM" != "maintain" ]; then
+              echo "::error::Only authorized maintainers (@dcryptoniun) may update the app version in Cargo.toml. Please revert the version change."
+              exit 1
+            fi
+            python3 .github/scripts/release_helper.py check --require-version-section
+          else
+            # For code/asset PRs (excluding dependabot and skip-changelog label), verify CHANGELOG.md was updated
+            if [ "$PR_AUTHOR" != "dependabot[bot]" ] && ! echo "$LABELS_JSON" | grep -q "skip-changelog"; then
+              CODE_CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- crates/ assets/ || true)
+              if [ -n "$CODE_CHANGED" ]; then
+                CL_CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- CHANGELOG.md || true)
+                if [ -z "$CL_CHANGED" ]; then
+                  echo "::error::Code or asset changes require an entry in CHANGELOG.md under '## [Unreleased]' (or the 'skip-changelog' label for internal refactors)."
+                  exit 1
+                fi
+              fi
+            fi
+          fi
+
   windows-check:
     name: Windows Build, Clippy & Tests
     runs-on: windows-latest

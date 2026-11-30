@@ -10,7 +10,7 @@ Thank you for helping build Altair! Every contribution—from curating a great W
 
 ```powershell
 cargo test --workspace
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p altair-app
 ```
 
@@ -20,15 +20,36 @@ cargo run -p altair-app
 - **Crate Boundaries:**
   - `altair-core`: Pure domain structs, settings, `.toml` themes, `.toml` bundles (no GUI/WinGet subprocess dependencies).
   - `altair-catalog`: SQLite + FTS5 queries, `source2.msix` parsing, and catalog sync.
-  - `altair-pm`: Package manager backends (`WinGet`, `Scoop`, `GitHub Releases`), Windows Registry ARP detection, and leftover cleanup scanning.
+  - `altair-pm`: Package manager backends (`WinGet`, `Scoop`, `Chocolatey`, `GitHub Releases`), Windows Registry ARP detection, and leftover cleanup scanning.
   - `altair-app`: GPUI + `gpui-kit` UI, state wiring, and theming.
-- **Formatting & Lints:** Run `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` before opening a pull request.
+- **Formatting & Lints:** Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` before opening a pull request.
+
+## Versioning & Changelog Rules
+
+- **Do not change `[workspace.package].version` in `Cargo.toml` in contributor PRs.** Only authorized maintainers (`@dcryptoniun`) may bump the application version, as pushing a version change to `main` triggers an automated GitHub Release. CI automatically rejects unauthorized version-bump PRs.
+- **Always check `CHANGELOG.md`:**
+  - For any user-facing feature, bug fix, or catalog addition under `crates/` or `assets/`, add a bullet point under `## [Unreleased]` (`Added`, `Changed`, `Fixed`, `Removed`, or `Security`).
+  - For internal-only refactors or CI/docs tweaks, a maintainer can apply the `skip-changelog` PR label if no entry is needed.
+  - Validate changelog syntax locally before pushing:
+
+```powershell
+python .github/scripts/release_helper.py test
+python .github/scripts/release_helper.py check
+```
+
+### Maintainer Release Checklist
+
+1. Confirm with the project owner/maintainer before bumping the version.
+2. Inspect all commits since the previous version tag (`git log v<prev>..HEAD --oneline`) and ensure every notable change is listed under `## [Unreleased]`.
+3. Move `## [Unreleased]` items into `## [X.Y.Z] - YYYY-MM-DD`, keep an empty `## [Unreleased]` header at the top, and update the comparison links at the bottom of `CHANGELOG.md`.
+4. Update `[workspace.package].version = "X.Y.Z"` in `Cargo.toml` and verify `python .github/scripts/release_helper.py check --require-version-section`.
+5. Push/merge to `main`—`.github/workflows/release.yml` will verify everything, tag `vX.Y.Z`, build release binaries + checksums, and publish the GitHub Release automatically.
 
 ## Curating Apps (`assets/catalog/curated.toml`)
 
 To propose a new curated application:
 
-1. Verify the exact WinGet ID (`winget show <Id>`) and optional Scoop / GitHub repository identifiers.
+1. Verify the exact WinGet ID (`winget show <Id>`) and optional Scoop / Chocolatey / GitHub repository identifiers.
 2. Add an `[[apps]]` block in `assets/catalog/curated.toml` using one or more of the 12 core category slugs:
    - `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `gaming`, `security`, `communication`, `ai`, `cloud`, `foss-gems`
 3. Only apply badges you have verified (`foss`, `portable`, `verified`, `no-telemetry`, `self-updating`, `no-admin`).
@@ -42,4 +63,4 @@ Drop a `.toml` file in `assets/themes/` following the schema in `altair-midnight
 
 1. Create a descriptive branch (`feat/...`, `fix/...`, `catalog/...`).
 2. Keep PRs focused and include screenshots for UI changes.
-3. Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+3. Add your change summary under `## [Unreleased]` in `CHANGELOG.md`.

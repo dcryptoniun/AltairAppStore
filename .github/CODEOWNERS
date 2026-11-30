@@ -1,0 +1,9 @@
+# Default maintainers who must review changes
+* @dcryptoniun
+
+# Critical release, version, governance, and CI/CD files
+/Cargo.toml @dcryptoniun
+/CHANGELOG.md @dcryptoniun
+/AGENTS.md @dcryptoniun
+/CONTRIBUTING.md @dcryptoniun
+/.github/ @dcryptoniun
