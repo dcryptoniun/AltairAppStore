@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="altair-bg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#082F49"/>
+    </linearGradient>
+    <linearGradient id="altair-star" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="altair-facet" x1="64" y1="20" x2="64" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#altair-bg)" stroke="#38BDF8" stroke-opacity="0.28" stroke-width="2"/>
+  <path d="M64 20 L74.5 53.5 L108 64 L74.5 74.5 L64 108 L53.5 74.5 L20 64 L53.5 53.5 Z" fill="url(#altair-star)"/>
+  <path d="M64 20 L74.5 53.5 L64 64 L53.5 53.5 Z" fill="url(#altair-facet)"/>
+  <circle cx="64" cy="64" r="5" fill="#F8FAFC"/>
+</svg>

@@ -1,0 +1,18 @@
+name = "Fluent Mica Light"
+mode = "light"
+backdrop = "mica"
+
+[colors]
+background = "#F4F6FAE8"
+surface = "#FFFFFFD9"
+surface_elevated = "#FFFFFFF2"
+border = "#0F172A18"
+foreground = "#0F172A"
+muted_foreground = "#475569"
+primary = "#4F46E5"
+primary_foreground = "#FFFFFF"
+accent = "#0284C7"
+accent_foreground = "#FFFFFF"
+success = "#16A34A"
+warning = "#D97706"
+danger = "#DC2626"

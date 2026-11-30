@@ -1,0 +1,30 @@
+name: Curated App Request
+description: Suggest an application to add to Altair's curated catalog
+labels: ["catalog"]
+body:
+  - type: input
+    id: app-name
+    attributes:
+      label: Application Name
+      placeholder: e.g., ShareX
+    validations:
+      required: true
+  - type: input
+    id: winget-id
+    attributes:
+      label: WinGet Package ID
+      placeholder: e.g., ShareX.ShareX
+    validations:
+      required: true
+  - type: input
+    id: homepage
+    attributes:
+      label: Official Homepage or GitHub Repo
+      placeholder: https://getsharex.com/
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Category & Badges
+      description: Suggested category and verified badges (FOSS, Portable, No Telemetry, etc.).

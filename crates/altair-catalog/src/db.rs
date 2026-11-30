@@ -1,0 +1,619 @@
+use altair_core::{
+    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, Category, PackageSourceKind,
+    PackageSources, StarterPack,
+};
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, params, types::Value};
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::seed::{load_bundled_curated_apps, load_bundled_starter_packs};
+use crate::winget_index::WingetIndexPackage;
+
+/// Aggregate counts exposed to the UI shell.
+#[derive(Debug, Clone, Default)]
+pub struct CatalogStats {
+    pub curated_count: usize,
+    pub total_count: usize,
+    pub last_winget_sync: Option<String>,
+}
+
+/// SQLite + FTS5 local catalog store.
+pub struct CatalogDb {
+    conn: Connection,
+}
+
+impl CatalogDb {
+    /// Opens (or creates) the catalog SQLite database at `path` and ensures schema migrations.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path).with_context(|| format!("Open SQLite at {path:?}"))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        let db = Self { conn };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    /// Opens an isolated in-memory catalog database (for unit tests).
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        let db = Self { conn };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    fn init_schema(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS apps (
+                slug TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                publisher TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                categories_json TEXT NOT NULL DEFAULT '[]',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                badges_json TEXT NOT NULL DEFAULT '[]',
+                license TEXT NOT NULL DEFAULT '',
+                homepage TEXT NOT NULL DEFAULT '',
+                repository TEXT,
+                version TEXT NOT NULL DEFAULT '',
+                size_mb REAL,
+                installer_type TEXT NOT NULL DEFAULT '',
+                self_updating INTEGER NOT NULL DEFAULT 0,
+                no_admin_required INTEGER NOT NULL DEFAULT 0,
+                winget_id TEXT,
+                scoop_id TEXT,
+                choco_id TEXT,
+                github_repo TEXT,
+                portable_available INTEGER NOT NULL DEFAULT 0,
+                icon_path TEXT,
+                screenshots_json TEXT NOT NULL DEFAULT '[]',
+                is_curated INTEGER NOT NULL DEFAULT 1,
+                popularity_score INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_apps_winget_id ON apps(winget_id);
+            CREATE INDEX IF NOT EXISTS idx_apps_curated_pop ON apps(is_curated, popularity_score DESC);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS apps_fts USING fts5(
+                slug UNINDEXED,
+                name,
+                publisher,
+                summary,
+                tags,
+                winget_id,
+                tokenize = 'unicode61 remove_diacritics 1'
+            );
+
+            CREATE TABLE IF NOT EXISTS starter_packs (
+                slug TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                tagline TEXT NOT NULL,
+                description TEXT NOT NULL,
+                app_slugs_json TEXT NOT NULL,
+                accent_hex TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            "#,
+        )?;
+        Ok(())
+    }
+
+    /// Seeds the bundled curated apps and starter packs if no curated entries exist yet.
+    pub fn seed_bundled_if_needed(&mut self) -> Result<usize> {
+        let curated_count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM apps WHERE is_curated = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        let bundled_apps = load_bundled_curated_apps()?;
+        let bundled_packs = load_bundled_starter_packs()?;
+
+        if curated_count == 0 || (curated_count as usize) < bundled_apps.len() {
+            self.upsert_curated(&bundled_apps, &bundled_packs)?;
+        }
+        Ok(bundled_apps.len())
+    }
+
+    /// Upserts curated applications and starter packs inside a single transaction.
+    pub fn upsert_curated(&mut self, apps: &[CatalogApp], packs: &[StarterPack]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                r#"
+                INSERT INTO apps (
+                    slug, name, publisher, summary, description,
+                    categories_json, tags_json, badges_json,
+                    license, homepage, repository, version, size_mb, installer_type,
+                    self_updating, no_admin_required,
+                    winget_id, scoop_id, choco_id, github_repo, portable_available,
+                    icon_path, screenshots_json, is_curated, popularity_score, updated_at
+                ) VALUES (
+                    ?1, ?2, ?3, ?4, ?5,
+                    ?6, ?7, ?8,
+                    ?9, ?10, ?11, ?12, ?13, ?14,
+                    ?15, ?16,
+                    ?17, ?18, ?19, ?20, ?21,
+                    ?22, ?23, ?24, ?25, ?26
+                )
+                ON CONFLICT(slug) DO UPDATE SET
+                    name = excluded.name,
+                    publisher = excluded.publisher,
+                    summary = excluded.summary,
+                    description = excluded.description,
+                    categories_json = excluded.categories_json,
+                    tags_json = excluded.tags_json,
+                    badges_json = excluded.badges_json,
+                    license = excluded.license,
+                    homepage = excluded.homepage,
+                    repository = excluded.repository,
+                    version = excluded.version,
+                    size_mb = excluded.size_mb,
+                    installer_type = excluded.installer_type,
+                    self_updating = excluded.self_updating,
+                    no_admin_required = excluded.no_admin_required,
+                    winget_id = excluded.winget_id,
+                    scoop_id = excluded.scoop_id,
+                    choco_id = excluded.choco_id,
+                    github_repo = excluded.github_repo,
+                    portable_available = excluded.portable_available,
+                    icon_path = excluded.icon_path,
+                    screenshots_json = excluded.screenshots_json,
+                    is_curated = 1,
+                    popularity_score = excluded.popularity_score,
+                    updated_at = excluded.updated_at
+                "#,
+            )?;
+
+            let mut fts_del = tx.prepare("DELETE FROM apps_fts WHERE slug = ?1")?;
+            let mut fts_ins = tx.prepare(
+                "INSERT INTO apps_fts (slug, name, publisher, summary, tags, winget_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+
+            for app in apps {
+                let cats_json = serde_json::to_string(&app.categories)?;
+                let tags_json = serde_json::to_string(&app.tags)?;
+                let badges_json = serde_json::to_string(&app.badges)?;
+                let screens_json = serde_json::to_string(&app.media.screenshots)?;
+
+                stmt.execute(params![
+                    app.slug,
+                    app.name,
+                    app.publisher,
+                    app.summary,
+                    app.description,
+                    cats_json,
+                    tags_json,
+                    badges_json,
+                    app.license,
+                    app.homepage,
+                    app.repository,
+                    app.version,
+                    app.size_mb,
+                    app.installer_type,
+                    app.self_updating as i64,
+                    app.no_admin_required as i64,
+                    app.sources.winget,
+                    app.sources.scoop,
+                    app.sources.choco,
+                    app.sources.github_repo,
+                    app.sources.portable_available as i64,
+                    app.media.icon,
+                    screens_json,
+                    app.is_curated as i64,
+                    app.popularity_score as i64,
+                    app.updated_at,
+                ])?;
+
+                fts_del.execute(params![app.slug])?;
+                fts_ins.execute(params![
+                    app.slug,
+                    app.name,
+                    app.publisher,
+                    app.summary,
+                    app.tags.join(" "),
+                    app.sources.winget.as_deref().unwrap_or(""),
+                ])?;
+            }
+        }
+
+        {
+            let mut pack_stmt = tx.prepare(
+                r#"
+                INSERT INTO starter_packs (slug, name, tagline, description, app_slugs_json, accent_hex)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                ON CONFLICT(slug) DO UPDATE SET
+                    name = excluded.name,
+                    tagline = excluded.tagline,
+                    description = excluded.description,
+                    app_slugs_json = excluded.app_slugs_json,
+                    accent_hex = excluded.accent_hex
+                "#,
+            )?;
+            for pack in packs {
+                pack_stmt.execute(params![
+                    pack.slug,
+                    pack.name,
+                    pack.tagline,
+                    pack.description,
+                    serde_json::to_string(&pack.app_slugs)?,
+                    pack.accent_hex,
+                ])?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Merges raw WinGet `source2.msix` packages into the catalog without overwriting curated metadata.
+    pub fn upsert_winget_packages(&mut self, packages: &[WingetIndexPackage]) -> Result<usize> {
+        let now = chrono_like_now();
+        let tx = self.conn.transaction()?;
+        let mut count = 0usize;
+
+        {
+            let mut update_curated = tx.prepare(
+                "UPDATE apps SET version = ?2 WHERE winget_id = ?1 AND is_curated = 1 AND ?2 != ''",
+            )?;
+            let mut insert_raw = tx.prepare(
+                r#"
+                INSERT INTO apps (
+                    slug, name, publisher, summary, description,
+                    categories_json, tags_json, badges_json,
+                    license, homepage, version,
+                    winget_id, is_curated, popularity_score, updated_at
+                ) VALUES (
+                    ?1, ?2, ?3, ?4, '',
+                    '[]', ?5, '[]',
+                    '', '', ?6,
+                    ?7, 0, 10, ?8
+                )
+                ON CONFLICT(slug) DO UPDATE SET
+                    name = excluded.name,
+                    publisher = excluded.publisher,
+                    version = excluded.version,
+                    tags_json = excluded.tags_json,
+                    updated_at = excluded.updated_at
+                WHERE apps.is_curated = 0
+                "#,
+            )?;
+            let mut fts_del = tx.prepare("DELETE FROM apps_fts WHERE slug = ?1")?;
+            let mut fts_ins = tx.prepare(
+                "INSERT INTO apps_fts (slug, name, publisher, summary, tags, winget_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+
+            for pkg in packages {
+                let updated = update_curated.execute(params![pkg.id, pkg.version])?;
+                if updated > 0 {
+                    count += 1;
+                    continue;
+                }
+
+                let slug = format!(
+                    "wg-{}",
+                    pkg.id.to_ascii_lowercase().replace(['.', '/', ' '], "-")
+                );
+                let publisher = if pkg.publisher.is_empty() {
+                    pkg.id
+                        .split('.')
+                        .next()
+                        .unwrap_or("WinGet Community")
+                        .to_string()
+                } else {
+                    pkg.publisher.clone()
+                };
+                let summary = format!("WinGet package {} ({})", pkg.id, publisher);
+                let tags_json = serde_json::to_string(&pkg.tags)?;
+
+                let inserted = insert_raw.execute(params![
+                    slug,
+                    pkg.name,
+                    publisher,
+                    summary,
+                    tags_json,
+                    pkg.version,
+                    pkg.id,
+                    now,
+                ])?;
+                if inserted > 0 {
+                    fts_del.execute(params![slug])?;
+                    fts_ins.execute(params![
+                        slug,
+                        pkg.name,
+                        publisher,
+                        summary,
+                        pkg.tags.join(" "),
+                        pkg.id,
+                    ])?;
+                    count += 1;
+                }
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('last_winget_sync', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![now],
+        )?;
+        tx.commit()?;
+        Ok(count)
+    }
+
+    /// Queries apps with FTS5 full-text search, category/badge/source filters, and sorting.
+    pub fn query(&self, q: &CatalogQuery) -> Result<Vec<CatalogApp>> {
+        let mut sql = String::from(
+            "SELECT a.slug, a.name, a.publisher, a.summary, a.description,
+                    a.categories_json, a.tags_json, a.badges_json,
+                    a.license, a.homepage, a.repository, a.version, a.size_mb, a.installer_type,
+                    a.self_updating, a.no_admin_required,
+                    a.winget_id, a.scoop_id, a.choco_id, a.github_repo, a.portable_available,
+                    a.icon_path, a.screenshots_json, a.is_curated, a.popularity_score, a.updated_at
+             FROM apps a ",
+        );
+        let mut conditions = Vec::new();
+        let mut bind_values: Vec<Value> = Vec::new();
+
+        let trimmed = q.text.trim();
+        let fts_expr = if !trimmed.is_empty() {
+            build_fts_prefix_query(trimmed)
+        } else {
+            None
+        };
+
+        if fts_expr.is_some() {
+            sql.push_str("JOIN apps_fts f ON a.slug = f.slug ");
+        }
+
+        if !q.include_raw_sources {
+            conditions.push("a.is_curated = 1".to_string());
+        }
+
+        if let Some(expr) = fts_expr {
+            conditions.push("apps_fts MATCH ?".to_string());
+            bind_values.push(Value::Text(expr));
+        }
+
+        if let Some(cat) = q.category {
+            conditions.push("a.categories_json LIKE ?".to_string());
+            bind_values.push(Value::Text(format!("%\"{}\"%", cat.slug())));
+        }
+
+        if q.foss_only {
+            conditions.push("a.badges_json LIKE '%\"foss\"%'".to_string());
+        }
+        if q.portable_only {
+            conditions.push("a.portable_available = 1".to_string());
+        }
+        if q.no_admin_only {
+            conditions.push("a.no_admin_required = 1".to_string());
+        }
+        if q.verified_only {
+            conditions.push("a.badges_json LIKE '%\"verified\"%'".to_string());
+        }
+
+        if let Some(source) = q.source_filter {
+            match source {
+                PackageSourceKind::Winget => conditions.push("a.winget_id IS NOT NULL".to_string()),
+                PackageSourceKind::Scoop => conditions.push("a.scoop_id IS NOT NULL".to_string()),
+                PackageSourceKind::Chocolatey => {
+                    conditions.push("a.choco_id IS NOT NULL".to_string())
+                }
+                PackageSourceKind::GitHub => {
+                    conditions.push("a.github_repo IS NOT NULL".to_string())
+                }
+                PackageSourceKind::Unknown => {}
+            }
+        }
+
+        if !conditions.is_empty() {
+            sql.push_str("WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+            sql.push(' ');
+        }
+
+        match q.sort {
+            CatalogSort::Popular => {
+                if !trimmed.is_empty() {
+                    sql.push_str(
+                        "ORDER BY a.is_curated DESC, bm25(apps_fts), a.popularity_score DESC ",
+                    );
+                } else {
+                    sql.push_str(
+                        "ORDER BY a.is_curated DESC, a.popularity_score DESC, a.name ASC ",
+                    );
+                }
+            }
+            CatalogSort::Alphabetical => sql.push_str("ORDER BY a.name COLLATE NOCASE ASC "),
+            CatalogSort::RecentlyUpdated => {
+                sql.push_str("ORDER BY COALESCE(a.updated_at, '') DESC, a.popularity_score DESC ")
+            }
+        }
+
+        let limit = if q.limit == 0 { 200 } else { q.limit };
+        sql.push_str(&format!("LIMIT {} OFFSET {}", limit, q.offset));
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let params_iter = rusqlite::params_from_iter(bind_values);
+        let rows = stmt.query_map(params_iter, map_app_row)?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Fetches a single app by canonical slug.
+    pub fn get_by_slug(&self, slug: &str) -> Result<Option<CatalogApp>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT slug, name, publisher, summary, description,
+                    categories_json, tags_json, badges_json,
+                    license, homepage, repository, version, size_mb, installer_type,
+                    self_updating, no_admin_required,
+                    winget_id, scoop_id, choco_id, github_repo, portable_available,
+                    icon_path, screenshots_json, is_curated, popularity_score, updated_at
+             FROM apps WHERE slug = ?1",
+        )?;
+        Ok(stmt.query_row(params![slug], map_app_row).optional()?)
+    }
+
+    /// Looks up a catalog entry matching a WinGet package identifier (case-insensitive).
+    pub fn find_by_winget_id(&self, winget_id: &str) -> Result<Option<CatalogApp>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT slug, name, publisher, summary, description,
+                    categories_json, tags_json, badges_json,
+                    license, homepage, repository, version, size_mb, installer_type,
+                    self_updating, no_admin_required,
+                    winget_id, scoop_id, choco_id, github_repo, portable_available,
+                    icon_path, screenshots_json, is_curated, popularity_score, updated_at
+             FROM apps WHERE lower(winget_id) = lower(?1) LIMIT 1",
+        )?;
+        Ok(stmt.query_row(params![winget_id], map_app_row).optional()?)
+    }
+
+    /// Returns all starter packs ordered by name.
+    pub fn starter_packs(&self) -> Result<Vec<StarterPack>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT slug, name, tagline, description, app_slugs_json, accent_hex FROM starter_packs",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let slugs_json: String = row.get(4)?;
+            let app_slugs: Vec<String> = serde_json::from_str(&slugs_json).unwrap_or_default();
+            Ok(StarterPack {
+                slug: row.get(0)?,
+                name: row.get(1)?,
+                tagline: row.get(2)?,
+                description: row.get(3)?,
+                app_slugs,
+                accent_hex: row.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Counts curated apps per primary category.
+    pub fn category_counts(&self) -> Result<HashMap<Category, usize>> {
+        let mut counts = HashMap::new();
+        let mut stmt = self
+            .conn
+            .prepare("SELECT categories_json FROM apps WHERE is_curated = 1")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            let cats_json = row?;
+            let slugs: Vec<String> = serde_json::from_str(&cats_json).unwrap_or_default();
+            for s in slugs {
+                if let Some(cat) = Category::from_slug(&s) {
+                    *counts.entry(cat).or_insert(0) += 1;
+                }
+            }
+        }
+        Ok(counts)
+    }
+
+    /// Returns aggregate catalog statistics.
+    pub fn stats(&self) -> Result<CatalogStats> {
+        let curated_count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM apps WHERE is_curated = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        let total_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM apps", [], |row| row.get(0))?;
+        let last_winget_sync: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'last_winget_sync'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(CatalogStats {
+            curated_count: curated_count.max(0) as usize,
+            total_count: total_count.max(0) as usize,
+            last_winget_sync,
+        })
+    }
+}
+
+fn map_app_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogApp> {
+    let cats_json: String = row.get(5)?;
+    let tags_json: String = row.get(6)?;
+    let badges_json: String = row.get(7)?;
+    let screens_json: String = row.get(22)?;
+
+    let categories: Vec<String> = serde_json::from_str(&cats_json).unwrap_or_default();
+    let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+    let badges: Vec<BadgeKind> = serde_json::from_str(&badges_json).unwrap_or_default();
+    let screenshots: Vec<String> = serde_json::from_str(&screens_json).unwrap_or_default();
+
+    Ok(CatalogApp {
+        slug: row.get(0)?,
+        name: row.get(1)?,
+        publisher: row.get(2)?,
+        summary: row.get(3)?,
+        description: row.get(4)?,
+        categories,
+        tags,
+        badges,
+        license: row.get(8)?,
+        homepage: row.get(9)?,
+        repository: row.get(10)?,
+        version: row.get(11)?,
+        size_mb: row.get(12)?,
+        installer_type: row.get(13)?,
+        self_updating: row.get::<_, i64>(14)? != 0,
+        no_admin_required: row.get::<_, i64>(15)? != 0,
+        sources: PackageSources {
+            winget: row.get(16)?,
+            scoop: row.get(17)?,
+            choco: row.get(18)?,
+            github_repo: row.get(19)?,
+            portable_available: row.get::<_, i64>(20)? != 0,
+        },
+        media: AppMedia {
+            icon: row.get(21)?,
+            screenshots,
+        },
+        is_curated: row.get::<_, i64>(23)? != 0,
+        popularity_score: row.get::<_, i64>(24)?.max(0) as u32,
+        updated_at: row.get(25)?,
+    })
+}
+
+/// Converts user search text into safe FTS5 prefix tokens (`"term"*`).
+fn build_fts_prefix_query(input: &str) -> Option<String> {
+    let tokens: Vec<String> = input
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" AND "))
+    }
+}
+
+fn chrono_like_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{secs}")
+}

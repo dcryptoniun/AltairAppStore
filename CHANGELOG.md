@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to **Altair App Store** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Initial pure-Rust 4-crate Cargo workspace (`altair-core`, `altair-catalog`, `altair-pm`, `altair-app`).
+- Native GPU-accelerated UI built on GPUI + `gpui-kit` with custom titlebar, collapsible sidebar, `Ctrl+K` command palette, and floating queue pill.
+- SQLite + FTS5 local catalog engine seeded with curated Windows apps across 12 categories and 4 one-click Starter Packs.
+- Direct WinGet `source2.msix` ZIP/SQLite index extractor and importer.
+- Package management integration for WinGet CLI, Scoop, GitHub Releases notes, and fast Windows Registry ARP inventory detection with catalog adoption.
+- PC Snapshot `.toml` bundle export and import, plus safe Clean Uninstall leftover folder preview.
+- Six built-in `.toml` theme presets (*Altair Midnight OLED*, *Fluent Mica Dark/Light*, *Catppuccin Mocha*, *Tokyo Night*, *Nord*) with Mica/Acrylic/Solid backdrop switching.
+- Embedded official Altair application icon (`.png` in UI and multi-size `.ico` in Windows executable resources).

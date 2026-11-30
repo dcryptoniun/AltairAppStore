@@ -1,0 +1,104 @@
+//! Package manager providers (`WinGet`, `Scoop`, `GitHub Releases`), Registry ARP scanner, and cleanup assistant.
+
+pub mod cleanup;
+pub mod github;
+pub mod provider;
+pub mod registry;
+pub mod scoop;
+pub mod winget;
+
+pub use cleanup::{LeftoverEntry, scan_leftovers};
+pub use github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release, pick_windows_asset};
+pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
+pub use registry::{normalize_app_name, scan_registry_installed_apps};
+pub use scoop::ScoopProvider;
+pub use winget::{WingetProvider, parse_winget_list_table, parse_winget_upgrade_table};
+
+use altair_core::{CatalogApp, InstalledApp};
+use std::collections::HashMap;
+
+/// Merges Registry ARP entries with `winget list`, `winget upgrade`, and curated catalog adoption matching.
+pub fn merge_installed_inventory(
+    winget_installed: Vec<InstalledApp>,
+    winget_updates: Vec<PackageUpdateInfo>,
+    registry_installed: Vec<InstalledApp>,
+    curated_apps: &[CatalogApp],
+) -> Vec<InstalledApp> {
+    let mut updates_by_id: HashMap<String, &PackageUpdateInfo> = HashMap::new();
+    for upd in &winget_updates {
+        updates_by_id.insert(upd.package_id.to_ascii_lowercase(), upd);
+    }
+
+    let mut catalog_by_winget: HashMap<String, &CatalogApp> = HashMap::new();
+    let mut catalog_by_norm_name: HashMap<String, &CatalogApp> = HashMap::new();
+    for app in curated_apps {
+        if let Some(wg) = &app.sources.winget {
+            catalog_by_winget.insert(wg.to_ascii_lowercase(), app);
+        }
+        catalog_by_norm_name.insert(normalize_app_name(&app.name), app);
+    }
+
+    let mut merged: Vec<InstalledApp> = Vec::new();
+    let mut seen_norm_names = HashSet::new();
+
+    for mut app in winget_installed {
+        let norm = normalize_app_name(&app.name);
+        seen_norm_names.insert(norm.clone());
+
+        if let Some(wg_id) = app.winget_id.as_ref().map(|s| s.to_ascii_lowercase()) {
+            if let Some(upd) = updates_by_id.get(&wg_id) {
+                app.available_version = Some(upd.available_version.clone());
+            }
+            if let Some(cat) = catalog_by_winget.get(&wg_id) {
+                app.catalog_slug = Some(cat.slug.clone());
+                app.is_self_updating = cat.self_updating;
+            }
+        } else if let Some(cat) = catalog_by_norm_name.get(&norm) {
+            app.catalog_slug = Some(cat.slug.clone());
+            app.winget_id = cat.sources.winget.clone();
+            app.is_self_updating = cat.self_updating;
+        }
+        merged.push(app);
+    }
+
+    for mut reg in registry_installed {
+        let norm = normalize_app_name(&reg.name);
+        if !seen_norm_names.insert(norm.clone()) {
+            continue;
+        }
+        // Adopt unmanaged registry entry if it matches a curated catalog app name
+        if let Some(cat) = catalog_by_norm_name.get(&norm) {
+            reg.catalog_slug = Some(cat.slug.clone());
+            reg.winget_id = cat.sources.winget.clone();
+            reg.is_self_updating = cat.self_updating;
+        }
+        merged.push(reg);
+    }
+
+    merged.sort_by_key(|a| a.name.to_ascii_lowercase());
+    merged
+}
+
+use std::collections::HashSet;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use altair_core::PackageSourceKind;
+
+    #[test]
+    fn parse_winget_list_and_upgrade_tables() {
+        let sample = "\r\nName                                    Id                                Version      Available    Source\r\n-------------------------------------------------------------------------------------------------------------\r\nVLC media player                        VideoLAN.VLC                      3.0.20       3.0.21       winget\r\nGit                                     Git.Git                           2.47.0       2.47.1       winget\r\n";
+        let list = parse_winget_list_table(sample);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, "VideoLAN.VLC");
+        assert_eq!(list[0].installed_version, "3.0.20");
+        assert_eq!(list[0].available_version.as_deref(), Some("3.0.21"));
+        assert_eq!(list[0].source, PackageSourceKind::Winget);
+
+        let upgrades = parse_winget_upgrade_table(sample);
+        assert_eq!(upgrades.len(), 2);
+        assert_eq!(upgrades[1].package_id, "Git.Git");
+        assert_eq!(upgrades[1].available_version, "2.47.1");
+    }
+}

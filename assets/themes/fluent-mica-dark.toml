@@ -1,0 +1,18 @@
+name = "Fluent Mica Dark"
+mode = "dark"
+backdrop = "mica"
+
+[colors]
+background = "#18181BE6"
+surface = "#202026CC"
+surface_elevated = "#2A2A32D9"
+border = "#FFFFFF16"
+foreground = "#F4F4F5"
+muted_foreground = "#A1A1AA"
+primary = "#38BDF8"
+primary_foreground = "#082F49"
+accent = "#818CF8"
+accent_foreground = "#FFFFFF"
+success = "#4ADE80"
+warning = "#FBBF24"
+danger = "#F87171"

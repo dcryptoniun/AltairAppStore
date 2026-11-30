@@ -1,0 +1,333 @@
+use crate::app::AltairApp;
+use crate::components::{CardAction, filter_chip, render_app_card};
+use crate::state::AltairState;
+use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::*;
+
+/// Screen 2: Categories & Browse with FTS5 search, multi-filter chips, and WinGet raw index toggle.
+pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let compact = state.settings.card_density == CardDensity::Compact;
+    let title = state
+        .browse_category
+        .map(|c| c.display_name().to_string())
+        .unwrap_or_else(|| "All Applications".to_string());
+
+    let v_foss = view.clone();
+    let v_port = view.clone();
+    let v_noadmin = view.clone();
+    let v_verified = view.clone();
+    let v_raw = view.clone();
+    let v_sort = view.clone();
+    let v_sync = view.clone();
+
+    v_flex()
+        .gap_4()
+        .w_full()
+        // Header row
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_bold()
+                                .text_color(cx.theme().foreground)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} matching apps ({} curated • {} total indexed)",
+                                    state.browse_results.len(),
+                                    state.catalog_stats.curated_count,
+                                    state.catalog_stats.total_count
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("browse-sync-winget")
+                                .outline()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .loading(state.syncing_index)
+                                .label(if state.syncing_index {
+                                    "Syncing WinGet Index..."
+                                } else {
+                                    "Sync WinGet Index (source2)"
+                                })
+                                .on_click(move |_, window, cx| {
+                                    v_sync.update(cx, |app, cx| {
+                                        app.sync_winget_index(window, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("browse-sort-btn")
+                                .outline()
+                                .small()
+                                .icon(IconName::ArrowUpDown)
+                                .label(match state.browse_sort {
+                                    CatalogSort::Popular => "Sort: Popular",
+                                    CatalogSort::Alphabetical => "Sort: A–Z",
+                                    CatalogSort::RecentlyUpdated => "Sort: Updated",
+                                })
+                                .on_click(move |_, _, cx| {
+                                    v_sort.update(cx, |app, cx| {
+                                        app.state.browse_sort = match app.state.browse_sort {
+                                            CatalogSort::Popular => CatalogSort::Alphabetical,
+                                            CatalogSort::Alphabetical => {
+                                                CatalogSort::RecentlyUpdated
+                                            }
+                                            CatalogSort::RecentlyUpdated => CatalogSort::Popular,
+                                        };
+                                        app.state.refresh_browse_results();
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+        )
+        // Category chips
+        .child(
+            h_flex()
+                .gap_1p5()
+                .flex_wrap()
+                .child(filter_chip(
+                    "cat-all",
+                    "All",
+                    state.browse_category.is_none(),
+                    None,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = None;
+                                app.state.refresh_browse_results();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .children(Category::all().iter().map(|&cat| {
+                    let count = state.category_counts.get(&cat).copied().unwrap_or(0);
+                    let active = state.browse_category == Some(cat);
+                    let v = view.clone();
+                    filter_chip(
+                        &format!("cat-{}", cat.slug()),
+                        &format!("{} ({count})", cat.short_name()),
+                        active,
+                        None,
+                        cx,
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = if active { None } else { Some(cat) };
+                                app.state.refresh_browse_results();
+                                cx.notify();
+                            });
+                        },
+                    )
+                })),
+        )
+        // Filter & source bar
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .items_center()
+                .p_3()
+                .rounded(px(10.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(filter_chip(
+                    "flt-foss",
+                    "Open Source Only",
+                    state.filter_foss,
+                    Some(IconName::ShieldCheck),
+                    cx,
+                    move |_, cx| {
+                        v_foss.update(cx, |app, cx| {
+                            app.state.filter_foss = !app.state.filter_foss;
+                            app.state.refresh_browse_results();
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(filter_chip(
+                    "flt-portable",
+                    "Portable Available",
+                    state.filter_portable,
+                    Some(IconName::Package),
+                    cx,
+                    move |_, cx| {
+                        v_port.update(cx, |app, cx| {
+                            app.state.filter_portable = !app.state.filter_portable;
+                            app.state.refresh_browse_results();
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(filter_chip(
+                    "flt-noadmin",
+                    "No Admin Required",
+                    state.filter_no_admin,
+                    None,
+                    cx,
+                    move |_, cx| {
+                        v_noadmin.update(cx, |app, cx| {
+                            app.state.filter_no_admin = !app.state.filter_no_admin;
+                            app.state.refresh_browse_results();
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(filter_chip(
+                    "flt-verified",
+                    "Verified",
+                    state.filter_verified,
+                    Some(IconName::Check),
+                    cx,
+                    move |_, cx| {
+                        v_verified.update(cx, |app, cx| {
+                            app.state.filter_verified = !app.state.filter_verified;
+                            app.state.refresh_browse_results();
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(filter_chip(
+                    "flt-raw",
+                    "Search All Sources (WinGet Index)",
+                    state.browse_raw_sources,
+                    Some(IconName::Globe),
+                    cx,
+                    move |_, cx| {
+                        v_raw.update(cx, |app, cx| {
+                            app.state.browse_raw_sources = !app.state.browse_raw_sources;
+                            app.state.refresh_browse_results();
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(render_source_cycle_chip(
+                    state.browse_source,
+                    view.clone(),
+                    cx,
+                )),
+        )
+        // Responsive Grid
+        .child(if state.browse_results.is_empty() {
+            div()
+                .p_10()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("No matching applications found"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            "Try clearing filters or toggling 'Search All Sources (WinGet Index)'.",
+                        ),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .grid()
+                .grid_cols(3)
+                .gap_3()
+                .children(state.browse_results.iter().map(|app| {
+                    let installed = state.find_installed_for_app(app);
+                    let active_task = state.active_task_for_app(app);
+                    let slug_open = app.slug.clone();
+                    let slug_act = app.slug.clone();
+                    let v_open = view.clone();
+                    let v_act = view.clone();
+                    render_app_card(
+                        "browse",
+                        app,
+                        installed,
+                        active_task,
+                        compact,
+                        cx,
+                        move |_, cx| {
+                            let s = slug_open.clone();
+                            v_open.update(cx, |this, cx| this.open_app_detail(&s, cx));
+                        },
+                        move |action, window, cx| {
+                            let s = slug_act.clone();
+                            v_act.update(cx, |this, cx| match action {
+                                CardAction::OpenDetail => this.open_app_detail(&s, cx),
+                                CardAction::Install => {
+                                    this.enqueue_install_by_slug(&s, false, false, window, cx)
+                                }
+                                CardAction::Update => this.enqueue_upgrade_by_slug(&s, window, cx),
+                            });
+                        },
+                    )
+                }))
+                .into_any_element()
+        })
+}
+
+fn render_source_cycle_chip(
+    current: Option<PackageSourceKind>,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Stateful<Div> {
+    let label = match current {
+        None => "Source: Curated Best",
+        Some(PackageSourceKind::Winget) => "Source: WinGet",
+        Some(PackageSourceKind::Scoop) => "Source: Scoop",
+        Some(PackageSourceKind::Chocolatey) => "Source: Chocolatey",
+        Some(PackageSourceKind::GitHub) => "Source: GitHub",
+        Some(PackageSourceKind::Unknown) => "Source: All",
+    };
+    filter_chip(
+        "flt-src",
+        label,
+        current.is_some(),
+        None,
+        cx,
+        move |_, cx| {
+            view.update(cx, |app, cx| {
+                app.state.browse_source = match app.state.browse_source {
+                    None => Some(PackageSourceKind::Winget),
+                    Some(PackageSourceKind::Winget) => Some(PackageSourceKind::Scoop),
+                    Some(PackageSourceKind::Scoop) => Some(PackageSourceKind::GitHub),
+                    Some(PackageSourceKind::GitHub) => Some(PackageSourceKind::Chocolatey),
+                    _ => None,
+                };
+                app.state.refresh_browse_results();
+                cx.notify();
+            });
+        },
+    )
+}

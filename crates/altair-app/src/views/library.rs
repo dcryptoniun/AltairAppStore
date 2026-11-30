@@ -1,0 +1,442 @@
+use crate::app::AltairApp;
+use crate::components::{badge_pill, filter_chip};
+use crate::state::{AltairState, LibraryFilter};
+use altair_core::{InstalledApp, PackageSourceKind};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// Screen 4: Library (Installed Apps, Adoption, Pinning, and Clean Uninstall Preview).
+pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let filtered = filtered_installed(state);
+    let v_rescan = view.clone();
+    let v_export = view.clone();
+
+    v_flex()
+        .gap_4()
+        .w_full()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_bold()
+                                .text_color(cx.theme().foreground)
+                                .child("Installed Library"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} shown ({} total detected on Windows)",
+                                    filtered.len(),
+                                    state.installed.len()
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("lib-export")
+                                .outline()
+                                .small()
+                                .icon(IconName::Download)
+                                .label("Export Bundle")
+                                .on_click(move |_, window, cx| {
+                                    v_export.update(cx, |app, cx| app.export_pc_bundle(false, window, cx));
+                                }),
+                        )
+                        .child(
+                            Button::new("lib-rescan")
+                                .primary()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .loading(state.scanning_inventory)
+                                .label(if state.scanning_inventory {
+                                    "Scanning WinGet + Registry..."
+                                } else {
+                                    "Refresh Inventory"
+                                })
+                                .on_click(move |_, window, cx| {
+                                    v_rescan.update(cx, |app, cx| {
+                                        app.refresh_installed_inventory(window, cx)
+                                    });
+                                }),
+                        ),
+                ),
+        )
+        // Filter pills & bulk bar
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(lib_filter_chip("All", LibraryFilter::All, state, view.clone(), cx))
+                        .child(lib_filter_chip("Managed (WinGet/Scoop)", LibraryFilter::Managed, state, view.clone(), cx))
+                        .child(lib_filter_chip("Unmanaged / Adoptable", LibraryFilter::Unmanaged, state, view.clone(), cx))
+                        .child(lib_filter_chip("Pinned", LibraryFilter::Pinned, state, view.clone(), cx))
+                        .child(lib_filter_chip("Self-Updating", LibraryFilter::SelfUpdating, state, view.clone(), cx)),
+                )
+                .when(!state.selected_library_ids.is_empty(), |this| {
+                    let count = state.selected_library_ids.len();
+                    let v_clr = view.clone();
+                    let v_bexp = view.clone();
+                    this.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(badge_pill(
+                                &format!("{count} selected"),
+                                cx.theme().primary,
+                                cx.theme().primary.opacity(0.16),
+                            ))
+                            .child(
+                                Button::new("lib-sel-export")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Export Selected")
+                                    .on_click(move |_, window, cx| {
+                                        v_bexp.update(cx, |app, cx| {
+                                            app.export_pc_bundle(true, window, cx)
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("lib-sel-clear")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Clear")
+                                    .on_click(move |_, _, cx| {
+                                        v_clr.update(cx, |app, cx| {
+                                            app.state.selected_library_ids.clear();
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                    )
+                }),
+        )
+        // Leftover Cleanup Preview Banner if active
+        .when_some(state.cleanup_preview.as_ref(), |this, (app_name, entries)| {
+            let v_close = view.clone();
+            let v_clean = view.clone();
+            let total_mb = entries.iter().map(|e| e.size_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
+            this.child(
+                div()
+                    .p_4()
+                    .rounded(px(12.0))
+                    .bg(cx.theme().secondary)
+                    .border_1()
+                    .border_color(cx.theme().warning.opacity(0.6))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(format!(
+                                                "Clean Uninstall Assistant — {} leftover folder(s) for {app_name} ({total_mb:.2} MB)",
+                                                entries.len()
+                                            )),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                Button::new("clean-dismiss")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label("Dismiss")
+                                                    .on_click(move |_, _, cx| {
+                                                        v_close.update(cx, |app, cx| {
+                                                            app.state.cleanup_preview = None;
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            )
+                                            .when(!entries.is_empty(), |b| {
+                                                b.child(
+                                                    Button::new("clean-confirm")
+                                                        .danger()
+                                                        .xsmall()
+                                                        .label("Delete Leftovers")
+                                                        .on_click(move |_, window, cx| {
+                                                            v_clean.update(cx, |app, cx| {
+                                                                app.delete_previewed_leftovers(window, cx)
+                                                            });
+                                                        }),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .children(entries.iter().map(|e| {
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "• {} ({:.1} KB)",
+                                        e.path.display(),
+                                        e.size_bytes as f64 / 1024.0
+                                    ))
+                            })),
+                    ),
+            )
+        })
+        // Rows
+        .child(
+            v_flex()
+                .gap_1p5()
+                .children(filtered.into_iter().take(150).map(|app| {
+                    let key = app.winget_id.as_deref().unwrap_or(&app.id);
+                    let selected = state.selected_library_ids.contains(key);
+                    render_library_row(app, selected, view.clone(), cx)
+                })),
+        )
+}
+
+fn lib_filter_chip(
+    label: &str,
+    filter: LibraryFilter,
+    state: &AltairState,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Stateful<Div> {
+    let active = state.library_filter == filter;
+    filter_chip(
+        &format!("lib-flt-{filter:?}"),
+        label,
+        active,
+        None,
+        cx,
+        move |_, cx| {
+            view.update(cx, |app, cx| {
+                app.state.library_filter = filter;
+                cx.notify();
+            });
+        },
+    )
+}
+
+fn render_library_row(
+    app: &InstalledApp,
+    selected: bool,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Div {
+    let key = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
+    let slug = app.catalog_slug.clone();
+    let v_sel = view.clone();
+    let v_det = view.clone();
+    let v_pin = view.clone();
+    let v_uninst = view.clone();
+    let v_clean = view.clone();
+    let key_sel = key.clone();
+    let key_pin = key.clone();
+    let key_uninst = key.clone();
+    let name_uninst = app.name.clone();
+    let name_clean = app.name.clone();
+    let pub_clean = app.publisher.clone();
+    let src = app.source;
+
+    div()
+        .px_4()
+        .py_2p5()
+        .rounded(px(10.0))
+        .bg(if selected {
+            cx.theme().secondary
+        } else {
+            cx.theme().popover
+        })
+        .border_1()
+        .border_color(if selected {
+            cx.theme().primary.opacity(0.6)
+        } else {
+            cx.theme().border
+        })
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .gap_3()
+                .child(
+                    Button::new(SharedString::from(format!("lib-chk-{key}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(if selected {
+                            IconName::Check
+                        } else {
+                            IconName::Square
+                        })
+                        .on_click(move |_, _, cx| {
+                            let k = key_sel.clone();
+                            v_sel.update(cx, |app, cx| {
+                                if !app.state.selected_library_ids.remove(&k) {
+                                    app.state.selected_library_ids.insert(k);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(app.name.clone()),
+                                )
+                                .when(app.is_pinned, |this| {
+                                    this.child(badge_pill(
+                                        "Pinned",
+                                        cx.theme().accent,
+                                        cx.theme().accent.opacity(0.16),
+                                    ))
+                                })
+                                .when(app.is_self_updating, |this| {
+                                    this.child(badge_pill(
+                                        "Self-Updating",
+                                        cx.theme().muted_foreground,
+                                        cx.theme().secondary,
+                                    ))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .truncate()
+                                .child(format!(
+                                    "{} • v{} • {}",
+                                    if app.publisher.is_empty() {
+                                        "Unknown publisher"
+                                    } else {
+                                        &app.publisher
+                                    },
+                                    if app.installed_version.is_empty() {
+                                        "—"
+                                    } else {
+                                        &app.installed_version
+                                    },
+                                    app.winget_id.as_deref().unwrap_or(&app.id)
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .child(badge_pill(
+                            app.source.display_name(),
+                            if app.source == PackageSourceKind::Unknown {
+                                cx.theme().warning
+                            } else {
+                                cx.theme().primary
+                            },
+                            cx.theme().secondary,
+                        ))
+                        .when_some(slug, |this, s| {
+                            this.child(
+                                Button::new(SharedString::from(format!("lib-open-{key}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Details")
+                                    .on_click(move |_, _, cx| {
+                                        let sl = s.clone();
+                                        v_det.update(cx, |this, cx| this.open_app_detail(&sl, cx));
+                                    }),
+                            )
+                        })
+                        .child(
+                            Button::new(SharedString::from(format!("lib-pin-{key}")))
+                                .ghost()
+                                .xsmall()
+                                .label(if app.is_pinned { "Unpin" } else { "Pin" })
+                                .on_click(move |_, _, cx| {
+                                    let k = key_pin.clone();
+                                    v_pin.update(cx, |this, cx| this.toggle_pin(&k, cx));
+                                }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("lib-clean-{key}")))
+                                .ghost()
+                                .xsmall()
+                                .label("Scan Leftovers")
+                                .on_click(move |_, _, cx| {
+                                    let n = name_clean.clone();
+                                    let p = pub_clean.clone();
+                                    v_clean
+                                        .update(cx, |this, cx| this.preview_leftovers(&n, &p, cx));
+                                }),
+                        )
+                        .when(src != PackageSourceKind::Unknown, |this| {
+                            this.child(
+                                Button::new(SharedString::from(format!("lib-uninst-{key}")))
+                                    .danger()
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Trash)
+                                    .on_click(move |_, window, cx| {
+                                        let id = key_uninst.clone();
+                                        let nm = name_uninst.clone();
+                                        v_uninst.update(cx, |this, cx| {
+                                            this.enqueue_uninstall(&nm, &id, src, window, cx)
+                                        });
+                                    }),
+                            )
+                        }),
+                ),
+        )
+}
+
+fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
+    let needle = state.search_text.trim().to_ascii_lowercase();
+    state
+        .installed
+        .iter()
+        .filter(|app| {
+            if !needle.is_empty() {
+                let hay = format!("{} {} {}", app.name, app.publisher, app.id).to_ascii_lowercase();
+                if !hay.contains(&needle) {
+                    return false;
+                }
+            }
+            match state.library_filter {
+                LibraryFilter::All => true,
+                LibraryFilter::Managed => app.source != PackageSourceKind::Unknown,
+                LibraryFilter::Unmanaged => app.source == PackageSourceKind::Unknown,
+                LibraryFilter::Pinned => app.is_pinned,
+                LibraryFilter::SelfUpdating => app.is_self_updating,
+            }
+        })
+        .collect()
+}

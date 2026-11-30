@@ -1,0 +1,31 @@
+[[packs]]
+slug = "fresh-windows-essentials"
+name = "Fresh Windows Essentials"
+tagline = "Must-have upgrades for every clean Windows 11 setup"
+description = "Replaces sluggish defaults with Microsoft PowerToys, Everything instant search, NanaZip archives, VLC playback, ShareX screenshots, and LocalSend AirDrop sharing."
+app_slugs = ["powertoys", "everything", "nanazip", "vlc", "sharex", "localsend"]
+accent_hex = "#38BDF8"
+
+[[packs]]
+slug = "privacy-hardened-setup"
+name = "Privacy Hardened Setup"
+tagline = "Zero telemetry, open-source security & encrypted comms"
+description = "Browse with LibreWolf, store credentials in Bitwarden, tunnel traffic via Proton VPN, chat privately on Signal, and encrypt disks with VeraCrypt."
+app_slugs = ["librewolf", "bitwarden", "protonvpn", "signal", "veracrypt"]
+accent_hex = "#22C55E"
+
+[[packs]]
+slug = "developer-workstation"
+name = "Developer Workstation"
+tagline = "Fast GPU-rendered tools, Rust toolchain & offline API client"
+description = "Installs Windows Terminal, Git, Zed, Visual Studio Code, Bruno API client, ripgrep, and Docker Desktop in one coordinated batch."
+app_slugs = ["windows-terminal", "git", "zed", "vscode", "bruno", "ripgrep", "docker-desktop"]
+accent_hex = "#6366F1"
+
+[[packs]]
+slug = "creator-streamer-studio"
+name = "Creator & Streamer Studio"
+tagline = "Open-source recording, 3D rendering, audio & painting suite"
+description = "Complete studio stack with OBS Studio, Audacity, Blender, Krita, and Inkscape—zero subscriptions."
+app_slugs = ["obs-studio", "audacity", "blender", "krita", "inkscape"]
+accent_hex = "#F59E0B"

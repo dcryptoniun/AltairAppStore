@@ -1,0 +1,569 @@
+use crate::app::AltairApp;
+use crate::components::{app_squircle_icon, badge_pill};
+use crate::state::{AltairState, AppDetailTab};
+use altair_core::{BadgeKind, CatalogApp, Category, PackageSourceKind};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// Screen 3: Detailed App View with Split Install options, Release Notes, and Technical Specs.
+pub fn render_app_detail(
+    state: &AltairState,
+    slug: &str,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> impl IntoElement {
+    let Some(app) = resolve_app(state, slug) else {
+        return div()
+            .p_8()
+            .child("Application not found in catalog.")
+            .into_any_element();
+    };
+
+    let installed = state.find_installed_for_app(&app);
+    let active_task = state.active_task_for_app(&app);
+    let primary_cat = app
+        .categories
+        .first()
+        .and_then(|s| Category::from_slug(s))
+        .map(|c| c.display_name())
+        .unwrap_or("Software");
+
+    let v_back = view.clone();
+    let v_install = view.clone();
+    let v_portable = view.clone();
+    let v_interactive = view.clone();
+    let v_uninstall = view.clone();
+    let v_tabs = view.clone();
+    let app_slug = app.slug.clone();
+    let app_slug2 = app.slug.clone();
+    let app_slug3 = app.slug.clone();
+    let app_slug4 = app.slug.clone();
+    let winget_id = app.sources.winget.clone();
+    let homepage = app.homepage.clone();
+    let github_repo = app.sources.github_repo.clone();
+
+    v_flex()
+        .gap_5()
+        .w_full()
+        // Breadcrumb
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    Button::new("detail-back")
+                        .ghost()
+                        .small()
+                        .icon(IconName::ArrowLeft)
+                        .label(format!("Back ({primary_cat})"))
+                        .on_click(move |_, _, cx| {
+                            v_back.update(cx, |this, cx| this.go_back(cx));
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .when_some(winget_id.clone(), |this, wg| {
+                            this.child(
+                                Button::new("detail-copy-wg")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Copy)
+                                    .label(format!("Copy {wg}"))
+                                    .on_click(move |_, window, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            wg.clone(),
+                                        ));
+                                        window.push_notification(
+                                            format!("Copied {wg} to clipboard"),
+                                            cx,
+                                        );
+                                    }),
+                            )
+                        })
+                        .when(!homepage.is_empty(), |this| {
+                            let url = homepage.clone();
+                            this.child(
+                                Button::new("detail-homepage")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::ExternalLink)
+                                    .label("Homepage")
+                                    .on_click(move |_, _, cx| {
+                                        cx.open_url(&url);
+                                    }),
+                            )
+                        }),
+                ),
+        )
+        // Hero Header Card
+        .child(
+            div()
+                .p_6()
+                .rounded(px(14.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .gap_5()
+                        .items_start()
+                        .flex_wrap()
+                        .child(app_squircle_icon(&app, 80.0))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(260.0))
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_2xl()
+                                                .font_bold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(app.name.clone()),
+                                        )
+                                        .when(app.has_badge(BadgeKind::Verified), |this| {
+                                            this.child(badge_pill(
+                                                "Verified",
+                                                cx.theme().primary,
+                                                cx.theme().primary.opacity(0.16),
+                                            ))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("by {}", app.publisher)),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .flex_wrap()
+                                        .when(!app.license.is_empty(), |this| {
+                                            this.child(badge_pill(
+                                                &app.license,
+                                                cx.theme().foreground,
+                                                cx.theme().secondary,
+                                            ))
+                                        })
+                                        .when(!app.version.is_empty(), |this| {
+                                            this.child(badge_pill(
+                                                &format!("v{}", app.version),
+                                                cx.theme().accent,
+                                                cx.theme().accent.opacity(0.15),
+                                            ))
+                                        })
+                                        .when_some(app.size_mb, |this, mb| {
+                                            this.child(badge_pill(
+                                                &format!("{mb:.1} MB"),
+                                                cx.theme().muted_foreground,
+                                                cx.theme().secondary,
+                                            ))
+                                        })
+                                        .when(app.has_badge(BadgeKind::Foss), |this| {
+                                            this.child(badge_pill(
+                                                "Open Source",
+                                                cx.theme().success,
+                                                cx.theme().success.opacity(0.15),
+                                            ))
+                                        }),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .items_end()
+                                .child(h_flex().gap_2().child(if let Some(inst) = installed {
+                                    let has_upd = inst.has_pending_update();
+                                    let id_for_uninst =
+                                        inst.winget_id.clone().unwrap_or_else(|| inst.id.clone());
+                                    let name_for_uninst = inst.name.clone();
+                                    let src_for_uninst = inst.source;
+                                    h_flex()
+                                        .gap_2()
+                                        .when(has_upd, |this| {
+                                            let s = app_slug.clone();
+                                            let v = v_install.clone();
+                                            this.child(
+                                                Button::new("detail-update")
+                                                    .primary()
+                                                    .icon(IconName::ArrowUp)
+                                                    .label(format!(
+                                                        "Update ({})",
+                                                        inst.available_version
+                                                            .as_deref()
+                                                            .unwrap_or("New")
+                                                    ))
+                                                    .on_click(move |_, window, cx| {
+                                                        let slug = s.clone();
+                                                        v.update(cx, |this, cx| {
+                                                            this.enqueue_upgrade_by_slug(
+                                                                &slug, window, cx,
+                                                            )
+                                                        });
+                                                    }),
+                                            )
+                                        })
+                                        .child(
+                                            Button::new("detail-uninstall")
+                                                .danger()
+                                                .outline()
+                                                .icon(IconName::Trash)
+                                                .label("Uninstall")
+                                                .on_click(move |_, window, cx| {
+                                                    let id = id_for_uninst.clone();
+                                                    let nm = name_for_uninst.clone();
+                                                    v_uninstall.update(cx, |this, cx| {
+                                                        this.enqueue_uninstall(
+                                                            &nm,
+                                                            &id,
+                                                            src_for_uninst,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    });
+                                                }),
+                                        )
+                                        .into_any_element()
+                                } else {
+                                    Button::new("detail-install")
+                                        .primary()
+                                        .icon(IconName::Download)
+                                        .label("Install Silent")
+                                        .on_click(move |_, window, cx| {
+                                            let slug = app_slug.clone();
+                                            v_install.update(cx, |this, cx| {
+                                                this.enqueue_install_by_slug(
+                                                    &slug, false, false, window, cx,
+                                                )
+                                            });
+                                        })
+                                        .into_any_element()
+                                }))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .when(app.sources.scoop.is_some(), |this| {
+                                            this.child(
+                                                Button::new("detail-scoop")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .label("Install Portable (Scoop)")
+                                                    .on_click(move |_, window, cx| {
+                                                        let slug = app_slug2.clone();
+                                                        v_portable.update(cx, |this, cx| {
+                                                            this.enqueue_install_by_slug(
+                                                                &slug, true, false, window, cx,
+                                                            )
+                                                        });
+                                                    }),
+                                            )
+                                        })
+                                        .when(installed.is_none(), |this| {
+                                            this.child(
+                                                Button::new("detail-interactive")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .label("Interactive Wizard")
+                                                    .on_click(move |_, window, cx| {
+                                                        let slug = app_slug3.clone();
+                                                        v_interactive.update(cx, |this, cx| {
+                                                            this.enqueue_install_by_slug(
+                                                                &slug, false, true, window, cx,
+                                                            )
+                                                        });
+                                                    }),
+                                            )
+                                        }),
+                                )
+                                .when_some(active_task, |this, task| {
+                                    this.child(
+                                        v_flex()
+                                            .w(px(220.0))
+                                            .gap_1()
+                                            .child(
+                                                Progress::new("detail-prog").value(task.progress),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(format!(
+                                                        "{:?} — {:.0}%",
+                                                        task.status, task.progress
+                                                    )),
+                                            ),
+                                    )
+                                }),
+                        ),
+                ),
+        )
+        // Info Tabs
+        .child(
+            TabBar::new("detail-tabs")
+                .selected_index(match state.detail_tab {
+                    AppDetailTab::Overview => 0,
+                    AppDetailTab::WhatsNew => 1,
+                    AppDetailTab::Sources => 2,
+                    AppDetailTab::Specs => 3,
+                })
+                .on_click(move |idx, _, cx| {
+                    let slug = app_slug4.clone();
+                    let repo = github_repo.clone();
+                    v_tabs.update(cx, |this, cx| {
+                        this.state.detail_tab = match *idx {
+                            0 => AppDetailTab::Overview,
+                            1 => {
+                                if let Some(r) = &repo {
+                                    this.fetch_release_notes_if_needed(&slug, r, cx);
+                                }
+                                AppDetailTab::WhatsNew
+                            }
+                            2 => AppDetailTab::Sources,
+                            _ => AppDetailTab::Specs,
+                        };
+                        cx.notify();
+                    });
+                })
+                .child(Tab::new().label("Overview"))
+                .child(Tab::new().label("What's New"))
+                .child(Tab::new().label("Package Sources"))
+                .child(Tab::new().label("Technical Specs")),
+        )
+        .child(render_detail_tab_body(state, &app, view, cx))
+        .into_any_element()
+}
+
+fn render_detail_tab_body(
+    state: &AltairState,
+    app: &CatalogApp,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Div {
+    let card = div()
+        .p_5()
+        .rounded(px(12.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border);
+
+    match state.detail_tab {
+        AppDetailTab::Overview => {
+            card.child(
+                v_flex()
+                    .gap_3()
+                    .child(div().text_sm().text_color(cx.theme().foreground).child(
+                        if app.description.is_empty() {
+                            app.summary.clone()
+                        } else {
+                            app.description.clone()
+                        },
+                    ))
+                    .when(!app.tags.is_empty(), |this| {
+                        this.child(h_flex().gap_1p5().flex_wrap().children(app.tags.iter().map(
+                            |t| {
+                                badge_pill(
+                                    &format!("#{t}"),
+                                    cx.theme().muted_foreground,
+                                    cx.theme().secondary,
+                                )
+                            },
+                        )))
+                    }),
+            )
+        }
+        AppDetailTab::WhatsNew => {
+            if let Some(rel) = state.release_notes.get(&app.slug) {
+                card.child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(format!(
+                                            "{} ({})",
+                                            rel.name.as_deref().unwrap_or(&rel.tag_name),
+                                            rel.tag_name
+                                        )),
+                                )
+                                .child(
+                                    Button::new("rel-open")
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::ExternalLink)
+                                        .label("View on GitHub")
+                                        .on_click({
+                                            let url = rel.html_url.clone();
+                                            move |_, _, cx| cx.open_url(&url)
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    rel.body
+                                        .clone()
+                                        .unwrap_or_else(|| "No release notes provided.".into()),
+                                ),
+                        ),
+                )
+            } else if state.loading_release.as_deref() == Some(&app.slug) {
+                card.child("Fetching latest release notes from GitHub...")
+            } else if let Some(repo) = &app.sources.github_repo {
+                let slug = app.slug.clone();
+                let r = repo.clone();
+                card.child(
+                    h_flex()
+                        .justify_between()
+                        .child("Release notes available from GitHub Releases.")
+                        .child(
+                            Button::new("fetch-rel")
+                                .primary()
+                                .small()
+                                .label("Load Release Notes")
+                                .on_click(move |_, _, cx| {
+                                    let s = slug.clone();
+                                    let repo = r.clone();
+                                    view.update(cx, |this, cx| {
+                                        this.fetch_release_notes_if_needed(&s, &repo, cx)
+                                    });
+                                }),
+                        ),
+                )
+            } else {
+                card.child("No GitHub Releases repository linked for this package.")
+            }
+        }
+        AppDetailTab::Sources => card.child(
+            v_flex()
+                .gap_3()
+                .child(source_row(
+                    PackageSourceKind::Winget,
+                    app.sources.winget.as_deref(),
+                    cx,
+                ))
+                .child(source_row(
+                    PackageSourceKind::Scoop,
+                    app.sources.scoop.as_deref(),
+                    cx,
+                ))
+                .child(source_row(
+                    PackageSourceKind::Chocolatey,
+                    app.sources.choco.as_deref(),
+                    cx,
+                ))
+                .child(source_row(
+                    PackageSourceKind::GitHub,
+                    app.sources.github_repo.as_deref(),
+                    cx,
+                )),
+        ),
+        AppDetailTab::Specs => card.child(
+            v_flex()
+                .gap_2()
+                .child(spec_line("Canonical Slug", &app.slug, cx))
+                .child(spec_line("Installer Type", &app.installer_type, cx))
+                .child(spec_line(
+                    "Self-Updating",
+                    if app.self_updating {
+                        "Yes (auto-ignore updates recommended)"
+                    } else {
+                        "No"
+                    },
+                    cx,
+                ))
+                .child(spec_line(
+                    "Requires Admin",
+                    if app.no_admin_required {
+                        "No (User Scope)"
+                    } else {
+                        "May prompt UAC"
+                    },
+                    cx,
+                ))
+                .child(spec_line(
+                    "Silent Command",
+                    &format!(
+                        "winget install --id {} --exact --silent",
+                        app.sources.winget.as_deref().unwrap_or(&app.slug)
+                    ),
+                    cx,
+                )),
+        ),
+    }
+}
+
+fn source_row(kind: PackageSourceKind, id: Option<&str>, cx: &App) -> Div {
+    h_flex()
+        .justify_between()
+        .p_3()
+        .rounded(px(8.0))
+        .bg(cx.theme().secondary)
+        .child(
+            div()
+                .text_sm()
+                .font_medium()
+                .text_color(cx.theme().foreground)
+                .child(kind.display_name()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(id.unwrap_or("Not configured").to_string()),
+        )
+}
+
+fn spec_line(label: &str, val: &str, cx: &App) -> Div {
+    h_flex()
+        .justify_between()
+        .py_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(label.to_string()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_medium()
+                .text_color(cx.theme().foreground)
+                .child(if val.is_empty() { "—" } else { val }.to_string()),
+        )
+}
+
+fn resolve_app(state: &AltairState, slug: &str) -> Option<CatalogApp> {
+    if let Some(found) = state.curated_apps.iter().find(|a| a.slug == slug) {
+        return Some(found.clone());
+    }
+    if let Some(found) = state.browse_results.iter().find(|a| a.slug == slug) {
+        return Some(found.clone());
+    }
+    state
+        .db
+        .lock()
+        .ok()
+        .and_then(|db| db.get_by_slug(slug).ok().flatten())
+}

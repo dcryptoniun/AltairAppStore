@@ -1,0 +1,10 @@
+pub mod browse;
+pub mod detail;
+pub mod discover;
+pub mod library;
+pub mod packs;
+pub mod palette;
+pub mod queue;
+pub mod settings;
+pub mod support;
+pub mod updates;

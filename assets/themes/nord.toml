@@ -1,0 +1,18 @@
+name = "Nord"
+mode = "dark"
+backdrop = "solid"
+
+[colors]
+background = "#2E3440"
+surface = "#3B4252"
+surface_elevated = "#434C5E"
+border = "#4C566A"
+foreground = "#ECEFF4"
+muted_foreground = "#D8DEE9"
+primary = "#88C0D0"
+primary_foreground = "#2E3440"
+accent = "#81A1C1"
+accent_foreground = "#2E3440"
+success = "#A3BE8C"
+warning = "#EBCB8B"
+danger = "#BF616A"

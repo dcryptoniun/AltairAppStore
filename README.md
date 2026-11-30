@@ -1,0 +1,84 @@
+<div align="center">
+  <img src="assets/icons/altair.png" alt="Altair App Store Icon" width="112" height="112" />
+  <h1>Altair App Store</h1>
+  <p><strong>A fast, GPU-accelerated, 100% open-source Windows App Store built in pure Rust with GPUI.</strong></p>
+  <p>
+    <a href="https://github.com/dcryptoniun/AltairAppStore/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dcryptoniun/AltairAppStore/ci.yml?branch=main&label=CI" alt="CI Status" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4" alt="Windows 10 / 11" />
+    <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-orange" alt="Built with Rust + GPUI" />
+    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue" alt="MIT / Apache-2.0 License" /></a>
+  </p>
+</div>
+
+---
+
+Altair replaces slow storefronts and raw package-manager tables with a curated, native Windows software center. Built on **GPUI + `gpui-kit`** with zero Electron or WebView2 overhead, Altair pairs canonical curated entries with direct **WinGet (`source2.msix` + CLI)**, **Scoop**, and **GitHub Releases** integration.
+
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/home.png" alt="Altair Discover Home Storefront" width="900" />
+</p>
+
+## Key Features
+
+- **Curated Storefront First, Power-User Second:** Canonical entries across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), plus a toggle to search thousands of raw WinGet `source2.msix` packages in milliseconds via SQLite **FTS5**.
+- **True Native Performance:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, collapsible sidebar, and `Ctrl+K` Command Palette.
+- **One-Click Starter Packs & `.toml` PC Snapshots:** Install curated stacks (*Fresh Windows Essentials*, *Privacy Hardened Setup*, *Developer Workstation*, *Creator & Streamer Studio*) or export/restore your installed setup as a `.toml` bundle.
+- **Unified Library & Updates Center:** Instant startup detection via Windows Registry ARP merged with `winget list` / `winget upgrade`, catalog adoption, version pinning, skip/ignore controls, and a safe **Clean Uninstall Leftover Scanner**.
+- **Live Activity Queue & Terminal Drawer:** Streamed command output, real-time progress tracking, and copyable stdout/stderr logs.
+- **Themeable & Ethical Open Source:** 6 built-in `.toml` themes (*Altair Midnight OLED*, *Fluent Mica Dark/Light*, *Catppuccin Mocha*, *Tokyo Night*, *Nord*), custom `.toml` theme loading, zero telemetry, zero ads, and zero paywalled features.
+
+## Architecture
+
+```text
+AltairAppStore/
+├── crates/
+│   ├── altair-core/       # Domain models, settings, .toml themes, .toml PC bundles
+│   ├── altair-catalog/    # SQLite + FTS5 engine, source2.msix parser, zstd catalog sync
+│   ├── altair-pm/         # PackageProvider trait, WinGet, Scoop, Registry ARP, GitHub Releases
+│   └── altair-app/        # GPUI + gpui-kit desktop application
+├── assets/
+│   ├── catalog/           # Bundled curated.toml & starter_packs.toml
+│   ├── icons/             # Application icon (.png, .ico, .svg)
+│   └── themes/            # Built-in .toml theme presets
+└── screenshots/           # README & release screenshots
+```
+
+## Building from Source (Windows 10 / 11)
+
+### Prerequisites
+
+- **Rust** (`rustup` stable toolchain, Rust 1.89+)
+- **Windows 10 / 11** with Visual Studio Build Tools (C++ workload + Windows SDK)
+- **WinGet** (`App Installer`, pre-installed on Windows 11)
+
+### Run & Test
+
+```powershell
+# Run workspace tests
+cargo test --workspace
+
+# Run Clippy checks
+cargo clippy --workspace --all-targets
+
+# Launch Altair in debug mode
+cargo run -p altair-app
+
+# Build optimized release binary
+cargo build --release -p altair-app
+```
+
+> **Portable Mode:** Creating an empty `altair.portable` file next to `altair.exe` switches configuration, SQLite catalog, and cache storage from `%LocalAppData%\com.dc.Altair\` to side-by-side `./data` and `./cache` folders.
+
+## Contributing
+
+Contributions are warmly welcome! Whether you want to curate new Windows apps in `assets/catalog/curated.toml`, add themes in `assets/themes/`, or improve package manager backends, please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## Support
+
+Altair is 100% free and open source. If you find it useful and want to help cover Windows code signing certificates and infrastructure, consider sponsoring [@dcryptoniun](https://github.com/sponsors/dcryptoniun).
+
+## License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.

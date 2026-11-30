@@ -1,0 +1,329 @@
+use crate::app::AltairApp;
+use crate::components::{
+    CardAction, app_squircle_icon, badge_pill, filter_chip, render_app_card, section_header,
+};
+use crate::state::{AltairState, Screen};
+use altair_core::{CardDensity, CatalogApp, Category};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+const QUICK_CATEGORIES: &[Category] = &[
+    Category::SystemUtilities,
+    Category::DeveloperTerminal,
+    Category::MediaEntertainment,
+    Category::BrowsersPrivacy,
+    Category::SecurityNetworking,
+    Category::AiLocalModels,
+    Category::OpenSourceGems,
+];
+
+/// Screen 1: Discover (Curated Home Storefront).
+pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let compact = state.settings.card_density == CardDensity::Compact;
+    let packs = &state.starter_packs;
+    let spotlight_pack = packs.get(state.spotlight_index % packs.len().max(1));
+
+    let upgrades: Vec<&CatalogApp> = state
+        .curated_apps
+        .iter()
+        .filter(|a| {
+            matches!(
+                a.slug.as_str(),
+                "powertoys" | "everything" | "nanazip" | "vlc" | "localsend" | "sharex"
+            )
+        })
+        .collect();
+
+    let foss_picks: Vec<&CatalogApp> = state
+        .curated_apps
+        .iter()
+        .filter(|a| a.has_badge(altair_core::BadgeKind::Foss))
+        .take(6)
+        .collect();
+
+    let ai_dev: Vec<&CatalogApp> = state
+        .curated_apps
+        .iter()
+        .filter(|a| {
+            a.in_category(Category::AiLocalModels) || a.in_category(Category::DeveloperTerminal)
+        })
+        .take(6)
+        .collect();
+
+    v_flex()
+        .gap_6()
+        .w_full()
+        // Hero Spotlight Banner (240px rounded card)
+        .when_some(spotlight_pack, |this, pack| {
+            let v_prev = view.clone();
+            let v_next = view.clone();
+            let v_open = view.clone();
+            let v_install = view.clone();
+            let pack_slug = pack.slug.clone();
+            let app_slugs = pack.app_slugs.clone();
+
+            this.child(
+                div()
+                    .w_full()
+                    .min_h(px(230.0))
+                    .p_6()
+                    .rounded(px(16.0))
+                    .bg(cx.theme().secondary)
+                    .border_1()
+                    .border_color(cx.theme().primary.opacity(0.35))
+                    .child(
+                        v_flex()
+                            .h_full()
+                            .justify_between()
+                            .gap_4()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(badge_pill(
+                                        "FEATURED STARTER PACK",
+                                        cx.theme().accent,
+                                        cx.theme().accent.opacity(0.16),
+                                    ))
+                                    .child(
+                                        h_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                Button::new("hero-prev")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(IconName::ChevronLeft)
+                                                    .on_click(move |_, _, cx| {
+                                                        v_prev.update(cx, |app, cx| {
+                                                            let len = app
+                                                                .state
+                                                                .starter_packs
+                                                                .len()
+                                                                .max(1);
+                                                            app.state.spotlight_index =
+                                                                (app.state.spotlight_index + len
+                                                                    - 1)
+                                                                    % len;
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new("hero-next")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(IconName::ChevronRight)
+                                                    .on_click(move |_, _, cx| {
+                                                        v_next.update(cx, |app, cx| {
+                                                            let len = app
+                                                                .state
+                                                                .starter_packs
+                                                                .len()
+                                                                .max(1);
+                                                            app.state.spotlight_index =
+                                                                (app.state.spotlight_index + 1)
+                                                                    % len;
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_2xl()
+                                            .font_bold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(pack.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .max_w(px(680.0))
+                                            .child(pack.description.clone()),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .gap_3()
+                                    .child(h_flex().gap_2().children(
+                                        pack.app_slugs.iter().take(6).filter_map(|slug| {
+                                            state
+                                                .curated_apps
+                                                .iter()
+                                                .find(|a| &a.slug == slug)
+                                                .map(|a| app_squircle_icon(a, 34.0))
+                                        }),
+                                    ))
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                Button::new("hero-explore")
+                                                    .outline()
+                                                    .label("Explore Pack")
+                                                    .on_click(move |_, _, cx| {
+                                                        let _ = &pack_slug;
+                                                        v_open.update(cx, |app, cx| {
+                                                            app.navigate(Screen::Packs, cx);
+                                                        });
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new("hero-install")
+                                                    .primary()
+                                                    .icon(IconName::Download)
+                                                    .label(format!(
+                                                        "Install All ({})",
+                                                        app_slugs.len()
+                                                    ))
+                                                    .on_click(move |_, window, cx| {
+                                                        let slugs = app_slugs.clone();
+                                                        v_install.update(cx, |app, cx| {
+                                                            app.install_pack(&slugs, window, cx);
+                                                        });
+                                                    }),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            )
+        })
+        // Category Quick-Chips Row
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(filter_chip(
+                    "disc-chip-all",
+                    "All Categories",
+                    true,
+                    Some(IconName::LayoutGrid),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = None;
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        }
+                    },
+                ))
+                .children(QUICK_CATEGORIES.iter().map(|&cat| {
+                    let v = view.clone();
+                    filter_chip(
+                        &format!("disc-chip-{}", cat.slug()),
+                        cat.short_name(),
+                        false,
+                        None,
+                        cx,
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = Some(cat);
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        },
+                    )
+                })),
+        )
+        // Rail 1: Essential Windows Upgrades
+        .child(render_rail(
+            "disc-upgrades",
+            "Essential Windows Upgrades",
+            Some("Clean replacements for everyday Windows tasks"),
+            &upgrades,
+            state,
+            view.clone(),
+            compact,
+            cx,
+        ))
+        // Rail 2: 100% Open Source Picks
+        .child(render_rail(
+            "disc-foss",
+            "100% Open Source Picks",
+            Some("Auditable, community-maintained software"),
+            &foss_picks,
+            state,
+            view.clone(),
+            compact,
+            cx,
+        ))
+        // Rail 3: AI & Developer Tools
+        .child(render_rail(
+            "disc-aidev",
+            "AI & Developer Workstation",
+            Some("Local LLMs, Rust editors, and CLI tools"),
+            &ai_dev,
+            state,
+            view,
+            compact,
+            cx,
+        ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_rail(
+    prefix: &str,
+    title: &str,
+    subtitle: Option<&str>,
+    apps: &[&CatalogApp],
+    state: &AltairState,
+    view: Entity<AltairApp>,
+    compact: bool,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .gap_3()
+        .child(section_header(title, subtitle, cx))
+        .child(
+            div()
+                .grid()
+                .grid_cols(3)
+                .gap_3()
+                .children(apps.iter().map(|&app| {
+                    let installed = state.find_installed_for_app(app);
+                    let active_task = state.active_task_for_app(app);
+                    let slug_open = app.slug.clone();
+                    let slug_act = app.slug.clone();
+                    let v_open = view.clone();
+                    let v_act = view.clone();
+                    render_app_card(
+                        prefix,
+                        app,
+                        installed,
+                        active_task,
+                        compact,
+                        cx,
+                        move |_, cx| {
+                            let s = slug_open.clone();
+                            v_open.update(cx, |this, cx| {
+                                this.open_app_detail(&s, cx);
+                            });
+                        },
+                        move |action, window, cx| {
+                            let s = slug_act.clone();
+                            v_act.update(cx, |this, cx| match action {
+                                CardAction::OpenDetail => this.open_app_detail(&s, cx),
+                                CardAction::Install => {
+                                    this.enqueue_install_by_slug(&s, false, false, window, cx)
+                                }
+                                CardAction::Update => this.enqueue_upgrade_by_slug(&s, window, cx),
+                            });
+                        },
+                    )
+                })),
+        )
+}

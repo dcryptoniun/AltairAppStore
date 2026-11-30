@@ -1,0 +1,18 @@
+name = "Altair Midnight (OLED)"
+mode = "dark"
+backdrop = "solid"
+
+[colors]
+background = "#000000"
+surface = "#0E0E11"
+surface_elevated = "#16161C"
+border = "#FFFFFF14"
+foreground = "#F8FAFC"
+muted_foreground = "#94A3B8"
+primary = "#6366F1"
+primary_foreground = "#FFFFFF"
+accent = "#22D3EE"
+accent_foreground = "#041E2B"
+success = "#22C55E"
+warning = "#F59E0B"
+danger = "#EF4444"

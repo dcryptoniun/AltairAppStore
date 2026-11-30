@@ -1,0 +1,18 @@
+name = "Catppuccin Mocha"
+mode = "dark"
+backdrop = "solid"
+
+[colors]
+background = "#1E1E2E"
+surface = "#24273A"
+surface_elevated = "#313244"
+border = "#45475A"
+foreground = "#CDD6F4"
+muted_foreground = "#A6ADC8"
+primary = "#89B4FA"
+primary_foreground = "#11111B"
+accent = "#94E2D5"
+accent_foreground = "#11111B"
+success = "#A6E3A1"
+warning = "#F9E2AF"
+danger = "#F38BA8"

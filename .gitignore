@@ -1,0 +1,26 @@
+# Rust build artifacts & locks
+/target/
+**/*.rs.bk
+*.pdb
+Cargo.lock
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local Altair runtime data & logs
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db.tmp
+*.toml.tmp
+
+# Private planning / internal blueprint docs (never push accidentally)
+Docs/
+Docs/altair_app_store_product_engineering_plan.md
+**/altair_app_store_product_engineering_plan.md

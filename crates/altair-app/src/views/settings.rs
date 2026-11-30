@@ -1,0 +1,504 @@
+use crate::app::AltairApp;
+use crate::components::filter_chip;
+use crate::state::AltairState;
+use altair_core::{BackdropMode, CardDensity, InstallScope, TargetArch, UpdateMode};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::*;
+
+/// Screen 8: Deep Settings & Customizations.
+pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let s = &state.settings;
+
+    v_flex()
+        .gap_5()
+        .w_full()
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_xl()
+                        .font_bold()
+                        .text_color(cx.theme().foreground)
+                        .child("Settings & Customization"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!(
+                            "Stored at {}{}",
+                            state.paths.config_path().display(),
+                            if state.paths.is_portable {
+                                " (Portable Mode)"
+                            } else {
+                                ""
+                            }
+                        )),
+                ),
+        )
+        // 1. Appearance & Themes
+        .child(settings_section(
+            "Appearance & Themes",
+            v_flex()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Built-in & Custom .toml Themes"),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .children(state.themes.iter().map(|t| {
+                                    let name = t.name.clone();
+                                    let active = s.theme_name.eq_ignore_ascii_case(&name);
+                                    let v = view.clone();
+                                    let chip_label = name.clone();
+                                    filter_chip(
+                                        &format!("thm-{}", name),
+                                        &chip_label,
+                                        active,
+                                        None,
+                                        cx,
+                                        move |window, cx| {
+                                            let n = name.clone();
+                                            v.update(cx, |app, cx| {
+                                                app.select_theme(&n, window, cx)
+                                            });
+                                        },
+                                    )
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Window Backdrop"),
+                        )
+                        .children(
+                            [
+                                ("Mica", BackdropMode::Mica),
+                                ("Acrylic", BackdropMode::Acrylic),
+                                ("Solid", BackdropMode::Solid),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, mode)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("bd-{lbl}"),
+                                    lbl,
+                                    s.backdrop == mode,
+                                    None,
+                                    cx,
+                                    move |window, cx| {
+                                        v.update(cx, |app, cx| app.set_backdrop(mode, window, cx));
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Card Density"),
+                        )
+                        .children(
+                            [
+                                ("Compact", CardDensity::Compact),
+                                ("Comfortable", CardDensity::Comfortable),
+                                ("Spacious", CardDensity::Spacious),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, d)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("dens-{lbl}"),
+                                    lbl,
+                                    s.card_density == d,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.card_density = d;
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(toggle_row(
+                    "set-reduced-motion",
+                    "Reduced Motion (disable spring/transition effects)",
+                    s.reduced_motion,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |checked, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.reduced_motion = checked;
+                                app.state.save_settings();
+                                cx.notify();
+                            });
+                        }
+                    },
+                )),
+            cx,
+        ))
+        // 2. Package Managers
+        .child(settings_section(
+            "Package Managers",
+            v_flex()
+                .gap_3()
+                .child(toggle_row(
+                    "pm-winget",
+                    "WinGet (Microsoft Official Source & source2.msix)",
+                    s.enable_winget,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.enable_winget = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "pm-scoop",
+                    "Scoop (Portable user-space apps, zero UAC)",
+                    s.enable_scoop,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.enable_scoop = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "pm-choco",
+                    "Chocolatey (Legacy / Enterprise packages)",
+                    s.enable_chocolatey,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.enable_chocolatey = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "pm-gh",
+                    "Direct GitHub Releases (Release notes & indie FOSS)",
+                    s.enable_github_releases,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.enable_github_releases = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                )),
+            cx,
+        ))
+        // 3. Auto-Updates & Smart Guards
+        .child(settings_section(
+            "Auto-Updates & Smart Guards",
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Update Policy"),
+                        )
+                        .children(
+                            [
+                                ("Manual Only", UpdateMode::Manual),
+                                ("Notify Me", UpdateMode::Notify),
+                                ("Silent Auto-Update", UpdateMode::SilentAuto),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, mode)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("upd-mode-{lbl}"),
+                                    lbl,
+                                    s.update_mode == mode,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.update_mode = mode;
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(toggle_row(
+                    "gd-gaming",
+                    "Pause updates while Gaming / Fullscreen app active",
+                    s.pause_on_gaming_fullscreen,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.pause_on_gaming_fullscreen = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "gd-metered",
+                    "Pause on Metered / Hotspot Wi-Fi",
+                    s.pause_on_metered_network,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.pause_on_metered_network = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "gd-battery",
+                    "Pause on Battery Saver (<30%)",
+                    s.pause_on_low_battery,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.pause_on_low_battery = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "gd-self",
+                    "Auto-ignore known self-updating apps (Discord, VS Code)",
+                    s.auto_ignore_self_updaters,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.auto_ignore_self_updaters = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                )),
+            cx,
+        ))
+        // 4. Install & Uninstall Defaults
+        .child(settings_section(
+            "Install & Uninstall Defaults",
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Default Scope"),
+                        )
+                        .children(
+                            [
+                                ("User (No UAC when possible)", InstallScope::User),
+                                ("Machine (All Users)", InstallScope::Machine),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, sc)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("scope-{lbl}"),
+                                    lbl,
+                                    s.install_scope == sc,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.install_scope = sc;
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Architecture"),
+                        )
+                        .children(
+                            [
+                                ("Auto", TargetArch::Auto),
+                                ("x64", TargetArch::X64),
+                                ("arm64", TargetArch::Arm64),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, arch)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("arch-{lbl}"),
+                                    lbl,
+                                    s.target_arch == arch,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.target_arch = arch;
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(toggle_row(
+                    "inst-portable",
+                    "Prefer Portable (Scoop) when available",
+                    s.prefer_portable_scoop,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.prefer_portable_scoop = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "inst-clean",
+                    "Offer Clean Uninstall Leftover Scan after uninstalling",
+                    s.clean_uninstall_scan,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.clean_uninstall_scan = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                )),
+            cx,
+        ))
+}
+
+fn settings_section(title: &str, body: impl IntoElement, cx: &App) -> Div {
+    div()
+        .p_5()
+        .rounded(px(12.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(title.to_string()),
+                )
+                .child(body),
+        )
+}
+
+fn toggle_row(
+    id: &str,
+    label: &str,
+    checked: bool,
+    cx: &App,
+    on_change: impl Fn(bool, &mut App) + 'static,
+) -> Div {
+    h_flex()
+        .justify_between()
+        .items_center()
+        .py_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().foreground)
+                .child(label.to_string()),
+        )
+        .child(
+            Switch::new(SharedString::from(id.to_string()))
+                .checked(checked)
+                .on_change(move |val, _, cx| on_change(*val, cx)),
+        )
+}

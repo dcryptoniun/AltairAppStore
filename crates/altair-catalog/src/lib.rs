@@ -1,0 +1,117 @@
+//! Local SQLite FTS5 catalog engine, `source2.msix` parser, and catalog sync for Altair App Store.
+
+pub mod db;
+pub mod seed;
+pub mod sync;
+pub mod winget_index;
+
+pub use db::{CatalogDb, CatalogStats};
+pub use seed::{load_bundled_curated_apps, load_bundled_starter_packs};
+pub use sync::{CatalogManifest, SyncOutcome, sync_from_manifest, verify_and_install_zst};
+pub use winget_index::{
+    WINGET_SOURCE2_URL, WingetIndexPackage, download_and_import_source2,
+    extract_db_from_msix_bytes, find_local_winget_db, parse_winget_sqlite,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use altair_core::{CatalogQuery, Category};
+    use rusqlite::Connection;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn seed_and_fts5_search() {
+        let mut db = CatalogDb::open_in_memory().unwrap();
+        let seeded = db.seed_bundled_if_needed().unwrap();
+        assert!(seeded >= 40);
+
+        let vlc = db
+            .query(&CatalogQuery {
+                text: "vlc".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(vlc.iter().any(|a| a.slug == "vlc"));
+
+        let foss_dev = db
+            .query(&CatalogQuery {
+                category: Some(Category::DeveloperTerminal),
+                foss_only: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(foss_dev.iter().any(|a| a.slug == "zed"));
+        assert!(!foss_dev.iter().any(|a| a.slug == "docker-desktop"));
+    }
+
+    #[test]
+    fn source2_msix_extract_and_import() {
+        let tmp_dir = std::env::temp_dir().join(format!("altair_test_{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let inner_db = tmp_dir.join("inner.db");
+        {
+            let conn = Connection::open(&inner_db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE packages (id TEXT, name TEXT, publisher TEXT, latest_version TEXT, moniker TEXT, tags TEXT);
+                 INSERT INTO packages VALUES ('Example.Tool', 'Example Tool', 'ExampleOrg', '1.2.3', 'ex', 'cli,rust');
+                 INSERT INTO packages VALUES ('VideoLAN.VLC', 'VLC Media Player', 'VideoLAN', '3.0.22', 'vlc', 'video');",
+            )
+            .unwrap();
+        }
+        let db_bytes = std::fs::read(&inner_db).unwrap();
+        let mut zip_buf = Vec::new();
+        {
+            let cursor = std::io::Cursor::new(&mut zip_buf);
+            let mut zip = zip::ZipWriter::new(cursor);
+            zip.start_file("Public/index.db", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&db_bytes).unwrap();
+            zip.finish().unwrap();
+        }
+
+        let extracted = extract_db_from_msix_bytes(&zip_buf, &tmp_dir.join("out.db")).unwrap();
+        let parsed = parse_winget_sqlite(&extracted, None).unwrap();
+        assert_eq!(parsed.len(), 2);
+
+        let mut catalog = CatalogDb::open_in_memory().unwrap();
+        catalog.seed_bundled_if_needed().unwrap();
+        catalog.upsert_winget_packages(&parsed).unwrap();
+
+        let curated_vlc = catalog.get_by_slug("vlc").unwrap().unwrap();
+        assert_eq!(curated_vlc.version, "3.0.22");
+        assert!(curated_vlc.is_curated);
+
+        let raw_hits = catalog
+            .query(&CatalogQuery {
+                text: "Example".into(),
+                include_raw_sources: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(raw_hits.len(), 1);
+        assert_eq!(raw_hits[0].sources.winget.as_deref(), Some("Example.Tool"));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn starter_packs_reference_valid_curated_slugs() {
+        let apps = load_bundled_curated_apps().unwrap();
+        let packs = load_bundled_starter_packs().unwrap();
+        assert_eq!(packs.len(), 4);
+        let slugs: std::collections::HashSet<&str> = apps.iter().map(|a| a.slug.as_str()).collect();
+        for pack in &packs {
+            assert!(!pack.app_slugs.is_empty());
+            for s in &pack.app_slugs {
+                assert!(
+                    slugs.contains(s.as_str()),
+                    "Starter pack '{}' references missing app slug '{}'",
+                    pack.slug,
+                    s
+                );
+            }
+        }
+    }
+}

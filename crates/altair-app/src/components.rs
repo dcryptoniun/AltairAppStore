@@ -1,0 +1,278 @@
+use altair_core::{BadgeKind, CatalogApp, InstalledApp, QueueTask, QueueTaskStatus};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// Palette of rich gradient-style squircle backgrounds for deterministic monogram fallback icons.
+const SQUIRCLE_PALETTE: &[(u32, u32)] = &[
+    (0x4F46_E5FF, 0xE0E7_FFFF), // Indigo
+    (0x0284_C7FF, 0xE0F2_FEFF), // Sky
+    (0x0596_69FF, 0xD1FA_E5FF), // Emerald
+    (0xD977_06FF, 0xFEF3_C7FF), // Amber
+    (0xDB27_77FF, 0xFCE7_F3FF), // Pink
+    (0x7C3A_EDFF, 0xEDE9_FEFF), // Violet
+    (0x0D94_88FF, 0xCCFB_F1FF), // Teal
+    (0xDC26_26FF, 0xFEE2_E2FF), // Rose
+];
+
+/// Renders Altair's official brand application icon from embedded PNG assets.
+pub fn altair_logo(size_px: f32) -> Img {
+    img("icons/altair.png")
+        .size(px(size_px))
+        .flex_shrink_0()
+        .rounded(px((size_px * 0.22).max(4.0)))
+}
+
+/// Renders a crisp squircle application icon with deterministic monogram & accent fill.
+pub fn app_squircle_icon(app: &CatalogApp, size_px: f32) -> Div {
+    let (bg_hex, fg_hex) = SQUIRCLE_PALETTE[app.accent_bucket()];
+    let radius = (size_px * 0.24).max(8.0);
+    let font_size = (size_px * 0.36).max(12.0);
+    div()
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .rounded(px(radius))
+        .bg(rgba(bg_hex))
+        .border_1()
+        .border_color(rgba(0xFFFF_FF28))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(rgba(fg_hex))
+        .text_size(px(font_size))
+        .font_bold()
+        .child(app.monogram())
+}
+
+/// Renders a compact pill badge (e.g., `FOSS`, `Portable`, `WinGet`).
+pub fn badge_pill(label: &str, text_color: Hsla, bg_color: Hsla) -> Div {
+    div()
+        .px_2()
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .bg(bg_color)
+        .text_color(text_color)
+        .text_xs()
+        .font_medium()
+        .child(label.to_string())
+}
+
+/// Renders a section heading with optional right-aligned subtitle or count.
+pub fn section_header(title: &str, subtitle: Option<&str>, cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .justify_between()
+        .items_baseline()
+        .child(
+            div()
+                .text_lg()
+                .font_semibold()
+                .text_color(cx.theme().foreground)
+                .child(title.to_string()),
+        )
+        .when_some(subtitle, |this, sub| {
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(sub.to_string()),
+            )
+        })
+}
+
+/// Action triggered by clicking the smart action button on an AppCard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAction {
+    OpenDetail,
+    Install,
+    Update,
+}
+
+/// Renders an interactive App Card with 48x48 squircle icon, badges, and smart action button.
+#[allow(clippy::too_many_arguments)]
+pub fn render_app_card(
+    id_prefix: &str,
+    app: &CatalogApp,
+    installed: Option<&InstalledApp>,
+    active_task: Option<&QueueTask>,
+    compact: bool,
+    cx: &App,
+    on_open_detail: impl Fn(&mut Window, &mut App) + 'static,
+    on_action: impl Fn(CardAction, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let primary = cx.theme().primary;
+    let accent = cx.theme().accent;
+    let success = cx.theme().success;
+    let muted_fg = cx.theme().muted_foreground;
+    let surface = cx.theme().popover;
+    let elevated = cx.theme().secondary;
+    let border = cx.theme().border;
+
+    let has_update = installed.is_some_and(|i| i.has_pending_update());
+    let is_installed = installed.is_some();
+
+    let (btn_label, action_kind, is_primary, is_success) = if has_update {
+        ("Update", CardAction::Update, true, false)
+    } else if is_installed {
+        ("Installed", CardAction::OpenDetail, false, true)
+    } else {
+        ("Get", CardAction::Install, true, false)
+    };
+
+    let pad = if compact { 12.0 } else { 16.0 };
+
+    div()
+        .id(SharedString::from(format!("{id_prefix}-card-{}", app.slug)))
+        .p(px(pad))
+        .rounded(px(12.0))
+        .bg(surface)
+        .border_1()
+        .border_color(border)
+        .cursor_pointer()
+        .hover(move |s| s.bg(elevated).border_color(primary.opacity(0.45)))
+        .on_click(move |_, window, cx| on_open_detail(window, cx))
+        .child(
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_start()
+                        .child(app_squircle_icon(app, if compact { 40.0 } else { 48.0 }))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(app.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted_fg)
+                                        .truncate()
+                                        .child(app.publisher.clone()),
+                                ),
+                        )
+                        .child(if let Some(task) = active_task {
+                            div()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(8.0))
+                                .bg(primary.opacity(0.18))
+                                .text_color(primary)
+                                .text_xs()
+                                .font_semibold()
+                                .child(match task.status {
+                                    QueueTaskStatus::Queued => "Queued".to_string(),
+                                    _ => format!("{:.0}%", task.progress),
+                                })
+                                .into_any_element()
+                        } else {
+                            let btn = Button::new(SharedString::from(format!(
+                                "{id_prefix}-btn-{}",
+                                app.slug
+                            )))
+                            .small()
+                            .label(btn_label);
+                            let btn = if is_primary {
+                                btn.primary()
+                            } else if is_success {
+                                btn.success().outline()
+                            } else {
+                                btn.outline()
+                            };
+                            btn.on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_action(action_kind, window, cx);
+                            })
+                            .into_any_element()
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted_fg)
+                        .overflow_hidden()
+                        .h(px(32.0))
+                        .child(app.summary.clone()),
+                )
+                .when_some(active_task, |this, task| {
+                    this.child(
+                        Progress::new(SharedString::from(format!("{id_prefix}-prog-{}", app.slug)))
+                            .value(task.progress),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .flex_wrap()
+                        .when(app.has_badge(BadgeKind::Foss), |this| {
+                            this.child(badge_pill("FOSS", success, success.opacity(0.14)))
+                        })
+                        .when(app.sources.portable_available, |this| {
+                            this.child(badge_pill("Portable", accent, accent.opacity(0.14)))
+                        })
+                        .when(app.sources.winget.is_some(), |this| {
+                            this.child(badge_pill("WinGet", muted_fg, elevated))
+                        })
+                        .when(!app.version.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .ml_auto()
+                                    .text_xs()
+                                    .text_color(muted_fg)
+                                    .child(format!("v{}", app.version)),
+                            )
+                        }),
+                ),
+        )
+}
+
+/// Renders a simple Lucide icon + label filter chip button.
+pub fn filter_chip(
+    id: &str,
+    label: &str,
+    active: bool,
+    icon: Option<IconName>,
+    cx: &App,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let primary = cx.theme().primary;
+    let primary_fg = cx.theme().primary_foreground;
+    let elevated = cx.theme().secondary;
+    let fg = cx.theme().foreground;
+    let border = cx.theme().border;
+
+    div()
+        .id(SharedString::from(id.to_string()))
+        .px_3()
+        .py_1p5()
+        .rounded_full()
+        .cursor_pointer()
+        .border_1()
+        .border_color(if active { primary } else { border })
+        .bg(if active { primary } else { elevated })
+        .text_color(if active { primary_fg } else { fg })
+        .text_xs()
+        .font_medium()
+        .hover(move |s| s.opacity(0.9))
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .child(
+            h_flex()
+                .gap_1p5()
+                .items_center()
+                .when_some(icon, |this, ic| this.child(Icon::new(ic).small()))
+                .child(label.to_string()),
+        )
+}

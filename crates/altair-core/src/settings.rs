@@ -1,0 +1,289 @@
+use crate::error::Result;
+use crate::models::PackageSourceKind;
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Preferred installation scope passed to WinGet / installers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InstallScope {
+    #[default]
+    User,
+    Machine,
+}
+
+impl InstallScope {
+    pub const fn as_winget_arg(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Machine => "machine",
+        }
+    }
+}
+
+/// Preferred CPU architecture for package installers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TargetArch {
+    #[default]
+    Auto,
+    X64,
+    Arm64,
+    X86,
+}
+
+/// Auto-update policy mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateMode {
+    Manual,
+    #[default]
+    Notify,
+    SilentAuto,
+}
+
+/// Update check schedule interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateSchedule {
+    OnStartup,
+    Every4Hours,
+    #[default]
+    Every6Hours,
+    Every12Hours,
+    Every24Hours,
+}
+
+/// Window backdrop surface mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackdropMode {
+    #[default]
+    Mica,
+    Acrylic,
+    Solid,
+}
+
+/// Card layout density preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CardDensity {
+    Compact,
+    #[default]
+    Comfortable,
+    Spacious,
+}
+
+/// Resolved filesystem paths for Altair (`%LocalAppData%\com.dc.Altair` or portable side-by-side).
+#[derive(Debug, Clone)]
+pub struct AppPaths {
+    pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
+    pub is_portable: bool,
+}
+
+impl AppPaths {
+    /// Resolves Altair directories, honoring portable mode if `altair.portable` exists next to the executable.
+    pub fn resolve() -> Result<Self> {
+        if let Ok(exe_path) = std::env::current_exe()
+            && let Some(exe_dir) = exe_path.parent()
+            && exe_dir.join("altair.portable").exists()
+        {
+            let data_dir = exe_dir.join("data");
+            let cache_dir = exe_dir.join("cache");
+            return Self::ensure_dirs(data_dir, cache_dir, true);
+        }
+
+        let dirs = ProjectDirs::from("com", "dc", "Altair").ok_or_else(|| {
+            crate::error::AltairError::Config(
+                "Could not resolve Windows LocalAppData directory".into(),
+            )
+        })?;
+        let data_dir = dirs.data_local_dir().to_path_buf();
+        let cache_dir = dirs.cache_dir().to_path_buf();
+        Self::ensure_dirs(data_dir, cache_dir, false)
+    }
+
+    /// Creates an isolated `AppPaths` rooted at a temporary or custom path (useful for tests).
+    pub fn from_root(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref();
+        Self::ensure_dirs(root.join("data"), root.join("cache"), true)
+    }
+
+    fn ensure_dirs(data_dir: PathBuf, cache_dir: PathBuf, is_portable: bool) -> Result<Self> {
+        fs::create_dir_all(&data_dir)?;
+        fs::create_dir_all(&cache_dir)?;
+        fs::create_dir_all(cache_dir.join("icons"))?;
+        fs::create_dir_all(data_dir.join("themes"))?;
+        fs::create_dir_all(data_dir.join("logs"))?;
+        Ok(Self {
+            data_dir,
+            cache_dir,
+            is_portable,
+        })
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.data_dir.join("settings.toml")
+    }
+
+    pub fn catalog_db_path(&self) -> PathBuf {
+        self.data_dir.join("catalog.sqlite")
+    }
+
+    pub fn winget_index_db_path(&self) -> PathBuf {
+        self.cache_dir.join("winget_source2.db")
+    }
+
+    pub fn icons_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("icons")
+    }
+
+    pub fn themes_dir(&self) -> PathBuf {
+        self.data_dir.join("themes")
+    }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data_dir.join("logs")
+    }
+}
+
+/// Complete user configuration persisted in `settings.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AltairSettings {
+    // Appearance & Themes
+    pub theme_name: String,
+    pub backdrop: BackdropMode,
+    pub sync_windows_accent: bool,
+    pub custom_accent_hex: Option<String>,
+    pub card_density: CardDensity,
+    pub font_scale: f32,
+    pub reduced_motion: bool,
+    pub sidebar_collapsed: bool,
+
+    // Package Managers
+    pub enable_winget: bool,
+    pub enable_scoop: bool,
+    pub enable_chocolatey: bool,
+    pub enable_github_releases: bool,
+    pub source_priority: Vec<PackageSourceKind>,
+    pub raw_search_all_sources: bool,
+
+    // Auto-Updates & Smart Guards
+    pub update_mode: UpdateMode,
+    pub update_schedule: UpdateSchedule,
+    pub pause_on_gaming_fullscreen: bool,
+    pub pause_on_metered_network: bool,
+    pub pause_on_low_battery: bool,
+    pub quiet_hours_enabled: bool,
+    pub quiet_hours_start: String,
+    pub quiet_hours_end: String,
+    pub auto_ignore_self_updaters: bool,
+
+    // Install & Uninstall Defaults
+    pub install_scope: InstallScope,
+    pub target_arch: TargetArch,
+    pub custom_install_dir: Option<String>,
+    pub prefer_portable_scoop: bool,
+    pub clean_uninstall_scan: bool,
+
+    // Network & Performance
+    pub max_parallel_downloads: u8,
+    pub bandwidth_limit_kbps: Option<u32>,
+    pub proxy_url: Option<String>,
+    pub cache_limit_mb: u32,
+
+    // System Integration
+    pub start_minimized_to_tray: bool,
+    pub launch_at_login: bool,
+    pub toast_notifications: bool,
+
+    // User state lists
+    pub pinned_packages: Vec<String>,
+    pub ignored_packages: Vec<String>,
+    pub skipped_versions: Vec<(String, String)>,
+}
+
+impl Default for AltairSettings {
+    fn default() -> Self {
+        Self {
+            theme_name: "Altair Midnight (OLED)".to_string(),
+            backdrop: BackdropMode::Mica,
+            sync_windows_accent: false,
+            custom_accent_hex: None,
+            card_density: CardDensity::Comfortable,
+            font_scale: 1.0,
+            reduced_motion: false,
+            sidebar_collapsed: false,
+
+            enable_winget: true,
+            enable_scoop: true,
+            enable_chocolatey: false,
+            enable_github_releases: true,
+            source_priority: vec![
+                PackageSourceKind::Winget,
+                PackageSourceKind::Scoop,
+                PackageSourceKind::GitHub,
+                PackageSourceKind::Chocolatey,
+            ],
+            raw_search_all_sources: false,
+
+            update_mode: UpdateMode::Notify,
+            update_schedule: UpdateSchedule::Every6Hours,
+            pause_on_gaming_fullscreen: true,
+            pause_on_metered_network: true,
+            pause_on_low_battery: true,
+            quiet_hours_enabled: false,
+            quiet_hours_start: "23:00".to_string(),
+            quiet_hours_end: "08:00".to_string(),
+            auto_ignore_self_updaters: true,
+
+            install_scope: InstallScope::User,
+            target_arch: TargetArch::Auto,
+            custom_install_dir: None,
+            prefer_portable_scoop: false,
+            clean_uninstall_scan: true,
+
+            max_parallel_downloads: 3,
+            bandwidth_limit_kbps: None,
+            proxy_url: None,
+            cache_limit_mb: 512,
+
+            start_minimized_to_tray: false,
+            launch_at_login: false,
+            toast_notifications: true,
+
+            pinned_packages: Vec::new(),
+            ignored_packages: Vec::new(),
+            skipped_versions: Vec::new(),
+        }
+    }
+}
+
+impl AltairSettings {
+    /// Loads settings from `path`, returning defaults if the file does not exist yet.
+    pub fn load(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            let defaults = Self::default();
+            defaults.save(path)?;
+            return Ok(defaults);
+        }
+        let raw = fs::read_to_string(path)?;
+        Ok(toml::from_str(&raw)?)
+    }
+
+    /// Saves settings atomically via a temporary file rename.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let serialized = toml::to_string_pretty(self)?;
+        let tmp_path = path.with_extension("toml.tmp");
+        fs::write(&tmp_path, serialized)?;
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    }
+}

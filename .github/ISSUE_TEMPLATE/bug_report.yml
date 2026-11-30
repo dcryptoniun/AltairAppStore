@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a bug or crash in Altair App Store
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Altair
+        2. Navigate to ...
+        3. Click ...
+    validations:
+      required: true
+  - type: input
+    id: windows-version
+    attributes:
+      label: Windows Version
+      placeholder: Windows 11 24H2 (x64)
+    validations:
+      required: true
