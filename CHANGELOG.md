@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native Windows desktop notifications alongside in-app toast alerts for background update checks and queued package completions/failures, plus a Settings **Test Notification** action.
 - Bulk **Update Selected** and **Uninstall Selected** actions in the Library view.
 - Windows Setup Installer packaging (`packaging/windows/altair-setup.iss` & `packaging/windows/build-installer.ps1`) integrated into `.github/workflows/release.yml` to publish `altair-vX.Y.Z-windows-x64-setup.exe` alongside the Portable ZIP, Standalone EXE, and `SHA256SUMS.txt`.
+- Live WinGet repository search (`winget search`) with automatic debounce in the global Search bar and `Ctrl+K` Command Palette, allowing instant discovery and installation of any non-curated WinGet package (such as `JRSoftware.InnoSetup`).
+- Spaceless substring & WinGet-ID matching in SQLite catalog search plus full `source2.msix` indexing (removed the 4,000-package cap).
 
 ### Changed
 - Command Palette trigger button in the TitleBar now displays descriptive text (`Commands (<shortcut>)`) with terminal icon instead of the shortcut key alone.

@@ -1,5 +1,5 @@
 use crate::components::{altair_logo, animate_enter, animate_fade};
-use crate::state::{AltairState, Screen, ShortcutAction};
+use crate::state::{AltairState, Screen, ShortcutAction, winget_hit_to_catalog_app};
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::tray::{TrayController, TrayEvent};
 use crate::views;
@@ -74,13 +74,17 @@ impl AltairApp {
                         this.state.previous_screen = this.state.screen.clone();
                         this.state.screen = Screen::Browse;
                     }
+                    this.trigger_live_winget_search(&q, 350, cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
+                    let q = state_entity.read(cx).value().to_string();
+                    this.state.search_text = q.clone();
                     this.state.refresh_browse_results();
                     if this.state.screen != Screen::Library {
                         this.navigate(Screen::Browse, cx);
                     }
+                    this.trigger_live_winget_search(&q, 0, cx);
                     cx.notify();
                 }
                 _ => {}
@@ -92,20 +96,19 @@ impl AltairApp {
             window,
             |this, state_entity, event, _, cx| match event {
                 InputEvent::Change => {
-                    this.palette_query = state_entity.read(cx).value().to_string();
+                    let q = state_entity.read(cx).value().to_string();
+                    this.palette_query = q.clone();
+                    this.trigger_live_winget_search(&q, 350, cx);
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
-                    let q = state_entity.read(cx).value().trim().to_ascii_lowercase();
-                    if let Some(first) = this.state.curated_apps.iter().find(|a| {
-                        q.is_empty()
-                            || a.name.to_ascii_lowercase().contains(&q)
-                            || a.slug.to_ascii_lowercase().contains(&q)
-                            || a.publisher.to_ascii_lowercase().contains(&q)
-                    }) {
+                    let q = state_entity.read(cx).value().trim().to_string();
+                    if let Some(first) = this.state.matching_palette_apps(&q).first().copied() {
                         let slug = first.slug.clone();
                         this.state.command_palette_open = false;
                         this.open_app_detail(&slug, cx);
+                    } else if q.len() >= 2 {
+                        this.trigger_live_winget_search(&q, 0, cx);
                     }
                 }
                 _ => {}
@@ -824,7 +827,7 @@ impl AltairApp {
                     .bytes()
                     .await?;
                 let extracted = altair_catalog::extract_db_from_msix_bytes(&bytes, &dest_db)?;
-                let packages = altair_catalog::parse_winget_sqlite(&extracted, Some(4000))?;
+                let packages = altair_catalog::parse_winget_sqlite(&extracted, None)?;
                 let mut guard = db
                     .lock()
                     .map_err(|_| anyhow::anyhow!("Catalog lock poisoned"))?;
@@ -921,26 +924,66 @@ impl AltairApp {
         }
     }
 
+    /// Queries the live `winget` CLI catalog asynchronously with debouncing for arbitrary apps.
+    pub fn trigger_live_winget_search(
+        &mut self,
+        query: &str,
+        debounce_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.live_search_seq = self.state.live_search_seq.wrapping_add(1);
+        let seq = self.state.live_search_seq;
+        let trimmed = query.trim().to_string();
+
+        if trimmed.len() < 2 || !self.state.settings.enable_winget {
+            self.state.searching_winget = false;
+            self.state.live_winget_query.clear();
+            self.state.live_winget_results.clear();
+            self.state.refresh_browse_results();
+            return;
+        }
+
+        if self.state.live_winget_query.eq_ignore_ascii_case(&trimmed)
+            && !self.state.live_winget_results.is_empty()
+        {
+            return;
+        }
+
+        self.state.searching_winget = true;
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            if debounce_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
+            }
+            let hits = WingetProvider::new()
+                .search_packages(&trimmed, 36)
+                .await
+                .unwrap_or_default();
+            let _ = tx.send((trimmed, hits));
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((searched_q, hits)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    if app.state.live_search_seq != seq {
+                        return;
+                    }
+                    app.state.searching_winget = false;
+                    app.state.live_winget_query = searched_q;
+                    app.state.live_winget_results =
+                        hits.into_iter().map(winget_hit_to_catalog_app).collect();
+                    app.state.refresh_browse_results();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn resolve_catalog_app(&self, slug: &str) -> Option<CatalogApp> {
-        self.state
-            .curated_apps
-            .iter()
-            .find(|a| a.slug == slug)
-            .cloned()
-            .or_else(|| {
-                self.state
-                    .browse_results
-                    .iter()
-                    .find(|a| a.slug == slug)
-                    .cloned()
-            })
-            .or_else(|| {
-                self.state
-                    .db
-                    .lock()
-                    .ok()
-                    .and_then(|db| db.get_by_slug(slug).ok().flatten())
-            })
+        self.state.resolve_catalog_app(slug)
     }
 
     pub fn enqueue_install_by_slug(

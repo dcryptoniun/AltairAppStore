@@ -9,6 +9,16 @@ use tokio::sync::mpsc;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// A live search hit returned by `winget search`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WingetSearchHit {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub match_hint: String,
+    pub source: String,
+}
+
 /// WinGet CLI package manager provider.
 #[derive(Debug, Default, Clone)]
 pub struct WingetProvider;
@@ -16,6 +26,49 @@ pub struct WingetProvider;
 impl WingetProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    /// Queries the live WinGet catalog via `winget search`.
+    pub async fn search_packages(&self, query: &str, limit: usize) -> Result<Vec<WingetSearchHit>> {
+        let trimmed = query.trim();
+        if trimmed.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let mut cmd = Command::new("winget");
+        cmd.args([
+            "search",
+            "--query",
+            trimmed,
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let output = cmd
+            .output()
+            .await
+            .context("Failed to execute winget search")?;
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        if !output.status.success() {
+            if stdout.contains("No package found") {
+                return Ok(Vec::new());
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stdout.trim().is_empty() {
+                return Err(anyhow!(
+                    "winget search exited with {}: {}",
+                    output.status,
+                    stderr
+                ));
+            }
+        }
+        let mut hits = parse_winget_search_table(&stdout);
+        hits.truncate(limit);
+        Ok(hits)
     }
 
     async fn run_capture(args: &[&str]) -> Result<String> {
@@ -297,6 +350,33 @@ pub fn parse_winget_upgrade_table(output: &str) -> Vec<PackageUpdateInfo> {
         .collect()
 }
 
+/// Parses `winget search` output into `WingetSearchHit` items, prioritizing `winget` source.
+pub fn parse_winget_search_table(output: &str) -> Vec<WingetSearchHit> {
+    let mut hits: Vec<WingetSearchHit> = parse_fixed_width_table(output)
+        .into_iter()
+        .filter(|r| !r.id.is_empty())
+        .map(|r| WingetSearchHit {
+            id: r.id,
+            name: r.name,
+            version: r.version,
+            match_hint: r.available,
+            source: if r.source.is_empty() {
+                "winget".to_string()
+            } else {
+                r.source
+            },
+        })
+        .collect();
+    hits.sort_by_key(|h| {
+        if h.source.eq_ignore_ascii_case("winget") {
+            0
+        } else {
+            1
+        }
+    });
+    hits
+}
+
 struct ParsedRow {
     name: String,
     id: String,
@@ -337,7 +417,12 @@ fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
     let Some(ver_col) = header.find("Version") else {
         return Vec::new();
     };
-    let avail_col = header.find("Available");
+    let avail_col = header.find("Available").or_else(|| {
+        header
+            .match_indices("Match")
+            .map(|(i, _)| i)
+            .find(|&i| i == 0 || header.as_bytes()[i - 1] == b' ')
+    });
     let source_col = header.find("Source");
 
     let mut results = Vec::new();

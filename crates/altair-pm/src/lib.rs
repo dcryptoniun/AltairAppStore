@@ -21,7 +21,10 @@ pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressE
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scoop::ScoopProvider;
 pub use startup::{build_run_command, is_launch_at_login_registered, sync_launch_at_login};
-pub use winget::{WingetProvider, parse_winget_list_table, parse_winget_upgrade_table};
+pub use winget::{
+    WingetProvider, WingetSearchHit, parse_winget_list_table, parse_winget_search_table,
+    parse_winget_upgrade_table,
+};
 
 use altair_core::{CatalogApp, InstalledApp};
 use std::collections::HashMap;
@@ -109,5 +112,24 @@ mod tests {
         assert_eq!(upgrades.len(), 2);
         assert_eq!(upgrades[1].package_id, "Git.Git");
         assert_eq!(upgrades[1].available_version, "2.47.1");
+    }
+
+    #[test]
+    fn parse_winget_search_with_and_without_match_column() {
+        let with_match = "\r\nName          Id                         Version    Match          Source\r\n-------------------------------------------------------------------------\r\nInno Setup 6  JRSoftware.InnoSetup       6.7.3                     winget\r\ninnoextract   dscharrer.innoextract      1.9        Tag: innosetup winget\r\n";
+        let hits = parse_winget_search_table(with_match);
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].id, "JRSoftware.InnoSetup");
+        assert_eq!(hits[0].version, "6.7.3");
+        assert_eq!(hits[0].match_hint, "");
+        assert_eq!(hits[0].source, "winget");
+        assert_eq!(hits[1].match_hint, "Tag: innosetup");
+
+        let exact_id = "\r\nName         Id                     Version Source\r\n---------------------------------------------------\r\nInno Setup 6 JRSoftware.InnoSetup   6.7.3   winget\r\nInno Setup 7 JRSoftware.InnoSetup.7 7.1.1   winget\r\n";
+        let hits2 = parse_winget_search_table(exact_id);
+        assert_eq!(hits2.len(), 2);
+        assert_eq!(hits2[0].name, "Inno Setup 6");
+        assert_eq!(hits2[0].id, "JRSoftware.InnoSetup");
+        assert_eq!(hits2[1].id, "JRSoftware.InnoSetup.7");
     }
 }
