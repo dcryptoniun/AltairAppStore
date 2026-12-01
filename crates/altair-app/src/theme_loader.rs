@@ -1,6 +1,6 @@
 use altair_core::{AltairThemeDef, BackdropMode, ThemePolarity, parse_hex_u32_rgba};
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, Window, WindowBackgroundAppearance, rgba};
+use gpui_kit::{App, Hsla, Window, WindowBackgroundAppearance, rgb, rgba};
 use std::path::Path;
 
 const BUILTIN_THEMES: &[&str] = &[
@@ -102,6 +102,7 @@ pub fn apply_theme(
         theme.colors.success = success;
         theme.colors.warning = warning;
         theme.colors.danger = danger;
+        theme.colors.danger_foreground = rgb(0xFF_FF_FF).into();
         theme.colors.ring = primary;
     });
 

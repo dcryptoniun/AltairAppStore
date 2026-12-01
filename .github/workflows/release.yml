@@ -123,30 +123,24 @@ jobs:
       - name: Build release binary
         run: cargo build --release -p altair-app
 
-      - name: Package portable ZIP, standalone EXE & SHA-256 checksums
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $found = (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue) -or (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -or (Test-Path "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Package Setup Installer, Portable ZIP, Standalone EXE & SHA-256 checksums
         shell: pwsh
         env:
           TAG: ${{ needs.detect-version-change.outputs.tag }}
         run: |
-          $stage = "dist/altair-portable-win64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target/release/altair.exe" "$stage/altair.exe"
-          Copy-Item "target/release/altair.exe" "dist/altair-$env:TAG-windows-x64.exe"
-          New-Item -ItemType File -Force -Path "$stage/altair.portable" | Out-Null
-          Copy-Item "LICENSE-MIT" "$stage/LICENSE-MIT"
-          Copy-Item "LICENSE-APACHE" "$stage/LICENSE-APACHE"
-          Copy-Item "README.md" "$stage/README.md"
+          & ./packaging/windows/build-installer.ps1 -SkipBuild -OutputDir "dist"
 
+          $setupName = "altair-$env:TAG-windows-x64-setup.exe"
           $zipName = "altair-$env:TAG-windows-x64-portable.zip"
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$zipName" -Force
-
-          $hZip = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
-          $hExe = (Get-FileHash "dist/altair-$env:TAG-windows-x64.exe" -Algorithm SHA256).Hash.ToLower()
-          @(
-            "$hZip  $zipName"
-            "$hExe  altair-$env:TAG-windows-x64.exe"
-          ) | Out-File -Encoding ascii "dist/SHA256SUMS.txt"
-
+          $exeName = "altair-$env:TAG-windows-x64.exe"
           $notes = Get-Content dist_notes.md -Raw
           $bodyLines = @(
             "## What's Changed in $env:TAG"
@@ -155,8 +149,9 @@ jobs:
             ""
             "---"
             "### Downloads & Verification"
+            "- **Windows Setup Installer (Recommended):** ``$setupName`` (Start Menu shortcut, optional auto-start, uninstaller)"
             "- **Portable ZIP:** ``$zipName`` (extract anywhere and run ``altair.exe``)"
-            "- **Standalone EXE:** ``altair-$env:TAG-windows-x64.exe``"
+            "- **Standalone EXE:** ``$exeName``"
             "- **SHA-256 Checksums:** See ``SHA256SUMS.txt``"
           )
           ($bodyLines -join "`n") | Set-Content -Encoding utf8 "dist/release_body.md"
@@ -171,6 +166,7 @@ jobs:
           draft: false
           prerelease: false
           files: |
+            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64.exe
             dist/SHA256SUMS.txt

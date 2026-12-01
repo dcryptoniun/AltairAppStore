@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Subtle `EffectTransition` screen entrance, floating queue pill, and command palette fade animations respecting the Reduced Motion setting.
 - Discover view live summary strip showing curated/installed counts, clickable pending update badge, and quick refresh button.
 - Press-Enter in the Command Palette opens the top matching app directly, alongside clear active status pills, spinners, and determinate/indeterminate progress bars across Detail, Library, Updates, Queue, and App Cards.
+- Live Windows Smart Guards runtime detector (`altair-pm/src/guards.rs`) checking gaming/fullscreen mode, metered/hotspot networks, battery saver / low battery (<30%), and configurable Quiet Hours (`HH:MM`–`HH:MM` overnight-aware).
+- Native Win32 ToolHelp running-process detection highlighting active applications with a `Running` badge in Updates and Library.
+- In-app Auto-Update Scheduler honoring `Manual` / `Notify` / `SilentAuto` policy, `UpdateSchedule` cadence (`On Startup`, `Every 4h/6h/12h/24h`), Smart Guard pauses, self-updater auto-ignore, and skipping running apps during silent background updates.
+- Settings controls for update check cadence, Quiet Hours window presets, and live Smart Guard system diagnostics.
+- Windows System Tray integration (`tray.rs`) with minimize-to-tray on close, Start in Window vs. Start Minimized to Tray (`--minimized`) startup modes, and Tray context menu (`Open`, `Check for Updates`, `Quit`).
+- Windows sign-in auto-start registration (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) via `altair-pm/src/startup.rs` and Settings toggles.
+- Native Windows desktop notifications alongside in-app toast alerts for background update checks and queued package completions/failures, plus a Settings **Test Notification** action.
+- Bulk **Update Selected** and **Uninstall Selected** actions in the Library view.
+- Windows Setup Installer packaging (`packaging/windows/altair-setup.iss` & `packaging/windows/build-installer.ps1`) integrated into `.github/workflows/release.yml` to publish `altair-vX.Y.Z-windows-x64-setup.exe` alongside the Portable ZIP, Standalone EXE, and `SHA256SUMS.txt`.
 
 ### Changed
 - Command Palette trigger button in the TitleBar now displays descriptive text (`Commands (<shortcut>)`) with terminal icon instead of the shortcut key alone.
@@ -29,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - TitleBar Search box and right-side Sponsor, Commands, and Refresh buttons now block window-drag hit testing (`.occlude()`) so clicks register reliably on Windows.
-- Sidebar pending updates counter now renders as an inline rounded pill badge instead of an absolutely-positioned overlay that clipped on the right edge.
+- Sidebar pending updates counter now renders as an inline rounded pill badge with high-contrast white numerals on crimson background across all themes (`danger_foreground` set explicitly in `theme_loader.rs`).
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure toasts, status banners, and automatic inventory refreshes.
 
 [Unreleased]: https://github.com/dcryptoniun/AltairAppStore/HEAD

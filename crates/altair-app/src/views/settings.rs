@@ -3,8 +3,10 @@ use crate::components::{badge_pill, filter_chip};
 use crate::state::{AltairState, ShortcutAction};
 use altair_core::{
     BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, TargetArch, UpdateMode,
+    UpdateSchedule,
 };
-use gpui_kit::component::button::Button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -281,6 +283,46 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                             }),
                         ),
                 )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Check Schedule"),
+                        )
+                        .children(
+                            [
+                                UpdateSchedule::OnStartup,
+                                UpdateSchedule::Every4Hours,
+                                UpdateSchedule::Every6Hours,
+                                UpdateSchedule::Every12Hours,
+                                UpdateSchedule::Every24Hours,
+                            ]
+                            .into_iter()
+                            .map(|sched| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("upd-sched-{sched:?}"),
+                                    sched.display_label(),
+                                    s.update_schedule == sched,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.update_schedule = sched;
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
                 .child(toggle_row(
                     "gd-gaming",
                     "Pause updates while Gaming / Fullscreen app active",
@@ -291,6 +333,7 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         move |c, cx| {
                             v.update(cx, |app, cx| {
                                 app.state.settings.pause_on_gaming_fullscreen = c;
+                                app.state.refresh_guard_status();
                                 app.state.save_settings();
                                 cx.notify();
                             })
@@ -307,6 +350,7 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         move |c, cx| {
                             v.update(cx, |app, cx| {
                                 app.state.settings.pause_on_metered_network = c;
+                                app.state.refresh_guard_status();
                                 app.state.save_settings();
                                 cx.notify();
                             })
@@ -323,12 +367,77 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         move |c, cx| {
                             v.update(cx, |app, cx| {
                                 app.state.settings.pause_on_low_battery = c;
+                                app.state.refresh_guard_status();
                                 app.state.save_settings();
                                 cx.notify();
                             })
                         }
                     },
                 ))
+                .child(toggle_row(
+                    "gd-quiet",
+                    &format!(
+                        "Quiet Hours ({}–{})",
+                        s.quiet_hours_start, s.quiet_hours_end
+                    ),
+                    s.quiet_hours_enabled,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.quiet_hours_enabled = c;
+                                app.state.refresh_guard_status();
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Quiet Window"),
+                        )
+                        .children(
+                            [
+                                ("23:00", "08:00", "Night (23:00–08:00)"),
+                                ("22:00", "07:00", "Early (22:00–07:00)"),
+                                ("00:00", "06:00", "Deep Night (00:00–06:00)"),
+                                ("09:00", "17:00", "Work Hours (09:00–17:00)"),
+                            ]
+                            .into_iter()
+                            .map(|(st, en, lbl)| {
+                                let v = view.clone();
+                                let active =
+                                    s.quiet_hours_start == st && s.quiet_hours_end == en;
+                                filter_chip(
+                                    &format!("qh-{st}-{en}"),
+                                    lbl,
+                                    active,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.quiet_hours_enabled = true;
+                                            app.state.settings.quiet_hours_start = st.to_string();
+                                            app.state.settings.quiet_hours_end = en.to_string();
+                                            app.state.refresh_guard_status();
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
                 .child(toggle_row(
                     "gd-self",
                     "Auto-ignore known self-updating apps (Discord, VS Code)",
@@ -344,7 +453,89 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                             })
                         }
                     },
-                )),
+                ))
+                .child({
+                    let g = &state.guard_status;
+                    let power_lbl = match (g.on_ac_power, g.battery_percent) {
+                        (true, Some(p)) => format!("Power: AC ({p}%)"),
+                        (true, None) => "Power: AC".to_string(),
+                        (false, Some(p)) => format!("Power: Battery {p}%"),
+                        (false, None) => "Power: Battery".to_string(),
+                    };
+                    let net_lbl = if g.is_metered_network {
+                        "Network: Metered".to_string()
+                    } else {
+                        "Network: Unrestricted".to_string()
+                    };
+                    let fs_lbl = if g.is_gaming_or_fullscreen {
+                        "Fullscreen: Active".to_string()
+                    } else {
+                        "Fullscreen: Idle".to_string()
+                    };
+                    let v_chk = view.clone();
+                    div()
+                        .mt_1()
+                        .p_3()
+                        .rounded(px(8.0))
+                        .bg(cx.theme().secondary)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(badge_pill(
+                                            &if g.is_clear() {
+                                                "Guards: All Clear".to_string()
+                                            } else {
+                                                format!("Guards Paused: {}", g.summary_reasons())
+                                            },
+                                            if g.is_clear() {
+                                                cx.theme().accent
+                                            } else {
+                                                cx.theme().warning
+                                            },
+                                            if g.is_clear() {
+                                                cx.theme().accent.opacity(0.14)
+                                            } else {
+                                                cx.theme().warning.opacity(0.16)
+                                            },
+                                        ))
+                                        .child(badge_pill(
+                                            &power_lbl,
+                                            cx.theme().muted_foreground,
+                                            cx.theme().popover,
+                                        ))
+                                        .child(badge_pill(
+                                            &net_lbl,
+                                            cx.theme().muted_foreground,
+                                            cx.theme().popover,
+                                        ))
+                                        .child(badge_pill(
+                                            &fs_lbl,
+                                            cx.theme().muted_foreground,
+                                            cx.theme().popover,
+                                        )),
+                                )
+                                .child(
+                                    Button::new("set-recheck-guards")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .label("Re-check Now")
+                                        .on_click(move |_, _, cx| {
+                                            v_chk.update(cx, |app, cx| {
+                                                app.recheck_guards_and_processes(cx);
+                                            });
+                                        }),
+                                ),
+                        )
+                }),
             cx,
         ))
         // 4. Install & Uninstall Defaults
@@ -502,22 +693,184 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                     view.clone(),
                     cx,
                 ))
-                .child(
+                .child({
+                    let v_reset = view.clone();
                     h_flex().justify_end().child(
                         Button::new("sc-reset")
                             .outline()
                             .xsmall()
                             .label("Reset Shortcuts to Defaults")
                             .on_click(move |_, _, cx| {
-                                view.update(cx, |app, cx| {
+                                v_reset.update(cx, |app, cx| {
                                     app.state.settings.shortcuts = KeyboardShortcuts::default();
                                     app.state.capturing_shortcut = None;
                                     app.state.save_settings();
                                     cx.notify();
                                 });
                             }),
-                    ),
-                ),
+                    )
+                }),
+            cx,
+        ))
+        // 6. System Integration, Startup & Notifications
+        .child(settings_section(
+            "System Integration, Startup & Notifications",
+            v_flex()
+                .gap_3()
+                .child(toggle_row(
+                    "sys-autostart",
+                    "Auto-start Altair when signing in to Windows",
+                    s.launch_at_login,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| app.set_launch_at_login(c, cx));
+                        }
+                    },
+                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Startup Mode"),
+                        )
+                        .children(
+                            [
+                                ("Start in Window", false),
+                                ("Start Minimized to Tray", true),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, minimized)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("sys-start-min-{minimized}"),
+                                    lbl,
+                                    s.start_minimized_to_tray == minimized,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.set_start_minimized(minimized, cx)
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(toggle_row(
+                    "sys-close-tray",
+                    "Minimize to System Tray when closing window (×)",
+                    s.minimize_to_tray_on_close,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.minimize_to_tray_on_close = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "sys-toasts",
+                    "Enable Desktop & In-App Notifications",
+                    s.toast_notifications,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.toast_notifications = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child({
+                    let startup_registered = altair_pm::is_launch_at_login_registered();
+                    let v_test = view.clone();
+                    let v_hide = view.clone();
+                    let v_quit = view.clone();
+                    div()
+                        .mt_1()
+                        .p_3()
+                        .rounded(px(8.0))
+                        .bg(cx.theme().secondary)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(badge_pill(
+                                    if startup_registered {
+                                        "Windows Startup: Registered"
+                                    } else {
+                                        "Windows Startup: Not Registered"
+                                    },
+                                    if startup_registered {
+                                        cx.theme().accent
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    },
+                                    if startup_registered {
+                                        cx.theme().accent.opacity(0.14)
+                                    } else {
+                                        cx.theme().popover
+                                    },
+                                ))
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .flex_wrap()
+                                        .child(
+                                            Button::new("sys-test-toast")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::Bell)
+                                                .label("Test Notification")
+                                                .on_click(move |_, _, cx| {
+                                                    v_test.update(cx, |app, cx| {
+                                                        app.send_test_notification(cx);
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("sys-hide-tray")
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Hide to Tray")
+                                                .on_click(move |_, window, cx| {
+                                                    v_hide.update(cx, |app, _cx| {
+                                                        app.hide_to_tray(window);
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("sys-quit-app")
+                                                .danger()
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Quit Altair")
+                                                .on_click(move |_, _, cx| {
+                                                    v_quit.update(cx, |app, cx| {
+                                                        app.quit_app(cx);
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )
+                }),
             cx,
         ))
 }

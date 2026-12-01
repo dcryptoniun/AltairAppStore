@@ -109,16 +109,30 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 .when(!state.selected_library_ids.is_empty(), |this| {
                     let count = state.selected_library_ids.len();
                     let v_clr = view.clone();
+                    let v_bupd = view.clone();
                     let v_bexp = view.clone();
+                    let v_buninst = view.clone();
                     this.child(
                         h_flex()
-                            .gap_2()
+                            .gap_1p5()
+                            .flex_wrap()
                             .items_center()
                             .child(badge_pill(
                                 &format!("{count} selected"),
                                 cx.theme().primary,
                                 cx.theme().primary.opacity(0.16),
                             ))
+                            .child(
+                                Button::new("lib-sel-upd")
+                                    .primary()
+                                    .xsmall()
+                                    .label("Update Selected")
+                                    .on_click(move |_, window, cx| {
+                                        v_bupd.update(cx, |app, cx| {
+                                            app.enqueue_selected_updates(window, cx)
+                                        });
+                                    }),
+                            )
                             .child(
                                 Button::new("lib-sel-export")
                                     .outline()
@@ -127,6 +141,18 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .on_click(move |_, window, cx| {
                                         v_bexp.update(cx, |app, cx| {
                                             app.export_pc_bundle(true, window, cx)
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("lib-sel-uninst")
+                                    .danger()
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Uninstall Selected")
+                                    .on_click(move |_, window, cx| {
+                                        v_buninst.update(cx, |app, cx| {
+                                            app.enqueue_selected_uninstalls(window, cx)
                                         });
                                     }),
                             )
@@ -224,7 +250,8 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let key = app.winget_id.as_deref().unwrap_or(&app.id);
                     let selected = state.selected_library_ids.contains(key);
                     let active_task = state.active_task_for_installed(app);
-                    render_library_row(app, selected, active_task, view.clone(), cx)
+                    let is_running = state.is_installed_app_running(app);
+                    render_library_row(app, selected, active_task, is_running, view.clone(), cx)
                 })),
         )
 }
@@ -256,6 +283,7 @@ fn render_library_row(
     app: &InstalledApp,
     selected: bool,
     active_task: Option<&QueueTask>,
+    is_running: bool,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Div {
@@ -347,6 +375,13 @@ fn render_library_row(
                                         "Self-Updating",
                                         cx.theme().muted_foreground,
                                         cx.theme().secondary,
+                                    ))
+                                })
+                                .when(is_running, |this| {
+                                    this.child(badge_pill(
+                                        "Running",
+                                        cx.theme().warning,
+                                        cx.theme().warning.opacity(0.16),
                                     ))
                                 }),
                         )
