@@ -313,19 +313,27 @@ mod win32 {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        let handled = TRAY_STATE.with(|slot| {
-            let mut guard = slot.borrow_mut();
-            let Some(state) = guard.as_mut() else {
-                return false;
+        enum Action {
+            Unhandled,
+            Handled,
+            ShowMenu(HWND, UnboundedSender<TrayEvent>),
+            Flush(NOTIFYICONDATAW, Arc<Mutex<VecDeque<TrayOutMsg>>>),
+            ReAdd(NOTIFYICONDATAW),
+            Close(NOTIFYICONDATAW),
+        }
+
+        // Never hold a `RefCell` borrow across Win32 calls that can re-enter `tray_wnd_proc`
+        // synchronously (e.g., `SetForegroundWindow`, `TrackPopupMenu`, `DestroyWindow`).
+        let action = TRAY_STATE.with(|slot| {
+            let Ok(guard) = slot.try_borrow() else {
+                return Action::Unhandled;
+            };
+            let Some(state) = guard.as_ref() else {
+                return Action::Unhandled;
             };
 
             if state.taskbar_created_msg != 0 && msg == state.taskbar_created_msg {
-                state.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-                // SAFETY: Re-registers tray icon when Explorer restarts.
-                unsafe {
-                    let _ = Shell_NotifyIconW(NIM_ADD, &state.nid);
-                }
-                return true;
+                return Action::ReAdd(state.nid);
             }
 
             match msg {
@@ -334,42 +342,64 @@ mod win32 {
                     match event_id {
                         WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_SELECT | NIN_BALLOONUSERCLICK => {
                             let _ = state.tx.send(TrayEvent::ShowWindow);
+                            Action::Handled
                         }
                         WM_RBUTTONUP | WM_CONTEXTMENU => {
-                            show_tray_menu(state.hwnd, &state.tx);
+                            Action::ShowMenu(state.hwnd, state.tx.clone())
                         }
-                        _ => {}
+                        _ => Action::Handled,
                     }
-                    true
                 }
-                WM_TRAY_FLUSH => {
-                    flush_outgoing(state);
-                    true
-                }
-                WM_CLOSE => {
-                    // SAFETY: Cleanly removes icon and closes the tray message loop.
-                    unsafe {
-                        let _ = Shell_NotifyIconW(NIM_DELETE, &state.nid);
-                        let _ = DestroyWindow(hwnd);
-                        PostQuitMessage(0);
-                    }
-                    true
-                }
-                _ => false,
+                WM_TRAY_FLUSH => Action::Flush(state.nid, state.out_queue.clone()),
+                WM_CLOSE => Action::Close(state.nid),
+                _ => Action::Unhandled,
             }
         });
 
-        if handled {
-            LRESULT(0)
-        } else {
-            // SAFETY: Default Win32 message dispatch for unhandled window messages.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        match action {
+            Action::Handled => LRESULT(0),
+            Action::Unhandled => {
+                // SAFETY: Default Win32 message dispatch for unhandled window messages.
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+            Action::ShowMenu(menu_hwnd, tx) => {
+                show_tray_menu(menu_hwnd, &tx);
+                LRESULT(0)
+            }
+            Action::ReAdd(mut nid) => {
+                nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+                // SAFETY: Re-registers tray icon when Explorer restarts.
+                unsafe {
+                    let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+                }
+                LRESULT(0)
+            }
+            Action::Flush(mut nid, out_queue) => {
+                flush_outgoing(&mut nid, &out_queue);
+                TRAY_STATE.with(|slot| {
+                    if let Ok(mut guard) = slot.try_borrow_mut()
+                        && let Some(state) = guard.as_mut()
+                    {
+                        state.nid = nid;
+                    }
+                });
+                LRESULT(0)
+            }
+            Action::Close(nid) => {
+                // SAFETY: Cleanly removes icon and closes the tray message loop outside RefCell borrow.
+                unsafe {
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+                    let _ = DestroyWindow(hwnd);
+                    PostQuitMessage(0);
+                }
+                LRESULT(0)
+            }
         }
     }
 
-    fn flush_outgoing(state: &mut TrayWinState) {
+    fn flush_outgoing(nid: &mut NOTIFYICONDATAW, out_queue: &Arc<Mutex<VecDeque<TrayOutMsg>>>) {
         let pending: Vec<TrayOutMsg> = {
-            let Ok(mut q) = state.out_queue.lock() else {
+            let Ok(mut q) = out_queue.lock() else {
                 return;
             };
             q.drain(..).collect()
@@ -378,21 +408,21 @@ mod win32 {
         for item in pending {
             match item {
                 TrayOutMsg::Tooltip(tip) => {
-                    state.nid.uFlags = NIF_TIP;
-                    copy_utf16_into(&mut state.nid.szTip, &tip);
+                    nid.uFlags = NIF_TIP;
+                    copy_utf16_into(&mut nid.szTip, &tip);
                     // SAFETY: Updates tooltip on valid thread-owned NOTIFYICONDATAW.
                     unsafe {
-                        let _ = Shell_NotifyIconW(NIM_MODIFY, &state.nid);
+                        let _ = Shell_NotifyIconW(NIM_MODIFY, nid);
                     }
                 }
                 TrayOutMsg::Balloon { title, message } => {
-                    state.nid.uFlags = NIF_INFO;
-                    state.nid.dwInfoFlags = NIIF_INFO;
-                    copy_utf16_into(&mut state.nid.szInfoTitle, &title);
-                    copy_utf16_into(&mut state.nid.szInfo, &message);
+                    nid.uFlags = NIF_INFO;
+                    nid.dwInfoFlags = NIIF_INFO;
+                    copy_utf16_into(&mut nid.szInfoTitle, &title);
+                    copy_utf16_into(&mut nid.szInfo, &message);
                     // SAFETY: Displays native Windows notification from the tray icon.
                     unsafe {
-                        let _ = Shell_NotifyIconW(NIM_MODIFY, &state.nid);
+                        let _ = Shell_NotifyIconW(NIM_MODIFY, nid);
                     }
                 }
             }
