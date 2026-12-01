@@ -286,6 +286,7 @@ pub struct AltairSettings {
 
     // System Integration
     pub start_minimized_to_tray: bool,
+    pub minimize_to_tray_on_close: bool,
     pub launch_at_login: bool,
     pub toast_notifications: bool,
     pub shortcuts: KeyboardShortcuts,
@@ -342,6 +343,7 @@ impl Default for AltairSettings {
             cache_limit_mb: 512,
 
             start_minimized_to_tray: false,
+            minimize_to_tray_on_close: true,
             launch_at_login: false,
             toast_notifications: true,
             shortcuts: KeyboardShortcuts::default(),

@@ -4,8 +4,10 @@ mod app;
 mod components;
 mod state;
 mod theme_loader;
+mod tray;
 mod views;
 
+use altair_core::{AltairSettings, AppPaths};
 use app::AltairApp;
 use gpui_kit::assets::AllAssets;
 use gpui_kit::component::TitleBar;
@@ -48,22 +50,32 @@ fn main() {
         )
         .init();
 
-    gpui_kit::application().with_assets(AltairAssets).run(|cx| {
-        gpui_kit::init(cx);
+    let force_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
+    let start_minimized = force_minimized
+        || AppPaths::resolve()
+            .ok()
+            .and_then(|p| AltairSettings::load(&p.config_path()).ok())
+            .is_some_and(|s| s.start_minimized_to_tray);
 
-        let bounds = Bounds::centered(None, size(px(1240.0), px(820.0)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(900.0), px(620.0))),
-            titlebar: Some(TitleBar::title_bar_options()),
-            window_background: WindowBackgroundAppearance::Blurred,
-            app_id: Some("com.dc.Altair".to_string()),
-            ..Default::default()
-        };
+    gpui_kit::application()
+        .with_assets(AltairAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
 
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| AltairApp::new(window, cx))
-        })
-        .expect("Failed to open Altair App Store window");
-    });
+            let bounds = Bounds::centered(None, size(px(1240.0), px(820.0)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(900.0), px(620.0))),
+                titlebar: Some(TitleBar::title_bar_options()),
+                window_background: WindowBackgroundAppearance::Blurred,
+                show: !start_minimized,
+                app_id: Some("com.dc.Altair".to_string()),
+                ..Default::default()
+            };
+
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| AltairApp::new(window, cx))
+            })
+            .expect("Failed to open Altair App Store window");
+        });
 }

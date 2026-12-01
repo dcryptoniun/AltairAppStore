@@ -693,22 +693,184 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                     view.clone(),
                     cx,
                 ))
-                .child(
+                .child({
+                    let v_reset = view.clone();
                     h_flex().justify_end().child(
                         Button::new("sc-reset")
                             .outline()
                             .xsmall()
                             .label("Reset Shortcuts to Defaults")
                             .on_click(move |_, _, cx| {
-                                view.update(cx, |app, cx| {
+                                v_reset.update(cx, |app, cx| {
                                     app.state.settings.shortcuts = KeyboardShortcuts::default();
                                     app.state.capturing_shortcut = None;
                                     app.state.save_settings();
                                     cx.notify();
                                 });
                             }),
-                    ),
-                ),
+                    )
+                }),
+            cx,
+        ))
+        // 6. System Integration, Startup & Notifications
+        .child(settings_section(
+            "System Integration, Startup & Notifications",
+            v_flex()
+                .gap_3()
+                .child(toggle_row(
+                    "sys-autostart",
+                    "Auto-start Altair when signing in to Windows",
+                    s.launch_at_login,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| app.set_launch_at_login(c, cx));
+                        }
+                    },
+                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Startup Mode"),
+                        )
+                        .children(
+                            [
+                                ("Start in Window", false),
+                                ("Start Minimized to Tray", true),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, minimized)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("sys-start-min-{minimized}"),
+                                    lbl,
+                                    s.start_minimized_to_tray == minimized,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.set_start_minimized(minimized, cx)
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(toggle_row(
+                    "sys-close-tray",
+                    "Minimize to System Tray when closing window (×)",
+                    s.minimize_to_tray_on_close,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.minimize_to_tray_on_close = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "sys-toasts",
+                    "Enable Desktop & In-App Notifications",
+                    s.toast_notifications,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.toast_notifications = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child({
+                    let startup_registered = altair_pm::is_launch_at_login_registered();
+                    let v_test = view.clone();
+                    let v_hide = view.clone();
+                    let v_quit = view.clone();
+                    div()
+                        .mt_1()
+                        .p_3()
+                        .rounded(px(8.0))
+                        .bg(cx.theme().secondary)
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(badge_pill(
+                                    if startup_registered {
+                                        "Windows Startup: Registered"
+                                    } else {
+                                        "Windows Startup: Not Registered"
+                                    },
+                                    if startup_registered {
+                                        cx.theme().accent
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    },
+                                    if startup_registered {
+                                        cx.theme().accent.opacity(0.14)
+                                    } else {
+                                        cx.theme().popover
+                                    },
+                                ))
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .flex_wrap()
+                                        .child(
+                                            Button::new("sys-test-toast")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::Bell)
+                                                .label("Test Notification")
+                                                .on_click(move |_, _, cx| {
+                                                    v_test.update(cx, |app, cx| {
+                                                        app.send_test_notification(cx);
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("sys-hide-tray")
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Hide to Tray")
+                                                .on_click(move |_, window, cx| {
+                                                    v_hide.update(cx, |app, _cx| {
+                                                        app.hide_to_tray(window);
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("sys-quit-app")
+                                                .danger()
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Quit Altair")
+                                                .on_click(move |_, _, cx| {
+                                                    v_quit.update(cx, |app, cx| {
+                                                        app.quit_app(cx);
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )
+                }),
             cx,
         ))
 }

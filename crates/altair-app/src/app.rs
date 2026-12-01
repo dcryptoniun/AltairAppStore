@@ -1,6 +1,7 @@
 use crate::components::{altair_logo, animate_enter, animate_fade};
 use crate::state::{AltairState, Screen, ShortcutAction};
 use crate::theme_loader::{apply_theme, find_theme};
+use crate::tray::{TrayController, TrayEvent};
 use crate::views;
 use altair_core::{
     AltairBundle, BackdropMode, CatalogApp, KeyboardShortcuts, PackageSourceKind, QueueTaskKind,
@@ -38,6 +39,10 @@ pub struct AltairApp {
     pub palette_query: String,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
+    main_hwnd: Option<isize>,
+    tray: TrayController,
+    quitting: bool,
+    tray_notice_sent: bool,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -107,6 +112,61 @@ impl AltairApp {
             },
         ));
 
+        let (tray, mut tray_rx) = TrayController::spawn();
+        let main_hwnd = crate::tray::hwnd_from_window(window);
+        let _ = altair_pm::sync_launch_at_login(
+            state.settings.launch_at_login,
+            state.settings.start_minimized_to_tray,
+        );
+
+        let close_entity = cx.entity().downgrade();
+        let close_tray = tray.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            let hide = close_entity
+                .update(cx, |app, _cx| {
+                    if app.quitting || !app.state.settings.minimize_to_tray_on_close {
+                        false
+                    } else {
+                        if let Some(hwnd) = app.main_hwnd {
+                            crate::tray::hide_main_window(hwnd);
+                        } else {
+                            window.minimize_window();
+                        }
+                        if app.state.settings.toast_notifications && !app.tray_notice_sent {
+                            app.tray_notice_sent = true;
+                            app.tray.show_notification(
+                                "Altair App Store",
+                                "Running in the system tray. Right-click the tray icon to open or quit.",
+                            );
+                        }
+                        true
+                    }
+                })
+                .unwrap_or(false);
+
+            if hide {
+                false
+            } else {
+                close_tray.shutdown();
+                true
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some(ev) = tray_rx.recv().await {
+                let _ = this.update(cx, |app, cx| match ev {
+                    TrayEvent::ShowWindow => app.restore_from_tray(cx),
+                    TrayEvent::CheckUpdates => {
+                        app.restore_from_tray(cx);
+                        app.navigate(Screen::Updates, cx);
+                        app.refresh_installed_inventory(true, cx);
+                    }
+                    TrayEvent::QuitApp => app.quit_app(cx),
+                });
+            }
+        })
+        .detach();
+
         let mut app = Self {
             state,
             search_input,
@@ -114,6 +174,10 @@ impl AltairApp {
             palette_query: String::new(),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
+            main_hwnd,
+            tray,
+            quitting: false,
+            tray_notice_sent: false,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -423,19 +487,15 @@ impl AltairApp {
             return;
         }
 
-        let window_handle = self.window_handle;
         match mode {
             UpdateMode::Manual => {}
             UpdateMode::Notify => {
-                if self.state.settings.toast_notifications {
-                    let count = pending.len();
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        window.push_notification(
-                            format!("Altair: {count} app update(s) ready in Updates."),
-                            cx,
-                        );
-                    });
-                }
+                let count = pending.len();
+                self.notify_user(
+                    "Updates Available",
+                    &format!("{count} app update(s) ready in Updates."),
+                    cx,
+                );
             }
             UpdateMode::SilentAuto => {
                 let mut to_queue = Vec::new();
@@ -457,14 +517,13 @@ impl AltairApp {
                 }
                 let queued = to_queue.len();
                 for (slug, name, pkg_id, src) in to_queue {
-                    self.enqueue_package_op_with_handle(
+                    self.enqueue_package_op_bg(
                         slug,
                         name,
                         pkg_id,
                         src,
                         QueueTaskKind::Update,
                         false,
-                        window_handle,
                         cx,
                     );
                 }
@@ -477,13 +536,169 @@ impl AltairApp {
                         format!("Auto-update queued {queued} background update(s).")
                     };
                     self.state.status_banner = Some(msg.clone());
-                    if self.state.settings.toast_notifications {
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.push_notification(msg, cx);
-                        });
-                    }
+                    self.notify_user("Auto-Update", &msg, cx);
                 }
             }
+        }
+    }
+
+    /// Sends both an in-app GPUI toast and a native Windows tray notification when enabled.
+    pub fn notify_user(&self, title: &str, message: &str, cx: &mut App) {
+        if !self.state.settings.toast_notifications {
+            return;
+        }
+        self.tray.show_notification(title, message);
+        let msg_owned = message.to_string();
+        let _ = self.window_handle.update(cx, |_, window, cx| {
+            window.push_notification(msg_owned, cx);
+        });
+    }
+
+    /// Sends a sample notification immediately when testing notification settings.
+    pub fn send_test_notification(&self, cx: &mut App) {
+        self.tray.show_notification(
+            "Altair App Store",
+            "Desktop and in-app notifications are active.",
+        );
+        let _ = self.window_handle.update(cx, |_, window, cx| {
+            window.push_notification("Desktop and in-app notifications are active.", cx);
+        });
+    }
+
+    /// Hides the main window into the Windows System Tray.
+    pub fn hide_to_tray(&mut self, window: &mut Window) {
+        if let Some(hwnd) = self.main_hwnd {
+            crate::tray::hide_main_window(hwnd);
+        } else {
+            window.minimize_window();
+        }
+        if self.state.settings.toast_notifications && !self.tray_notice_sent {
+            self.tray_notice_sent = true;
+            self.tray.show_notification(
+                "Altair App Store",
+                "Minimized to system tray. Right-click the tray icon to open or quit.",
+            );
+        }
+    }
+
+    /// Restores and activates the main window from the Windows System Tray.
+    pub fn restore_from_tray(&mut self, cx: &mut Context<Self>) {
+        if let Some(hwnd) = self.main_hwnd {
+            crate::tray::restore_main_window(hwnd);
+        }
+        let _ = self.window_handle.update(cx, |_, window, _cx| {
+            window.activate_window();
+        });
+        cx.notify();
+    }
+
+    /// Exits Altair cleanly after shutting down the system tray icon.
+    pub fn quit_app(&mut self, cx: &mut Context<Self>) {
+        self.quitting = true;
+        self.tray.shutdown();
+        cx.quit();
+    }
+
+    /// Enables or disables launching Altair automatically at Windows sign-in (`HKCU\...\Run`).
+    pub fn set_launch_at_login(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.state.settings.launch_at_login = enabled;
+        self.state.save_settings();
+        if let Err(err) =
+            altair_pm::sync_launch_at_login(enabled, self.state.settings.start_minimized_to_tray)
+        {
+            self.state.status_banner =
+                Some(format!("Failed to update Windows startup entry: {err}"));
+        } else {
+            self.state.status_banner = Some(if enabled {
+                "Enabled auto-start when signing in to Windows.".to_string()
+            } else {
+                "Disabled auto-start at Windows sign-in.".to_string()
+            });
+        }
+        cx.notify();
+    }
+
+    /// Configures whether Altair starts in a window or minimized to the system tray.
+    pub fn set_start_minimized(&mut self, minimized: bool, cx: &mut Context<Self>) {
+        self.state.settings.start_minimized_to_tray = minimized;
+        self.state.save_settings();
+        if self.state.settings.launch_at_login {
+            let _ = altair_pm::sync_launch_at_login(true, minimized);
+        }
+        cx.notify();
+    }
+
+    pub fn enqueue_selected_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets: Vec<_> = self
+            .state
+            .installed
+            .iter()
+            .filter(|app| {
+                let key = app.winget_id.as_deref().unwrap_or(&app.id);
+                self.state.selected_library_ids.contains(key) && app.has_pending_update()
+            })
+            .map(|a| {
+                (
+                    a.catalog_slug.clone(),
+                    a.name.clone(),
+                    a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
+                    a.source,
+                )
+            })
+            .collect();
+        let count = targets.len();
+        for (slug, name, pkg_id, src) in targets {
+            self.enqueue_package_op(
+                slug,
+                name,
+                pkg_id,
+                src,
+                QueueTaskKind::Update,
+                false,
+                window,
+                cx,
+            );
+        }
+        if count > 0 {
+            window.push_notification(format!("Queued updates for {count} selected app(s)."), cx);
+        }
+    }
+
+    pub fn enqueue_selected_uninstalls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets: Vec<_> = self
+            .state
+            .installed
+            .iter()
+            .filter(|app| {
+                let key = app.winget_id.as_deref().unwrap_or(&app.id);
+                self.state.selected_library_ids.contains(key)
+                    && app.source != PackageSourceKind::Unknown
+            })
+            .map(|a| {
+                (
+                    a.catalog_slug.clone(),
+                    a.name.clone(),
+                    a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
+                    a.source,
+                )
+            })
+            .collect();
+        let count = targets.len();
+        for (slug, name, pkg_id, src) in targets {
+            self.enqueue_package_op(
+                slug,
+                name,
+                pkg_id,
+                src,
+                QueueTaskKind::Uninstall,
+                false,
+                window,
+                cx,
+            );
+        }
+        if count > 0 {
+            self.state.selected_library_ids.clear();
+            window.push_notification(format!("Queued uninstall for {count} selected app(s)."), cx);
         }
     }
 
@@ -555,8 +770,14 @@ impl AltairApp {
                     app.state.scanning_inventory = false;
                     app.state.last_refresh_at = Some(Local::now().format("%H:%M:%S").to_string());
                     app.state.last_auto_check_at = Some(Utc::now());
+                    let upd_count = app.state.actionable_updates().len();
+                    let tip = if upd_count > 0 {
+                        format!("Altair App Store — {upd_count} update(s) ready")
+                    } else {
+                        "Altair App Store — Up to date".to_string()
+                    };
+                    app.tray.set_tooltip(&tip);
                     if manual {
-                        let upd_count = app.state.actionable_updates().len();
                         app.state.status_banner = Some(format!(
                             "Refreshed inventory: {} installed apps, {} pending update(s).",
                             app.state.installed.len(),
@@ -917,23 +1138,22 @@ impl AltairApp {
         source: PackageSourceKind,
         kind: QueueTaskKind,
         interactive: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_package_op_with_handle(
+        self.enqueue_package_op_bg(
             app_slug,
             app_name,
             package_id,
             source,
             kind,
             interactive,
-            window.window_handle(),
             cx,
         );
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn enqueue_package_op_with_handle(
+    fn enqueue_package_op_bg(
         &mut self,
         app_slug: Option<String>,
         app_name: String,
@@ -941,7 +1161,6 @@ impl AltairApp {
         source: PackageSourceKind,
         kind: QueueTaskKind,
         interactive: bool,
-        window_handle: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
         let task_id =
@@ -1131,8 +1350,8 @@ impl AltairApp {
                                 cx.notify();
                             });
                             if let Some(msg) = toast_msg {
-                                let _ = window_handle.update(cx, |_, window, cx| {
-                                    window.push_notification(msg, cx);
+                                let _ = this.update(cx, |app, cx| {
+                                    app.notify_user("Altair App Store", &msg, cx);
                                 });
                             }
                             break;
@@ -1184,26 +1403,30 @@ impl AltairApp {
                             count.to_string()
                         };
                         div()
-                            .px_1p5()
-                            .py(px(1.5))
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .h(px(20.0))
                             .min_w(px(20.0))
+                            .px_1p5()
+                            .mr_0p5()
                             .rounded_full()
+                            .border_1()
+                            .border_color(rgba(0xFF_FF_FF_2A))
                             .bg(if is_updates {
-                                cx.theme().danger
+                                rgb(0xDC_26_26).into()
                             } else {
                                 cx.theme().primary
                             })
-                            .text_color(if is_updates {
-                                cx.theme().danger_foreground
-                            } else {
-                                cx.theme().primary_foreground
-                            })
-                            .text_xs()
-                            .font_semibold()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(text)
+                            .child(
+                                div()
+                                    .text_color(rgb(0xFF_FF_FF))
+                                    .text_xs()
+                                    .font_bold()
+                                    .line_height(relative(1.0))
+                                    .child(text),
+                            )
                     })
                 } else {
                     item

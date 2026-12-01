@@ -7,6 +7,7 @@ pub mod guards;
 pub mod provider;
 pub mod registry;
 pub mod scoop;
+pub mod startup;
 pub mod winget;
 
 pub use choco::ChocoProvider;
@@ -19,6 +20,7 @@ pub use guards::{
 pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scoop::ScoopProvider;
+pub use startup::{build_run_command, is_launch_at_login_registered, sync_launch_at_login};
 pub use winget::{WingetProvider, parse_winget_list_table, parse_winget_upgrade_table};
 
 use altair_core::{CatalogApp, InstalledApp};
