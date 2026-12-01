@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows sign-in auto-start registration (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) via `altair-pm/src/startup.rs` and Settings toggles.
 - Native Windows desktop notifications alongside in-app toast alerts for background update checks and queued package completions/failures, plus a Settings **Test Notification** action.
 - Bulk **Update Selected** and **Uninstall Selected** actions in the Library view.
+- Windows Setup Installer packaging (`packaging/windows/altair-setup.iss` & `packaging/windows/build-installer.ps1`) integrated into `.github/workflows/release.yml` to publish `altair-vX.Y.Z-windows-x64-setup.exe` alongside the Portable ZIP, Standalone EXE, and `SHA256SUMS.txt`.
 
 ### Changed
 - Command Palette trigger button in the TitleBar now displays descriptive text (`Commands (<shortcut>)`) with terminal icon instead of the shortcut key alone.

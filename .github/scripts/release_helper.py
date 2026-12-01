@@ -88,6 +88,20 @@ def extract_release_notes(changelog: str, version: str) -> str:
     raise ValueError(f"Version '{version}' not found in CHANGELOG.md")
 
 
+def validate_installer_script(iss_text: str) -> list[str]:
+    """Validates required preprocessor macros and metadata in `altair-setup.iss`."""
+    required = [
+        "AppVersion",
+        "NumericVersion",
+        "SourceExe",
+        "OutputDir",
+        "OutputBaseFilename",
+        "PrivilegesRequired=lowest",
+        "PrivilegesRequiredOverridesAllowed=dialog",
+    ]
+    return [f"packaging/windows/altair-setup.iss missing '{tok}'" for tok in required if tok not in iss_text]
+
+
 def write_github_output(values: dict[str, str]) -> None:
     """Writes key=value pairs to GITHUB_OUTPUT if running inside GitHub Actions."""
     output_path = os.environ.get("GITHUB_OUTPUT")
@@ -109,6 +123,7 @@ def main() -> int:
     p_check = sub.add_parser("check", help="Validate Cargo.toml version and CHANGELOG.md")
     p_check.add_argument("--cargo", default="Cargo.toml")
     p_check.add_argument("--changelog", default="CHANGELOG.md")
+    p_check.add_argument("--installer", default="packaging/windows/altair-setup.iss")
     p_check.add_argument("--require-version-section", action="store_true")
 
     p_notes = sub.add_parser("notes", help="Extract release notes for current Cargo.toml version")
@@ -134,6 +149,11 @@ def main() -> int:
         changelog_text = Path(args.changelog).read_text(encoding="utf-8")
         expected = version if args.require_version_section else None
         errors = validate_changelog(changelog_text, expected_released_version=expected)
+        installer_path = Path(args.installer)
+        if not installer_path.exists():
+            errors.append(f"Missing Windows installer script: {installer_path}")
+        else:
+            errors.extend(validate_installer_script(installer_path.read_text(encoding="utf-8")))
         if errors:
             for err in errors:
                 print(f"ERROR: {err}", file=sys.stderr)
@@ -193,6 +213,15 @@ class ReleaseHelperTests(unittest.TestCase):
         sample = "# Changelog\n\n## [Unreleased]\n\n### Added\n- Work in progress\n"
         errs = validate_changelog(sample, "0.2.0")
         self.assertTrue(any("0.2.0" in e for e in errs))
+
+    def test_validate_installer_script(self) -> None:
+        sample = (
+            "AppVersion\nNumericVersion\nSourceExe\nOutputDir\n"
+            "OutputBaseFilename\nPrivilegesRequired=lowest\n"
+            "PrivilegesRequiredOverridesAllowed=dialog\n"
+        )
+        self.assertEqual(validate_installer_script(sample), [])
+        self.assertTrue(validate_installer_script("AppVersion"))
 
 
 if __name__ == "__main__":

@@ -69,9 +69,12 @@ cargo run -p altair-app
 
 # Build optimized release binary
 cargo build --release -p altair-app
+
+# Package Setup Installer EXE (Inno Setup 6), Portable ZIP, Standalone EXE & SHA-256 checksums
+.\packaging\windows\build-installer.ps1
 ```
 
-> **Portable Mode:** Creating an empty `altair.portable` file next to `altair.exe` switches configuration, SQLite catalog, and cache storage from `%LocalAppData%\com.dc.Altair\` to side-by-side `./data` and `./cache` folders.
+> **Install vs. Portable Mode:** Download the **Windows Setup Installer** (`altair-vX.Y.Z-windows-x64-setup.exe`) for Start Menu shortcuts, optional auto-start, and standard Windows uninstallation, or extract the **Portable ZIP** (`altair-vX.Y.Z-windows-x64-portable.zip`), which includes an `altair.portable` marker to store configuration, SQLite catalog, and cache in side-by-side `./data` and `./cache` folders instead of `%LocalAppData%\com.dc.Altair\`.
 
 ## Contributing
 
