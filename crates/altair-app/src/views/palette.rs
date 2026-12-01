@@ -15,18 +15,7 @@ pub fn render_command_palette(
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
-    let q = palette_query.trim().to_ascii_lowercase();
-    let app_matches: Vec<_> = state
-        .curated_apps
-        .iter()
-        .filter(|a| {
-            q.is_empty()
-                || a.name.to_ascii_lowercase().contains(&q)
-                || a.slug.to_ascii_lowercase().contains(&q)
-                || a.publisher.to_ascii_lowercase().contains(&q)
-        })
-        .take(7)
-        .collect();
+    let app_matches = state.matching_palette_apps(palette_query);
 
     let v_backdrop = view.clone();
     let v_upd = view.clone();
@@ -130,7 +119,11 @@ pub fn render_command_palette(
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("APPLICATIONS"),
+                                        .child(if state.searching_winget {
+                                            "APPLICATIONS (Searching WinGet live...)"
+                                        } else {
+                                            "APPLICATIONS (Curated + Live WinGet)"
+                                        }),
                                 )
                                 .children(app_matches.into_iter().map(|app| {
                                     let slug = app.slug.clone();

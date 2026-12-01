@@ -19,7 +19,7 @@ pub fn render_app_detail(
     view: Entity<AltairApp>,
     cx: &App,
 ) -> impl IntoElement {
-    let Some(app) = resolve_app(state, slug) else {
+    let Some(app) = state.resolve_catalog_app(slug) else {
         return div()
             .p_8()
             .child("Application not found in catalog.")
@@ -610,18 +610,4 @@ fn spec_line(label: &str, val: &str, cx: &App) -> Div {
                 .text_color(cx.theme().foreground)
                 .child(if val.is_empty() { "—" } else { val }.to_string()),
         )
-}
-
-fn resolve_app(state: &AltairState, slug: &str) -> Option<CatalogApp> {
-    if let Some(found) = state.curated_apps.iter().find(|a| a.slug == slug) {
-        return Some(found.clone());
-    }
-    if let Some(found) = state.browse_results.iter().find(|a| a.slug == slug) {
-        return Some(found.clone());
-    }
-    state
-        .db
-        .lock()
-        .ok()
-        .and_then(|db| db.get_by_slug(slug).ok().flatten())
 }

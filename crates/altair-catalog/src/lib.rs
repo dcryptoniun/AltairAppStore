@@ -77,7 +77,46 @@ mod tests {
 
         let mut catalog = CatalogDb::open_in_memory().unwrap();
         catalog.seed_bundled_if_needed().unwrap();
-        catalog.upsert_winget_packages(&parsed).unwrap();
+        catalog
+            .upsert_winget_packages(&[
+                parsed[0].clone(),
+                parsed[1].clone(),
+                WingetIndexPackage {
+                    id: "JRSoftware.InnoSetup".into(),
+                    name: "Inno Setup 6".into(),
+                    publisher: "Jordan Russell".into(),
+                    version: "6.7.3".into(),
+                    moniker: "innosetup".into(),
+                    tags: vec!["installer".into()],
+                },
+            ])
+            .unwrap();
+
+        let inno_spaceless = catalog
+            .query(&CatalogQuery {
+                text: "innosetup".into(),
+                include_raw_sources: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            inno_spaceless
+                .iter()
+                .any(|a| a.sources.winget.as_deref() == Some("JRSoftware.InnoSetup"))
+        );
+
+        let inno_id = catalog
+            .query(&CatalogQuery {
+                text: "JRSoftware.InnoSetup".into(),
+                include_raw_sources: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            inno_id
+                .iter()
+                .any(|a| a.sources.winget.as_deref() == Some("JRSoftware.InnoSetup"))
+        );
 
         let curated_vlc = catalog.get_by_slug("vlc").unwrap().unwrap();
         assert_eq!(curated_vlc.version, "3.0.22");

@@ -34,12 +34,24 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                 cx,
             ))
         })
-        .when(!state.syncing_index && state.scanning_inventory, |this| {
+        .when(!state.syncing_index && state.searching_winget, |this| {
             this.child(loading_banner(
-                "Refreshing local installed package inventory...",
+                &format!(
+                    "Searching live WinGet repository for \"{}\"...",
+                    state.search_text.trim()
+                ),
                 cx,
             ))
         })
+        .when(
+            !state.syncing_index && !state.searching_winget && state.scanning_inventory,
+            |this| {
+                this.child(loading_banner(
+                    "Refreshing local installed package inventory...",
+                    cx,
+                ))
+            },
+        )
         // Header row
         .child(
             h_flex()
@@ -263,6 +275,8 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
         )
         // Responsive Grid
         .child(if state.browse_results.is_empty() {
+            let live_q = state.search_text.trim().to_string();
+            let v_live = view.clone();
             div()
                 .p_10()
                 .rounded(px(12.0))
@@ -278,16 +292,36 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                         .text_base()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child("No matching applications found"),
+                        .child(if state.searching_winget {
+                            "Searching WinGet catalog..."
+                        } else {
+                            "No matching applications found"
+                        }),
                 )
                 .child(
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(
-                            "Try clearing filters or toggling 'Search All Sources (WinGet Index)'.",
+                            "Searches curated apps and live WinGet packages automatically. Clear restrictive filters or search live WinGet below.",
                         ),
                 )
+                .when(live_q.len() >= 2, |this| {
+                    this.child(
+                        Button::new("browse-live-search")
+                            .outline()
+                            .small()
+                            .icon(IconName::Search)
+                            .loading(state.searching_winget)
+                            .label(format!("Search WinGet for \"{live_q}\""))
+                            .on_click(move |_, _, cx| {
+                                let q = live_q.clone();
+                                v_live.update(cx, |app, cx| {
+                                    app.trigger_live_winget_search(&q, 0, cx);
+                                });
+                            }),
+                    )
+                })
                 .into_any_element()
         } else {
             div()

@@ -1,9 +1,12 @@
 use altair_catalog::{CatalogDb, CatalogStats};
 use altair_core::{
-    AltairSettings, AltairThemeDef, AppPaths, CatalogApp, CatalogSort, Category, InstalledApp,
-    PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack,
+    AltairSettings, AltairThemeDef, AppMedia, AppPaths, CatalogApp, CatalogSort, Category,
+    InstalledApp, PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus,
+    StarterPack,
 };
-use altair_pm::{GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo};
+use altair_pm::{
+    GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, WingetSearchHit,
+};
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -101,6 +104,10 @@ pub struct AltairState {
     pub selected_library_ids: HashSet<String>,
     pub scanning_inventory: bool,
     pub syncing_index: bool,
+    pub searching_winget: bool,
+    pub live_winget_query: String,
+    pub live_winget_results: Vec<CatalogApp>,
+    pub live_search_seq: u64,
     pub last_refresh_at: Option<String>,
     pub capturing_shortcut: Option<ShortcutAction>,
     pub status_banner: Option<String>,
@@ -189,6 +196,10 @@ impl AltairState {
             selected_library_ids: HashSet::new(),
             scanning_inventory: false,
             syncing_index: false,
+            searching_winget: false,
+            live_winget_query: String::new(),
+            live_winget_results: Vec::new(),
+            live_search_seq: 0,
             last_refresh_at: None,
             capturing_shortcut: None,
             status_banner: None,
@@ -198,8 +209,15 @@ impl AltairState {
         })
     }
 
-    /// Re-runs the SQLite FTS5 browse query with current filter state.
+    /// Re-runs the SQLite FTS5 browse query with current filter state and merges live WinGet hits.
     pub fn refresh_browse_results(&mut self) {
+        let trimmed = self.search_text.trim();
+        let has_query = !trimmed.is_empty();
+        // Automatically include indexed non-curated WinGet packages during active search
+        // unless the user explicitly filtered to another manager (e.g. Scoop/Choco/GitHub).
+        let allow_winget_raw = matches!(self.browse_source, None | Some(PackageSourceKind::Winget));
+        let include_raw = self.browse_raw_sources || (has_query && allow_winget_raw);
+
         let query = altair_core::CatalogQuery {
             text: self.search_text.clone(),
             category: self.browse_category,
@@ -207,7 +225,7 @@ impl AltairState {
             portable_only: self.filter_portable,
             no_admin_only: self.filter_no_admin,
             verified_only: self.filter_verified,
-            include_raw_sources: self.browse_raw_sources,
+            include_raw_sources: include_raw,
             source_filter: self.browse_source,
             sort: self.browse_sort,
             limit: 250,
@@ -218,6 +236,80 @@ impl AltairState {
         {
             self.browse_results = rows;
         }
+
+        if has_query
+            && allow_winget_raw
+            && self.browse_category.is_none()
+            && !self.filter_foss
+            && !self.filter_portable
+            && !self.filter_no_admin
+            && !self.filter_verified
+        {
+            let mut seen_wg: HashSet<String> = self
+                .browse_results
+                .iter()
+                .filter_map(|a| a.sources.winget.as_deref().map(str::to_ascii_lowercase))
+                .collect();
+            for live in &self.live_winget_results {
+                if !catalog_app_matches_query(live, trimmed) {
+                    continue;
+                }
+                let wg_key = live
+                    .sources
+                    .winget
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_else(|| live.slug.clone());
+                if seen_wg.insert(wg_key) {
+                    self.browse_results.push(live.clone());
+                }
+            }
+        }
+    }
+
+    /// Resolves a `CatalogApp` by slug across curated, browse, live WinGet results, and SQLite.
+    pub fn resolve_catalog_app(&self, slug: &str) -> Option<CatalogApp> {
+        self.curated_apps
+            .iter()
+            .find(|a| a.slug == slug)
+            .cloned()
+            .or_else(|| self.browse_results.iter().find(|a| a.slug == slug).cloned())
+            .or_else(|| {
+                self.live_winget_results
+                    .iter()
+                    .find(|a| a.slug == slug)
+                    .cloned()
+            })
+            .or_else(|| {
+                self.db
+                    .lock()
+                    .ok()
+                    .and_then(|db| db.get_by_slug(slug).ok().flatten())
+            })
+    }
+
+    /// Returns top matching apps for the `Ctrl+K` Command Palette across curated and live results.
+    pub fn matching_palette_apps(&self, raw_query: &str) -> Vec<&CatalogApp> {
+        let trimmed = raw_query.trim();
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for app in self
+            .curated_apps
+            .iter()
+            .chain(self.browse_results.iter())
+            .chain(self.live_winget_results.iter())
+        {
+            if !seen.insert(app.slug.as_str()) {
+                continue;
+            }
+            if trimmed.is_empty() || catalog_app_matches_query(app, trimmed) {
+                out.push(app);
+                if out.len() >= 7 {
+                    break;
+                }
+            }
+        }
+        out
     }
 
     /// Finds an installed entry matching a `CatalogApp` by slug or WinGet ID.
@@ -391,5 +483,99 @@ impl AltairState {
     /// Persists `settings` to disk.
     pub fn save_settings(&self) {
         let _ = self.settings.save(&self.paths.config_path());
+    }
+}
+
+/// Checks whether a `CatalogApp` matches a search query (handling spaceless & WinGet ID forms).
+pub fn catalog_app_matches_query(app: &CatalogApp, query: &str) -> bool {
+    let q_lower = query.trim().to_ascii_lowercase();
+    if q_lower.is_empty() {
+        return true;
+    }
+    let q_compact: String = q_lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let name_lower = app.name.to_ascii_lowercase();
+    let name_compact: String = name_lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let id_lower = app
+        .sources
+        .winget
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    name_lower.contains(&q_lower)
+        || (!q_compact.is_empty() && name_compact.contains(&q_compact))
+        || app.slug.to_ascii_lowercase().contains(&q_lower)
+        || app.publisher.to_ascii_lowercase().contains(&q_lower)
+        || id_lower.contains(&q_lower)
+        || app
+            .tags
+            .iter()
+            .any(|t| t.to_ascii_lowercase().contains(&q_lower))
+}
+
+/// Maps a live `winget search` row into a browsable & installable `CatalogApp`.
+pub fn winget_hit_to_catalog_app(hit: WingetSearchHit) -> CatalogApp {
+    let slug = format!(
+        "wg-{}",
+        hit.id.to_ascii_lowercase().replace(['.', '/', ' '], "-")
+    );
+    let publisher = hit
+        .id
+        .split('.')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("WinGet Community")
+        .to_string();
+    let summary = if hit.match_hint.is_empty() {
+        format!("WinGet package {} ({})", hit.id, hit.source)
+    } else {
+        format!("WinGet package {} ({})", hit.id, hit.match_hint)
+    };
+    let mut tags = vec!["winget".to_string()];
+    if !hit.match_hint.is_empty() {
+        tags.push(hit.match_hint.clone());
+    }
+
+    CatalogApp {
+        slug,
+        name: if hit.name.is_empty() {
+            hit.id.clone()
+        } else {
+            hit.name
+        },
+        publisher,
+        summary,
+        description: format!(
+            "Live WinGet repository package `{}` (Source: {}). Discovered via `winget search`.",
+            hit.id, hit.source
+        ),
+        categories: vec!["utilities".to_string()],
+        tags,
+        badges: Vec::new(),
+        license: String::new(),
+        homepage: String::new(),
+        repository: None,
+        version: hit.version,
+        size_mb: None,
+        installer_type: String::new(),
+        self_updating: false,
+        no_admin_required: false,
+        sources: PackageSources {
+            winget: Some(hit.id),
+            scoop: None,
+            choco: None,
+            github_repo: None,
+            portable_available: false,
+        },
+        media: AppMedia::default(),
+        is_curated: false,
+        popularity_score: 10,
+        updated_at: None,
     }
 }

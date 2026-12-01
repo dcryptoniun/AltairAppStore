@@ -370,17 +370,33 @@ impl CatalogDb {
             None
         };
 
-        if fts_expr.is_some() {
-            sql.push_str("JOIN apps_fts f ON a.slug = f.slug ");
-        }
-
         if !q.include_raw_sources {
             conditions.push("a.is_curated = 1".to_string());
         }
 
-        if let Some(expr) = fts_expr {
-            conditions.push("apps_fts MATCH ?".to_string());
-            bind_values.push(Value::Text(expr));
+        if let Some(expr) = &fts_expr {
+            let like_raw = format!("%{}%", trimmed.to_ascii_lowercase().replace(['%', '_'], ""));
+            let like_compact = format!(
+                "%{}%",
+                trimmed
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .flat_map(|c| c.to_lowercase())
+                    .collect::<String>()
+            );
+            conditions.push(
+                "(a.slug IN (SELECT slug FROM apps_fts WHERE apps_fts MATCH ?) \
+                 OR lower(a.name) LIKE ? \
+                 OR replace(replace(lower(a.name), ' ', ''), '-', '') LIKE ? \
+                 OR lower(COALESCE(a.winget_id, '')) LIKE ? \
+                 OR lower(a.tags_json) LIKE ?)"
+                    .to_string(),
+            );
+            bind_values.push(Value::Text(expr.clone()));
+            bind_values.push(Value::Text(like_raw.clone()));
+            bind_values.push(Value::Text(like_compact.clone()));
+            bind_values.push(Value::Text(like_raw));
+            bind_values.push(Value::Text(like_compact));
         }
 
         if let Some(cat) = q.category {
@@ -424,9 +440,18 @@ impl CatalogDb {
         match q.sort {
             CatalogSort::Popular => {
                 if !trimmed.is_empty() {
+                    let exact = trimmed.to_ascii_lowercase();
+                    let prefix = format!("{exact}%");
                     sql.push_str(
-                        "ORDER BY a.is_curated DESC, bm25(apps_fts), a.popularity_score DESC ",
+                        "ORDER BY CASE \
+                         WHEN lower(a.name) = ? OR lower(COALESCE(a.winget_id, '')) = ? THEN 0 \
+                         WHEN lower(a.name) LIKE ? OR lower(COALESCE(a.winget_id, '')) LIKE ? THEN 1 \
+                         ELSE 2 END, a.is_curated DESC, a.popularity_score DESC, a.name ASC ",
                     );
+                    bind_values.push(Value::Text(exact.clone()));
+                    bind_values.push(Value::Text(exact));
+                    bind_values.push(Value::Text(prefix.clone()));
+                    bind_values.push(Value::Text(prefix));
                 } else {
                     sql.push_str(
                         "ORDER BY a.is_curated DESC, a.popularity_score DESC, a.name ASC ",
