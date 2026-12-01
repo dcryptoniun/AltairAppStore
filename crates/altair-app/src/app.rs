@@ -42,7 +42,6 @@ pub struct AltairApp {
     main_hwnd: Option<isize>,
     tray: TrayController,
     quitting: bool,
-    tray_notice_sent: bool,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -135,13 +134,6 @@ impl AltairApp {
                         } else {
                             window.minimize_window();
                         }
-                        if app.state.settings.toast_notifications && !app.tray_notice_sent {
-                            app.tray_notice_sent = true;
-                            app.tray.show_notification(
-                                "Altair App Store",
-                                "Running in the system tray. Right-click the tray icon to open or quit.",
-                            );
-                        }
                         true
                     }
                 })
@@ -180,7 +172,6 @@ impl AltairApp {
             main_hwnd,
             tray,
             quitting: false,
-            tray_notice_sent: false,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -545,12 +536,14 @@ impl AltairApp {
         }
     }
 
-    /// Sends both an in-app GPUI toast and a native Windows tray notification when enabled.
+    /// Sends both an in-app GPUI toast and a native Windows Action Center notification when enabled.
     pub fn notify_user(&self, title: &str, message: &str, cx: &mut App) {
         if !self.state.settings.toast_notifications {
             return;
         }
-        self.tray.show_notification(title, message);
+        if !crate::notifications::show_windows_toast(title, message) {
+            self.tray.show_notification(title, message);
+        }
         let msg_owned = message.to_string();
         let _ = self.window_handle.update(cx, |_, window, cx| {
             window.push_notification(msg_owned, cx);
@@ -559,28 +552,21 @@ impl AltairApp {
 
     /// Sends a sample notification immediately when testing notification settings.
     pub fn send_test_notification(&self, cx: &mut App) {
-        self.tray.show_notification(
-            "Altair App Store",
-            "Desktop and in-app notifications are active.",
-        );
+        let msg = "Notifications are active in Windows Notification Center.";
+        if !crate::notifications::show_windows_toast("Altair App Store", msg) {
+            self.tray.show_notification("Altair App Store", msg);
+        }
         let _ = self.window_handle.update(cx, |_, window, cx| {
-            window.push_notification("Desktop and in-app notifications are active.", cx);
+            window.push_notification(msg, cx);
         });
     }
 
-    /// Hides the main window into the Windows System Tray.
+    /// Hides the main window silently into the Windows System Tray.
     pub fn hide_to_tray(&mut self, window: &mut Window) {
         if let Some(hwnd) = self.main_hwnd {
             crate::tray::hide_main_window(hwnd);
         } else {
             window.minimize_window();
-        }
-        if self.state.settings.toast_notifications && !self.tray_notice_sent {
-            self.tray_notice_sent = true;
-            self.tray.show_notification(
-                "Altair App Store",
-                "Minimized to system tray. Right-click the tray icon to open or quit.",
-            );
         }
     }
 
@@ -1572,7 +1558,7 @@ impl AltairApp {
                             Screen::Settings,
                             None,
                         ))
-                        .child(nav_item("Support", IconName::Heart, Screen::Support, None)),
+                        .child(nav_item("Sponsor", IconName::Heart, Screen::Support, None)),
                 ),
             )
             .footer(
@@ -1580,7 +1566,9 @@ impl AltairApp {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .when(!collapsed, |this| this.child("Altair v0.1.0")),
+                        .when(!collapsed, |this| {
+                            this.child(concat!("Altair v", env!("CARGO_PKG_VERSION")))
+                        }),
                 ),
             )
     }
@@ -1606,11 +1594,13 @@ impl AltairApp {
             h_flex()
                 .w_full()
                 .items_center()
-                .justify_between()
-                .gap_4()
+                .gap_3()
+                // Left wing: logo + app name + Sponsor button (left of centered search)
                 .child(
                     h_flex()
-                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2p5()
                         .items_center()
                         .child(altair_logo(22.0))
                         .child(
@@ -1619,32 +1609,44 @@ impl AltairApp {
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
                                 .child("Altair App Store"),
+                        )
+                        .child(
+                            div().occlude().child(
+                                Button::new("tb-sponsor")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Heart)
+                                    .label("Sponsor")
+                                    .on_click(move |_, _, cx| {
+                                        v_sup.update(cx, |app, cx| {
+                                            app.navigate(Screen::Support, cx);
+                                        });
+                                    }),
+                            ),
                         ),
                 )
+                // Center: centered search input
                 .child(
-                    div().w(px(340.0)).max_w(px(420.0)).occlude().child(
-                        Input::new(&self.search_input)
-                            .cleanable(true)
-                            .prefix(Icon::new(IconName::Search).small()),
-                    ),
+                    div()
+                        .w(px(360.0))
+                        .max_w(px(440.0))
+                        .flex_shrink_0()
+                        .occlude()
+                        .child(
+                            Input::new(&self.search_input)
+                                .cleanable(true)
+                                .prefix(Icon::new(IconName::Search).small()),
+                        ),
                 )
+                // Right wing: Commands + Refresh
                 .child(
                     h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .justify_end()
                         .gap_1p5()
                         .items_center()
                         .occlude()
-                        .child(
-                            Button::new("tb-sponsor")
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Heart)
-                                .label("Sponsor")
-                                .on_click(move |_, _, cx| {
-                                    v_sup.update(cx, |app, cx| {
-                                        app.navigate(Screen::Support, cx);
-                                    });
-                                }),
-                        )
                         .child(
                             Button::new("tb-palette")
                                 .ghost()

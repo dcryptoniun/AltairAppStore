@@ -37,7 +37,7 @@ pub fn render_support(cx: &App) -> impl IntoElement {
                                                 .text_2xl()
                                                 .font_bold()
                                                 .text_color(cx.theme().foreground)
-                                                .child("Support Altair App Store"),
+                                                .child("Sponsor Altair App Store"),
                                         ),
                                 ),
                         )
@@ -91,11 +91,27 @@ pub fn render_support(cx: &App) -> impl IntoElement {
                                 .child("Every contribution directly supports code signing and open-source maintenance."),
                         )
                         .child(
-                            Button::new("sup-gh")
-                                .primary()
-                                .icon(IconName::Heart)
-                                .label("Sponsor on GitHub")
-                                .on_click(|_, _, cx| cx.open_url("https://github.com/sponsors/dcryptoniun")),
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(
+                                    Button::new("sup-gh")
+                                        .primary()
+                                        .icon(IconName::Heart)
+                                        .label("Sponsor on GitHub")
+                                        .on_click(|_, _, cx| {
+                                            cx.open_url("https://github.com/sponsors/dcryptoniun")
+                                        }),
+                                )
+                                .child(
+                                    Button::new("sup-bmc")
+                                        .outline()
+                                        .icon(IconName::Coffee)
+                                        .label("Buy Me a Coffee")
+                                        .on_click(|_, _, cx| {
+                                            cx.open_url("https://buymeacoffee.com/mayankmeena")
+                                        }),
+                                ),
                         ),
                 ),
         )

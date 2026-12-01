@@ -2,6 +2,7 @@
 
 mod app;
 mod components;
+mod notifications;
 mod state;
 mod theme_loader;
 mod tray;
@@ -51,9 +52,12 @@ fn main() {
         .init();
 
     let force_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
+    let resolved_paths = AppPaths::resolve().ok();
+    if let Some(paths) = &resolved_paths {
+        notifications::init_windows_notifications(&paths.cache_dir, ALTAIR_ICON_PNG);
+    }
     let start_minimized = force_minimized
-        || AppPaths::resolve()
-            .ok()
+        || resolved_paths
             .and_then(|p| AltairSettings::load(&p.config_path()).ok())
             .is_some_and(|s| s.start_minimized_to_tray);
 
