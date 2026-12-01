@@ -1,11 +1,13 @@
-use altair_core::{BadgeKind, CatalogApp, InstalledApp, QueueTask, QueueTaskStatus};
+use altair_core::{BadgeKind, CatalogApp, InstalledApp, QueueTask, QueueTaskKind, QueueTaskStatus};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::animation::{EffectTransition, ease_out_cubic};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::time::Duration;
 
 /// Palette of rich gradient-style squircle backgrounds for deterministic monogram fallback icons.
 const SQUIRCLE_PALETTE: &[(u32, u32)] = &[
@@ -60,6 +62,89 @@ pub fn badge_pill(label: &str, text_color: Hsla, bg_color: Hsla) -> Div {
         .text_xs()
         .font_medium()
         .child(label.to_string())
+}
+
+/// Applies a subtle fade + vertical slide-in entrance transition unless `reduced_motion` is enabled.
+pub fn animate_enter(
+    id: impl Into<SharedString>,
+    reduced_motion: bool,
+    element: impl IntoElement + Styled + 'static,
+) -> AnyElement {
+    if reduced_motion {
+        element.into_any_element()
+    } else {
+        EffectTransition::new(Duration::from_millis(160))
+            .ease(ease_out_cubic)
+            .slide_y(px(8.0), px(0.0))
+            .fade(0.0, 1.0)
+            .apply(element, id.into())
+            .into_any_element()
+    }
+}
+
+/// Applies a pure opacity fade-in transition without altering layout coordinates.
+pub fn animate_fade(
+    id: impl Into<SharedString>,
+    reduced_motion: bool,
+    element: impl IntoElement + Styled + 'static,
+) -> AnyElement {
+    if reduced_motion {
+        element.into_any_element()
+    } else {
+        EffectTransition::new(Duration::from_millis(140))
+            .ease(ease_out_cubic)
+            .fade(0.0, 1.0)
+            .apply(element, id.into())
+            .into_any_element()
+    }
+}
+
+/// Formats a concise active status label for an ongoing `QueueTask`.
+pub fn format_task_status_label(task: &QueueTask) -> String {
+    let verb = match task.kind {
+        QueueTaskKind::Install | QueueTaskKind::Adopt => "Installing",
+        QueueTaskKind::Update => "Updating",
+        QueueTaskKind::Uninstall => "Uninstalling",
+    };
+    match task.status {
+        QueueTaskStatus::Queued => "Queued".to_string(),
+        QueueTaskStatus::Downloading if task.progress >= 1.0 => {
+            format!("Downloading {:.0}%", task.progress)
+        }
+        QueueTaskStatus::Downloading => format!("{verb}..."),
+        QueueTaskStatus::Installing if task.progress >= 1.0 => {
+            format!("{verb} {:.0}%", task.progress)
+        }
+        QueueTaskStatus::Installing => format!("{verb}..."),
+        QueueTaskStatus::Completed => "Completed".to_string(),
+        QueueTaskStatus::Failed => "Failed".to_string(),
+        QueueTaskStatus::Cancelled => "Cancelled".to_string(),
+    }
+}
+
+/// Renders an inline active-task indicator pill with spinner.
+pub fn active_task_pill(task: &QueueTask, cx: &App) -> Div {
+    let color = match task.kind {
+        QueueTaskKind::Uninstall => cx.theme().warning,
+        _ => cx.theme().primary,
+    };
+    h_flex()
+        .gap_1p5()
+        .items_center()
+        .px_2p5()
+        .py_1()
+        .rounded(px(8.0))
+        .bg(color.opacity(0.16))
+        .text_color(color)
+        .text_xs()
+        .font_semibold()
+        .child(
+            Spinner::new()
+                .icon(IconName::LoaderCircle)
+                .xsmall()
+                .color(color),
+        )
+        .child(format_task_status_label(task))
 }
 
 /// Renders an inline loading / refreshing banner with an animated `Spinner`.
@@ -193,19 +278,7 @@ pub fn render_app_card(
                                 ),
                         )
                         .child(if let Some(task) = active_task {
-                            div()
-                                .px_2p5()
-                                .py_1()
-                                .rounded(px(8.0))
-                                .bg(primary.opacity(0.18))
-                                .text_color(primary)
-                                .text_xs()
-                                .font_semibold()
-                                .child(match task.status {
-                                    QueueTaskStatus::Queued => "Queued".to_string(),
-                                    _ => format!("{:.0}%", task.progress),
-                                })
-                                .into_any_element()
+                            active_task_pill(task, cx).into_any_element()
                         } else {
                             let btn = Button::new(SharedString::from(format!(
                                 "{id_prefix}-btn-{}",
@@ -238,6 +311,7 @@ pub fn render_app_card(
                 .when_some(active_task, |this, task| {
                     this.child(
                         Progress::new(SharedString::from(format!("{id_prefix}-prog-{}", app.slug)))
+                            .loading(task.progress <= 0.5)
                             .value(task.progress),
                     )
                 })

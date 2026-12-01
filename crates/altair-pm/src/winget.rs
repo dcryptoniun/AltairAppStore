@@ -65,7 +65,28 @@ impl WingetProvider {
                     if clean.is_empty() || is_spinner_noise(clean) {
                         continue;
                     }
-                    if let Some(pct) = extract_percentage(clean) {
+                    let lower = clean.to_ascii_lowercase();
+                    if lower.contains("downloading") || lower.contains("found ") {
+                        let _ = tx_out
+                            .send(ProgressEvent::Status("Downloading...".to_string()))
+                            .await;
+                    } else if lower.contains("starting package install")
+                        || lower.contains("installing")
+                        || lower.contains("extracting")
+                    {
+                        let _ = tx_out
+                            .send(ProgressEvent::Status("Installing...".to_string()))
+                            .await;
+                    } else if lower.contains("starting package uninstall")
+                        || lower.contains("uninstalling")
+                    {
+                        let _ = tx_out
+                            .send(ProgressEvent::Status("Uninstalling...".to_string()))
+                            .await;
+                    }
+
+                    if let Some(pct) = extract_percentage(clean).or_else(|| extract_mb_ratio(clean))
+                    {
                         let _ = tx_out
                             .send(ProgressEvent::Progress {
                                 percent: pct,
@@ -403,4 +424,32 @@ fn extract_percentage(line: &str) -> Option<f32> {
         .rev()
         .collect();
     digits.parse::<f32>().ok().map(|v| v.clamp(0.0, 100.0))
+}
+
+/// Estimates download percentage from WinGet lines like `12.4 MB / 42.5 MB`.
+fn extract_mb_ratio(line: &str) -> Option<f32> {
+    let slash_pos = line.find('/')?;
+    let left = line[..slash_pos].trim();
+    let right = line[slash_pos + 1..].trim();
+    let cur = parse_size_mb(left)?;
+    let total = parse_size_mb(right)?;
+    if total <= 0.0 {
+        return None;
+    }
+    Some(((cur / total) * 75.0).clamp(1.0, 75.0))
+}
+
+fn parse_size_mb(segment: &str) -> Option<f32> {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    if tokens.len() < 2 {
+        return None;
+    }
+    let val: f32 = tokens[tokens.len() - 2].parse().ok()?;
+    let unit = tokens[tokens.len() - 1].to_ascii_lowercase();
+    match unit.as_str() {
+        "kb" | "kib" => Some(val / 1024.0),
+        "mb" | "mib" => Some(val),
+        "gb" | "gib" => Some(val * 1024.0),
+        _ => None,
+    }
 }

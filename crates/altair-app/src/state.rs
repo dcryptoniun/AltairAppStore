@@ -220,12 +220,42 @@ impl AltairState {
         })
     }
 
-    /// Finds an active queue task for a given package identifier or app slug.
+    /// Finds an active queue task for a given catalog app across all configured package IDs.
     pub fn active_task_for_app(&self, app: &CatalogApp) -> Option<&QueueTask> {
         self.queue.iter().find(|t| {
-            t.status.is_active()
-                && (t.app_slug.as_deref() == Some(app.slug.as_str())
-                    || app.sources.winget.as_deref() == Some(t.package_id.as_str()))
+            if !t.status.is_active() {
+                return false;
+            }
+            if t.app_slug.as_deref() == Some(app.slug.as_str()) {
+                return true;
+            }
+            let pid = t.package_id.as_str();
+            [
+                app.sources.winget.as_deref(),
+                app.sources.scoop.as_deref(),
+                app.sources.choco.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|candidate| candidate.eq_ignore_ascii_case(pid))
+        })
+    }
+
+    /// Finds an active queue task for an installed application row.
+    pub fn active_task_for_installed(&self, inst: &InstalledApp) -> Option<&QueueTask> {
+        self.queue.iter().find(|t| {
+            if !t.status.is_active() {
+                return false;
+            }
+            if inst.catalog_slug.is_some() && t.app_slug == inst.catalog_slug {
+                return true;
+            }
+            if let Some(wg) = &inst.winget_id
+                && wg.eq_ignore_ascii_case(&t.package_id)
+            {
+                return true;
+            }
+            inst.id.eq_ignore_ascii_case(&t.package_id)
         })
     }
 

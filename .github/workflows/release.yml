@@ -28,7 +28,7 @@ jobs:
       tag: ${{ steps.eval.outputs.tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -91,7 +91,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -162,7 +162,7 @@ jobs:
           ($bodyLines -join "`n") | Set-Content -Encoding utf8 "dist/release_body.md"
 
       - name: Create annotated Git tag & GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.detect-version-change.outputs.tag }}
           name: Altair App Store ${{ needs.detect-version-change.outputs.tag }}

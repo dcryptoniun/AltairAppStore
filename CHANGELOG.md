@@ -19,5 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable global keyboard shortcuts (`Ctrl+B` sidebar toggle, `Ctrl+R` / `F5` manual refresh, `Ctrl+K` command palette, `Ctrl+F` search focus) with live key rebinding in Settings.
 - TitleBar Sponsor shortcut button, per-source install actions on App Detail, queue task Cancel/Retry controls, automatic post-operation inventory refresh, and spinner loading banners across views.
 - Automated PR governance checks, maintainer-only version guard, `CHANGELOG.md` validator, and version-triggered GitHub Release workflow.
+- Subtle `EffectTransition` screen entrance, floating queue pill, and command palette fade animations respecting the Reduced Motion setting.
+- Discover view live summary strip showing curated/installed counts, clickable pending update badge, and quick refresh button.
+- Press-Enter in the Command Palette opens the top matching app directly, alongside clear active status pills, spinners, and determinate/indeterminate progress bars across Detail, Library, Updates, Queue, and App Cards.
+
+### Changed
+- Command Palette trigger button in the TitleBar now displays descriptive text (`Commands (<shortcut>)`) with terminal icon instead of the shortcut key alone.
+- WinGet streaming output parser now emits explicit phase labels (`Downloading...`, `Installing...`, `Uninstalling...`) and `MB / MB` ratio progress.
+
+### Fixed
+- TitleBar Search box and right-side Sponsor, Commands, and Refresh buttons now block window-drag hit testing (`.occlude()`) so clicks register reliably on Windows.
+- Sidebar pending updates counter now renders as an inline rounded pill badge instead of an absolutely-positioned overlay that clipped on the right edge.
+- Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure toasts, status banners, and automatic inventory refreshes.
 
 [Unreleased]: https://github.com/dcryptoniun/AltairAppStore/HEAD
