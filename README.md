@@ -22,13 +22,21 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
   <img src="screenshots/home.png" alt="Altair Discover Home Storefront" width="900" />
 </p>
 
+| Browse & Live WinGet Search | Starter Packs |
+| :---: | :---: |
+| <img src="screenshots/browse.png" alt="Altair Browse and Search" width="440" /> | <img src="screenshots/starter-packs.png" alt="Altair Starter Packs" width="440" /> |
+
+| Installed Library | Updates & Smart Guards |
+| :---: | :---: |
+| <img src="screenshots/library.png" alt="Altair Installed Library" width="440" /> | <img src="screenshots/updates.png" alt="Altair Updates Center" width="440" /> |
+
 ## Key Features
 
-- **Curated Storefront First, Power-User Second:** Canonical entries across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), plus a toggle to search thousands of raw WinGet `source2.msix` packages in milliseconds via SQLite **FTS5**.
-- **True Native Performance:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, collapsible sidebar, and `Ctrl+K` Command Palette.
+- **Curated Storefront First, Full WinGet Live Search Second:** Canonical entries across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), SQLite **FTS5** + spaceless search over full `source2.msix` indexes, and automatic live `winget search` discovery.
+- **True Native Performance:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, collapsible sidebar, configurable shortcuts, and `Ctrl+K` Command Palette.
 - **One-Click Starter Packs & `.toml` PC Snapshots:** Install curated stacks (*Fresh Windows Essentials*, *Privacy Hardened Setup*, *Developer Workstation*, *Creator & Streamer Studio*) or export/restore your installed setup as a `.toml` bundle.
-- **Unified Library & Updates Center:** Instant startup detection via Windows Registry ARP merged with `winget list` / `winget upgrade`, catalog adoption, version pinning, skip/ignore controls, and a safe **Clean Uninstall Leftover Scanner**.
-- **Live Activity Queue & Terminal Drawer:** Streamed command output, real-time progress tracking, and copyable stdout/stderr logs.
+- **Unified Library, Updates Center & Smart Guards:** Fast startup detection via Windows Registry ARP merged with `winget` / `scoop` / `choco`, bulk update/uninstall actions, version pinning, skip/ignore controls, running-process detection, Windows Smart Guards (Gaming/Fullscreen, Metered Network, Battery Saver, Quiet Hours), and a **Clean Uninstall Leftover Scanner**.
+- **System Tray, Auto-Start & Windows Notification Center:** Minimize to tray on close, optional sign-in auto-start (`--minimized` / Window mode), and native Windows Action Center notifications alongside streamed terminal logs in the Activity Queue.
 - **Themeable & Ethical Open Source:** 6 built-in `.toml` themes (*Altair Midnight OLED*, *Fluent Mica Dark/Light*, *Catppuccin Mocha*, *Tokyo Night*, *Nord*), custom `.toml` theme loading, zero telemetry, zero ads, and zero paywalled features.
 
 ## Architecture
@@ -80,9 +88,9 @@ cargo build --release -p altair-app
 
 Contributions are warmly welcome! Whether you want to curate new Windows apps in `assets/catalog/curated.toml`, add themes in `assets/themes/`, or improve package manager backends, please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
-## Support
+## Sponsor
 
-Altair is 100% free and open source. If you find it useful and want to help cover Windows code signing certificates and infrastructure, consider sponsoring [@dcryptoniun](https://github.com/sponsors/dcryptoniun).
+Altair is 100% free and open source. If you find it useful and want to help cover Windows code signing certificates and infrastructure, consider supporting via [GitHub Sponsors (@dcryptoniun)](https://github.com/sponsors/dcryptoniun) or [Buy Me a Coffee](https://buymeacoffee.com/mayankmeena).
 
 ## License
 
