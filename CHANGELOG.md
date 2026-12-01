@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Added
 - Initial pure-Rust 4-crate Cargo workspace (`altair-core`, `altair-catalog`, `altair-pm`, `altair-app`).
 - Native GPU-accelerated UI built on GPUI + `gpui-kit` with custom titlebar, collapsible sidebar, `Ctrl+K` command palette, and floating queue pill.
@@ -33,14 +35,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows Setup Installer packaging (`packaging/windows/altair-setup.iss` & `packaging/windows/build-installer.ps1`) integrated into `.github/workflows/release.yml` to publish `altair-vX.Y.Z-windows-x64-setup.exe` alongside the Portable ZIP, Standalone EXE, and `SHA256SUMS.txt`.
 - Live WinGet repository search (`winget search`) with automatic debounce in the global Search bar and `Ctrl+K` Command Palette, allowing instant discovery and installation of any non-curated WinGet package (such as `JRSoftware.InnoSetup`).
 - Spaceless substring & WinGet-ID matching in SQLite catalog search plus full `source2.msix` indexing (removed the 4,000-package cap).
+- Native Windows Action Center / Notification History integration via WinRT `ToastNotificationManager` with `com.dc.Altair` AppUserModelID registration and app icon attribution.
+- Buy Me a Coffee (`mayankmeena`) funding option on the Sponsor screen and `.github/FUNDING.yml`.
 
 ### Changed
 - Command Palette trigger button in the TitleBar now displays descriptive text (`Commands (<shortcut>)`) with terminal icon instead of the shortcut key alone.
 - WinGet streaming output parser now emits explicit phase labels (`Downloading...`, `Installing...`, `Uninstalling...`) and `MB / MB` ratio progress.
+- Unified **Sponsor** naming across TitleBar, Sidebar, and Sponsor screen; positioned the **Sponsor** button beside the app title and centered the TitleBar Search bar.
+- Release workflow (`.github/workflows/release.yml`) now upgrades to the latest Inno Setup 6 via Chocolatey before building the Setup Installer.
+- Removed the minimize-to-tray background notice notification when closing the window to the system tray.
 
 ### Fixed
-- TitleBar Search box and right-side Sponsor, Commands, and Refresh buttons now block window-drag hit testing (`.occlude()`) so clicks register reliably on Windows.
+- TitleBar Search box and action buttons now block window-drag hit testing (`.occlude()`) so clicks register reliably on Windows.
 - Sidebar pending updates counter now renders as an inline rounded pill badge with high-contrast white numerals on crimson background across all themes (`danger_foreground` set explicitly in `theme_loader.rs`).
-- Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure toasts, status banners, and automatic inventory refreshes.
+- Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
+- Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.2.0
