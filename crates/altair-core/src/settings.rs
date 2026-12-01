@@ -56,6 +56,30 @@ pub enum UpdateSchedule {
     Every24Hours,
 }
 
+impl UpdateSchedule {
+    /// Human-readable display label for the update cadence.
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::OnStartup => "On Startup",
+            Self::Every4Hours => "Every 4h",
+            Self::Every6Hours => "Every 6h",
+            Self::Every12Hours => "Every 12h",
+            Self::Every24Hours => "Every 24h",
+        }
+    }
+
+    /// Periodic interval in seconds (`None` for `OnStartup`).
+    pub const fn interval_secs(self) -> Option<u64> {
+        match self {
+            Self::OnStartup => None,
+            Self::Every4Hours => Some(4 * 3600),
+            Self::Every6Hours => Some(6 * 3600),
+            Self::Every12Hours => Some(12 * 3600),
+            Self::Every24Hours => Some(24 * 3600),
+        }
+    }
+}
+
 /// Window backdrop surface mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

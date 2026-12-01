@@ -4,7 +4,7 @@ use crate::theme_loader::{apply_theme, find_theme};
 use crate::views;
 use altair_core::{
     AltairBundle, BackdropMode, CatalogApp, KeyboardShortcuts, PackageSourceKind, QueueTaskKind,
-    QueueTaskStatus,
+    QueueTaskStatus, UpdateMode,
 };
 use altair_pm::{
     ChocoProvider, InstallRequest, PackageProvider, ProgressEvent, ScoopProvider, WingetProvider,
@@ -37,6 +37,7 @@ pub struct AltairApp {
     pub palette_input: Entity<InputState>,
     pub palette_query: String,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
+    window_handle: AnyWindowHandle,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -112,12 +113,14 @@ impl AltairApp {
             palette_input,
             palette_query: String::new(),
             cancel_flags: HashMap::new(),
+            window_handle: window.window_handle(),
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
 
         // Kick off background WinGet inventory & update scan on startup
         app.refresh_installed_inventory(false, cx);
+        app.start_auto_update_scheduler(cx);
         app
     }
 
@@ -326,6 +329,164 @@ impl AltairApp {
         }
     }
 
+    /// Re-evaluates Windows Smart Guards and running processes asynchronously.
+    pub fn recheck_guards_and_processes(&mut self, cx: &mut Context<Self>) {
+        let rt = self.state.runtime.clone();
+        let settings = self.state.settings.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let res = tokio::task::spawn_blocking(move || {
+                (
+                    altair_pm::evaluate_guards(&settings),
+                    altair_pm::running_process_names(),
+                )
+            })
+            .await
+            .unwrap_or_default();
+            let _ = tx.send(res);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((guards, procs)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.guard_status = guards;
+                    app.state.running_processes = procs;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn start_auto_update_scheduler(&self, cx: &mut Context<Self>) {
+        let (tx, mut rx) = mpsc::unbounded_channel::<std::collections::HashSet<String>>();
+        let rt = self.state.runtime.clone();
+
+        // Background ticker refreshes running process snapshot every 60s and triggers scheduled checks.
+        rt.spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(60));
+            ticker.tick().await; // skip immediate tick since startup refresh runs right away
+            loop {
+                ticker.tick().await;
+                let procs = tokio::task::spawn_blocking(altair_pm::running_process_names)
+                    .await
+                    .unwrap_or_default();
+                if tx.send(procs).is_err() {
+                    break;
+                }
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some(procs) = rx.recv().await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.running_processes = procs;
+                    app.state.refresh_guard_status();
+
+                    if app.state.settings.update_mode != UpdateMode::Manual
+                        && let Some(interval_secs) =
+                            app.state.settings.update_schedule.interval_secs()
+                    {
+                        let elapsed = app
+                            .state
+                            .last_auto_check_at
+                            .map(|last| (Utc::now() - last).num_seconds().max(0) as u64)
+                            .unwrap_or(interval_secs);
+                        if elapsed >= interval_secs {
+                            app.refresh_installed_inventory(false, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn maybe_apply_auto_update_policy(&mut self, cx: &mut Context<Self>) {
+        self.state.refresh_guard_status();
+        let mode = self.state.settings.update_mode;
+        if mode == UpdateMode::Manual {
+            return;
+        }
+
+        let pending = self.state.actionable_updates();
+        if pending.is_empty() {
+            return;
+        }
+
+        if !self.state.guard_status.is_clear() {
+            self.state.status_banner = Some(format!(
+                "Auto-updates paused by Smart Guard: {}",
+                self.state.guard_status.summary_reasons()
+            ));
+            return;
+        }
+
+        let window_handle = self.window_handle;
+        match mode {
+            UpdateMode::Manual => {}
+            UpdateMode::Notify => {
+                if self.state.settings.toast_notifications {
+                    let count = pending.len();
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        window.push_notification(
+                            format!("Altair: {count} app update(s) ready in Updates."),
+                            cx,
+                        );
+                    });
+                }
+            }
+            UpdateMode::SilentAuto => {
+                let mut to_queue = Vec::new();
+                let mut skipped_running = 0usize;
+                for app in pending {
+                    if self.state.active_task_for_installed(app).is_some() {
+                        continue;
+                    }
+                    if self.state.is_installed_app_running(app) {
+                        skipped_running += 1;
+                        continue;
+                    }
+                    to_queue.push((
+                        app.catalog_slug.clone(),
+                        app.name.clone(),
+                        app.winget_id.clone().unwrap_or_else(|| app.id.clone()),
+                        app.source,
+                    ));
+                }
+                let queued = to_queue.len();
+                for (slug, name, pkg_id, src) in to_queue {
+                    self.enqueue_package_op_with_handle(
+                        slug,
+                        name,
+                        pkg_id,
+                        src,
+                        QueueTaskKind::Update,
+                        false,
+                        window_handle,
+                        cx,
+                    );
+                }
+                if queued > 0 || skipped_running > 0 {
+                    let msg = if skipped_running > 0 {
+                        format!(
+                            "Auto-update queued {queued} app(s); skipped {skipped_running} running app(s)."
+                        )
+                    } else {
+                        format!("Auto-update queued {queued} background update(s).")
+                    };
+                    self.state.status_banner = Some(msg.clone());
+                    if self.state.settings.toast_notifications {
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            window.push_notification(msg, cx);
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     pub fn refresh_installed_inventory(&mut self, manual: bool, cx: &mut Context<Self>) {
         if self.state.scanning_inventory {
             return;
@@ -335,9 +496,10 @@ impl AltairApp {
 
         let rt = self.state.runtime.clone();
         let curated = self.state.curated_apps.clone();
-        let use_winget = self.state.settings.enable_winget;
-        let use_scoop = self.state.settings.enable_scoop;
-        let use_choco = self.state.settings.enable_chocolatey;
+        let settings_snapshot = self.state.settings.clone();
+        let use_winget = settings_snapshot.enable_winget;
+        let use_scoop = settings_snapshot.enable_scoop;
+        let use_choco = settings_snapshot.enable_chocolatey;
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         rt.spawn(async move {
@@ -364,26 +526,35 @@ impl AltairApp {
                 }
             }
 
-            let reg = tokio::task::spawn_blocking(altair_pm::scan_registry_installed_apps)
-                .await
-                .unwrap_or_default();
+            let (reg, guards, procs) = tokio::task::spawn_blocking(move || {
+                (
+                    altair_pm::scan_registry_installed_apps(),
+                    altair_pm::evaluate_guards(&settings_snapshot),
+                    altair_pm::running_process_names(),
+                )
+            })
+            .await
+            .unwrap_or_default();
             let merged = altair_pm::merge_installed_inventory(
                 extra_installed,
                 wg_upds.clone(),
                 reg,
                 &curated,
             );
-            let _ = tx.send((merged, wg_upds));
+            let _ = tx.send((merged, wg_upds, guards, procs));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((merged, wg_upds)) = rx.await {
+            if let Ok((merged, wg_upds, guards, procs)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.installed = merged;
                     app.state.updates = wg_upds;
+                    app.state.guard_status = guards;
+                    app.state.running_processes = procs;
                     app.state.sync_installed_flags();
                     app.state.scanning_inventory = false;
                     app.state.last_refresh_at = Some(Local::now().format("%H:%M:%S").to_string());
+                    app.state.last_auto_check_at = Some(Utc::now());
                     if manual {
                         let upd_count = app.state.actionable_updates().len();
                         app.state.status_banner = Some(format!(
@@ -391,6 +562,11 @@ impl AltairApp {
                             app.state.installed.len(),
                             upd_count
                         ));
+                    } else if !app.state.auto_update_startup_done
+                        || app.state.settings.update_schedule.interval_secs().is_some()
+                    {
+                        app.state.auto_update_startup_done = true;
+                        app.maybe_apply_auto_update_policy(cx);
                     }
                     cx.notify();
                 });
@@ -744,6 +920,30 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.enqueue_package_op_with_handle(
+            app_slug,
+            app_name,
+            package_id,
+            source,
+            kind,
+            interactive,
+            window.window_handle(),
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_package_op_with_handle(
+        &mut self,
+        app_slug: Option<String>,
+        app_name: String,
+        package_id: String,
+        source: PackageSourceKind,
+        kind: QueueTaskKind,
+        interactive: bool,
+        window_handle: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
         let task_id =
             self.state
                 .push_task(app_slug, app_name.clone(), package_id.clone(), source, kind);
@@ -827,7 +1027,6 @@ impl AltairApp {
             let _ = done_tx.send(res);
         });
 
-        let window_handle = window.window_handle();
         let clean_scan = self.state.settings.clean_uninstall_scan;
         cx.spawn(async move |this, cx| {
             let mut done_rx = Some(done_rx);

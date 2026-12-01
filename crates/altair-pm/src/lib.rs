@@ -3,15 +3,19 @@
 pub mod choco;
 pub mod cleanup;
 pub mod github;
+pub mod guards;
 pub mod provider;
 pub mod registry;
 pub mod scoop;
 pub mod winget;
 
 pub use choco::ChocoProvider;
-
 pub use cleanup::{LeftoverEntry, scan_leftovers};
 pub use github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release, pick_windows_asset};
+pub use guards::{
+    GuardBlock, GuardStatus, evaluate_guards, evaluate_guards_with_signals, is_app_running,
+    is_in_quiet_hours, running_process_names,
+};
 pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scoop::ScoopProvider;

@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{active_task_pill, badge_pill, loading_banner};
-use crate::state::AltairState;
+use crate::state::{AltairState, Screen};
+use altair_core::UpdateMode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -13,6 +14,20 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     let updates = state.actionable_updates();
     let v_check = view.clone();
     let v_all = view.clone();
+    let v_guards = view.clone();
+    let v_set = view.clone();
+    let policy_label = match state.settings.update_mode {
+        UpdateMode::Manual => "Manual Only",
+        UpdateMode::Notify => "Notify Me",
+        UpdateMode::SilentAuto => "Silent Auto-Update",
+    };
+    let schedule_label = state.settings.update_schedule.display_label();
+    let guards_clear = state.guard_status.is_clear();
+    let guard_summary = if guards_clear {
+        "All Clear".to_string()
+    } else {
+        state.guard_status.summary_reasons()
+    };
 
     v_flex()
         .gap_4()
@@ -93,6 +108,83 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         ),
                 ),
         )
+        // Smart Guards & Auto-Update Policy Status Strip
+        .child(
+            div()
+                .px_4()
+                .py_3()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(if guards_clear {
+                    cx.theme().border
+                } else {
+                    cx.theme().warning.opacity(0.6)
+                })
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .flex_wrap()
+                                .child(badge_pill(
+                                    &format!("{policy_label} • {schedule_label}"),
+                                    cx.theme().primary,
+                                    cx.theme().primary.opacity(0.14),
+                                ))
+                                .child(badge_pill(
+                                    &if guards_clear {
+                                        "Smart Guards: Clear".to_string()
+                                    } else {
+                                        format!("Paused: {guard_summary}")
+                                    },
+                                    if guards_clear {
+                                        cx.theme().accent
+                                    } else {
+                                        cx.theme().warning
+                                    },
+                                    if guards_clear {
+                                        cx.theme().accent.opacity(0.14)
+                                    } else {
+                                        cx.theme().warning.opacity(0.16)
+                                    },
+                                )),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .child(
+                                    Button::new("upd-recheck-guards")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::ShieldCheck)
+                                        .label("Re-check Guards")
+                                        .on_click(move |_, _, cx| {
+                                            v_guards.update(cx, |app, cx| {
+                                                app.recheck_guards_and_processes(cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("upd-open-settings")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Settings)
+                                        .label("Settings")
+                                        .on_click(move |_, _, cx| {
+                                            v_set.update(cx, |app, cx| {
+                                                app.navigate(Screen::Settings, cx);
+                                            });
+                                        }),
+                                ),
+                        ),
+                ),
+        )
         // Update rows
         .child(if updates.is_empty() {
             div()
@@ -114,6 +206,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let name = app.name.clone();
                     let src = app.source;
                     let active_task = state.active_task_for_installed(app);
+                    let is_running = state.is_installed_app_running(app);
                     let v_upd = view.clone();
                     let v_skip = view.clone();
                     let v_ign = view.clone();
@@ -163,6 +256,13 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                                 "Self-Updater",
                                                                 cx.theme().warning,
                                                                 cx.theme().warning.opacity(0.16),
+                                                            ))
+                                                        })
+                                                        .when(is_running, |this| {
+                                                            this.child(badge_pill(
+                                                                "Running",
+                                                                cx.theme().danger,
+                                                                cx.theme().danger.opacity(0.16),
                                                             ))
                                                         }),
                                                 )

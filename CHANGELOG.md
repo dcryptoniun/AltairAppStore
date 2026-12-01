@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Subtle `EffectTransition` screen entrance, floating queue pill, and command palette fade animations respecting the Reduced Motion setting.
 - Discover view live summary strip showing curated/installed counts, clickable pending update badge, and quick refresh button.
 - Press-Enter in the Command Palette opens the top matching app directly, alongside clear active status pills, spinners, and determinate/indeterminate progress bars across Detail, Library, Updates, Queue, and App Cards.
+- Live Windows Smart Guards runtime detector (`altair-pm/src/guards.rs`) checking gaming/fullscreen mode, metered/hotspot networks, battery saver / low battery (<30%), and configurable Quiet Hours (`HH:MM`–`HH:MM` overnight-aware).
+- Native Win32 ToolHelp running-process detection highlighting active applications with a `Running` badge in Updates and Library.
+- In-app Auto-Update Scheduler honoring `Manual` / `Notify` / `SilentAuto` policy, `UpdateSchedule` cadence (`On Startup`, `Every 4h/6h/12h/24h`), Smart Guard pauses, self-updater auto-ignore, and skipping running apps during silent background updates.
+- Settings controls for update check cadence, Quiet Hours window presets, and live Smart Guard system diagnostics.
 
 ### Changed
 - Command Palette trigger button in the TitleBar now displays descriptive text (`Commands (<shortcut>)`) with terminal icon instead of the shortcut key alone.

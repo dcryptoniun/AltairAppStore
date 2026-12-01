@@ -3,8 +3,8 @@ use altair_core::{
     AltairSettings, AltairThemeDef, AppPaths, CatalogApp, CatalogSort, Category, InstalledApp,
     PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack,
 };
-use altair_pm::{GitHubReleaseInfo, LeftoverEntry, PackageUpdateInfo};
-use chrono::Utc;
+use altair_pm::{GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo};
+use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -93,6 +93,10 @@ pub struct AltairState {
     pub catalog_stats: CatalogStats,
     pub installed: Vec<InstalledApp>,
     pub updates: Vec<PackageUpdateInfo>,
+    pub guard_status: GuardStatus,
+    pub running_processes: HashSet<String>,
+    pub auto_update_startup_done: bool,
+    pub last_auto_check_at: Option<DateTime<Utc>>,
     pub library_filter: LibraryFilter,
     pub selected_library_ids: HashSet<String>,
     pub scanning_inventory: bool,
@@ -142,6 +146,8 @@ impl AltairState {
 
         let sidebar_collapsed = settings.sidebar_collapsed;
         let browse_raw_sources = settings.raw_search_all_sources;
+        let guard_status = altair_pm::evaluate_guards(&settings);
+        let running_processes = altair_pm::running_process_names();
 
         Ok(Self {
             paths,
@@ -175,6 +181,10 @@ impl AltairState {
             catalog_stats,
             installed: initial_installed,
             updates: Vec::new(),
+            guard_status,
+            running_processes,
+            auto_update_startup_done: false,
+            last_auto_check_at: None,
             library_filter: LibraryFilter::All,
             selected_library_ids: HashSet::new(),
             scanning_inventory: false,
@@ -265,6 +275,9 @@ impl AltairState {
             .iter()
             .filter(|app| {
                 if !app.has_pending_update() {
+                    return false;
+                }
+                if self.settings.auto_ignore_self_updaters && app.is_self_updating {
                     return false;
                 }
                 let id_key = app.winget_id.as_deref().unwrap_or(&app.id);
@@ -363,6 +376,16 @@ impl AltairState {
                 .iter()
                 .any(|p| p.eq_ignore_ascii_case(key));
         }
+    }
+
+    /// Checks whether an installed application appears to have an active running process.
+    pub fn is_installed_app_running(&self, app: &InstalledApp) -> bool {
+        altair_pm::is_app_running(app, &self.running_processes)
+    }
+
+    /// Re-evaluates Smart Guards against current Windows system state and user toggles.
+    pub fn refresh_guard_status(&mut self) {
+        self.guard_status = altair_pm::evaluate_guards(&self.settings);
     }
 
     /// Persists `settings` to disk.

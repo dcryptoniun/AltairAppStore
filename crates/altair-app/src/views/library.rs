@@ -224,7 +224,8 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let key = app.winget_id.as_deref().unwrap_or(&app.id);
                     let selected = state.selected_library_ids.contains(key);
                     let active_task = state.active_task_for_installed(app);
-                    render_library_row(app, selected, active_task, view.clone(), cx)
+                    let is_running = state.is_installed_app_running(app);
+                    render_library_row(app, selected, active_task, is_running, view.clone(), cx)
                 })),
         )
 }
@@ -256,6 +257,7 @@ fn render_library_row(
     app: &InstalledApp,
     selected: bool,
     active_task: Option<&QueueTask>,
+    is_running: bool,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Div {
@@ -347,6 +349,13 @@ fn render_library_row(
                                         "Self-Updating",
                                         cx.theme().muted_foreground,
                                         cx.theme().secondary,
+                                    ))
+                                })
+                                .when(is_running, |this| {
+                                    this.child(badge_pill(
+                                        "Running",
+                                        cx.theme().warning,
+                                        cx.theme().warning.opacity(0.16),
                                     ))
                                 }),
                         )
