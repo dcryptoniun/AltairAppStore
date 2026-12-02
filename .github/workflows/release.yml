@@ -167,3 +167,15 @@ jobs:
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64.exe
             dist/SHA256SUMS.txt
+
+      - name: Trigger Vercel website rebuild
+        shell: pwsh
+        env:
+          VERCEL_WEBSITE_DEPLOY_HOOK: ${{ secrets.VERCEL_WEBSITE_DEPLOY_HOOK }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:VERCEL_WEBSITE_DEPLOY_HOOK)) {
+            Write-Host "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping website rebuild."
+            exit 0
+          }
+          Invoke-RestMethod -Method Post -Uri $env:VERCEL_WEBSITE_DEPLOY_HOOK | Out-Null
+          Write-Host "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.tag }}"
