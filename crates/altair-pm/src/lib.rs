@@ -7,6 +7,7 @@ pub mod guards;
 pub mod provider;
 pub mod registry;
 pub mod scoop;
+pub mod self_update;
 pub mod startup;
 pub mod winget;
 
@@ -20,6 +21,11 @@ pub use guards::{
 pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scoop::ScoopProvider;
+pub use self_update::{
+    SelfUpdateRelease, check_for_altair_update, cleanup_self_update_leftovers,
+    download_and_verify_self_update, install_downloaded_update_and_relaunch, is_newer_version,
+    parse_semver_tuple, parse_sha256sums_for, pick_self_update_asset, verify_sha256_bytes,
+};
 pub use startup::{
     build_run_command, is_launch_at_login_registered, is_running_elevated,
     is_startup_approved_bytes_enabled, launch_installed_app, relaunch_as_admin,

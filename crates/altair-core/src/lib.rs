@@ -17,7 +17,7 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
-    TargetArch, UpdateMode, UpdateSchedule,
+    SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule,
 };
 pub use theme::{
     AltairThemeColors, AltairThemeDef, ThemePolarity, parse_hex_rgba, parse_hex_u32_rgba,

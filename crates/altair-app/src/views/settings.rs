@@ -2,8 +2,8 @@ use crate::app::AltairApp;
 use crate::components::{badge_pill, filter_chip};
 use crate::state::ShortcutAction;
 use altair_core::{
-    BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, TargetArch, UpdateMode,
-    UpdateSchedule,
+    BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, SelfUpdateMode, TargetArch,
+    UpdateMode, UpdateSchedule,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -407,6 +407,58 @@ pub fn render_settings(
                                 )
                             }),
                         ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Altair Self-Update"),
+                        )
+                        .children(
+                            [
+                                SelfUpdateMode::AutoDownloadPrompt,
+                                SelfUpdateMode::Notify,
+                                SelfUpdateMode::Manual,
+                            ]
+                            .into_iter()
+                            .map(|mode| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("self-upd-{mode:?}"),
+                                    mode.display_label(),
+                                    s.self_update_mode == mode,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.self_update_mode = mode;
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        )
+                        .child({
+                            let v_chk = view.clone();
+                            Button::new("set-check-altair-update")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::RefreshCw)
+                                .label("Check Altair Update")
+                                .on_click(move |_, _, cx| {
+                                    v_chk.update(cx, |app, cx| {
+                                        app.check_for_self_update(true, cx);
+                                        app.navigate(crate::state::Screen::Changelog, cx);
+                                    });
+                                })
+                        }),
                 )
                 .child(toggle_row(
                     "gd-gaming",

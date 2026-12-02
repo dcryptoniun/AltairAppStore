@@ -34,6 +34,26 @@ pub enum TargetArch {
     X86,
 }
 
+/// Policy governing how Altair checks, downloads, and prompts for updates to Altair itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SelfUpdateMode {
+    Manual,
+    Notify,
+    #[default]
+    AutoDownloadPrompt,
+}
+
+impl SelfUpdateMode {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual Only",
+            Self::Notify => "Notify Only",
+            Self::AutoDownloadPrompt => "Auto-Download & Prompt",
+        }
+    }
+}
+
 /// Auto-update policy mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -182,6 +202,10 @@ impl AppPaths {
     pub fn logs_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
     }
+
+    pub fn self_update_dir(&self) -> PathBuf {
+        self.cache_dir.join("self-update")
+    }
 }
 
 /// Configurable global keyboard shortcuts persisted in `settings.toml`.
@@ -313,6 +337,10 @@ pub struct AltairSettings {
     pub minimize_to_tray_on_close: bool,
     pub launch_at_login: bool,
     pub toast_notifications: bool,
+    #[serde(default)]
+    pub self_update_mode: SelfUpdateMode,
+    #[serde(default)]
+    pub skipped_self_version: Option<String>,
     pub shortcuts: KeyboardShortcuts,
 
     // User state lists
@@ -374,6 +402,8 @@ impl Default for AltairSettings {
             minimize_to_tray_on_close: true,
             launch_at_login: true,
             toast_notifications: true,
+            self_update_mode: SelfUpdateMode::AutoDownloadPrompt,
+            skipped_self_version: None,
             shortcuts: KeyboardShortcuts::default(),
 
             pinned_packages: Vec::new(),

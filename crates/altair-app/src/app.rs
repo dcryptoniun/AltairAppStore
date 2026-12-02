@@ -2,17 +2,20 @@ use crate::components::{altair_logo, animate_enter, animate_fade};
 use crate::media::{
     cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
 };
-use crate::state::{AltairState, MediaSource, Screen, ShortcutAction, winget_hit_to_catalog_app};
+use crate::state::{
+    AltairState, MediaSource, Screen, SelfUpdateStatus, ShortcutAction, winget_hit_to_catalog_app,
+};
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::tray::{TrayController, TrayEvent};
 use crate::views;
 use altair_core::{
     AltairBundle, AltairThemeDef, BackdropMode, BundleAppEntry, CatalogApp, KeyboardShortcuts,
-    PackageSourceKind, QueueTaskKind, QueueTaskStatus, UpdateMode, delete_custom_pack,
-    load_custom_packs, save_custom_pack,
+    PackageSourceKind, QueueTaskKind, QueueTaskStatus, SelfUpdateMode, UpdateMode,
+    delete_custom_pack, load_custom_packs, save_custom_pack,
 };
 use altair_pm::{
-    ChocoProvider, InstallRequest, PackageProvider, ProgressEvent, ScoopProvider, WingetProvider,
+    ChocoProvider, InstallRequest, PackageProvider, ProgressEvent, ScoopProvider,
+    SelfUpdateRelease, WingetProvider,
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
@@ -273,6 +276,9 @@ impl AltairApp {
         if app.state.settings.auto_fetch_icons {
             app.prefetch_catalog_icons(cx);
         }
+        if app.state.settings.self_update_mode != SelfUpdateMode::Manual {
+            app.check_for_self_update(false, cx);
+        }
         app.start_auto_update_scheduler(cx);
         app
     }
@@ -285,6 +291,9 @@ impl AltairApp {
     }
 
     pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
+        if matches!(next, Screen::Changelog) && self.state.remote_changelog.is_none() {
+            self.refresh_remote_changelog(cx);
+        }
         if self.state.screen != next {
             self.state.previous_screen = self.state.screen.clone();
             self.state.screen = next;
@@ -1510,6 +1519,219 @@ impl AltairApp {
         }
     }
 
+    /// Checks GitHub Releases for a newer Altair release and optionally auto-downloads it.
+    pub fn check_for_self_update(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if matches!(
+            self.state.self_update,
+            SelfUpdateStatus::Checking | SelfUpdateStatus::Downloading { .. }
+        ) {
+            return;
+        }
+        self.state.self_update = SelfUpdateStatus::Checking;
+        if self.state.remote_changelog.is_none() {
+            self.refresh_remote_changelog(cx);
+        }
+        cx.notify();
+
+        let http = self.state.http.clone();
+        let is_portable = self.state.paths.is_portable;
+        let current_ver = env!("CARGO_PKG_VERSION").to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        self.state.runtime.spawn(async move {
+            let res = altair_pm::check_for_altair_update(&http, &current_ver, is_portable)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(res) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                match res {
+                    Ok(Some(release)) => {
+                        let skipped = !manual
+                            && app.state.settings.skipped_self_version.as_deref()
+                                == Some(release.version.as_str());
+                        if skipped {
+                            app.state.self_update = SelfUpdateStatus::UpToDate;
+                        } else if app.state.settings.self_update_mode
+                            == SelfUpdateMode::AutoDownloadPrompt
+                        {
+                            app.start_self_update_download(release, cx);
+                            return;
+                        } else {
+                            let tag = release.tag_name.clone();
+                            app.state.self_update = SelfUpdateStatus::Available(release);
+                            app.notify_user(
+                                "Altair Update Available",
+                                &format!("Altair {tag} is available. Open Changelog to update."),
+                                cx,
+                            );
+                        }
+                    }
+                    Ok(None) => {
+                        app.state.self_update = SelfUpdateStatus::UpToDate;
+                        if manual {
+                            app.state.status_banner = Some(format!(
+                                "Altair v{} is up to date.",
+                                env!("CARGO_PKG_VERSION")
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        app.state.self_update = if manual {
+                            SelfUpdateStatus::Failed(err.clone())
+                        } else {
+                            SelfUpdateStatus::Idle
+                        };
+                        if manual {
+                            app.state.status_banner =
+                                Some(format!("Self-update check failed: {err}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Downloads and SHA-256 verifies an Altair release installer/binary into `self_update_dir`.
+    pub fn start_self_update_download(
+        &mut self,
+        release: SelfUpdateRelease,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            self.state.self_update,
+            SelfUpdateStatus::Downloading { .. } | SelfUpdateStatus::ReadyToInstall { .. }
+        ) {
+            return;
+        }
+
+        let rel_for_dl = release.clone();
+        self.state.self_update = SelfUpdateStatus::Downloading {
+            release: release.clone(),
+            percent: 0.0,
+        };
+        cx.notify();
+
+        let http = self.state.http.clone();
+        let dest_dir = self.state.paths.self_update_dir();
+        let (tx, mut rx) =
+            mpsc::unbounded_channel::<Result<Result<std::path::PathBuf, String>, f32>>();
+
+        self.state.runtime.spawn(async move {
+            let (prog_tx, mut prog_rx) = mpsc::unbounded_channel::<f32>();
+            let tx_prog = tx.clone();
+            let fwd = tokio::spawn(async move {
+                while let Some(pct) = prog_rx.recv().await {
+                    if tx_prog.send(Err(pct)).is_err() {
+                        break;
+                    }
+                }
+            });
+            let res =
+                altair_pm::download_and_verify_self_update(&http, &rel_for_dl, &dest_dir, prog_tx)
+                    .await
+                    .map_err(|e| e.to_string());
+            let _ = fwd.await;
+            let _ = tx.send(Ok(res));
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some(msg) = rx.recv().await {
+                let _ = this.update(cx, |app, cx| match msg {
+                    Err(pct) => {
+                        if let SelfUpdateStatus::Downloading { percent, .. } =
+                            &mut app.state.self_update
+                        {
+                            *percent = pct;
+                            cx.notify();
+                        }
+                    }
+                    Ok(Ok(path)) => {
+                        let tag = release.tag_name.clone();
+                        app.state.self_update = SelfUpdateStatus::ReadyToInstall {
+                            release: release.clone(),
+                            downloaded_path: path,
+                        };
+                        app.notify_user(
+                            "Altair Update Ready",
+                            &format!("Altair {tag} is verified and ready to install & restart."),
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                    Ok(Err(err)) => {
+                        app.state.self_update = SelfUpdateStatus::Failed(err.clone());
+                        app.state.status_banner =
+                            Some(format!("Self-update download failed: {err}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Launches the downloaded self-update helper and quits Altair so the replacement succeeds.
+    pub fn apply_self_update_and_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let SelfUpdateStatus::ReadyToInstall {
+            downloaded_path, ..
+        } = &self.state.self_update
+        else {
+            return;
+        };
+
+        match altair_pm::install_downloaded_update_and_relaunch(
+            downloaded_path,
+            self.state.paths.is_portable,
+        ) {
+            Ok(()) => {
+                self.quitting = true;
+                cx.quit();
+            }
+            Err(err) => {
+                let msg = format!("Could not launch updater: {err}");
+                self.state.self_update = SelfUpdateStatus::Failed(msg.clone());
+                window.push_notification(msg, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn refresh_remote_changelog(&self, cx: &mut Context<Self>) {
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.state.runtime.spawn(async move {
+            let res = http
+                .get("https://raw.githubusercontent.com/dcryptoniun/AltairAppStore/main/CHANGELOG.md")
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await
+                .ok();
+            let text = match res {
+                Some(r) if r.status().is_success() => r.text().await.ok(),
+                _ => None,
+            };
+            let _ = tx.send(text);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(md)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.remote_changelog = Some(md);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Sends both an in-app GPUI toast and a native Windows Action Center notification when enabled.
     pub fn notify_user(&self, title: &str, message: &str, cx: &mut App) {
         if !self.state.settings.toast_notifications {
@@ -2542,7 +2764,7 @@ impl AltairApp {
         .detach();
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let collapsed = self.state.sidebar_collapsed;
         let view = cx.entity();
         let update_count = self.state.actionable_updates().len();
@@ -2696,6 +2918,12 @@ impl AltairApp {
                 SidebarGroup::new("Altair").child(
                     SidebarMenu::new()
                         .child(nav_item(
+                            "Changelog",
+                            IconName::ScrollText,
+                            Screen::Changelog,
+                            self.state.has_ready_self_update_badge(),
+                        ))
+                        .child(nav_item(
                             "Settings",
                             IconName::Settings,
                             Screen::Settings,
@@ -2735,9 +2963,10 @@ impl AltairApp {
                         ),
                 ),
             )
+            .into_any_element()
     }
 
-    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_titlebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let v_pal = cx.entity();
         let v_ref = cx.entity();
         let v_sup = cx.entity();
@@ -2754,94 +2983,193 @@ impl AltairApp {
             )
         };
 
-        TitleBar::new().h(px(44.0)).child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap_3()
-                // Left wing: logo + app name + Sponsor button (left of centered search)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2p5()
-                        .items_center()
-                        .child(altair_logo(22.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("Altair App Store"),
-                        )
-                        .child(
-                            div().occlude().child(
-                                Button::new("tb-sponsor")
+        TitleBar::new()
+            .h(px(44.0))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    // Left wing: logo + app name + Sponsor button (left of centered search)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2p5()
+                            .items_center()
+                            .child(altair_logo(22.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Altair App Store"),
+                            )
+                            .child(
+                                div().occlude().child(
+                                    Button::new("tb-sponsor")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Heart)
+                                        .label("Sponsor")
+                                        .on_click(move |_, _, cx| {
+                                            v_sup.update(cx, |app, cx| {
+                                                app.navigate(Screen::Sponsor, cx);
+                                            });
+                                        }),
+                                ),
+                            ),
+                    )
+                    // Center: centered search input
+                    .child(
+                        div()
+                            .w(px(360.0))
+                            .max_w(px(440.0))
+                            .flex_shrink_0()
+                            .occlude()
+                            .child(
+                                Input::new(&self.search_input)
+                                    .cleanable(true)
+                                    .prefix(Icon::new(IconName::Search).small()),
+                            ),
+                    )
+                    // Right wing: Self-Update CTA (when available/ready) + Commands + Refresh
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .justify_end()
+                            .gap_1p5()
+                            .items_center()
+                            .occlude()
+                            .when_some(
+                                match &self.state.self_update {
+                                    SelfUpdateStatus::ReadyToInstall { release, .. } => {
+                                        Some((true, release.tag_name.clone()))
+                                    }
+                                    SelfUpdateStatus::Available(release) => {
+                                        Some((false, release.tag_name.clone()))
+                                    }
+                                    _ => None,
+                                },
+                                |this, (ready, tag)| {
+                                    let v_su = cx.entity();
+                                    this.child(
+                                        Button::new("tb-self-update")
+                                            .primary()
+                                            .xsmall()
+                                            .icon(if ready {
+                                                IconName::Rocket
+                                            } else {
+                                                IconName::CircleArrowUp
+                                            })
+                                            .label(if ready {
+                                                format!("Restart {tag}")
+                                            } else {
+                                                format!("Update {tag}")
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                v_su.update(cx, |app, cx| {
+                                                    app.navigate(Screen::Changelog, cx);
+                                                });
+                                            }),
+                                    )
+                                },
+                            )
+                            .child(
+                                Button::new("tb-palette")
                                     .ghost()
                                     .xsmall()
-                                    .icon(IconName::Heart)
-                                    .label("Sponsor")
+                                    .icon(IconName::Terminal)
+                                    .label(palette_label)
+                                    .on_click(move |_, window, cx| {
+                                        v_pal.update(cx, |app, cx| {
+                                            app.state.command_palette_open =
+                                                !app.state.command_palette_open;
+                                            if app.state.command_palette_open {
+                                                app.palette_input
+                                                    .focus_handle(cx)
+                                                    .focus(window, cx);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("tb-refresh")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::RefreshCw)
+                                    .loading(self.state.scanning_inventory)
+                                    .label(refresh_label)
                                     .on_click(move |_, _, cx| {
-                                        v_sup.update(cx, |app, cx| {
-                                            app.navigate(Screen::Sponsor, cx);
+                                        v_ref.update(cx, |app, cx| {
+                                            app.refresh_installed_inventory(true, cx)
                                         });
                                     }),
                             ),
-                        ),
-                )
-                // Center: centered search input
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_self_update_banner(&self, view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        if self.state.screen == Screen::Changelog {
+            return None;
+        }
+        let SelfUpdateStatus::ReadyToInstall { release, .. } = &self.state.self_update else {
+            return None;
+        };
+        let v_inst = view.clone();
+        let v_chg = view.clone();
+        Some(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .px_4()
+                .py_2p5()
+                .rounded(px(10.0))
+                .bg(cx.theme().success.opacity(0.14))
+                .border_1()
+                .border_color(cx.theme().success.opacity(0.4))
                 .child(
                     div()
-                        .w(px(360.0))
-                        .max_w(px(440.0))
-                        .flex_shrink_0()
-                        .occlude()
-                        .child(
-                            Input::new(&self.search_input)
-                                .cleanable(true)
-                                .prefix(Icon::new(IconName::Search).small()),
-                        ),
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(format!(
+                            "Altair {} is downloaded & SHA-256 verified. Restart now to apply the update.",
+                            release.tag_name
+                        )),
                 )
-                // Right wing: Commands + Refresh
                 .child(
                     h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .justify_end()
-                        .gap_1p5()
-                        .items_center()
-                        .occlude()
+                        .gap_2()
                         .child(
-                            Button::new("tb-palette")
-                                .ghost()
+                            Button::new("su-banner-notes")
+                                .outline()
                                 .xsmall()
-                                .icon(IconName::Terminal)
-                                .label(palette_label)
-                                .on_click(move |_, window, cx| {
-                                    v_pal.update(cx, |app, cx| {
-                                        app.state.command_palette_open =
-                                            !app.state.command_palette_open;
-                                        if app.state.command_palette_open {
-                                            app.palette_input.focus_handle(cx).focus(window, cx);
-                                        }
-                                        cx.notify();
+                                .label("Changelog")
+                                .on_click(move |_, _, cx| {
+                                    v_chg.update(cx, |app, cx| {
+                                        app.navigate(Screen::Changelog, cx);
                                     });
                                 }),
                         )
                         .child(
-                            Button::new("tb-refresh")
-                                .ghost()
+                            Button::new("su-banner-restart")
+                                .primary()
                                 .xsmall()
-                                .icon(IconName::RefreshCw)
-                                .loading(self.state.scanning_inventory)
-                                .label(refresh_label)
-                                .on_click(move |_, _, cx| {
-                                    v_ref.update(cx, |app, cx| {
-                                        app.refresh_installed_inventory(true, cx)
+                                .icon(IconName::Rocket)
+                                .label(format!("Install {} & Restart", release.tag_name))
+                                .on_click(move |_, window, cx| {
+                                    v_inst.update(cx, |app, cx| {
+                                        app.apply_self_update_and_restart(window, cx);
                                     });
                                 }),
                         ),
-                ),
+                )
+                .into_any_element(),
         )
     }
 }
@@ -2851,6 +3179,7 @@ impl Render for AltairApp {
         let view = cx.entity();
         let floating = self.state.floating_queue_summary();
         let banner = self.state.status_banner.clone();
+        let self_update_banner = self.render_self_update_banner(&view, cx);
 
         div()
             .track_focus(&self.focus_handle)
@@ -2973,6 +3302,7 @@ impl Render for AltairApp {
                                     .overflow_y_scrollbar()
                                     .p_6()
                                     .gap_4()
+                                    .when_some(self_update_banner, |this, el| this.child(el))
                                     .when_some(banner, |this, msg| {
                                         let v_dismiss = view.clone();
                                         this.child(
@@ -3062,6 +3392,15 @@ impl Render for AltairApp {
                                             Screen::Queue => (
                                                 "scr-queue".to_string(),
                                                 views::queue::render_queue(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Changelog => (
+                                                "scr-changelog".to_string(),
+                                                views::changelog::render_changelog(
                                                     &self.state,
                                                     view.clone(),
                                                     cx,

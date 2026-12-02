@@ -1,4 +1,5 @@
 pub mod browse;
+pub mod changelog;
 pub mod detail;
 pub mod discover;
 pub mod library;

@@ -67,6 +67,7 @@ fn main() {
 
     let resolved_paths = AppPaths::resolve().ok();
     if let Some(paths) = &resolved_paths {
+        altair_pm::cleanup_self_update_leftovers(&paths.self_update_dir());
         notifications::init_windows_notifications(&paths.cache_dir, ALTAIR_ICON_PNG);
     }
     let start_minimized = if force_open {

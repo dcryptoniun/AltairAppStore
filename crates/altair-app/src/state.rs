@@ -5,7 +5,8 @@ use altair_core::{
     QueueTaskKind, QueueTaskStatus, StarterPack, load_custom_packs,
 };
 use altair_pm::{
-    GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, WingetSearchHit,
+    GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, SelfUpdateRelease,
+    WingetSearchHit,
 };
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
@@ -21,9 +22,29 @@ pub enum Screen {
     Library,
     Updates,
     Queue,
+    Changelog,
     Settings,
     Support,
     Sponsor,
+}
+
+/// Live state of Altair's own in-app self-updater.
+#[derive(Debug, Clone, Default)]
+pub enum SelfUpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(SelfUpdateRelease),
+    Downloading {
+        release: SelfUpdateRelease,
+        percent: f32,
+    },
+    ReadyToInstall {
+        release: SelfUpdateRelease,
+        downloaded_path: std::path::PathBuf,
+    },
+    Failed(String),
 }
 
 /// Filter tabs for the Library (Installed Apps) screen.
@@ -131,6 +152,10 @@ pub struct AltairState {
     pub capturing_shortcut: Option<ShortcutAction>,
     pub status_banner: Option<String>,
     pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,
+
+    // Altair self-updater & remote changelog
+    pub self_update: SelfUpdateStatus,
+    pub remote_changelog: Option<String>,
 
     // Queue & logs
     pub queue: Vec<QueueTask>,
@@ -314,6 +339,8 @@ impl AltairState {
             capturing_shortcut: None,
             status_banner: None,
             cleanup_preview: None,
+            self_update: SelfUpdateStatus::Idle,
+            remote_changelog: None,
             queue: Vec::new(),
             next_task_id: 1,
             queue_paused: false,
@@ -597,6 +624,14 @@ impl AltairState {
     /// Persists `settings` to disk.
     pub fn save_settings(&self) {
         let _ = self.settings.save(&self.paths.config_path());
+    }
+
+    /// Returns a sidebar badge (`Some(1)`) when an Altair self-update is available or ready.
+    pub fn has_ready_self_update_badge(&self) -> Option<usize> {
+        match self.self_update {
+            SelfUpdateStatus::Available(_) | SelfUpdateStatus::ReadyToInstall { .. } => Some(1),
+            _ => None,
+        }
     }
 }
 
