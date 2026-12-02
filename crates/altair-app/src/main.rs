@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "256"]
 
 mod app;
 mod components;
+mod media;
 mod notifications;
 mod state;
 mod theme_loader;

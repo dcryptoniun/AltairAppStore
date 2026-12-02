@@ -500,68 +500,90 @@ fn render_detail_tab_body(
         .border_color(cx.theme().border);
 
     match state.detail_tab {
-        AppDetailTab::Overview => {
-            card.child(
-                v_flex()
-                    .gap_3()
-                    .child(div().text_sm().text_color(cx.theme().foreground).child(
-                        if app.description.is_empty() {
-                            app.summary.clone()
-                        } else {
-                            app.description.clone()
-                        },
-                    ))
-                    .when(!app.tags.is_empty(), |this| {
-                        this.child(h_flex().gap_1p5().flex_wrap().children(app.tags.iter().map(
-                            |t| {
+        AppDetailTab::Overview => card.child(
+            v_flex()
+                .gap_3()
+                .child(div().text_sm().text_color(cx.theme().foreground).child(
+                    if app.description.is_empty() {
+                        app.summary.clone()
+                    } else {
+                        app.description.clone()
+                    },
+                ))
+                .when(!app.tags.is_empty(), |this| {
+                    this.child(
+                        h_flex()
+                            .gap_1p5()
+                            .flex_wrap()
+                            .children(app.tags.iter().map(|t| {
                                 badge_pill(
                                     &format!("#{t}"),
                                     cx.theme().muted_foreground,
                                     cx.theme().secondary,
                                 )
-                            },
-                        )))
-                    })
-                    .when(!app.media.screenshots.is_empty(), |this| {
-                        let shots = app.media.screenshots.clone();
-                        this.child(
-                            v_flex()
-                                .gap_2()
-                                .pt_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Screenshots (click to open lightbox preview)"),
-                                )
-                                .child(h_flex().gap_3().flex_wrap().children(
-                                    shots.iter().enumerate().map(|(idx, src)| {
-                                        let all_shots = shots.clone();
-                                        let v_lb = view.clone();
+                            })),
+                    )
+                })
+                .when(
+                    state.loading_screenshots.as_deref() == Some(&app.slug),
+                    |this| this.child(loading_banner("Fetching app screenshots...", cx)),
+                )
+                .when(
+                    state.settings.auto_fetch_screenshots
+                        || state.cached_screenshots.contains_key(&app.slug)
+                        || !app.media.screenshots.is_empty(),
+                    |this| {
+                        let shots: Vec<String> = state
+                            .cached_screenshots
+                            .get(&app.slug)
+                            .map(|paths| {
+                                paths
+                                    .iter()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .collect()
+                            })
+                            .filter(|v: &Vec<String>| !v.is_empty())
+                            .unwrap_or_else(|| app.media.screenshots.clone());
+                        this.when(!shots.is_empty(), |inner| {
+                            inner.child(
+                                v_flex()
+                                    .gap_2()
+                                    .pt_2()
+                                    .child(
                                         div()
-                                            .id(SharedString::from(format!("shot-{idx}")))
-                                            .w(px(220.0))
-                                            .h(px(136.0))
-                                            .rounded(px(8.0))
-                                            .overflow_hidden()
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .cursor_pointer()
-                                            .on_click(move |_, _, cx| {
-                                                let s = all_shots.clone();
-                                                v_lb.update(cx, |this, cx| {
-                                                    this.state.lightbox_media = Some((s, idx));
-                                                    cx.notify();
-                                                });
-                                            })
-                                            .child(img(src.clone()).size_full())
-                                    }),
-                                )),
-                        )
-                    }),
-            )
-        }
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Screenshots (click to open lightbox preview)"),
+                                    )
+                                    .child(h_flex().gap_3().flex_wrap().children(
+                                        shots.iter().enumerate().map(|(idx, src)| {
+                                            let all_shots = shots.clone();
+                                            let v_lb = view.clone();
+                                            div()
+                                                .id(SharedString::from(format!("shot-{idx}")))
+                                                .w(px(220.0))
+                                                .h(px(136.0))
+                                                .rounded(px(8.0))
+                                                .overflow_hidden()
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .cursor_pointer()
+                                                .on_click(move |_, _, cx| {
+                                                    let s = all_shots.clone();
+                                                    v_lb.update(cx, |this, cx| {
+                                                        this.state.lightbox_media = Some((s, idx));
+                                                        cx.notify();
+                                                    });
+                                                })
+                                                .child(img(src.clone()).size_full())
+                                        }),
+                                    )),
+                            )
+                        })
+                    },
+                ),
+        ),
         AppDetailTab::WhatsNew => {
             if let Some(rel) = state.release_notes.get(&app.slug) {
                 card.child(

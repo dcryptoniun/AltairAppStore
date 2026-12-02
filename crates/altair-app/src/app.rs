@@ -1,4 +1,5 @@
 use crate::components::{altair_logo, animate_enter, animate_fade};
+use crate::media::{dir_size_bytes, extract_screenshot_urls, validate_image_bytes};
 use crate::state::{AltairState, Screen, ShortcutAction, winget_hit_to_catalog_app};
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::tray::{TrayController, TrayEvent};
@@ -264,9 +265,14 @@ impl AltairApp {
             _subscriptions: subscriptions,
         };
 
-        // Kick off background WinGet inventory, icon caching & auto-update scheduler on startup
+        // Kick off background WinGet inventory, optional icon/screenshot caching & auto-update scheduler
         app.refresh_installed_inventory(false, cx);
-        app.prefetch_catalog_icons(cx);
+        if app.state.settings.auto_fetch_icons {
+            app.prefetch_catalog_icons(cx);
+        }
+        if app.state.settings.auto_fetch_screenshots {
+            app.prefetch_initial_screenshots(cx);
+        }
         app.start_auto_update_scheduler(cx);
         app
     }
@@ -290,10 +296,13 @@ impl AltairApp {
         self.state.detail_tab = crate::state::AppDetailTab::Overview;
         self.state.detail_options_open = false;
         self.state.selected_install_version = None;
-        if let Some(app) = self.state.resolve_catalog_app(slug)
-            && let Some(winget_id) = app.sources.winget
-        {
-            self.fetch_package_versions(&winget_id, cx);
+        if let Some(app) = self.state.resolve_catalog_app(slug) {
+            if let Some(winget_id) = &app.sources.winget {
+                self.fetch_package_versions(winget_id, cx);
+            }
+            if self.state.settings.auto_fetch_screenshots {
+                self.fetch_app_screenshots(&app, cx);
+            }
         }
         self.navigate(Screen::AppDetail(slug.to_string()), cx);
     }
@@ -861,6 +870,13 @@ impl AltairApp {
                 }
             }
         }
+        let shots_dir = self.state.paths.screenshots_cache_dir();
+        freed_bytes += dir_size_bytes(&shots_dir);
+        let _ = std::fs::remove_dir_all(&shots_dir);
+        let _ = std::fs::create_dir_all(&shots_dir);
+
+        self.state.icon_paths.clear();
+        self.state.cached_screenshots.clear();
         let freed_mb = freed_bytes as f64 / (1024.0 * 1024.0);
         window.push_notification(format!("Cleared {freed_mb:.2} MB of cached files."), cx);
         cx.notify();
@@ -1145,16 +1161,13 @@ impl AltairApp {
         .detach();
     }
 
-    fn prefetch_catalog_icons(&mut self, cx: &mut Context<Self>) {
+    pub fn prefetch_catalog_icons(&mut self, cx: &mut Context<Self>) {
+        if !self.state.settings.auto_fetch_icons {
+            return;
+        }
         let icons_dir = self.state.paths.icons_cache_dir();
         let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
-        let current_bytes: u64 = std::fs::read_dir(&icons_dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.metadata().ok().map(|m| m.len()))
-            .sum();
+        let current_bytes = dir_size_bytes(&icons_dir);
         if current_bytes >= max_bytes {
             return;
         }
@@ -1224,6 +1237,122 @@ impl AltairApp {
             while let Some((slug, path)) = rx.recv().await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.icon_paths.insert(slug, path);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn prefetch_initial_screenshots(&mut self, cx: &mut Context<Self>) {
+        if !self.state.settings.auto_fetch_screenshots {
+            return;
+        }
+        let candidates: Vec<CatalogApp> = self
+            .state
+            .curated_apps
+            .iter()
+            .filter(|a| !self.state.cached_screenshots.contains_key(&a.slug))
+            .take(8)
+            .cloned()
+            .collect();
+        for app in candidates {
+            self.fetch_app_screenshots(&app, cx);
+        }
+    }
+
+    pub fn fetch_app_screenshots(&mut self, app: &CatalogApp, cx: &mut Context<Self>) {
+        if !self.state.settings.auto_fetch_screenshots
+            || self.state.cached_screenshots.contains_key(&app.slug)
+            || self.state.loading_screenshots.as_deref() == Some(&app.slug)
+        {
+            return;
+        }
+        let shots_root = self.state.paths.screenshots_cache_dir();
+        let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
+        if dir_size_bytes(&shots_root) >= max_bytes {
+            return;
+        }
+
+        let slug = app.slug.clone();
+        self.state.loading_screenshots = Some(slug.clone());
+        let seeded_urls = app.media.screenshots.clone();
+        let homepage = app.homepage.clone();
+        let github_repo = app.sources.github_repo.clone();
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<(String, Vec<std::path::PathBuf>)>();
+
+        rt.spawn(async move {
+            let mut urls: Vec<String> = seeded_urls
+                .into_iter()
+                .filter(|u| u.starts_with("http"))
+                .collect();
+
+            if urls.is_empty()
+                && let Some(repo) = github_repo.as_deref()
+            {
+                let api_url = format!("https://api.github.com/repos/{repo}/readme");
+                if let Ok(resp) = http
+                    .get(&api_url)
+                    .header("Accept", "application/vnd.github.raw+json")
+                    .send()
+                    .await
+                    && resp.status().is_success()
+                    && let Ok(md) = resp.text().await
+                {
+                    let base = format!("https://raw.githubusercontent.com/{repo}/HEAD/");
+                    urls.extend(extract_screenshot_urls(Some(&base), &md));
+                }
+                if urls.is_empty() {
+                    urls.push(format!("https://opengraph.githubassets.com/1/{repo}"));
+                }
+            }
+
+            if urls.is_empty()
+                && homepage.starts_with("http")
+                && let Ok(resp) = http.get(&homepage).send().await
+                && resp.status().is_success()
+                && let Ok(html) = resp.text().await
+            {
+                urls.extend(extract_screenshot_urls(Some(&homepage), &html));
+            }
+
+            let app_dir = shots_root.join(&slug);
+            let _ = std::fs::create_dir_all(&app_dir);
+            let mut saved = Vec::new();
+            for url in urls.into_iter().take(6) {
+                if saved.len() >= 4 {
+                    break;
+                }
+                let Ok(resp) = http.get(&url).send().await else {
+                    continue;
+                };
+                if !resp.status().is_success() {
+                    continue;
+                }
+                let Ok(bytes) = resp.bytes().await else {
+                    continue;
+                };
+                if let Some(ext) = validate_image_bytes(&bytes) {
+                    let dest = app_dir.join(format!("{}.{ext}", saved.len()));
+                    if std::fs::write(&dest, &bytes).is_ok() {
+                        saved.push(dest);
+                    }
+                }
+            }
+            let _ = tx.send((slug, saved));
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((slug, paths)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    if app.state.loading_screenshots.as_deref() == Some(&slug) {
+                        app.state.loading_screenshots = None;
+                    }
+                    if !paths.is_empty() {
+                        app.state.cached_screenshots.insert(slug, paths);
+                    }
                     cx.notify();
                 });
             }
@@ -2571,17 +2700,38 @@ impl AltairApp {
                             Screen::Settings,
                             None,
                         ))
-                        .child(nav_item("Sponsor", IconName::Heart, Screen::Support, None)),
+                        .child(nav_item(
+                            "Support",
+                            IconName::HandHelping,
+                            Screen::Support,
+                            None,
+                        ))
+                        .child(nav_item("Sponsor", IconName::Heart, Screen::Sponsor, None)),
                 ),
             )
             .footer(
                 SidebarFooter::new().child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .when(!collapsed, |this| {
-                            this.child(concat!("Altair v", env!("CARGO_PKG_VERSION")))
-                        }),
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .when(!collapsed, |this| {
+                                    this.child(concat!("Altair v", env!("CARGO_PKG_VERSION")))
+                                }),
+                        )
+                        .child(
+                            Button::new("sb-github-repo")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Github)
+                                .on_click(|_, _, cx| {
+                                    cx.open_url("https://github.com/dcryptoniun/AltairAppStore")
+                                }),
+                        ),
                 ),
             )
     }
@@ -2632,7 +2782,7 @@ impl AltairApp {
                                     .label("Sponsor")
                                     .on_click(move |_, _, cx| {
                                         v_sup.update(cx, |app, cx| {
-                                            app.navigate(Screen::Support, cx);
+                                            app.navigate(Screen::Sponsor, cx);
                                         });
                                     }),
                             ),
@@ -2928,7 +3078,12 @@ impl Render for AltairApp {
                                             ),
                                             Screen::Support => (
                                                 "scr-support".to_string(),
-                                                views::support::render_support(cx)
+                                                views::support::render_support(&self.state, cx)
+                                                    .into_any_element(),
+                                            ),
+                                            Screen::Sponsor => (
+                                                "scr-sponsor".to_string(),
+                                                views::sponsor::render_sponsor(cx)
                                                     .into_any_element(),
                                             ),
                                         };

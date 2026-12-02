@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Custom User App Packs & GitHub Gist Restore:** Built an interactive Custom Pack Builder under **Starter Packs** to create, edit, delete, save/download shareable `.toml` pack files (native Windows Save As / Open File pickers), restore bundles from GitHub Gist or raw URLs, and import any `.toml` pack to install all missing apps in one click.
-- **Cached Real App Icons & Screenshot Lightbox:** Automatically downloads and validates PNG application icons into `cache/icons/` (honoring `cache_limit_mb`) with deterministic squircle fallbacks, and adds clickable screenshot previews with a `Left`/`Right`/`Esc` lightbox modal on App Detail.
+- **Cached Real App Icons & Auto-Fetched Screenshots:** Automatically fetches and caches validated PNG icons (`cache/icons/`) and app screenshots (`cache/screenshots/` from GitHub README / OpenGraph `og:image`), with individual default-ON toggles in Settings, deterministic squircle fallbacks, and clickable screenshot previews with a `Left`/`Right`/`Esc` lightbox modal on App Detail.
+- **Separate Support & Sponsor Pages + Sidebar GitHub Link:** Split **Support** (direct GitHub **Report a Bug**, **Request a Feature**, **Suggest an App**, and **Browse Issues** buttons backed by `.github/ISSUE_TEMPLATE/feature_request.yml` and `bug_report.yml`) from **Sponsor** (GitHub Sponsors `@dcryptoniun`, Buy Me a Coffee `mayankmeena`, and `gerstudio.com`), and added a direct GitHub repository icon button next to the version label in the Sidebar footer.
 - **App Detail Version Picker & Install Options:** Added `winget show --versions` version selection alongside custom `--location` directory and `--override` installer flags directly on App Detail.
 - **Library App Launcher & Inline Update Notes:** Added a **Launch** button on Library rows (resolving installed `.exe` or Start Menu `.lnk` shortcuts) and an expandable **Release Notes** panel inside Updates rows.
 - **Queue Pause/Resume, Download Speed & Rollback:** Added **Pause/Resume Queue**, live `MB/s` download throughput tracking, configurable parallel queue concurrency (`1..=5`), and one-click **Rollback** to the previous version on completed updates.
@@ -18,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Windows Boot / Sign-In Auto-Start:** Enabled `launch_at_login` by default, updated setup installer defaults, reset `Explorer\StartupApproved\Run` enabled flags when registering startup, and pinned startup working directory to the executable folder so Windows sign-in launches reliably.
 - **Setup Finish-Page Launch:** Configured Inno Setup `[Run]` with `Verb: runas` (`shellexec`) and `--open-window` so launching Altair directly after installation starts elevated and opens visibly in its main window instead of minimized.
+
+### Removed
+- Removed unused `bandwidth_limit_kbps` field from `AltairSettings` (not supported by WinGet/Scoop CLIs).
 
 ## [0.2.0] - 2026-12-01
 

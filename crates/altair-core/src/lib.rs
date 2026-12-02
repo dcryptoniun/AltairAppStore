@@ -111,6 +111,8 @@ mod tests {
         let defaults = AltairSettings::default();
         assert!(defaults.launch_at_login);
         assert!(!defaults.start_minimized_to_tray);
+        assert!(defaults.auto_fetch_icons);
+        assert!(defaults.auto_fetch_screenshots);
     }
 
     #[test]

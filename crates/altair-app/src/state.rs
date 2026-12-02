@@ -23,6 +23,7 @@ pub enum Screen {
     Queue,
     Settings,
     Support,
+    Sponsor,
 }
 
 /// Filter tabs for the Library (Installed Apps) screen.
@@ -108,6 +109,8 @@ pub struct AltairState {
     pub pack_builder_query: String,
     pub gist_loading: bool,
     pub icon_paths: HashMap<String, std::path::PathBuf>,
+    pub cached_screenshots: HashMap<String, Vec<std::path::PathBuf>>,
+    pub loading_screenshots: Option<String>,
     pub category_counts: HashMap<Category, usize>,
     pub catalog_stats: CatalogStats,
     pub installed: Vec<InstalledApp>,
@@ -164,6 +167,38 @@ pub fn load_cached_icon_paths(icons_dir: &std::path::Path) -> HashMap<String, st
     map
 }
 
+/// Scans cached screenshot files grouped per app slug inside `screenshots_cache_dir`.
+pub fn load_cached_screenshots(
+    screenshots_dir: &std::path::Path,
+) -> HashMap<String, Vec<std::path::PathBuf>> {
+    let mut map = HashMap::new();
+    let Ok(slug_dirs) = std::fs::read_dir(screenshots_dir) else {
+        return map;
+    };
+    for dir_entry in slug_dirs.flatten() {
+        let dir = dir_entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(slug) = dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        if !files.is_empty() {
+            map.insert(slug, files);
+        }
+    }
+    map
+}
+
 impl AltairState {
     /// Initializes persistent paths, settings, SQLite catalog, and Tokio runtime.
     pub fn bootstrap() -> anyhow::Result<Self> {
@@ -179,6 +214,7 @@ impl AltairState {
         let starter_packs = db.starter_packs()?;
         let custom_packs = load_custom_packs(&paths.packs_dir());
         let icon_paths = load_cached_icon_paths(&paths.icons_cache_dir());
+        let cached_screenshots = load_cached_screenshots(&paths.screenshots_cache_dir());
         let category_counts = db.category_counts()?;
         let catalog_stats = db.stats()?;
         let themes = crate::theme_loader::load_all_themes(&paths.themes_dir());
@@ -249,6 +285,8 @@ impl AltairState {
             pack_builder_query: String::new(),
             gist_loading: false,
             icon_paths,
+            cached_screenshots,
+            loading_screenshots: None,
             category_counts,
             catalog_stats,
             installed: initial_installed,

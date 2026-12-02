@@ -140,6 +140,7 @@ impl AppPaths {
         fs::create_dir_all(&data_dir)?;
         fs::create_dir_all(&cache_dir)?;
         fs::create_dir_all(cache_dir.join("icons"))?;
+        fs::create_dir_all(cache_dir.join("screenshots"))?;
         fs::create_dir_all(data_dir.join("themes"))?;
         fs::create_dir_all(data_dir.join("packs"))?;
         fs::create_dir_all(data_dir.join("logs"))?;
@@ -164,6 +165,10 @@ impl AppPaths {
 
     pub fn icons_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("icons")
+    }
+
+    pub fn screenshots_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("screenshots")
     }
 
     pub fn themes_dir(&self) -> PathBuf {
@@ -243,6 +248,11 @@ impl KeyboardShortcuts {
     }
 }
 
+/// Default helper returning `true` for newly introduced opt-out boolean settings.
+const fn default_true() -> bool {
+    true
+}
+
 /// Complete user configuration persisted in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -291,9 +301,12 @@ pub struct AltairSettings {
 
     // Network & Performance
     pub max_parallel_downloads: u8,
-    pub bandwidth_limit_kbps: Option<u32>,
     pub proxy_url: Option<String>,
     pub cache_limit_mb: u32,
+    #[serde(default = "default_true")]
+    pub auto_fetch_icons: bool,
+    #[serde(default = "default_true")]
+    pub auto_fetch_screenshots: bool,
 
     // System Integration
     pub start_minimized_to_tray: bool,
@@ -352,9 +365,10 @@ impl Default for AltairSettings {
             post_install_hook: None,
 
             max_parallel_downloads: 3,
-            bandwidth_limit_kbps: None,
             proxy_url: None,
             cache_limit_mb: 512,
+            auto_fetch_icons: true,
+            auto_fetch_screenshots: true,
 
             start_minimized_to_tray: false,
             minimize_to_tray_on_close: true,

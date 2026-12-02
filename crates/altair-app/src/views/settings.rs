@@ -217,7 +217,45 @@ pub fn render_settings(
                                     }
                                 }),
                         ),
-                ),
+                )
+                .child(toggle_row(
+                    "set-fetch-icons",
+                    "Automatically fetch & cache real app icons",
+                    s.auto_fetch_icons,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |checked, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.auto_fetch_icons = checked;
+                                app.state.save_settings();
+                                if checked {
+                                    app.prefetch_catalog_icons(cx);
+                                }
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "set-fetch-shots",
+                    "Automatically fetch & cache app screenshots",
+                    s.auto_fetch_screenshots,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |checked, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.auto_fetch_screenshots = checked;
+                                app.state.save_settings();
+                                if checked {
+                                    app.prefetch_initial_screenshots(cx);
+                                }
+                                cx.notify();
+                            });
+                        }
+                    },
+                )),
             cx,
         ))
         // 2. Package Managers

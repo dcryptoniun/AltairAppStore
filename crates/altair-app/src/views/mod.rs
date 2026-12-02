@@ -6,5 +6,6 @@ pub mod packs;
 pub mod palette;
 pub mod queue;
 pub mod settings;
+pub mod sponsor;
 pub mod support;
 pub mod updates;
