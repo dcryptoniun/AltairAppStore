@@ -20,7 +20,11 @@ pub use guards::{
 pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scoop::ScoopProvider;
-pub use startup::{build_run_command, is_launch_at_login_registered, sync_launch_at_login};
+pub use startup::{
+    build_run_command, is_launch_at_login_registered, is_running_elevated,
+    is_startup_approved_bytes_enabled, launch_installed_app, relaunch_as_admin,
+    sync_launch_at_login,
+};
 pub use winget::{
     WingetProvider, WingetSearchHit, parse_winget_list_table, parse_winget_search_table,
     parse_winget_upgrade_table,

@@ -1,8 +1,8 @@
 use altair_catalog::{CatalogDb, CatalogStats};
 use altair_core::{
-    AltairSettings, AltairThemeDef, AppMedia, AppPaths, CatalogApp, CatalogSort, Category,
-    InstalledApp, PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus,
-    StarterPack,
+    AltairBundle, AltairSettings, AltairThemeDef, AppMedia, AppPaths, BundleAppEntry, CatalogApp,
+    CatalogSort, Category, InstalledApp, PackageSourceKind, PackageSources, QueueTask,
+    QueueTaskKind, QueueTaskStatus, StarterPack, load_custom_packs,
 };
 use altair_pm::{
     GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, WingetSearchHit,
@@ -92,6 +92,12 @@ pub struct AltairState {
     pub curated_apps: Vec<CatalogApp>,
     pub browse_results: Vec<CatalogApp>,
     pub starter_packs: Vec<StarterPack>,
+    pub custom_packs: Vec<AltairBundle>,
+    pub imported_pack_preview: Option<AltairBundle>,
+    pub pack_builder_open: bool,
+    pub pack_draft_id: Option<String>,
+    pub pack_draft_apps: Vec<BundleAppEntry>,
+    pub pack_builder_query: String,
     pub category_counts: HashMap<Category, usize>,
     pub catalog_stats: CatalogStats,
     pub installed: Vec<InstalledApp>,
@@ -116,6 +122,7 @@ pub struct AltairState {
     // Queue & logs
     pub queue: Vec<QueueTask>,
     pub next_task_id: u64,
+    pub download_semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 impl AltairState {
@@ -131,9 +138,13 @@ impl AltairState {
             ..Default::default()
         })?;
         let starter_packs = db.starter_packs()?;
+        let custom_packs = load_custom_packs(&paths.packs_dir());
         let category_counts = db.category_counts()?;
         let catalog_stats = db.stats()?;
         let themes = crate::theme_loader::load_all_themes(&paths.themes_dir());
+        let download_semaphore = Arc::new(tokio::sync::Semaphore::new(
+            settings.max_parallel_downloads.clamp(1, 5) as usize,
+        ));
 
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
@@ -184,6 +195,12 @@ impl AltairState {
             browse_results: curated_apps.clone(),
             curated_apps,
             starter_packs,
+            custom_packs,
+            imported_pack_preview: None,
+            pack_builder_open: false,
+            pack_draft_id: None,
+            pack_draft_apps: Vec::new(),
+            pack_builder_query: String::new(),
             category_counts,
             catalog_stats,
             installed: initial_installed,
@@ -206,6 +223,7 @@ impl AltairState {
             cleanup_preview: None,
             queue: Vec::new(),
             next_task_id: 1,
+            download_semaphore,
         })
     }
 

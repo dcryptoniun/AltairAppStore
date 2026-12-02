@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Custom User App Packs:** Built an interactive Custom Pack Builder under **Starter Packs** to create, edit, delete, save/download shareable `.toml` pack files (native Windows Save As / Open File pickers), and import any `.toml` pack or snapshot to install all missing apps in one click.
+- **Library App Launcher:** Added a **Launch** button on Library rows to start installed applications directly via executable or Start Menu shortcut lookup.
+- **Settings Controls:** Wired live Windows Personalization accent color sync (`HKCU\Software\Microsoft\Windows\DWM\AccentColor`), custom `.toml` theme file import, configurable parallel queue concurrency (`1..=5`), **Clear Cache**, and Administrator privilege badge with one-click **Relaunch as Admin**.
+
+### Fixed
+- **Windows Boot / Sign-In Auto-Start:** Enabled `launch_at_login` by default, updated setup installer defaults, reset `Explorer\StartupApproved\Run` enabled flags when registering startup, and pinned startup working directory to the executable folder so Windows sign-in launches reliably.
+- **Setup Finish-Page Launch:** Configured Inno Setup `[Run]` with `Verb: runas` (`shellexec`) and `--open-window` so launching Altair directly after installation starts elevated and opens visibly in its main window instead of minimized.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

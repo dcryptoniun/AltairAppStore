@@ -141,6 +141,7 @@ impl AppPaths {
         fs::create_dir_all(&cache_dir)?;
         fs::create_dir_all(cache_dir.join("icons"))?;
         fs::create_dir_all(data_dir.join("themes"))?;
+        fs::create_dir_all(data_dir.join("packs"))?;
         fs::create_dir_all(data_dir.join("logs"))?;
         Ok(Self {
             data_dir,
@@ -167,6 +168,10 @@ impl AppPaths {
 
     pub fn themes_dir(&self) -> PathBuf {
         self.data_dir.join("themes")
+    }
+
+    pub fn packs_dir(&self) -> PathBuf {
+        self.data_dir.join("packs")
     }
 
     pub fn logs_dir(&self) -> PathBuf {
@@ -344,7 +349,7 @@ impl Default for AltairSettings {
 
             start_minimized_to_tray: false,
             minimize_to_tray_on_close: true,
-            launch_at_login: false,
+            launch_at_login: true,
             toast_notifications: true,
             shortcuts: KeyboardShortcuts::default(),
 

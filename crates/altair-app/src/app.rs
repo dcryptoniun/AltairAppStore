@@ -4,8 +4,9 @@ use crate::theme_loader::{apply_theme, find_theme};
 use crate::tray::{TrayController, TrayEvent};
 use crate::views;
 use altair_core::{
-    AltairBundle, BackdropMode, CatalogApp, KeyboardShortcuts, PackageSourceKind, QueueTaskKind,
-    QueueTaskStatus, UpdateMode,
+    AltairBundle, AltairThemeDef, BackdropMode, BundleAppEntry, CatalogApp, KeyboardShortcuts,
+    PackageSourceKind, QueueTaskKind, QueueTaskStatus, UpdateMode, delete_custom_pack,
+    load_custom_packs, save_custom_pack,
 };
 use altair_pm::{
     ChocoProvider, InstallRequest, PackageProvider, ProgressEvent, ScoopProvider, WingetProvider,
@@ -37,6 +38,9 @@ pub struct AltairApp {
     pub search_input: Entity<InputState>,
     pub palette_input: Entity<InputState>,
     pub palette_query: String,
+    pub pack_name_input: Entity<InputState>,
+    pub pack_desc_input: Entity<InputState>,
+    pub pack_search_input: Entity<InputState>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
     main_hwnd: Option<isize>,
@@ -51,13 +55,29 @@ impl AltairApp {
         let state = AltairState::bootstrap().expect("Failed to initialize Altair state");
 
         let theme = find_theme(&state.themes, &state.settings.theme_name).clone();
-        apply_theme(&theme, state.settings.backdrop, Some(window), cx);
+        apply_theme(
+            &theme,
+            state.settings.backdrop,
+            state.settings.sync_windows_accent,
+            Some(window),
+            cx,
+        );
 
         let search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search apps, WinGet IDs, or press Ctrl+K...")
         });
         let palette_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Jump to any app, screen, or action...")
+        });
+        let pack_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("My Custom Pack (e.g., Fresh Windows Setup)")
+        });
+        let pack_desc_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Optional short description for this pack...")
+        });
+        let pack_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search curated/installed apps or enter exact WinGet ID...")
         });
 
         let mut subscriptions = Vec::new();
@@ -114,12 +134,25 @@ impl AltairApp {
             },
         ));
 
+        subscriptions.push(cx.subscribe_in(
+            &pack_search_input,
+            window,
+            |this, state_entity, event, _, cx| {
+                if let InputEvent::Change = event {
+                    this.state.pack_builder_query = state_entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+
         let (tray, mut tray_rx) = TrayController::spawn();
         let main_hwnd = crate::tray::hwnd_from_window(window);
-        let _ = altair_pm::sync_launch_at_login(
+        if let Err(err) = altair_pm::sync_launch_at_login(
             state.settings.launch_at_login,
             state.settings.start_minimized_to_tray,
-        );
+        ) {
+            tracing::warn!("Failed to sync Windows launch-at-login entry: {err}");
+        }
 
         let close_entity = cx.entity().downgrade();
         let close_tray = tray.clone();
@@ -167,6 +200,9 @@ impl AltairApp {
             search_input,
             palette_input,
             palette_query: String::new(),
+            pack_name_input,
+            pack_desc_input,
+            pack_search_input,
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
             main_hwnd,
@@ -214,7 +250,13 @@ impl AltairApp {
     pub fn select_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let def = find_theme(&self.state.themes, name).clone();
         self.state.settings.theme_name = def.name.clone();
-        apply_theme(&def, self.state.settings.backdrop, Some(window), cx);
+        apply_theme(
+            &def,
+            self.state.settings.backdrop,
+            self.state.settings.sync_windows_accent,
+            Some(window),
+            cx,
+        );
         self.state.save_settings();
         cx.notify();
     }
@@ -227,9 +269,84 @@ impl AltairApp {
     ) {
         self.state.settings.backdrop = mode;
         let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
-        apply_theme(&def, mode, Some(window), cx);
+        apply_theme(
+            &def,
+            mode,
+            self.state.settings.sync_windows_accent,
+            Some(window),
+            cx,
+        );
         self.state.save_settings();
         cx.notify();
+    }
+
+    pub fn set_sync_windows_accent(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.settings.sync_windows_accent = enabled;
+        let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        apply_theme(
+            &def,
+            self.state.settings.backdrop,
+            enabled,
+            Some(window),
+            cx,
+        );
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn import_custom_theme_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Altair Theme (.toml)".into()),
+        });
+        cx.spawn_in(window, async move |this, window| {
+            let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
+                return Some(());
+            };
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Could not read theme file: {err}"), cx);
+                    });
+                    return Some(());
+                }
+            };
+            match AltairThemeDef::from_toml(&raw) {
+                Ok(parsed) => {
+                    let _ = this.update_in(window, |app, win, cx| {
+                        let dest_name =
+                            format!("{}.toml", altair_core::sanitize_pack_slug(&parsed.name));
+                        let dest = app.state.paths.themes_dir().join(dest_name);
+                        if let Err(err) = std::fs::write(&dest, &raw) {
+                            win.push_notification(format!("Failed to save theme: {err}"), cx);
+                            return;
+                        }
+                        app.state.themes =
+                            crate::theme_loader::load_all_themes(&app.state.paths.themes_dir());
+                        app.select_theme(&parsed.name, win, cx);
+                        win.push_notification(
+                            format!("Imported and activated theme '{}'", parsed.name),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Invalid .toml theme: {err}"), cx);
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
     }
 
     pub fn toggle_pin(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -307,8 +424,301 @@ impl AltairApp {
         cx.notify();
     }
 
+    fn default_pack_dialog_dir(&self) -> std::path::PathBuf {
+        std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .map(|p| {
+                let dl = p.join("Downloads");
+                if dl.is_dir() { dl } else { p }
+            })
+            .unwrap_or_else(|| self.state.paths.packs_dir())
+    }
+
+    pub fn open_new_pack_builder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.pack_builder_open = true;
+        self.state.pack_draft_id = None;
+        self.state.pack_draft_apps.clear();
+        self.state.pack_builder_query.clear();
+        self.pack_name_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.pack_desc_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.pack_search_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub fn edit_custom_pack(&mut self, pack_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pack) = self
+            .state
+            .custom_packs
+            .iter()
+            .find(|p| p.file_slug() == pack_id)
+            .cloned()
+        else {
+            return;
+        };
+        self.state.pack_builder_open = true;
+        self.state.pack_draft_id = Some(pack.file_slug());
+        self.state.pack_draft_apps = pack.apps;
+        self.state.pack_builder_query.clear();
+        let name = pack.meta.name;
+        let desc = pack.meta.description.unwrap_or_default();
+        self.pack_name_input
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.pack_desc_input
+            .update(cx, |input, cx| input.set_value(desc, window, cx));
+        self.pack_search_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub fn add_app_to_pack_draft(&mut self, entry: BundleAppEntry, cx: &mut Context<Self>) {
+        if !self
+            .state
+            .pack_draft_apps
+            .iter()
+            .any(|a| a.package_id.eq_ignore_ascii_case(&entry.package_id))
+        {
+            self.state.pack_draft_apps.push(entry);
+            cx.notify();
+        }
+    }
+
+    pub fn remove_app_from_pack_draft(&mut self, package_id: &str, cx: &mut Context<Self>) {
+        self.state
+            .pack_draft_apps
+            .retain(|a| !a.package_id.eq_ignore_ascii_case(package_id));
+        cx.notify();
+    }
+
+    pub fn add_winget_id_to_pack_draft(&mut self, raw_id: &str, cx: &mut Context<Self>) {
+        let trimmed = raw_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let name = self
+            .state
+            .curated_apps
+            .iter()
+            .find(|a| {
+                a.sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(trimmed))
+            })
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| trimmed.to_string());
+        self.add_app_to_pack_draft(
+            BundleAppEntry {
+                name,
+                slug: None,
+                source: PackageSourceKind::Winget,
+                package_id: trimmed.to_string(),
+                version: None,
+                pinned: false,
+                custom_args: None,
+            },
+            cx,
+        );
+    }
+
+    pub fn save_pack_draft(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AltairBundle> {
+        let raw_name = self.pack_name_input.read(cx).value().trim().to_string();
+        let name = if raw_name.is_empty() {
+            "My Custom Pack".to_string()
+        } else {
+            raw_name
+        };
+        if self.state.pack_draft_apps.is_empty() {
+            window.push_notification("Add at least one app before saving your pack.", cx);
+            return None;
+        }
+        let desc = self.pack_desc_input.read(cx).value().trim().to_string();
+        let pack = AltairBundle::new_custom_pack(
+            name,
+            (!desc.is_empty()).then_some(desc),
+            self.state.pack_draft_id.clone(),
+            self.state.pack_draft_apps.clone(),
+        );
+        match save_custom_pack(&self.state.paths.packs_dir(), &pack) {
+            Ok(_) => {
+                self.state.custom_packs = load_custom_packs(&self.state.paths.packs_dir());
+                self.state.pack_builder_open = false;
+                self.state.pack_draft_id = None;
+                window.push_notification(
+                    format!(
+                        "Saved custom pack '{}' ({} apps).",
+                        pack.meta.name,
+                        pack.apps.len()
+                    ),
+                    cx,
+                );
+                cx.notify();
+                Some(pack)
+            }
+            Err(err) => {
+                window.push_notification(format!("Failed to save custom pack: {err}"), cx);
+                None
+            }
+        }
+    }
+
+    pub fn delete_custom_pack_by_id(
+        &mut self,
+        pack_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = delete_custom_pack(&self.state.paths.packs_dir(), pack_id) {
+            window.push_notification(format!("Failed to delete pack: {err}"), cx);
+            return;
+        }
+        self.state.custom_packs = load_custom_packs(&self.state.paths.packs_dir());
+        window.push_notification("Removed custom pack.", cx);
+        cx.notify();
+    }
+
+    pub fn download_pack_file(
+        &mut self,
+        pack: AltairBundle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial_dir = self.default_pack_dialog_dir();
+        let suggested = format!("{}.toml", pack.file_slug());
+        let rx = cx.prompt_for_new_path(&initial_dir, Some(&suggested));
+        cx.spawn_in(window, async move |this, window| {
+            let mut path = rx.await.ok()?.ok()??;
+            if path.extension().is_none() {
+                path.set_extension("toml");
+            }
+            match pack.save_to_file(&path) {
+                Ok(()) => {
+                    let path_str = path.display().to_string();
+                    let _ = this.update_in(window, |_, win, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
+                        win.push_notification(
+                            format!(
+                                "Saved '{}' ({} apps) to {path_str}",
+                                pack.meta.name,
+                                pack.apps.len()
+                            ),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Failed to save pack file: {err}"), cx);
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn import_pack_file(
+        &mut self,
+        auto_install: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Altair Pack or Snapshot (.toml)".into()),
+        });
+        cx.spawn_in(window, async move |this, window| {
+            let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
+                return Some(());
+            };
+            match AltairBundle::load_from_file(&path) {
+                Ok(mut bundle) => {
+                    if bundle.meta.pack_id.is_none() {
+                        bundle.meta.pack_id = Some(bundle.file_slug());
+                    }
+                    let _ = this.update_in(window, |app, win, cx| {
+                        let _ = save_custom_pack(&app.state.paths.packs_dir(), &bundle);
+                        app.state.custom_packs = load_custom_packs(&app.state.paths.packs_dir());
+                        app.state.imported_pack_preview = Some(bundle.clone());
+                        if auto_install {
+                            app.install_bundle_apps(&bundle, false, win, cx);
+                        } else {
+                            win.push_notification(
+                                format!(
+                                    "Imported '{}' ({} apps) — ready to install in one click.",
+                                    bundle.meta.name,
+                                    bundle.apps.len()
+                                ),
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Failed to import pack file: {err}"), cx);
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn install_bundle_apps(
+        &mut self,
+        bundle: &AltairBundle,
+        include_installed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut queued = 0usize;
+        for entry in &bundle.apps {
+            let already_installed = self.state.installed.iter().any(|i| {
+                i.winget_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(&entry.package_id))
+                    || i.id.eq_ignore_ascii_case(&entry.package_id)
+            });
+            if include_installed || !already_installed {
+                self.enqueue_package_op(
+                    entry.slug.clone(),
+                    entry.name.clone(),
+                    entry.package_id.clone(),
+                    entry.source,
+                    QueueTaskKind::Install,
+                    false,
+                    window,
+                    cx,
+                );
+                queued += 1;
+            }
+        }
+        if queued == 0 {
+            window.push_notification(
+                format!("All apps in '{}' are already installed.", bundle.meta.name),
+                cx,
+            );
+        } else {
+            window.push_notification(
+                format!("Queued {queued} app(s) from '{}'.", bundle.meta.name),
+                cx,
+            );
+            self.navigate(Screen::Queue, cx);
+        }
+    }
+
     pub fn export_pc_bundle(
-        &self,
+        &mut self,
         only_selected: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -327,64 +737,81 @@ impl AltairApp {
             self.state.installed.clone()
         };
         let bundle = AltairBundle::from_installed("Altair PC Snapshot", &apps);
-        let export_path = self.state.paths.data_dir.join("altair-snapshot.toml");
-        match bundle.save_to_file(&export_path) {
-            Ok(()) => {
-                let path_str = export_path.display().to_string();
-                cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
-                window.push_notification(
-                    format!(
-                        "Exported {} apps to {path_str} (path copied)",
-                        bundle.apps.len()
-                    ),
-                    cx,
-                );
+        let initial_dir = self.default_pack_dialog_dir();
+        let rx = cx.prompt_for_new_path(&initial_dir, Some("altair-pc-snapshot.toml"));
+        cx.spawn_in(window, async move |this, window| {
+            let mut path = rx.await.ok()?.ok()??;
+            if path.extension().is_none() {
+                path.set_extension("toml");
             }
-            Err(err) => {
-                window.push_notification(format!("Bundle export failed: {err}"), cx);
+            match bundle.save_to_file(&path) {
+                Ok(()) => {
+                    let path_str = path.display().to_string();
+                    let _ = this.update_in(window, |_, win, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
+                        win.push_notification(
+                            format!("Exported {} apps to {path_str}", bundle.apps.len()),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Bundle export failed: {err}"), cx);
+                    });
+                }
             }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn relaunch_elevated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match altair_pm::relaunch_as_admin() {
+            Ok(()) => self.quit_app(cx),
+            Err(err) => window.push_notification(format!("Elevation failed: {err}"), cx),
         }
     }
 
-    pub fn import_pc_bundle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let import_path = self.state.paths.data_dir.join("altair-snapshot.toml");
-        if !import_path.exists() {
-            window.push_notification(
-                format!("Place a bundle file at {}", import_path.display()),
-                cx,
-            );
-            return;
+    pub fn launch_app_from_library(
+        &mut self,
+        install_location: Option<String>,
+        app_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = altair_pm::launch_installed_app(install_location.as_deref(), &app_name) {
+            window.push_notification(err.to_string(), cx);
         }
-        match AltairBundle::load_from_file(&import_path) {
-            Ok(bundle) => {
-                let mut queued = 0usize;
-                for entry in bundle.apps {
-                    if !self
-                        .state
-                        .installed
-                        .iter()
-                        .any(|i| i.winget_id.as_deref() == Some(entry.package_id.as_str()))
-                    {
-                        self.enqueue_package_op(
-                            entry.slug,
-                            entry.name,
-                            entry.package_id,
-                            entry.source,
-                            QueueTaskKind::Install,
-                            false,
-                            window,
-                            cx,
-                        );
-                        queued += 1;
+    }
+
+    pub fn clear_app_cache(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut freed_bytes = 0u64;
+        for dir in [
+            self.state.paths.icons_cache_dir(),
+            self.state.paths.cache_dir.clone(),
+        ] {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        freed_bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        let _ = std::fs::remove_file(&p);
                     }
                 }
-                window
-                    .push_notification(format!("Queued {queued} missing app(s) from snapshot"), cx);
-            }
-            Err(err) => {
-                window.push_notification(format!("Failed to parse snapshot: {err}"), cx);
             }
         }
+        let freed_mb = freed_bytes as f64 / (1024.0 * 1024.0);
+        window.push_notification(format!("Cleared {freed_mb:.2} MB of cached files."), cx);
+        cx.notify();
+    }
+
+    pub fn set_max_parallel_downloads(&mut self, count: u8, cx: &mut Context<Self>) {
+        let clamped = count.clamp(1, 5);
+        self.state.settings.max_parallel_downloads = clamped;
+        self.state.download_semaphore = Arc::new(tokio::sync::Semaphore::new(clamped as usize));
+        self.state.save_settings();
+        cx.notify();
     }
 
     /// Re-evaluates Windows Smart Guards and running processes asynchronously.
@@ -1202,12 +1629,14 @@ impl AltairApp {
         let (tx, mut rx) = mpsc::unbounded_channel::<ProgressEvent>();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
         let rt = self.state.runtime.clone();
+        let sem = self.state.download_semaphore.clone();
         let scope = self.state.settings.install_scope;
         let arch = self.state.settings.target_arch;
         let custom_location = self.state.settings.custom_install_dir.clone();
         let cancel_bg = cancel_flag.clone();
 
         rt.spawn(async move {
+            let _permit = sem.acquire_owned().await;
             let (prog_tx, mut prog_rx) = mpsc::channel::<ProgressEvent>(64);
             let fwd_tx = tx.clone();
             let fwd = tokio::spawn(async move {
@@ -1846,12 +2275,8 @@ impl Render for AltairApp {
                                             ),
                                             Screen::Packs => (
                                                 "scr-packs".to_string(),
-                                                views::packs::render_packs(
-                                                    &self.state,
-                                                    view.clone(),
-                                                    cx,
-                                                )
-                                                .into_any_element(),
+                                                views::packs::render_packs(self, view.clone(), cx)
+                                                    .into_any_element(),
                                             ),
                                             Screen::AppDetail(slug) => (
                                                 format!("scr-detail-{slug}"),

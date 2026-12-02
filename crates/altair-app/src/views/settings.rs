@@ -9,6 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Screen 8: Deep Settings & Customizations.
@@ -52,10 +53,28 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                     v_flex()
                         .gap_1p5()
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Built-in & Custom .toml Themes"),
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Built-in & Custom .toml Themes"),
+                                )
+                                .child({
+                                    let v_imp_thm = view.clone();
+                                    Button::new("set-import-theme")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::Upload)
+                                        .label("Import .toml Theme")
+                                        .on_click(move |_, window, cx| {
+                                            v_imp_thm.update(cx, |app, cx| {
+                                                app.import_custom_theme_file(window, cx)
+                                            });
+                                        })
+                                }),
                         )
                         .child(
                             h_flex()
@@ -167,7 +186,32 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                             });
                         }
                     },
-                )),
+                ))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child("Sync Primary Accent with Windows Personalization"),
+                        )
+                        .child(
+                            Switch::new("set-win-accent")
+                                .checked(s.sync_windows_accent)
+                                .on_change({
+                                    let v = view.clone();
+                                    move |val, window, cx| {
+                                        let enabled = *val;
+                                        v.update(cx, |app, cx| {
+                                            app.set_sync_windows_accent(enabled, window, cx);
+                                        });
+                                    }
+                                }),
+                        ),
+                ),
             cx,
         ))
         // 2. Package Managers
@@ -647,7 +691,46 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                             })
                         }
                     },
-                )),
+                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Parallel Queue"),
+                        )
+                        .children([1u8, 2, 3, 4, 5].into_iter().map(|n| {
+                            let v = view.clone();
+                            filter_chip(
+                                &format!("par-{n}"),
+                                &format!("{n} concurrent"),
+                                s.max_parallel_downloads == n,
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    v.update(cx, |app, cx| {
+                                        app.set_max_parallel_downloads(n, cx);
+                                    });
+                                },
+                            )
+                        }))
+                        .child({
+                            let v_clr = view.clone();
+                            Button::new("set-clear-cache")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .label("Clear Cache")
+                                .on_click(move |_, window, cx| {
+                                    v_clr.update(cx, |app, cx| app.clear_app_cache(window, cx));
+                                })
+                        }),
+                ),
             cx,
         ))
         // 5. Keyboard Shortcuts
@@ -798,7 +881,9 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                 ))
                 .child({
                     let startup_registered = altair_pm::is_launch_at_login_registered();
+                    let is_elevated = altair_pm::is_running_elevated();
                     let v_test = view.clone();
+                    let v_elev = view.clone();
                     let v_hide = view.clone();
                     let v_quit = view.clone();
                     div()
@@ -812,27 +897,63 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                 .items_center()
                                 .flex_wrap()
                                 .gap_2()
-                                .child(badge_pill(
-                                    if startup_registered {
-                                        "Windows Startup: Registered"
-                                    } else {
-                                        "Windows Startup: Not Registered"
-                                    },
-                                    if startup_registered {
-                                        cx.theme().accent
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    },
-                                    if startup_registered {
-                                        cx.theme().accent.opacity(0.14)
-                                    } else {
-                                        cx.theme().popover
-                                    },
-                                ))
                                 .child(
                                     h_flex()
                                         .gap_1p5()
                                         .flex_wrap()
+                                        .child(badge_pill(
+                                            if startup_registered {
+                                                "Windows Startup: Registered"
+                                            } else {
+                                                "Windows Startup: Not Registered"
+                                            },
+                                            if startup_registered {
+                                                cx.theme().accent
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            },
+                                            if startup_registered {
+                                                cx.theme().accent.opacity(0.14)
+                                            } else {
+                                                cx.theme().popover
+                                            },
+                                        ))
+                                        .child(badge_pill(
+                                            if is_elevated {
+                                                "Privileges: Administrator"
+                                            } else {
+                                                "Privileges: Standard User"
+                                            },
+                                            if is_elevated {
+                                                cx.theme().success
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            },
+                                            if is_elevated {
+                                                cx.theme().success.opacity(0.14)
+                                            } else {
+                                                cx.theme().popover
+                                            },
+                                        )),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .flex_wrap()
+                                        .when(!is_elevated, |this| {
+                                            this.child(
+                                                Button::new("sys-relaunch-admin")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .icon(IconName::ShieldCheck)
+                                                    .label("Relaunch as Admin")
+                                                    .on_click(move |_, window, cx| {
+                                                        v_elev.update(cx, |app, cx| {
+                                                            app.relaunch_elevated(window, cx);
+                                                        });
+                                                    }),
+                                            )
+                                        })
                                         .child(
                                             Button::new("sys-test-toast")
                                                 .outline()

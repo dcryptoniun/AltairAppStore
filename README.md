@@ -3,6 +3,9 @@
   <h1>Altair App Store</h1>
   <p><strong>A fast, GPU-accelerated, 100% open-source Windows App Store built in pure Rust with GPUI.</strong></p>
   <p>
+    <a href="https://altair.gerstudio.com"><strong>altair.gerstudio.com</strong></a>
+  </p>
+  <p>
     <a href="https://github.com/dcryptoniun/AltairAppStore/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dcryptoniun/AltairAppStore/ci.yml?branch=main&label=CI" alt="CI Status" /></a>
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4" alt="Windows 10 / 11" />
     <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-orange" alt="Built with Rust + GPUI" />
@@ -34,9 +37,9 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 
 - **Curated Storefront First, Full WinGet Live Search Second:** Canonical entries across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), SQLite **FTS5** + spaceless search over full `source2.msix` indexes, and automatic live `winget search` discovery.
 - **True Native Performance:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, collapsible sidebar, configurable shortcuts, and `Ctrl+K` Command Palette.
-- **One-Click Starter Packs & `.toml` PC Snapshots:** Install curated stacks (*Fresh Windows Essentials*, *Privacy Hardened Setup*, *Developer Workstation*, *Creator & Streamer Studio*) or export/restore your installed setup as a `.toml` bundle.
-- **Unified Library, Updates Center & Smart Guards:** Fast startup detection via Windows Registry ARP merged with `winget` / `scoop` / `choco`, bulk update/uninstall actions, version pinning, skip/ignore controls, running-process detection, Windows Smart Guards (Gaming/Fullscreen, Metered Network, Battery Saver, Quiet Hours), and a **Clean Uninstall Leftover Scanner**.
-- **System Tray, Auto-Start & Windows Notification Center:** Minimize to tray on close, optional sign-in auto-start (`--minimized` / Window mode), and native Windows Action Center notifications alongside streamed terminal logs in the Activity Queue.
+- **Starter Packs, Custom User Packs & `.toml` PC Snapshots:** Install curated stacks (*Fresh Windows Essentials*, *Privacy Hardened Setup*, *Developer Workstation*, *Creator & Streamer Studio*), build your own custom app packs, save/share them as `.toml` files, and import any pack to install all apps in one go.
+- **Unified Library, Updates Center & Smart Guards:** Fast startup detection via Windows Registry ARP merged with `winget` / `scoop` / `choco`, one-click **Launch** button, bulk update/uninstall actions, version pinning, skip/ignore controls, running-process detection, Windows Smart Guards (Gaming/Fullscreen, Metered Network, Battery Saver, Quiet Hours), and a **Clean Uninstall Leftover Scanner**.
+- **System Tray, Auto-Start & Windows Notification Center:** Minimize to tray on close, Windows sign-in auto-start enabled by default (`StartupApproved`-aware), elevated setup post-install launch option, and native Windows Action Center notifications alongside streamed terminal logs in the Activity Queue.
 - **Themeable & Ethical Open Source:** 6 built-in `.toml` themes (*Altair Midnight OLED*, *Fluent Mica Dark/Light*, *Catppuccin Mocha*, *Tokyo Night*, *Nord*), custom `.toml` theme loading, zero telemetry, zero ads, and zero paywalled features.
 
 ## Architecture
