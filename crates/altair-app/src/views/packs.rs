@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{app_squircle_icon, badge_pill};
+use crate::components::{app_squircle_icon_with_cache, badge_pill};
 use altair_core::{AltairBundle, BundleAppEntry};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -269,7 +269,14 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                                             h_flex()
                                                                 .gap_2()
                                                                 .items_center()
-                                                                .child(app_squircle_icon(app, 22.0))
+                                                                .child(app_squircle_icon_with_cache(
+                                                                    app,
+                                                                    state
+                                                                        .icon_paths
+                                                                        .get(&app.slug)
+                                                                        .map(|p| p.as_path()),
+                                                                    22.0,
+                                                                ))
                                                                 .child(
                                                                     div()
                                                                         .text_xs()

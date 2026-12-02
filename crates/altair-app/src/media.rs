@@ -18,9 +18,9 @@ pub fn dir_size_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Validates PNG / JPEG / WebP headers and caps image size at 4 MB for safe GPUI display.
+/// Validates PNG / JPEG / WebP headers and skips tiny `< 4 KB` badge/spacer images.
 pub fn validate_image_bytes(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 {
+    if bytes.len() < 4096 || bytes.len() > 4 * 1024 * 1024 {
         return None;
     }
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -32,6 +32,26 @@ pub fn validate_image_bytes(bytes: &[u8]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Returns `true` when cached screenshot files are missing, undersized, or older than `max_age_secs`.
+pub fn cache_files_need_refresh(paths: &[std::path::PathBuf], max_age_secs: u64) -> bool {
+    if paths.is_empty() {
+        return true;
+    }
+    let now = std::time::SystemTime::now();
+    paths.iter().any(|p| {
+        let Ok(meta) = std::fs::metadata(p) else {
+            return true;
+        };
+        if meta.len() < 4096 {
+            return true;
+        }
+        meta.modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age.as_secs() >= max_age_secs)
+    })
 }
 
 /// Extracts likely screenshot or OpenGraph image URLs from README Markdown or HTML meta tags.
@@ -134,7 +154,11 @@ mod tests {
                 "https://example.org/preview.webp"
             ]
         );
-        assert_eq!(validate_image_bytes(b"\x89PNG\r\n\x1a\nextra"), Some("png"));
+        let mut valid_png = b"\x89PNG\r\n\x1a\n".to_vec();
+        valid_png.resize(5000, 0x42);
+        assert_eq!(validate_image_bytes(&valid_png), Some("png"));
+        assert_eq!(validate_image_bytes(b"\x89PNG\r\n\x1a\ntiny"), None);
         assert_eq!(validate_image_bytes(b"<html>not an image</html>"), None);
+        assert!(cache_files_need_refresh(&[], 3600));
     }
 }

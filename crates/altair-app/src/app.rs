@@ -1,6 +1,8 @@
 use crate::components::{altair_logo, animate_enter, animate_fade};
-use crate::media::{dir_size_bytes, extract_screenshot_urls, validate_image_bytes};
-use crate::state::{AltairState, Screen, ShortcutAction, winget_hit_to_catalog_app};
+use crate::media::{
+    cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
+};
+use crate::state::{AltairState, MediaSource, Screen, ShortcutAction, winget_hit_to_catalog_app};
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::tray::{TrayController, TrayEvent};
 use crate::views;
@@ -265,13 +267,11 @@ impl AltairApp {
             _subscriptions: subscriptions,
         };
 
-        // Kick off background WinGet inventory, optional icon/screenshot caching & auto-update scheduler
+        // Kick off background WinGet inventory, icon caching & auto-update scheduler
+        // (screenshots are fetched lazily on-demand when opening App Detail)
         app.refresh_installed_inventory(false, cx);
         if app.state.settings.auto_fetch_icons {
             app.prefetch_catalog_icons(cx);
-        }
-        if app.state.settings.auto_fetch_screenshots {
-            app.prefetch_initial_screenshots(cx);
         }
         app.start_auto_update_scheduler(cx);
         app
@@ -301,7 +301,7 @@ impl AltairApp {
                 self.fetch_package_versions(winget_id, cx);
             }
             if self.state.settings.auto_fetch_screenshots {
-                self.fetch_app_screenshots(&app, cx);
+                self.fetch_app_screenshots(&app, false, cx);
             }
         }
         self.navigate(Screen::AppDetail(slug.to_string()), cx);
@@ -1244,27 +1244,23 @@ impl AltairApp {
         .detach();
     }
 
-    pub fn prefetch_initial_screenshots(&mut self, cx: &mut Context<Self>) {
-        if !self.state.settings.auto_fetch_screenshots {
+    /// Lazily fetches and caches app screenshots on demand when viewing App Detail.
+    pub fn fetch_app_screenshots(
+        &mut self,
+        app: &CatalogApp,
+        force_refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.settings.auto_fetch_screenshots && !force_refresh {
             return;
         }
-        let candidates: Vec<CatalogApp> = self
-            .state
-            .curated_apps
-            .iter()
-            .filter(|a| !self.state.cached_screenshots.contains_key(&a.slug))
-            .take(8)
-            .cloned()
-            .collect();
-        for app in candidates {
-            self.fetch_app_screenshots(&app, cx);
+        if self.state.loading_screenshots.as_deref() == Some(&app.slug) {
+            return;
         }
-    }
-
-    pub fn fetch_app_screenshots(&mut self, app: &CatalogApp, cx: &mut Context<Self>) {
-        if !self.state.settings.auto_fetch_screenshots
-            || self.state.cached_screenshots.contains_key(&app.slug)
-            || self.state.loading_screenshots.as_deref() == Some(&app.slug)
+        const SCREENSHOT_MAX_AGE_SECS: u64 = 7 * 24 * 3600;
+        if !force_refresh
+            && let Some(existing) = self.state.cached_screenshots.get(&app.slug)
+            && !cache_files_need_refresh(existing, SCREENSHOT_MAX_AGE_SECS)
         {
             return;
         }
@@ -1319,7 +1315,9 @@ impl AltairApp {
             }
 
             let app_dir = shots_root.join(&slug);
-            let _ = std::fs::create_dir_all(&app_dir);
+            if force_refresh {
+                let _ = std::fs::remove_dir_all(&app_dir);
+            }
             let mut saved = Vec::new();
             for url in urls.into_iter().take(6) {
                 if saved.len() >= 4 {
@@ -1335,6 +1333,9 @@ impl AltairApp {
                     continue;
                 };
                 if let Some(ext) = validate_image_bytes(&bytes) {
+                    if std::fs::create_dir_all(&app_dir).is_err() {
+                        break;
+                    }
                     let dest = app_dir.join(format!("{}.{ext}", saved.len()));
                     if std::fs::write(&dest, &bytes).is_ok() {
                         saved.push(dest);
@@ -3154,7 +3155,7 @@ impl Render for AltairApp {
             .when_some(self.state.lightbox_media.as_ref(), |this, (urls, idx)| {
                 let total = urls.len().max(1);
                 let safe_idx = (*idx).min(total - 1);
-                let current_src = urls.get(safe_idx).cloned().unwrap_or_default();
+                let current_src = urls.get(safe_idx).cloned();
                 let v_prev = view.clone();
                 let v_next = view.clone();
                 let v_close = view;
@@ -3244,14 +3245,23 @@ impl Render for AltairApp {
                                                 ),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .max_h(px(540.0))
-                                        .rounded(px(10.0))
-                                        .overflow_hidden()
-                                        .bg(rgba(0x0000_00FF))
-                                        .child(img(current_src).w_full()),
-                                ),
+                                .when_some(current_src, |this, media_src| {
+                                    let img_el = match media_src {
+                                        MediaSource::File(p) => img(p).w_full().max_h(px(540.0)),
+                                        MediaSource::Url(u) => img(u).w_full().max_h(px(540.0)),
+                                    };
+                                    this.child(
+                                        div()
+                                            .max_h(px(540.0))
+                                            .rounded(px(10.0))
+                                            .overflow_hidden()
+                                            .bg(rgba(0x0000_00FF))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(img_el),
+                                    )
+                                }),
                         ),
                 )
             })

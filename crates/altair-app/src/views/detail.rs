@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use crate::components::{
     active_task_pill, app_squircle_icon_with_cache, badge_pill, filter_chip, loading_banner,
 };
-use crate::state::{AltairState, AppDetailTab, Screen};
+use crate::state::{AltairState, AppDetailTab, MediaSource, Screen};
 use altair_core::{BadgeKind, CatalogApp, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -533,39 +533,73 @@ fn render_detail_tab_body(
                         || state.cached_screenshots.contains_key(&app.slug)
                         || !app.media.screenshots.is_empty(),
                     |this| {
-                        let shots: Vec<String> = state
+                        let shots: Vec<MediaSource> = state
                             .cached_screenshots
                             .get(&app.slug)
                             .map(|paths| {
                                 paths
                                     .iter()
-                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .filter(|p| p.is_file())
+                                    .cloned()
+                                    .map(MediaSource::File)
                                     .collect()
                             })
-                            .filter(|v: &Vec<String>| !v.is_empty())
-                            .unwrap_or_else(|| app.media.screenshots.clone());
+                            .filter(|v: &Vec<MediaSource>| !v.is_empty())
+                            .unwrap_or_else(|| {
+                                app.media
+                                    .screenshots
+                                    .iter()
+                                    .cloned()
+                                    .map(MediaSource::Url)
+                                    .collect()
+                            });
+                        let app_for_refresh = app.clone();
+                        let v_ref_shots = view.clone();
                         this.when(!shots.is_empty(), |inner| {
                             inner.child(
                                 v_flex()
                                     .gap_2()
                                     .pt_2()
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("Screenshots (click to open lightbox preview)"),
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child("Screenshots (click to open lightbox preview)"),
+                                            )
+                                            .child(
+                                                Button::new("detail-refresh-shots")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(IconName::RefreshCw)
+                                                    .label("Refresh")
+                                                    .on_click(move |_, _, cx| {
+                                                        let a = app_for_refresh.clone();
+                                                        v_ref_shots.update(cx, |this, cx| {
+                                                            this.fetch_app_screenshots(&a, true, cx);
+                                                        });
+                                                    }),
+                                            ),
                                     )
                                     .child(h_flex().gap_3().flex_wrap().children(
                                         shots.iter().enumerate().map(|(idx, src)| {
                                             let all_shots = shots.clone();
                                             let v_lb = view.clone();
+                                            let thumb = match src {
+                                                MediaSource::File(p) => img(p.clone()).size_full(),
+                                                MediaSource::Url(u) => img(u.clone()).size_full(),
+                                            };
                                             div()
                                                 .id(SharedString::from(format!("shot-{idx}")))
-                                                .w(px(220.0))
-                                                .h(px(136.0))
+                                                .w(px(240.0))
+                                                .h(px(148.0))
                                                 .rounded(px(8.0))
                                                 .overflow_hidden()
+                                                .bg(rgba(0x0B0B_10FF))
                                                 .border_1()
                                                 .border_color(cx.theme().border)
                                                 .cursor_pointer()
@@ -576,7 +610,7 @@ fn render_detail_tab_body(
                                                         cx.notify();
                                                     });
                                                 })
-                                                .child(img(src.clone()).size_full())
+                                                .child(thumb)
                                         }),
                                     )),
                             )

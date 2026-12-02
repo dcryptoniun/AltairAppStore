@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, app_squircle_icon, badge_pill, filter_chip, loading_banner, render_app_card,
-    section_header,
+    CardAction, app_squircle_icon_with_cache, badge_pill, filter_chip, loading_banner,
+    render_app_card, section_header,
 };
 use crate::state::{AltairState, Screen};
 use altair_core::{CardDensity, CatalogApp, Category};
@@ -222,11 +222,18 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                     .gap_3()
                                     .child(h_flex().gap_2().children(
                                         pack.app_slugs.iter().take(6).filter_map(|slug| {
-                                            state
-                                                .curated_apps
-                                                .iter()
-                                                .find(|a| &a.slug == slug)
-                                                .map(|a| app_squircle_icon(a, 34.0))
+                                            state.curated_apps.iter().find(|a| &a.slug == slug).map(
+                                                |a| {
+                                                    app_squircle_icon_with_cache(
+                                                        a,
+                                                        state
+                                                            .icon_paths
+                                                            .get(&a.slug)
+                                                            .map(|p| p.as_path()),
+                                                        34.0,
+                                                    )
+                                                },
+                                            )
                                         }),
                                     ))
                                     .child(

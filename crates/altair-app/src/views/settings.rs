@@ -239,7 +239,7 @@ pub fn render_settings(
                 ))
                 .child(toggle_row(
                     "set-fetch-shots",
-                    "Automatically fetch & cache app screenshots",
+                    "Automatically fetch & cache app screenshots on Detail view",
                     s.auto_fetch_screenshots,
                     cx,
                     {
@@ -248,9 +248,6 @@ pub fn render_settings(
                             v.update(cx, |app, cx| {
                                 app.state.settings.auto_fetch_screenshots = checked;
                                 app.state.save_settings();
-                                if checked {
-                                    app.prefetch_initial_screenshots(cx);
-                                }
                                 cx.notify();
                             });
                         }

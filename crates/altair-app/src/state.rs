@@ -95,7 +95,7 @@ pub struct AltairState {
     pub expanded_update_notes: HashSet<String>,
     pub update_release_notes: HashMap<String, String>,
     pub loading_update_notes: Option<String>,
-    pub lightbox_media: Option<(Vec<String>, usize)>,
+    pub lightbox_media: Option<(Vec<MediaSource>, usize)>,
 
     // Catalog & Inventory data
     pub curated_apps: Vec<CatalogApp>,
@@ -167,6 +167,13 @@ pub fn load_cached_icon_paths(icons_dir: &std::path::Path) -> HashMap<String, st
     map
 }
 
+/// Image source for Detail gallery & Lightbox (distinguishes local files from remote URLs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaSource {
+    File(std::path::PathBuf),
+    Url(String),
+}
+
 /// Scans cached screenshot files grouped per app slug inside `screenshots_cache_dir`.
 pub fn load_cached_screenshots(
     screenshots_dir: &std::path::Path,
@@ -189,7 +196,7 @@ pub fn load_cached_screenshots(
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.is_file())
+            .filter(|p| p.is_file() && p.metadata().is_ok_and(|m| m.len() >= 4096))
             .collect();
         files.sort();
         if !files.is_empty() {
