@@ -83,10 +83,18 @@ pub struct AltairState {
     pub browse_sort: CatalogSort,
     pub browse_raw_sources: bool,
 
-    // App Detail state
+    // App Detail & Updates UI state
     pub detail_tab: AppDetailTab,
     pub release_notes: HashMap<String, GitHubReleaseInfo>,
     pub loading_release: Option<String>,
+    pub available_versions: HashMap<String, Vec<String>>,
+    pub loading_versions: Option<String>,
+    pub detail_options_open: bool,
+    pub selected_install_version: Option<String>,
+    pub expanded_update_notes: HashSet<String>,
+    pub update_release_notes: HashMap<String, String>,
+    pub loading_update_notes: Option<String>,
+    pub lightbox_media: Option<(Vec<String>, usize)>,
 
     // Catalog & Inventory data
     pub curated_apps: Vec<CatalogApp>,
@@ -98,6 +106,8 @@ pub struct AltairState {
     pub pack_draft_id: Option<String>,
     pub pack_draft_apps: Vec<BundleAppEntry>,
     pub pack_builder_query: String,
+    pub gist_loading: bool,
+    pub icon_paths: HashMap<String, std::path::PathBuf>,
     pub category_counts: HashMap<Category, usize>,
     pub catalog_stats: CatalogStats,
     pub installed: Vec<InstalledApp>,
@@ -122,7 +132,36 @@ pub struct AltairState {
     // Queue & logs
     pub queue: Vec<QueueTask>,
     pub next_task_id: u64,
+    pub queue_paused: bool,
     pub download_semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+/// Builds a shared `reqwest::Client`, honoring optional user HTTP(S)/SOCKS proxy configuration.
+pub fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder().user_agent("Altair-App-Store/0.3");
+    if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(proxy) = reqwest::Proxy::all(raw)
+    {
+        builder = builder.proxy(proxy);
+    }
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Scans existing validated icon PNG files inside `icons_cache_dir`.
+pub fn load_cached_icon_paths(icons_dir: &std::path::Path) -> HashMap<String, std::path::PathBuf> {
+    let mut map = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(icons_dir) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("png")
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+        {
+            map.insert(stem.to_string(), p);
+        }
+    }
+    map
 }
 
 impl AltairState {
@@ -139,6 +178,7 @@ impl AltairState {
         })?;
         let starter_packs = db.starter_packs()?;
         let custom_packs = load_custom_packs(&paths.packs_dir());
+        let icon_paths = load_cached_icon_paths(&paths.icons_cache_dir());
         let category_counts = db.category_counts()?;
         let catalog_stats = db.stats()?;
         let themes = crate::theme_loader::load_all_themes(&paths.themes_dir());
@@ -153,9 +193,7 @@ impl AltairState {
                 .build()?,
         );
 
-        let http = reqwest::Client::builder()
-            .user_agent("Altair-App-Store/0.1")
-            .build()?;
+        let http = build_http_client(settings.proxy_url.as_deref());
 
         // Instant startup inventory from Windows Registry ARP before WinGet finishes
         let reg_apps = altair_pm::scan_registry_installed_apps();
@@ -192,6 +230,14 @@ impl AltairState {
             detail_tab: AppDetailTab::Overview,
             release_notes: HashMap::new(),
             loading_release: None,
+            available_versions: HashMap::new(),
+            loading_versions: None,
+            detail_options_open: false,
+            selected_install_version: None,
+            expanded_update_notes: HashSet::new(),
+            update_release_notes: HashMap::new(),
+            loading_update_notes: None,
+            lightbox_media: None,
             browse_results: curated_apps.clone(),
             curated_apps,
             starter_packs,
@@ -201,6 +247,8 @@ impl AltairState {
             pack_draft_id: None,
             pack_draft_apps: Vec::new(),
             pack_builder_query: String::new(),
+            gist_loading: false,
+            icon_paths,
             category_counts,
             catalog_stats,
             installed: initial_installed,
@@ -223,6 +271,7 @@ impl AltairState {
             cleanup_preview: None,
             queue: Vec::new(),
             next_task_id: 1,
+            queue_paused: false,
             download_semaphore,
         })
     }
@@ -447,6 +496,7 @@ impl AltairState {
         package_id: String,
         source: PackageSourceKind,
         kind: QueueTaskKind,
+        previous_version: Option<String>,
     ) -> u64 {
         let id = self.next_task_id;
         self.next_task_id += 1;
@@ -462,6 +512,7 @@ impl AltairState {
                 status: QueueTaskStatus::Queued,
                 progress: 0.0,
                 speed_mbps: None,
+                previous_version,
                 logs: Vec::new(),
                 error: None,
                 created_at: Utc::now(),

@@ -367,6 +367,7 @@ fn render_rail(
                     render_app_card(
                         prefix,
                         app,
+                        state.icon_paths.get(&app.slug).map(|p| p.as_path()),
                         installed,
                         active_task,
                         compact,

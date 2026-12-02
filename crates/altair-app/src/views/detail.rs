@@ -1,9 +1,12 @@
 use crate::app::AltairApp;
-use crate::components::{active_task_pill, app_squircle_icon, badge_pill, loading_banner};
+use crate::components::{
+    active_task_pill, app_squircle_icon_with_cache, badge_pill, filter_chip, loading_banner,
+};
 use crate::state::{AltairState, AppDetailTab, Screen};
 use altair_core::{BadgeKind, CatalogApp, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
@@ -12,13 +15,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// Screen 3: Detailed App View with Split Install options, Release Notes, and Technical Specs.
+/// Screen 3: Detailed App View with Split Install options, Release Notes, Version Picker, and Gallery.
 pub fn render_app_detail(
-    state: &AltairState,
+    app_root: &AltairApp,
     slug: &str,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> impl IntoElement {
+    let state = &app_root.state;
     let Some(app) = state.resolve_catalog_app(slug) else {
         return div()
             .p_8()
@@ -116,7 +120,11 @@ pub fn render_app_detail(
                         .gap_5()
                         .items_start()
                         .flex_wrap()
-                        .child(app_squircle_icon(&app, 80.0))
+                        .child(app_squircle_icon_with_cache(
+                            &app,
+                            state.icon_paths.get(&app.slug).map(|p| p.as_path()),
+                            80.0,
+                        ))
                         .child(
                             v_flex()
                                 .flex_1()
@@ -259,11 +267,17 @@ pub fn render_app_detail(
                                     Button::new("detail-install")
                                         .primary()
                                         .icon(IconName::Download)
-                                        .label("Install Silent")
+                                        .label(
+                                            state
+                                                .selected_install_version
+                                                .as_deref()
+                                                .map(|v| format!("Install v{v}"))
+                                                .unwrap_or_else(|| "Install Silent".to_string()),
+                                        )
                                         .on_click(move |_, window, cx| {
                                             let slug = app_slug.clone();
                                             v_install.update(cx, |this, cx| {
-                                                this.enqueue_install_by_slug(
+                                                this.enqueue_install_from_detail(
                                                     &slug, false, false, window, cx,
                                                 )
                                             });
@@ -271,9 +285,11 @@ pub fn render_app_detail(
                                         .into_any_element()
                                 }))
                                 .when(active_task.is_none(), |this| {
+                                    let v_opts = view.clone();
                                     this.child(
                                         h_flex()
                                             .gap_2()
+                                            .flex_wrap()
                                             .when(app.sources.scoop.is_some(), |this| {
                                                 this.child(
                                                     Button::new("detail-scoop")
@@ -283,7 +299,7 @@ pub fn render_app_detail(
                                                         .on_click(move |_, window, cx| {
                                                             let slug = app_slug2.clone();
                                                             v_portable.update(cx, |this, cx| {
-                                                                this.enqueue_install_by_slug(
+                                                                this.enqueue_install_from_detail(
                                                                     &slug, true, false, window, cx,
                                                                 )
                                                             });
@@ -299,9 +315,28 @@ pub fn render_app_detail(
                                                         .on_click(move |_, window, cx| {
                                                             let slug = app_slug3.clone();
                                                             v_interactive.update(cx, |this, cx| {
-                                                                this.enqueue_install_by_slug(
+                                                                this.enqueue_install_from_detail(
                                                                     &slug, false, true, window, cx,
                                                                 )
+                                                            });
+                                                        }),
+                                                )
+                                            })
+                                            .when(installed.is_none(), |this| {
+                                                this.child(
+                                                    Button::new("detail-opts-toggle")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label(if state.detail_options_open {
+                                                            "Hide Options"
+                                                        } else {
+                                                            "Version & Flags"
+                                                        })
+                                                        .on_click(move |_, _, cx| {
+                                                            v_opts.update(cx, |this, cx| {
+                                                                this.state.detail_options_open =
+                                                                    !this.state.detail_options_open;
+                                                                cx.notify();
                                                             });
                                                         }),
                                                 )
@@ -321,6 +356,101 @@ pub fn render_app_detail(
                 ),
         )
         // Info Tabs
+        .when(state.detail_options_open && installed.is_none(), |this| {
+            let versions = winget_id
+                .as_deref()
+                .and_then(|id| state.available_versions.get(id))
+                .cloned()
+                .unwrap_or_default();
+            let loading_vers = winget_id
+                .as_deref()
+                .is_some_and(|id| state.loading_versions.as_deref() == Some(id));
+            let v_clear_ver = view.clone();
+
+            this.child(
+                div()
+                    .p_4()
+                    .rounded(px(12.0))
+                    .bg(cx.theme().secondary)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        v_flex()
+                            .gap_3()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child("Advanced Install Options (Version Picker, --location & --override)"),
+                                    )
+                                    .when(loading_vers, |b| {
+                                        b.child(badge_pill(
+                                            "Loading versions...",
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.14),
+                                        ))
+                                    }),
+                            )
+                            .when(!versions.is_empty(), |b| {
+                                b.child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .child(filter_chip(
+                                            "ver-latest",
+                                            "Latest",
+                                            state.selected_install_version.is_none(),
+                                            None,
+                                            cx,
+                                            move |_, cx| {
+                                                v_clear_ver.update(cx, |this, cx| {
+                                                    this.state.selected_install_version = None;
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ))
+                                        .children(versions.into_iter().take(10).map(|ver| {
+                                            let v_pick = view.clone();
+                                            let ver_click = ver.clone();
+                                            let active = state
+                                                .selected_install_version
+                                                .as_deref()
+                                                == Some(ver.as_str());
+                                            filter_chip(
+                                                &format!("ver-{ver}"),
+                                                &ver,
+                                                active,
+                                                None,
+                                                cx,
+                                                move |_, cx| {
+                                                    let picked = ver_click.clone();
+                                                    v_pick.update(cx, |this, cx| {
+                                                        this.state.selected_install_version =
+                                                            Some(picked);
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            )
+                                        })),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .grid()
+                                    .grid_cols(2)
+                                    .gap_3()
+                                    .child(Input::new(&app_root.detail_location_input).cleanable(true))
+                                    .child(Input::new(&app_root.detail_override_input).cleanable(true)),
+                            ),
+                    ),
+            )
+        })
         .child(
             TabBar::new("detail-tabs")
                 .selected_index(match state.detail_tab {
@@ -391,6 +521,44 @@ fn render_detail_tab_body(
                                 )
                             },
                         )))
+                    })
+                    .when(!app.media.screenshots.is_empty(), |this| {
+                        let shots = app.media.screenshots.clone();
+                        this.child(
+                            v_flex()
+                                .gap_2()
+                                .pt_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Screenshots (click to open lightbox preview)"),
+                                )
+                                .child(h_flex().gap_3().flex_wrap().children(
+                                    shots.iter().enumerate().map(|(idx, src)| {
+                                        let all_shots = shots.clone();
+                                        let v_lb = view.clone();
+                                        div()
+                                            .id(SharedString::from(format!("shot-{idx}")))
+                                            .w(px(220.0))
+                                            .h(px(136.0))
+                                            .rounded(px(8.0))
+                                            .overflow_hidden()
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .cursor_pointer()
+                                            .on_click(move |_, _, cx| {
+                                                let s = all_shots.clone();
+                                                v_lb.update(cx, |this, cx| {
+                                                    this.state.lightbox_media = Some((s, idx));
+                                                    cx.notify();
+                                                });
+                                            })
+                                            .child(img(src.clone()).size_full())
+                                    }),
+                                )),
+                        )
                     }),
             )
         }

@@ -29,6 +29,37 @@ pub fn altair_logo(size_px: f32) -> Img {
         .rounded(px((size_px * 0.22).max(4.0)))
 }
 
+/// Renders a cached PNG application icon when available, falling back to a crisp monogram squircle.
+pub fn app_squircle_icon_with_cache(
+    app: &CatalogApp,
+    cached_icon: Option<&std::path::Path>,
+    size_px: f32,
+) -> Div {
+    let radius = (size_px * 0.24).max(8.0);
+    if let Some(path) = cached_icon
+        && path.is_file()
+    {
+        return div()
+            .w(px(size_px))
+            .h(px(size_px))
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .bg(rgba(0x1616_1CFF))
+            .border_1()
+            .border_color(rgba(0xFFFF_FF22))
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .child(
+                img(path.to_path_buf())
+                    .size(px((size_px - 4.0).max(16.0)))
+                    .rounded(px((radius - 2.0).max(4.0))),
+            );
+    }
+    app_squircle_icon(app, size_px)
+}
+
 /// Renders a crisp squircle application icon with deterministic monogram & accent fill.
 pub fn app_squircle_icon(app: &CatalogApp, size_px: f32) -> Div {
     let (bg_hex, fg_hex) = SQUIRCLE_PALETTE[app.accent_bucket()];
@@ -210,6 +241,7 @@ pub enum CardAction {
 pub fn render_app_card(
     id_prefix: &str,
     app: &CatalogApp,
+    cached_icon: Option<&std::path::Path>,
     installed: Option<&InstalledApp>,
     active_task: Option<&QueueTask>,
     compact: bool,
@@ -255,7 +287,11 @@ pub fn render_app_card(
                     h_flex()
                         .gap_3()
                         .items_start()
-                        .child(app_squircle_icon(app, if compact { 40.0 } else { 48.0 }))
+                        .child(app_squircle_icon_with_cache(
+                            app,
+                            cached_icon,
+                            if compact { 40.0 } else { 48.0 },
+                        ))
                         .child(
                             v_flex()
                                 .flex_1()

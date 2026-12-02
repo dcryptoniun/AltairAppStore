@@ -282,6 +282,12 @@ pub struct AltairSettings {
     pub custom_install_dir: Option<String>,
     pub prefer_portable_scoop: bool,
     pub clean_uninstall_scan: bool,
+    #[serde(default)]
+    pub enable_install_hooks: bool,
+    #[serde(default)]
+    pub pre_install_hook: Option<String>,
+    #[serde(default)]
+    pub post_install_hook: Option<String>,
 
     // Network & Performance
     pub max_parallel_downloads: u8,
@@ -341,6 +347,9 @@ impl Default for AltairSettings {
             custom_install_dir: None,
             prefer_portable_scoop: false,
             clean_uninstall_scan: true,
+            enable_install_hooks: false,
+            pre_install_hook: None,
+            post_install_hook: None,
 
             max_parallel_downloads: 3,
             bandwidth_limit_kbps: None,

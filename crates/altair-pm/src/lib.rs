@@ -26,8 +26,9 @@ pub use startup::{
     sync_launch_at_login,
 };
 pub use winget::{
-    WingetProvider, WingetSearchHit, parse_winget_list_table, parse_winget_search_table,
-    parse_winget_upgrade_table,
+    WingetProvider, WingetSearchHit, extract_mb_downloaded, parse_winget_list_table,
+    parse_winget_search_table, parse_winget_upgrade_table, parse_winget_versions_table,
+    run_install_hook,
 };
 
 use altair_core::{CatalogApp, InstalledApp};
@@ -135,5 +136,18 @@ mod tests {
         assert_eq!(hits2[0].name, "Inno Setup 6");
         assert_eq!(hits2[0].id, "JRSoftware.InnoSetup");
         assert_eq!(hits2[1].id, "JRSoftware.InnoSetup.7");
+    }
+
+    #[test]
+    fn parse_winget_versions_and_mb_downloaded() {
+        let versions_raw =
+            "Found Git [Git.Git]\r\nVersion\r\n-------\r\n2.47.1\r\n2.47.0.2\r\n2.46.2\r\n";
+        let versions = parse_winget_versions_table(versions_raw);
+        assert_eq!(versions, vec!["2.47.1", "2.47.0.2", "2.46.2"]);
+
+        let dl = extract_mb_downloaded("   18.5 MB / 64.0 MB").unwrap();
+        assert!((dl - 18.5).abs() < 0.01);
+        let kb = extract_mb_downloaded("  512 KB / 2048 KB").unwrap();
+        assert!((kb - 0.5).abs() < 0.01);
     }
 }

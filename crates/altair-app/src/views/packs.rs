@@ -16,6 +16,8 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
     let v_import = view.clone();
     let v_import_install = view.clone();
     let v_export = view.clone();
+    let v_gist = view.clone();
+    let v_gist_install = view.clone();
 
     v_flex()
         .gap_6()
@@ -97,6 +99,55 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .on_click(move |_, window, cx| {
                                     v_export.update(cx, |this, cx| {
                                         this.export_pc_bundle(false, window, cx)
+                                    });
+                                }),
+                        ),
+                ),
+        )
+        // GitHub Gist / Raw URL Bundle Restore Bar
+        .child(
+            div()
+                .px_4()
+                .py_3()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Gist / URL Restore"),
+                        )
+                        .child(div().flex_1().min_w(px(240.0)).child(Input::new(&app.gist_url_input).cleanable(true)))
+                        .child(
+                            Button::new("gist-restore-preview")
+                                .outline()
+                                .small()
+                                .loading(state.gist_loading)
+                                .label("Load Gist")
+                                .on_click(move |_, window, cx| {
+                                    v_gist.update(cx, |this, cx| {
+                                        this.import_gist_bundle(false, window, cx)
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("gist-restore-install")
+                                .primary()
+                                .small()
+                                .loading(state.gist_loading)
+                                .icon(IconName::Download)
+                                .label("Restore & Install All")
+                                .on_click(move |_, window, cx| {
+                                    v_gist_install.update(cx, |this, cx| {
+                                        this.import_gist_bundle(true, window, cx)
                                     });
                                 }),
                         ),

@@ -1,19 +1,25 @@
 use crate::app::AltairApp;
 use crate::components::{badge_pill, filter_chip};
-use crate::state::{AltairState, ShortcutAction};
+use crate::state::ShortcutAction;
 use altair_core::{
     BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, TargetArch, UpdateMode,
     UpdateSchedule,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Screen 8: Deep Settings & Customizations.
-pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_settings(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> impl IntoElement {
+    let state = &app_root.state;
     let s = &state.settings;
 
     v_flex()
@@ -730,7 +736,100 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                     v_clr.update(cx, |app, cx| app.clear_app_cache(window, cx));
                                 })
                         }),
-                ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Cache Limit"),
+                        )
+                        .children([256u32, 512, 1024, 2048].into_iter().map(|mb| {
+                            let v = view.clone();
+                            filter_chip(
+                                &format!("cache-{mb}"),
+                                &format!("{mb} MB"),
+                                s.cache_limit_mb == mb,
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    v.update(cx, |app, cx| app.set_cache_limit_mb(mb, cx));
+                                },
+                            )
+                        })),
+                )
+                .child({
+                    let v_prx = view.clone();
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("HTTP Proxy URL"),
+                        )
+                        .child(div().flex_1().child(Input::new(&app_root.proxy_url_input).cleanable(true)))
+                        .child(
+                            Button::new("set-apply-proxy")
+                                .outline()
+                                .xsmall()
+                                .label("Apply Proxy")
+                                .on_click(move |_, window, cx| {
+                                    v_prx.update(cx, |app, cx| app.apply_proxy_setting(window, cx));
+                                }),
+                        )
+                })
+                .child(toggle_row(
+                    "inst-hooks-enable",
+                    "Enable Pre/Post-Install PowerShell Hooks (runs on Install & Update)",
+                    s.enable_install_hooks,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.enable_install_hooks = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .when(s.enable_install_hooks, |this| {
+                    let v_hk = view.clone();
+                    this.child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .grid()
+                                    .grid_cols(2)
+                                    .gap_2()
+                                    .child(Input::new(&app_root.pre_hook_input).cleanable(true))
+                                    .child(Input::new(&app_root.post_hook_input).cleanable(true)),
+                            )
+                            .child(
+                                h_flex().justify_end().child(
+                                    Button::new("set-save-hooks")
+                                        .outline()
+                                        .xsmall()
+                                        .label("Save Install Hooks")
+                                        .on_click(move |_, window, cx| {
+                                            v_hk.update(cx, |app, cx| {
+                                                app.save_install_hooks(window, cx);
+                                            });
+                                        }),
+                                ),
+                            ),
+                    )
+                }),
             cx,
         ))
         // 5. Keyboard Shortcuts

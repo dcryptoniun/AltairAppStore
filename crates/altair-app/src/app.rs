@@ -41,6 +41,13 @@ pub struct AltairApp {
     pub pack_name_input: Entity<InputState>,
     pub pack_desc_input: Entity<InputState>,
     pub pack_search_input: Entity<InputState>,
+    pub gist_url_input: Entity<InputState>,
+    pub detail_location_input: Entity<InputState>,
+    pub detail_override_input: Entity<InputState>,
+    pub proxy_url_input: Entity<InputState>,
+    pub pre_hook_input: Entity<InputState>,
+    pub post_hook_input: Entity<InputState>,
+    queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
     main_hwnd: Option<isize>,
@@ -78,6 +85,44 @@ impl AltairApp {
         let pack_search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Search curated/installed apps or enter exact WinGet ID...")
+        });
+        let gist_url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste GitHub Gist URL or raw .toml bundle URL...")
+        });
+        let detail_location_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Optional custom install directory (--location)")
+        });
+        let detail_override_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Optional installer flags (--override)")
+        });
+        let init_proxy = state.settings.proxy_url.clone().unwrap_or_default();
+        let init_pre = state.settings.pre_install_hook.clone().unwrap_or_default();
+        let init_post = state.settings.post_install_hook.clone().unwrap_or_default();
+        let proxy_url_input = cx.new(|cx| {
+            let mut st =
+                InputState::new(window, cx).placeholder("http://127.0.0.1:8080 or socks5://...");
+            if !init_proxy.is_empty() {
+                st.set_value(init_proxy, window, cx);
+            }
+            st
+        });
+        let pre_hook_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder("Optional PowerShell pre-install command...");
+            if !init_pre.is_empty() {
+                st.set_value(init_pre, window, cx);
+            }
+            st
+        });
+        let post_hook_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder("Optional PowerShell post-install command...");
+            if !init_post.is_empty() {
+                st.set_value(init_post, window, cx);
+            }
+            st
         });
 
         let mut subscriptions = Vec::new();
@@ -203,6 +248,13 @@ impl AltairApp {
             pack_name_input,
             pack_desc_input,
             pack_search_input,
+            gist_url_input,
+            detail_location_input,
+            detail_override_input,
+            proxy_url_input,
+            pre_hook_input,
+            post_hook_input,
+            queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
             main_hwnd,
@@ -212,8 +264,9 @@ impl AltairApp {
             _subscriptions: subscriptions,
         };
 
-        // Kick off background WinGet inventory & update scan on startup
+        // Kick off background WinGet inventory, icon caching & auto-update scheduler on startup
         app.refresh_installed_inventory(false, cx);
+        app.prefetch_catalog_icons(cx);
         app.start_auto_update_scheduler(cx);
         app
     }
@@ -235,6 +288,13 @@ impl AltairApp {
 
     pub fn open_app_detail(&mut self, slug: &str, cx: &mut Context<Self>) {
         self.state.detail_tab = crate::state::AppDetailTab::Overview;
+        self.state.detail_options_open = false;
+        self.state.selected_install_version = None;
+        if let Some(app) = self.state.resolve_catalog_app(slug)
+            && let Some(winget_id) = app.sources.winget
+        {
+            self.fetch_package_versions(&winget_id, cx);
+        }
         self.navigate(Screen::AppDetail(slug.to_string()), cx);
     }
 
@@ -812,6 +872,363 @@ impl AltairApp {
         self.state.download_semaphore = Arc::new(tokio::sync::Semaphore::new(clamped as usize));
         self.state.save_settings();
         cx.notify();
+    }
+
+    pub fn set_cache_limit_mb(&mut self, limit_mb: u32, cx: &mut Context<Self>) {
+        self.state.settings.cache_limit_mb = limit_mb.clamp(64, 8192);
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn apply_proxy_setting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.proxy_url_input.read(cx).value().trim().to_string();
+        self.state.settings.proxy_url = (!raw.is_empty()).then_some(raw.clone());
+        self.state.http = crate::state::build_http_client(self.state.settings.proxy_url.as_deref());
+        self.state.save_settings();
+        window.push_notification(
+            if raw.is_empty() {
+                "Cleared HTTP proxy setting.".to_string()
+            } else {
+                format!("Configured HTTP proxy: {raw}")
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn save_install_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pre = self.pre_hook_input.read(cx).value().trim().to_string();
+        let post = self.post_hook_input.read(cx).value().trim().to_string();
+        self.state.settings.pre_install_hook = (!pre.is_empty()).then_some(pre);
+        self.state.settings.post_install_hook = (!post.is_empty()).then_some(post);
+        self.state.save_settings();
+        window.push_notification("Saved pre/post-install hooks.", cx);
+        cx.notify();
+    }
+
+    pub fn set_queue_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        self.state.queue_paused = paused;
+        self.queue_paused_flag.store(paused, Ordering::Relaxed);
+        cx.notify();
+    }
+
+    pub fn rollback_task(&mut self, task_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
+            return;
+        };
+        let Some(prev_ver) = task.previous_version.clone() else {
+            window.push_notification("No previous version recorded for rollback.", cx);
+            return;
+        };
+        self.enqueue_package_op_with_options(
+            task.app_slug,
+            task.app_name.clone(),
+            task.package_id,
+            task.source,
+            QueueTaskKind::Install,
+            false,
+            Some(prev_ver.clone()),
+            None,
+            None,
+            None,
+            cx,
+        );
+        window.push_notification(
+            format!("Queued rollback for {} to v{prev_ver}.", task.app_name),
+            cx,
+        );
+    }
+
+    pub fn fetch_package_versions(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        if self.state.available_versions.contains_key(pkg_id)
+            || self.state.loading_versions.as_deref() == Some(pkg_id)
+        {
+            return;
+        }
+        let id = pkg_id.to_string();
+        self.state.loading_versions = Some(id.clone());
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let id_bg = id.clone();
+        rt.spawn(async move {
+            let res = WingetProvider::new().list_versions(&id_bg).await;
+            let _ = tx.send((id_bg, res));
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((pkg, res)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.loading_versions = None;
+                    if let Ok(versions) = res {
+                        app.state.available_versions.insert(pkg, versions);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn toggle_update_notes(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        if !self.state.expanded_update_notes.remove(pkg_id) {
+            self.state.expanded_update_notes.insert(pkg_id.to_string());
+            if !self.state.update_release_notes.contains_key(pkg_id) {
+                self.fetch_update_notes(pkg_id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn fetch_update_notes(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        let key = pkg_id.to_string();
+        self.state.loading_update_notes = Some(key.clone());
+        let github_repo = self
+            .state
+            .curated_apps
+            .iter()
+            .find(|a| {
+                a.sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(&key))
+            })
+            .and_then(|a| a.sources.github_repo.clone());
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let pkg_bg = key.clone();
+
+        rt.spawn(async move {
+            let text = if let Some(repo) = github_repo
+                && let Ok(rel) = altair_pm::fetch_latest_release(&http, &repo).await
+            {
+                let header = format!(
+                    "{} ({})",
+                    rel.name.unwrap_or_else(|| rel.tag_name.clone()),
+                    rel.tag_name
+                );
+                let body = rel
+                    .body
+                    .unwrap_or_else(|| "No release notes text provided.".to_string());
+                format!("{header}\n\n{body}")
+            } else {
+                match WingetProvider::new().fetch_show_info(&pkg_bg).await {
+                    Ok(info) => info.lines().take(18).collect::<Vec<_>>().join("\n"),
+                    Err(err) => format!("Could not load notes: {err}"),
+                }
+            };
+            let _ = tx.send((pkg_bg, text));
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((pkg, notes)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.loading_update_notes = None;
+                    app.state.update_release_notes.insert(pkg, notes);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn import_gist_bundle(
+        &mut self,
+        auto_install: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw_url = self.gist_url_input.read(cx).value().trim().to_string();
+        if raw_url.is_empty() {
+            window.push_notification("Paste a GitHub Gist URL or raw .toml bundle URL.", cx);
+            return;
+        }
+        self.state.gist_loading = true;
+        cx.notify();
+
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            let result: anyhow::Result<AltairBundle> = async {
+                let toml_text = if raw_url.contains("gist.github.com/") && !raw_url.contains("/raw")
+                {
+                    let gist_id = raw_url
+                        .trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    if gist_id.is_empty() {
+                        anyhow::bail!("Could not extract Gist ID from URL");
+                    }
+                    let api_url = format!("https://api.github.com/gists/{gist_id}");
+                    let json: serde_json::Value = http
+                        .get(&api_url)
+                        .header("Accept", "application/vnd.github+json")
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json()
+                        .await?;
+                    let files = json["files"]
+                        .as_object()
+                        .ok_or_else(|| anyhow::anyhow!("Gist contains no files"))?;
+                    let chosen = files
+                        .iter()
+                        .find(|(name, _)| name.ends_with(".toml"))
+                        .or_else(|| files.iter().next())
+                        .ok_or_else(|| anyhow::anyhow!("Gist has no readable bundle files"))?
+                        .1;
+                    if let Some(content) = chosen["content"].as_str()
+                        && !content.trim().is_empty()
+                    {
+                        content.to_string()
+                    } else if let Some(raw_u) = chosen["raw_url"].as_str() {
+                        http.get(raw_u)
+                            .send()
+                            .await?
+                            .error_for_status()?
+                            .text()
+                            .await?
+                    } else {
+                        anyhow::bail!("Gist file content unavailable")
+                    }
+                } else {
+                    http.get(&raw_url)
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .text()
+                        .await?
+                };
+                AltairBundle::from_toml(&toml_text).map_err(Into::into)
+            }
+            .await;
+            let _ = tx.send(result);
+        });
+
+        cx.spawn_in(window, async move |this, window| {
+            if let Ok(res) = rx.await {
+                let _ = this.update_in(window, |app, win, cx| {
+                    app.state.gist_loading = false;
+                    match res {
+                        Ok(mut bundle) => {
+                            if bundle.meta.pack_id.is_none() {
+                                bundle.meta.pack_id = Some(bundle.file_slug());
+                            }
+                            let _ = save_custom_pack(&app.state.paths.packs_dir(), &bundle);
+                            app.state.custom_packs =
+                                load_custom_packs(&app.state.paths.packs_dir());
+                            app.state.imported_pack_preview = Some(bundle.clone());
+                            if auto_install {
+                                app.install_bundle_apps(&bundle, false, win, cx);
+                            } else {
+                                win.push_notification(
+                                    format!(
+                                        "Loaded bundle '{}' ({} apps) from Gist/URL.",
+                                        bundle.meta.name,
+                                        bundle.apps.len()
+                                    ),
+                                    cx,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            win.push_notification(format!("Gist restore failed: {err}"), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn prefetch_catalog_icons(&mut self, cx: &mut Context<Self>) {
+        let icons_dir = self.state.paths.icons_cache_dir();
+        let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
+        let current_bytes: u64 = std::fs::read_dir(&icons_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+            .sum();
+        if current_bytes >= max_bytes {
+            return;
+        }
+
+        let targets: Vec<(String, String)> = self
+            .state
+            .curated_apps
+            .iter()
+            .filter(|a| !self.state.icon_paths.contains_key(&a.slug))
+            .filter_map(|app| {
+                let url = app
+                    .media
+                    .icon
+                    .clone()
+                    .filter(|u| u.starts_with("http"))
+                    .or_else(|| {
+                        app.sources.github_repo.as_deref().and_then(|repo| {
+                            repo.split('/')
+                                .next()
+                                .filter(|o| !o.is_empty())
+                                .map(|owner| format!("https://github.com/{owner}.png?size=128"))
+                        })
+                    })
+                    .or_else(|| {
+                        reqwest::Url::parse(&app.homepage)
+                            .ok()
+                            .and_then(|u| u.host_str().map(str::to_string))
+                            .map(|host| {
+                                format!("https://www.google.com/s2/favicons?domain={host}&sz=128")
+                            })
+                    })?;
+                Some((app.slug.clone(), url))
+            })
+            .take(40)
+            .collect();
+
+        if targets.is_empty() {
+            return;
+        }
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(String, std::path::PathBuf)>();
+
+        rt.spawn(async move {
+            let _ = std::fs::create_dir_all(&icons_dir);
+            for (slug, url) in targets {
+                let Ok(resp) = http.get(&url).send().await else {
+                    continue;
+                };
+                if !resp.status().is_success() {
+                    continue;
+                }
+                let Ok(bytes) = resp.bytes().await else {
+                    continue;
+                };
+                // Validate PNG magic header before persisting for safe GPUI rendering.
+                if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() <= 512 * 1024 {
+                    let dest = icons_dir.join(format!("{slug}.png"));
+                    if std::fs::write(&dest, &bytes).is_ok() {
+                        let _ = tx.send((slug, dest));
+                    }
+                }
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some((slug, path)) = rx.recv().await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.icon_paths.insert(slug, path);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Re-evaluates Windows Smart Guards and running processes asynchronously.
@@ -1494,14 +1911,89 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_package_op(
+        let prev_ver = self
+            .state
+            .installed
+            .iter()
+            .find(|i| {
+                i.winget_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(package_id))
+                    || i.id.eq_ignore_ascii_case(package_id)
+            })
+            .map(|i| i.installed_version.clone())
+            .filter(|v| !v.is_empty());
+
+        self.enqueue_package_op_with_options(
             None,
             name.to_string(),
             package_id.to_string(),
             source,
             QueueTaskKind::Update,
             false,
-            window,
+            None,
+            None,
+            None,
+            prev_ver,
+            cx,
+        );
+        let _ = window;
+    }
+
+    pub fn enqueue_install_from_detail(
+        &mut self,
+        slug: &str,
+        prefer_scoop: bool,
+        interactive: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(app) = self.resolve_catalog_app(slug) else {
+            return;
+        };
+        let (source, pkg_id) = if (prefer_scoop || self.state.settings.prefer_portable_scoop)
+            && let Some(scoop_id) = &app.sources.scoop
+        {
+            (PackageSourceKind::Scoop, scoop_id.clone())
+        } else if let Some((src, id)) = app.sources.preferred(&self.state.settings.source_priority)
+        {
+            (src, id.to_string())
+        } else {
+            window.push_notification(format!("No supported package source for {}", app.name), cx);
+            return;
+        };
+
+        let custom_loc = {
+            let v = self
+                .detail_location_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        let custom_args = {
+            let v = self
+                .detail_override_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        let version = self.state.selected_install_version.clone();
+
+        self.enqueue_package_op_with_options(
+            Some(app.slug),
+            app.name,
+            pkg_id,
+            source,
+            QueueTaskKind::Install,
+            interactive,
+            version,
+            custom_loc,
+            custom_args,
+            None,
             cx,
         );
     }
@@ -1517,21 +2009,26 @@ impl AltairApp {
                     a.name.clone(),
                     a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
                     a.source,
+                    (!a.installed_version.is_empty()).then(|| a.installed_version.clone()),
                 )
             })
             .collect();
-        for (slug, name, pkg_id, src) in pending {
-            self.enqueue_package_op(
+        for (slug, name, pkg_id, src, prev_ver) in pending {
+            self.enqueue_package_op_with_options(
                 slug,
                 name,
                 pkg_id,
                 src,
                 QueueTaskKind::Update,
                 false,
-                window,
+                None,
+                None,
+                None,
+                prev_ver,
                 cx,
             );
         }
+        let _ = window;
     }
 
     pub fn enqueue_uninstall(
@@ -1597,13 +2094,17 @@ impl AltairApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_package_op_bg(
+        self.enqueue_package_op_with_options(
             app_slug,
             app_name,
             package_id,
             source,
             kind,
             interactive,
+            None,
+            None,
+            None,
+            None,
             cx,
         );
     }
@@ -1619,9 +2120,44 @@ impl AltairApp {
         interactive: bool,
         cx: &mut Context<Self>,
     ) {
-        let task_id =
-            self.state
-                .push_task(app_slug, app_name.clone(), package_id.clone(), source, kind);
+        self.enqueue_package_op_with_options(
+            app_slug,
+            app_name,
+            package_id,
+            source,
+            kind,
+            interactive,
+            None,
+            None,
+            None,
+            None,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_package_op_with_options(
+        &mut self,
+        app_slug: Option<String>,
+        app_name: String,
+        package_id: String,
+        source: PackageSourceKind,
+        kind: QueueTaskKind,
+        interactive: bool,
+        version: Option<String>,
+        override_location: Option<String>,
+        custom_args: Option<String>,
+        previous_version: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let task_id = self.state.push_task(
+            app_slug,
+            app_name.clone(),
+            package_id.clone(),
+            source,
+            kind,
+            previous_version,
+        );
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.cancel_flags.insert(task_id, cancel_flag.clone());
         cx.notify();
@@ -1630,12 +2166,33 @@ impl AltairApp {
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
         let rt = self.state.runtime.clone();
         let sem = self.state.download_semaphore.clone();
+        let paused_flag = self.queue_paused_flag.clone();
         let scope = self.state.settings.install_scope;
         let arch = self.state.settings.target_arch;
-        let custom_location = self.state.settings.custom_install_dir.clone();
+        let custom_location =
+            override_location.or_else(|| self.state.settings.custom_install_dir.clone());
+        let hooks_enabled = self.state.settings.enable_install_hooks
+            && matches!(
+                kind,
+                QueueTaskKind::Install | QueueTaskKind::Update | QueueTaskKind::Adopt
+            );
+        let pre_hook = if hooks_enabled {
+            self.state.settings.pre_install_hook.clone()
+        } else {
+            None
+        };
+        let post_hook = if hooks_enabled {
+            self.state.settings.post_install_hook.clone()
+        } else {
+            None
+        };
+        let app_name_bg = app_name.clone();
         let cancel_bg = cancel_flag.clone();
 
         rt.spawn(async move {
+            while paused_flag.load(Ordering::Relaxed) && !cancel_bg.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
             let _permit = sem.acquire_owned().await;
             let (prog_tx, mut prog_rx) = mpsc::channel::<ProgressEvent>(64);
             let fwd_tx = tx.clone();
@@ -1652,43 +2209,70 @@ impl AltairApp {
                 arch,
                 interactive,
                 custom_location,
-                custom_args: None,
-                version: None,
+                custom_args,
+                version,
             };
 
             let op_fut = async {
+                if let Some(script) = pre_hook.as_deref() {
+                    altair_pm::run_install_hook(script, &app_name_bg, &package_id, "pre", &prog_tx)
+                        .await?;
+                }
                 match source {
                     PackageSourceKind::Scoop => {
                         let p = ScoopProvider::new();
                         match kind {
                             QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx).await
+                                p.install(&req, prog_tx.clone()).await?;
                             }
-                            QueueTaskKind::Update => p.upgrade(&package_id, prog_tx).await,
-                            QueueTaskKind::Uninstall => p.uninstall(&package_id, prog_tx).await,
+                            QueueTaskKind::Update => {
+                                p.upgrade(&package_id, prog_tx.clone()).await?
+                            }
+                            QueueTaskKind::Uninstall => {
+                                p.uninstall(&package_id, prog_tx.clone()).await?;
+                            }
                         }
                     }
                     PackageSourceKind::Chocolatey => {
                         let p = ChocoProvider::new();
                         match kind {
                             QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx).await
+                                p.install(&req, prog_tx.clone()).await?;
                             }
-                            QueueTaskKind::Update => p.upgrade(&package_id, prog_tx).await,
-                            QueueTaskKind::Uninstall => p.uninstall(&package_id, prog_tx).await,
+                            QueueTaskKind::Update => {
+                                p.upgrade(&package_id, prog_tx.clone()).await?
+                            }
+                            QueueTaskKind::Uninstall => {
+                                p.uninstall(&package_id, prog_tx.clone()).await?;
+                            }
                         }
                     }
                     _ => {
                         let p = WingetProvider::new();
                         match kind {
                             QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx).await
+                                p.install(&req, prog_tx.clone()).await?;
                             }
-                            QueueTaskKind::Update => p.upgrade(&package_id, prog_tx).await,
-                            QueueTaskKind::Uninstall => p.uninstall(&package_id, prog_tx).await,
+                            QueueTaskKind::Update => {
+                                p.upgrade(&package_id, prog_tx.clone()).await?
+                            }
+                            QueueTaskKind::Uninstall => {
+                                p.uninstall(&package_id, prog_tx.clone()).await?;
+                            }
                         }
                     }
                 }
+                if let Some(script) = post_hook.as_deref() {
+                    altair_pm::run_install_hook(
+                        script,
+                        &app_name_bg,
+                        &package_id,
+                        "post",
+                        &prog_tx,
+                    )
+                    .await?;
+                }
+                Ok(())
             };
 
             let res = tokio::select! {
@@ -2130,6 +2714,24 @@ impl Render for AltairApp {
                 let alt = ev.keystroke.modifiers.alt;
                 let key = ev.keystroke.key.as_str();
 
+                if let Some((urls, idx)) = this.state.lightbox_media.clone() {
+                    if key.eq_ignore_ascii_case("escape") {
+                        this.state.lightbox_media = None;
+                        cx.notify();
+                        return;
+                    } else if key.eq_ignore_ascii_case("left") && !urls.is_empty() {
+                        let prev = if idx == 0 { urls.len() - 1 } else { idx - 1 };
+                        this.state.lightbox_media = Some((urls, prev));
+                        cx.notify();
+                        return;
+                    } else if key.eq_ignore_ascii_case("right") && !urls.is_empty() {
+                        let next = (idx + 1) % urls.len();
+                        this.state.lightbox_media = Some((urls, next));
+                        cx.notify();
+                        return;
+                    }
+                }
+
                 if let Some(target) = this.state.capturing_shortcut {
                     if key.eq_ignore_ascii_case("escape") {
                         this.state.capturing_shortcut = None;
@@ -2281,7 +2883,7 @@ impl Render for AltairApp {
                                             Screen::AppDetail(slug) => (
                                                 format!("scr-detail-{slug}"),
                                                 views::detail::render_app_detail(
-                                                    &self.state,
+                                                    self,
                                                     slug,
                                                     view.clone(),
                                                     cx,
@@ -2318,7 +2920,7 @@ impl Render for AltairApp {
                                             Screen::Settings => (
                                                 "scr-settings".to_string(),
                                                 views::settings::render_settings(
-                                                    &self.state,
+                                                    self,
                                                     view.clone(),
                                                     cx,
                                                 )
@@ -2388,10 +2990,115 @@ impl Render for AltairApp {
                     &self.state,
                     &self.palette_input,
                     &self.palette_query,
-                    view,
+                    view.clone(),
                     cx,
                 );
                 this.child(animate_fade("cmd-palette-anim", reduced, overlay))
+            })
+            // Global Screenshot Lightbox Modal
+            .when_some(self.state.lightbox_media.as_ref(), |this, (urls, idx)| {
+                let total = urls.len().max(1);
+                let safe_idx = (*idx).min(total - 1);
+                let current_src = urls.get(safe_idx).cloned().unwrap_or_default();
+                let v_prev = view.clone();
+                let v_next = view.clone();
+                let v_close = view;
+                this.child(
+                    div()
+                        .id("lightbox-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x0000_00D8))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_8()
+                        .on_click(move |_, _, cx| {
+                            v_close.update(cx, |app, cx| {
+                                app.state.lightbox_media = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(
+                            v_flex()
+                                .id("lightbox-card")
+                                .w(px(900.0))
+                                .max_w_full()
+                                .p_4()
+                                .gap_3()
+                                .rounded(px(14.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(format!(
+                                                    "Screenshot {} / {}  (Left/Right to navigate, Esc to close)",
+                                                    safe_idx + 1,
+                                                    total
+                                                )),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(
+                                                    Button::new("lb-prev")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .label("Prev")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_prev.update(cx, |app, cx| {
+                                                                if let Some((u, i)) =
+                                                                    &mut app.state.lightbox_media
+                                                                    && !u.is_empty()
+                                                                {
+                                                                    *i = if *i == 0 {
+                                                                        u.len() - 1
+                                                                    } else {
+                                                                        *i - 1
+                                                                    };
+                                                                }
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("lb-next")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .label("Next")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_next.update(cx, |app, cx| {
+                                                                if let Some((u, i)) =
+                                                                    &mut app.state.lightbox_media
+                                                                    && !u.is_empty()
+                                                                {
+                                                                    *i = (*i + 1) % u.len();
+                                                                }
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .max_h(px(540.0))
+                                        .rounded(px(10.0))
+                                        .overflow_hidden()
+                                        .bg(rgba(0x0000_00FF))
+                                        .child(img(current_src).w_full()),
+                                ),
+                        ),
+                )
             })
     }
 }

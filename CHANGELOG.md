@@ -8,9 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Custom User App Packs:** Built an interactive Custom Pack Builder under **Starter Packs** to create, edit, delete, save/download shareable `.toml` pack files (native Windows Save As / Open File pickers), and import any `.toml` pack or snapshot to install all missing apps in one click.
-- **Library App Launcher:** Added a **Launch** button on Library rows to start installed applications directly via executable or Start Menu shortcut lookup.
-- **Settings Controls:** Wired live Windows Personalization accent color sync (`HKCU\Software\Microsoft\Windows\DWM\AccentColor`), custom `.toml` theme file import, configurable parallel queue concurrency (`1..=5`), **Clear Cache**, and Administrator privilege badge with one-click **Relaunch as Admin**.
+- **Custom User App Packs & GitHub Gist Restore:** Built an interactive Custom Pack Builder under **Starter Packs** to create, edit, delete, save/download shareable `.toml` pack files (native Windows Save As / Open File pickers), restore bundles from GitHub Gist or raw URLs, and import any `.toml` pack to install all missing apps in one click.
+- **Cached Real App Icons & Screenshot Lightbox:** Automatically downloads and validates PNG application icons into `cache/icons/` (honoring `cache_limit_mb`) with deterministic squircle fallbacks, and adds clickable screenshot previews with a `Left`/`Right`/`Esc` lightbox modal on App Detail.
+- **App Detail Version Picker & Install Options:** Added `winget show --versions` version selection alongside custom `--location` directory and `--override` installer flags directly on App Detail.
+- **Library App Launcher & Inline Update Notes:** Added a **Launch** button on Library rows (resolving installed `.exe` or Start Menu `.lnk` shortcuts) and an expandable **Release Notes** panel inside Updates rows.
+- **Queue Pause/Resume, Download Speed & Rollback:** Added **Pause/Resume Queue**, live `MB/s` download throughput tracking, configurable parallel queue concurrency (`1..=5`), and one-click **Rollback** to the previous version on completed updates.
+- **Settings Integrations:** Wired live Windows Personalization accent color sync (`HKCU\Software\Microsoft\Windows\DWM\AccentColor`), custom `.toml` theme import, HTTP proxy URL configuration, cache size limit selector & **Clear Cache**, opt-in **Pre/Post-Install PowerShell Hooks**, and Administrator privilege badge with one-click **Relaunch as Admin**.
 
 ### Fixed
 - **Windows Boot / Sign-In Auto-Start:** Enabled `launch_at_login` by default, updated setup installer defaults, reset `Explorer\StartupApproved\Run` enabled flags when registering startup, and pinned startup working directory to the executable folder so Windows sign-in launches reliably.

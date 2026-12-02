@@ -71,6 +71,34 @@ impl WingetProvider {
         Ok(hits)
     }
 
+    /// Queries available versions for a WinGet package via `winget show --id <id> --versions`.
+    pub async fn list_versions(&self, package_id: &str) -> Result<Vec<String>> {
+        let output = Self::run_capture(&[
+            "show",
+            "--id",
+            package_id,
+            "--exact",
+            "--versions",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .await?;
+        Ok(parse_winget_versions_table(&output))
+    }
+
+    /// Fetches package metadata / release notes summary via `winget show --id <id>`.
+    pub async fn fetch_show_info(&self, package_id: &str) -> Result<String> {
+        Self::run_capture(&[
+            "show",
+            "--id",
+            package_id,
+            "--exact",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .await
+    }
+
     async fn run_capture(args: &[&str]) -> Result<String> {
         let mut cmd = Command::new("winget");
         cmd.args(args)
@@ -112,6 +140,7 @@ impl WingetProvider {
         let tx_out = tx.clone();
         let out_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
+            let mut prev_sample: Option<(f32, std::time::Instant)> = None;
             while let Ok(Some(line)) = reader.next_line().await {
                 for segment in line.split('\r') {
                     let clean = segment.trim();
@@ -138,12 +167,30 @@ impl WingetProvider {
                             .await;
                     }
 
+                    let speed_mbps = if let Some(cur_mb) = extract_mb_downloaded(clean) {
+                        let now = std::time::Instant::now();
+                        let computed = prev_sample.and_then(|(last_mb, last_t)| {
+                            let dt = now.duration_since(last_t).as_secs_f32();
+                            if dt >= 0.15 && cur_mb > last_mb {
+                                Some((cur_mb - last_mb) / dt)
+                            } else {
+                                None
+                            }
+                        });
+                        if prev_sample.is_none_or(|(last_mb, _)| cur_mb >= last_mb) {
+                            prev_sample = Some((cur_mb, now));
+                        }
+                        computed
+                    } else {
+                        None
+                    };
+
                     if let Some(pct) = extract_percentage(clean).or_else(|| extract_mb_ratio(clean))
                     {
                         let _ = tx_out
                             .send(ProgressEvent::Progress {
                                 percent: pct,
-                                speed_mbps: None,
+                                speed_mbps,
                             })
                             .await;
                     }
@@ -522,6 +569,86 @@ fn extract_mb_ratio(line: &str) -> Option<f32> {
         return None;
     }
     Some(((cur / total) * 75.0).clamp(1.0, 75.0))
+}
+
+/// Extracts downloaded megabytes from WinGet progress lines like `12.4 MB / 42.5 MB`.
+pub fn extract_mb_downloaded(line: &str) -> Option<f32> {
+    let slash_pos = line.find('/')?;
+    let left = line[..slash_pos].trim();
+    parse_size_mb(left)
+}
+
+/// Parses `winget show --id <id> --versions` output into ordered version strings.
+pub fn parse_winget_versions_table(raw: &str) -> Vec<String> {
+    let mut versions = Vec::new();
+    let mut after_sep = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().all(|c| c == '-') && trimmed.len() >= 4 {
+            after_sep = true;
+            continue;
+        }
+        if after_sep {
+            let ver = trimmed.split_whitespace().next().unwrap_or("");
+            if !ver.is_empty() && !versions.contains(&ver.to_string()) {
+                versions.push(ver.to_string());
+            }
+        }
+    }
+    versions
+}
+
+/// Executes an optional PowerShell hook command before or after package installation.
+pub async fn run_install_hook(
+    script: &str,
+    app_name: &str,
+    package_id: &str,
+    phase: &str,
+    tx: &mpsc::Sender<ProgressEvent>,
+) -> Result<()> {
+    let trimmed = script.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let _ = tx
+        .send(ProgressEvent::LogLine(format!(
+            "[hook:{phase}] > {trimmed}"
+        )))
+        .await;
+
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", trimmed])
+        .env("ALTAIR_APP_NAME", app_name)
+        .env("ALTAIR_PACKAGE_ID", package_id)
+        .env("ALTAIR_HOOK_PHASE", phase)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = cmd
+        .output()
+        .await
+        .context("Failed to execute install hook")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let _ = tx
+            .send(ProgressEvent::LogLine(format!("[hook:{phase}] {line}")))
+            .await;
+    }
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow!(
+            "{phase}-install hook exited with {}: {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+    Ok(())
 }
 
 fn parse_size_mb(segment: &str) -> Option<f32> {
