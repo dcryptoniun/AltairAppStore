@@ -6,7 +6,10 @@ pub mod models;
 pub mod settings;
 pub mod theme;
 
-pub use bundle::{AltairBundle, BundleAppEntry, BundleMeta};
+pub use bundle::{
+    AltairBundle, BundleAppEntry, BundleMeta, delete_custom_pack, load_custom_packs,
+    sanitize_pack_slug, save_custom_pack,
+};
 pub use error::{AltairError, Result};
 pub use models::{
     AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, Category, InstalledApp,
@@ -14,7 +17,7 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
-    TargetArch, UpdateMode, UpdateSchedule,
+    SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule,
 };
 pub use theme::{
     AltairThemeColors, AltairThemeDef, ThemePolarity, parse_hex_rgba, parse_hex_u32_rgba,
@@ -65,6 +68,51 @@ mod tests {
         assert_eq!(parsed.apps.len(), 1);
         assert_eq!(parsed.apps[0].package_id, "VideoLAN.VLC");
         assert_eq!(parsed.apps[0].version.as_deref(), Some("3.0.21"));
+    }
+
+    #[test]
+    fn custom_pack_save_load_delete_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "altair_pack_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let pack = AltairBundle::new_custom_pack(
+            "My Dev Setup!",
+            Some("Core coding utilities".into()),
+            None,
+            vec![BundleAppEntry {
+                name: "Git".into(),
+                slug: Some("git".into()),
+                source: PackageSourceKind::Winget,
+                package_id: "Git.Git".into(),
+                version: None,
+                pinned: false,
+                custom_args: None,
+            }],
+        );
+        assert_eq!(pack.file_slug(), "my-dev-setup");
+        save_custom_pack(&dir, &pack).unwrap();
+
+        let loaded = load_custom_packs(&dir);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].meta.name, "My Dev Setup!");
+        assert_eq!(
+            loaded[0].meta.description.as_deref(),
+            Some("Core coding utilities")
+        );
+
+        delete_custom_pack(&dir, &pack.file_slug()).unwrap();
+        assert!(load_custom_packs(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_defaults_enable_launch_at_login() {
+        let defaults = AltairSettings::default();
+        assert!(defaults.launch_at_login);
+        assert!(!defaults.start_minimized_to_tray);
+        assert!(defaults.auto_fetch_icons);
+        assert!(defaults.auto_fetch_screenshots);
     }
 
     #[test]

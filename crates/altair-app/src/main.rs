@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![recursion_limit = "256"]
 
 mod app;
 mod components;
+mod media;
 mod notifications;
 mod state;
 mod theme_loader;
@@ -51,15 +53,33 @@ fn main() {
         )
         .init();
 
+    let force_open = std::env::args().any(|a| {
+        a.eq_ignore_ascii_case("--open-window") || a.eq_ignore_ascii_case("--show-window")
+    });
     let force_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
+
+    // When launched at Windows sign-in (`HKCU\...\Run`), Explorer may set cwd to System32.
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        let _ = std::env::set_current_dir(exe_dir);
+    }
+
     let resolved_paths = AppPaths::resolve().ok();
     if let Some(paths) = &resolved_paths {
+        altair_pm::cleanup_self_update_leftovers(&paths.self_update_dir());
         notifications::init_windows_notifications(&paths.cache_dir, ALTAIR_ICON_PNG);
     }
-    let start_minimized = force_minimized
-        || resolved_paths
+    let start_minimized = if force_open {
+        false
+    } else if force_minimized {
+        true
+    } else {
+        resolved_paths
+            .as_ref()
             .and_then(|p| AltairSettings::load(&p.config_path()).ok())
-            .is_some_and(|s| s.start_minimized_to_tray);
+            .is_some_and(|s| s.start_minimized_to_tray)
+    };
 
     gpui_kit::application()
         .with_assets(AltairAssets)

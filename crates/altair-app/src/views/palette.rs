@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::app_squircle_icon;
+use crate::components::app_squircle_icon_with_cache;
 use crate::state::{AltairState, Screen};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
@@ -146,7 +146,14 @@ pub fn render_command_palette(
                                             h_flex()
                                                 .gap_3()
                                                 .items_center()
-                                                .child(app_squircle_icon(app, 28.0))
+                                                .child(app_squircle_icon_with_cache(
+                                                    app,
+                                                    state
+                                                        .icon_paths
+                                                        .get(&app.slug)
+                                                        .map(|p| p.as_path()),
+                                                    28.0,
+                                                ))
                                                 .child(
                                                     v_flex()
                                                         .flex_1()

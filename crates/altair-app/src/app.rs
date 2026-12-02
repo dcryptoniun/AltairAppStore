@@ -1,14 +1,21 @@
 use crate::components::{altair_logo, animate_enter, animate_fade};
-use crate::state::{AltairState, Screen, ShortcutAction, winget_hit_to_catalog_app};
+use crate::media::{
+    cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
+};
+use crate::state::{
+    AltairState, MediaSource, Screen, SelfUpdateStatus, ShortcutAction, winget_hit_to_catalog_app,
+};
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::tray::{TrayController, TrayEvent};
 use crate::views;
 use altair_core::{
-    AltairBundle, BackdropMode, CatalogApp, KeyboardShortcuts, PackageSourceKind, QueueTaskKind,
-    QueueTaskStatus, UpdateMode,
+    AltairBundle, AltairThemeDef, BackdropMode, BundleAppEntry, CatalogApp, KeyboardShortcuts,
+    PackageSourceKind, QueueTaskKind, QueueTaskStatus, SelfUpdateMode, UpdateMode,
+    delete_custom_pack, load_custom_packs, save_custom_pack,
 };
 use altair_pm::{
-    ChocoProvider, InstallRequest, PackageProvider, ProgressEvent, ScoopProvider, WingetProvider,
+    ChocoProvider, InstallRequest, PackageProvider, ProgressEvent, ScoopProvider,
+    SelfUpdateRelease, WingetProvider,
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
@@ -37,6 +44,16 @@ pub struct AltairApp {
     pub search_input: Entity<InputState>,
     pub palette_input: Entity<InputState>,
     pub palette_query: String,
+    pub pack_name_input: Entity<InputState>,
+    pub pack_desc_input: Entity<InputState>,
+    pub pack_search_input: Entity<InputState>,
+    pub gist_url_input: Entity<InputState>,
+    pub detail_location_input: Entity<InputState>,
+    pub detail_override_input: Entity<InputState>,
+    pub proxy_url_input: Entity<InputState>,
+    pub pre_hook_input: Entity<InputState>,
+    pub post_hook_input: Entity<InputState>,
+    queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
     main_hwnd: Option<isize>,
@@ -51,13 +68,67 @@ impl AltairApp {
         let state = AltairState::bootstrap().expect("Failed to initialize Altair state");
 
         let theme = find_theme(&state.themes, &state.settings.theme_name).clone();
-        apply_theme(&theme, state.settings.backdrop, Some(window), cx);
+        apply_theme(
+            &theme,
+            state.settings.backdrop,
+            state.settings.sync_windows_accent,
+            Some(window),
+            cx,
+        );
 
         let search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search apps, WinGet IDs, or press Ctrl+K...")
         });
         let palette_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Jump to any app, screen, or action...")
+        });
+        let pack_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("My Custom Pack (e.g., Fresh Windows Setup)")
+        });
+        let pack_desc_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Optional short description for this pack...")
+        });
+        let pack_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search curated/installed apps or enter exact WinGet ID...")
+        });
+        let gist_url_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste GitHub Gist URL or raw .toml bundle URL...")
+        });
+        let detail_location_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Optional custom install directory (--location)")
+        });
+        let detail_override_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Optional installer flags (--override)")
+        });
+        let init_proxy = state.settings.proxy_url.clone().unwrap_or_default();
+        let init_pre = state.settings.pre_install_hook.clone().unwrap_or_default();
+        let init_post = state.settings.post_install_hook.clone().unwrap_or_default();
+        let proxy_url_input = cx.new(|cx| {
+            let mut st =
+                InputState::new(window, cx).placeholder("http://127.0.0.1:8080 or socks5://...");
+            if !init_proxy.is_empty() {
+                st.set_value(init_proxy, window, cx);
+            }
+            st
+        });
+        let pre_hook_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder("Optional PowerShell pre-install command...");
+            if !init_pre.is_empty() {
+                st.set_value(init_pre, window, cx);
+            }
+            st
+        });
+        let post_hook_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder("Optional PowerShell post-install command...");
+            if !init_post.is_empty() {
+                st.set_value(init_post, window, cx);
+            }
+            st
         });
 
         let mut subscriptions = Vec::new();
@@ -114,12 +185,25 @@ impl AltairApp {
             },
         ));
 
+        subscriptions.push(cx.subscribe_in(
+            &pack_search_input,
+            window,
+            |this, state_entity, event, _, cx| {
+                if let InputEvent::Change = event {
+                    this.state.pack_builder_query = state_entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+
         let (tray, mut tray_rx) = TrayController::spawn();
         let main_hwnd = crate::tray::hwnd_from_window(window);
-        let _ = altair_pm::sync_launch_at_login(
+        if let Err(err) = altair_pm::sync_launch_at_login(
             state.settings.launch_at_login,
             state.settings.start_minimized_to_tray,
-        );
+        ) {
+            tracing::warn!("Failed to sync Windows launch-at-login entry: {err}");
+        }
 
         let close_entity = cx.entity().downgrade();
         let close_tray = tray.clone();
@@ -167,6 +251,16 @@ impl AltairApp {
             search_input,
             palette_input,
             palette_query: String::new(),
+            pack_name_input,
+            pack_desc_input,
+            pack_search_input,
+            gist_url_input,
+            detail_location_input,
+            detail_override_input,
+            proxy_url_input,
+            pre_hook_input,
+            post_hook_input,
+            queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
             main_hwnd,
@@ -176,8 +270,15 @@ impl AltairApp {
             _subscriptions: subscriptions,
         };
 
-        // Kick off background WinGet inventory & update scan on startup
+        // Kick off background WinGet inventory, icon caching & auto-update scheduler
+        // (screenshots are fetched lazily on-demand when opening App Detail)
         app.refresh_installed_inventory(false, cx);
+        if app.state.settings.auto_fetch_icons {
+            app.prefetch_catalog_icons(cx);
+        }
+        if app.state.settings.self_update_mode != SelfUpdateMode::Manual {
+            app.check_for_self_update(false, cx);
+        }
         app.start_auto_update_scheduler(cx);
         app
     }
@@ -190,6 +291,9 @@ impl AltairApp {
     }
 
     pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
+        if matches!(next, Screen::Changelog) && self.state.remote_changelog.is_none() {
+            self.refresh_remote_changelog(cx);
+        }
         if self.state.screen != next {
             self.state.previous_screen = self.state.screen.clone();
             self.state.screen = next;
@@ -199,6 +303,16 @@ impl AltairApp {
 
     pub fn open_app_detail(&mut self, slug: &str, cx: &mut Context<Self>) {
         self.state.detail_tab = crate::state::AppDetailTab::Overview;
+        self.state.detail_options_open = false;
+        self.state.selected_install_version = None;
+        if let Some(app) = self.state.resolve_catalog_app(slug) {
+            if let Some(winget_id) = &app.sources.winget {
+                self.fetch_package_versions(winget_id, cx);
+            }
+            if self.state.settings.auto_fetch_screenshots {
+                self.fetch_app_screenshots(&app, false, cx);
+            }
+        }
         self.navigate(Screen::AppDetail(slug.to_string()), cx);
     }
 
@@ -214,7 +328,13 @@ impl AltairApp {
     pub fn select_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let def = find_theme(&self.state.themes, name).clone();
         self.state.settings.theme_name = def.name.clone();
-        apply_theme(&def, self.state.settings.backdrop, Some(window), cx);
+        apply_theme(
+            &def,
+            self.state.settings.backdrop,
+            self.state.settings.sync_windows_accent,
+            Some(window),
+            cx,
+        );
         self.state.save_settings();
         cx.notify();
     }
@@ -227,9 +347,84 @@ impl AltairApp {
     ) {
         self.state.settings.backdrop = mode;
         let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
-        apply_theme(&def, mode, Some(window), cx);
+        apply_theme(
+            &def,
+            mode,
+            self.state.settings.sync_windows_accent,
+            Some(window),
+            cx,
+        );
         self.state.save_settings();
         cx.notify();
+    }
+
+    pub fn set_sync_windows_accent(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.settings.sync_windows_accent = enabled;
+        let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        apply_theme(
+            &def,
+            self.state.settings.backdrop,
+            enabled,
+            Some(window),
+            cx,
+        );
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn import_custom_theme_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Altair Theme (.toml)".into()),
+        });
+        cx.spawn_in(window, async move |this, window| {
+            let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
+                return Some(());
+            };
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Could not read theme file: {err}"), cx);
+                    });
+                    return Some(());
+                }
+            };
+            match AltairThemeDef::from_toml(&raw) {
+                Ok(parsed) => {
+                    let _ = this.update_in(window, |app, win, cx| {
+                        let dest_name =
+                            format!("{}.toml", altair_core::sanitize_pack_slug(&parsed.name));
+                        let dest = app.state.paths.themes_dir().join(dest_name);
+                        if let Err(err) = std::fs::write(&dest, &raw) {
+                            win.push_notification(format!("Failed to save theme: {err}"), cx);
+                            return;
+                        }
+                        app.state.themes =
+                            crate::theme_loader::load_all_themes(&app.state.paths.themes_dir());
+                        app.select_theme(&parsed.name, win, cx);
+                        win.push_notification(
+                            format!("Imported and activated theme '{}'", parsed.name),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Invalid .toml theme: {err}"), cx);
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
     }
 
     pub fn toggle_pin(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -307,8 +502,301 @@ impl AltairApp {
         cx.notify();
     }
 
+    fn default_pack_dialog_dir(&self) -> std::path::PathBuf {
+        std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .map(|p| {
+                let dl = p.join("Downloads");
+                if dl.is_dir() { dl } else { p }
+            })
+            .unwrap_or_else(|| self.state.paths.packs_dir())
+    }
+
+    pub fn open_new_pack_builder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.pack_builder_open = true;
+        self.state.pack_draft_id = None;
+        self.state.pack_draft_apps.clear();
+        self.state.pack_builder_query.clear();
+        self.pack_name_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.pack_desc_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.pack_search_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub fn edit_custom_pack(&mut self, pack_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pack) = self
+            .state
+            .custom_packs
+            .iter()
+            .find(|p| p.file_slug() == pack_id)
+            .cloned()
+        else {
+            return;
+        };
+        self.state.pack_builder_open = true;
+        self.state.pack_draft_id = Some(pack.file_slug());
+        self.state.pack_draft_apps = pack.apps;
+        self.state.pack_builder_query.clear();
+        let name = pack.meta.name;
+        let desc = pack.meta.description.unwrap_or_default();
+        self.pack_name_input
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.pack_desc_input
+            .update(cx, |input, cx| input.set_value(desc, window, cx));
+        self.pack_search_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
+    pub fn add_app_to_pack_draft(&mut self, entry: BundleAppEntry, cx: &mut Context<Self>) {
+        if !self
+            .state
+            .pack_draft_apps
+            .iter()
+            .any(|a| a.package_id.eq_ignore_ascii_case(&entry.package_id))
+        {
+            self.state.pack_draft_apps.push(entry);
+            cx.notify();
+        }
+    }
+
+    pub fn remove_app_from_pack_draft(&mut self, package_id: &str, cx: &mut Context<Self>) {
+        self.state
+            .pack_draft_apps
+            .retain(|a| !a.package_id.eq_ignore_ascii_case(package_id));
+        cx.notify();
+    }
+
+    pub fn add_winget_id_to_pack_draft(&mut self, raw_id: &str, cx: &mut Context<Self>) {
+        let trimmed = raw_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let name = self
+            .state
+            .curated_apps
+            .iter()
+            .find(|a| {
+                a.sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(trimmed))
+            })
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| trimmed.to_string());
+        self.add_app_to_pack_draft(
+            BundleAppEntry {
+                name,
+                slug: None,
+                source: PackageSourceKind::Winget,
+                package_id: trimmed.to_string(),
+                version: None,
+                pinned: false,
+                custom_args: None,
+            },
+            cx,
+        );
+    }
+
+    pub fn save_pack_draft(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AltairBundle> {
+        let raw_name = self.pack_name_input.read(cx).value().trim().to_string();
+        let name = if raw_name.is_empty() {
+            "My Custom Pack".to_string()
+        } else {
+            raw_name
+        };
+        if self.state.pack_draft_apps.is_empty() {
+            window.push_notification("Add at least one app before saving your pack.", cx);
+            return None;
+        }
+        let desc = self.pack_desc_input.read(cx).value().trim().to_string();
+        let pack = AltairBundle::new_custom_pack(
+            name,
+            (!desc.is_empty()).then_some(desc),
+            self.state.pack_draft_id.clone(),
+            self.state.pack_draft_apps.clone(),
+        );
+        match save_custom_pack(&self.state.paths.packs_dir(), &pack) {
+            Ok(_) => {
+                self.state.custom_packs = load_custom_packs(&self.state.paths.packs_dir());
+                self.state.pack_builder_open = false;
+                self.state.pack_draft_id = None;
+                window.push_notification(
+                    format!(
+                        "Saved custom pack '{}' ({} apps).",
+                        pack.meta.name,
+                        pack.apps.len()
+                    ),
+                    cx,
+                );
+                cx.notify();
+                Some(pack)
+            }
+            Err(err) => {
+                window.push_notification(format!("Failed to save custom pack: {err}"), cx);
+                None
+            }
+        }
+    }
+
+    pub fn delete_custom_pack_by_id(
+        &mut self,
+        pack_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = delete_custom_pack(&self.state.paths.packs_dir(), pack_id) {
+            window.push_notification(format!("Failed to delete pack: {err}"), cx);
+            return;
+        }
+        self.state.custom_packs = load_custom_packs(&self.state.paths.packs_dir());
+        window.push_notification("Removed custom pack.", cx);
+        cx.notify();
+    }
+
+    pub fn download_pack_file(
+        &mut self,
+        pack: AltairBundle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial_dir = self.default_pack_dialog_dir();
+        let suggested = format!("{}.toml", pack.file_slug());
+        let rx = cx.prompt_for_new_path(&initial_dir, Some(&suggested));
+        cx.spawn_in(window, async move |this, window| {
+            let mut path = rx.await.ok()?.ok()??;
+            if path.extension().is_none() {
+                path.set_extension("toml");
+            }
+            match pack.save_to_file(&path) {
+                Ok(()) => {
+                    let path_str = path.display().to_string();
+                    let _ = this.update_in(window, |_, win, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
+                        win.push_notification(
+                            format!(
+                                "Saved '{}' ({} apps) to {path_str}",
+                                pack.meta.name,
+                                pack.apps.len()
+                            ),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Failed to save pack file: {err}"), cx);
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn import_pack_file(
+        &mut self,
+        auto_install: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Altair Pack or Snapshot (.toml)".into()),
+        });
+        cx.spawn_in(window, async move |this, window| {
+            let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
+                return Some(());
+            };
+            match AltairBundle::load_from_file(&path) {
+                Ok(mut bundle) => {
+                    if bundle.meta.pack_id.is_none() {
+                        bundle.meta.pack_id = Some(bundle.file_slug());
+                    }
+                    let _ = this.update_in(window, |app, win, cx| {
+                        let _ = save_custom_pack(&app.state.paths.packs_dir(), &bundle);
+                        app.state.custom_packs = load_custom_packs(&app.state.paths.packs_dir());
+                        app.state.imported_pack_preview = Some(bundle.clone());
+                        if auto_install {
+                            app.install_bundle_apps(&bundle, false, win, cx);
+                        } else {
+                            win.push_notification(
+                                format!(
+                                    "Imported '{}' ({} apps) — ready to install in one click.",
+                                    bundle.meta.name,
+                                    bundle.apps.len()
+                                ),
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Failed to import pack file: {err}"), cx);
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn install_bundle_apps(
+        &mut self,
+        bundle: &AltairBundle,
+        include_installed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut queued = 0usize;
+        for entry in &bundle.apps {
+            let already_installed = self.state.installed.iter().any(|i| {
+                i.winget_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(&entry.package_id))
+                    || i.id.eq_ignore_ascii_case(&entry.package_id)
+            });
+            if include_installed || !already_installed {
+                self.enqueue_package_op(
+                    entry.slug.clone(),
+                    entry.name.clone(),
+                    entry.package_id.clone(),
+                    entry.source,
+                    QueueTaskKind::Install,
+                    false,
+                    window,
+                    cx,
+                );
+                queued += 1;
+            }
+        }
+        if queued == 0 {
+            window.push_notification(
+                format!("All apps in '{}' are already installed.", bundle.meta.name),
+                cx,
+            );
+        } else {
+            window.push_notification(
+                format!("Queued {queued} app(s) from '{}'.", bundle.meta.name),
+                cx,
+            );
+            self.navigate(Screen::Queue, cx);
+        }
+    }
+
     pub fn export_pc_bundle(
-        &self,
+        &mut self,
         only_selected: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -327,64 +815,559 @@ impl AltairApp {
             self.state.installed.clone()
         };
         let bundle = AltairBundle::from_installed("Altair PC Snapshot", &apps);
-        let export_path = self.state.paths.data_dir.join("altair-snapshot.toml");
-        match bundle.save_to_file(&export_path) {
-            Ok(()) => {
-                let path_str = export_path.display().to_string();
-                cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
-                window.push_notification(
-                    format!(
-                        "Exported {} apps to {path_str} (path copied)",
-                        bundle.apps.len()
-                    ),
-                    cx,
-                );
+        let initial_dir = self.default_pack_dialog_dir();
+        let rx = cx.prompt_for_new_path(&initial_dir, Some("altair-pc-snapshot.toml"));
+        cx.spawn_in(window, async move |this, window| {
+            let mut path = rx.await.ok()?.ok()??;
+            if path.extension().is_none() {
+                path.set_extension("toml");
             }
-            Err(err) => {
-                window.push_notification(format!("Bundle export failed: {err}"), cx);
+            match bundle.save_to_file(&path) {
+                Ok(()) => {
+                    let path_str = path.display().to_string();
+                    let _ = this.update_in(window, |_, win, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
+                        win.push_notification(
+                            format!("Exported {} apps to {path_str}", bundle.apps.len()),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |_, win, cx| {
+                        win.push_notification(format!("Bundle export failed: {err}"), cx);
+                    });
+                }
             }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn relaunch_elevated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match altair_pm::relaunch_as_admin() {
+            Ok(()) => self.quit_app(cx),
+            Err(err) => window.push_notification(format!("Elevation failed: {err}"), cx),
         }
     }
 
-    pub fn import_pc_bundle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let import_path = self.state.paths.data_dir.join("altair-snapshot.toml");
-        if !import_path.exists() {
-            window.push_notification(
-                format!("Place a bundle file at {}", import_path.display()),
-                cx,
-            );
-            return;
+    pub fn launch_app_from_library(
+        &mut self,
+        install_location: Option<String>,
+        app_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = altair_pm::launch_installed_app(install_location.as_deref(), &app_name) {
+            window.push_notification(err.to_string(), cx);
         }
-        match AltairBundle::load_from_file(&import_path) {
-            Ok(bundle) => {
-                let mut queued = 0usize;
-                for entry in bundle.apps {
-                    if !self
-                        .state
-                        .installed
-                        .iter()
-                        .any(|i| i.winget_id.as_deref() == Some(entry.package_id.as_str()))
-                    {
-                        self.enqueue_package_op(
-                            entry.slug,
-                            entry.name,
-                            entry.package_id,
-                            entry.source,
-                            QueueTaskKind::Install,
-                            false,
-                            window,
-                            cx,
-                        );
-                        queued += 1;
+    }
+
+    pub fn clear_app_cache(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut freed_bytes = 0u64;
+        for dir in [
+            self.state.paths.icons_cache_dir(),
+            self.state.paths.cache_dir.clone(),
+        ] {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        freed_bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        let _ = std::fs::remove_file(&p);
                     }
                 }
-                window
-                    .push_notification(format!("Queued {queued} missing app(s) from snapshot"), cx);
-            }
-            Err(err) => {
-                window.push_notification(format!("Failed to parse snapshot: {err}"), cx);
             }
         }
+        let shots_dir = self.state.paths.screenshots_cache_dir();
+        freed_bytes += dir_size_bytes(&shots_dir);
+        let _ = std::fs::remove_dir_all(&shots_dir);
+        let _ = std::fs::create_dir_all(&shots_dir);
+
+        self.state.icon_paths.clear();
+        self.state.cached_screenshots.clear();
+        let freed_mb = freed_bytes as f64 / (1024.0 * 1024.0);
+        window.push_notification(format!("Cleared {freed_mb:.2} MB of cached files."), cx);
+        cx.notify();
+    }
+
+    pub fn set_max_parallel_downloads(&mut self, count: u8, cx: &mut Context<Self>) {
+        let clamped = count.clamp(1, 5);
+        self.state.settings.max_parallel_downloads = clamped;
+        self.state.download_semaphore = Arc::new(tokio::sync::Semaphore::new(clamped as usize));
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn set_cache_limit_mb(&mut self, limit_mb: u32, cx: &mut Context<Self>) {
+        self.state.settings.cache_limit_mb = limit_mb.clamp(64, 8192);
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn apply_proxy_setting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.proxy_url_input.read(cx).value().trim().to_string();
+        self.state.settings.proxy_url = (!raw.is_empty()).then_some(raw.clone());
+        self.state.http = crate::state::build_http_client(self.state.settings.proxy_url.as_deref());
+        self.state.save_settings();
+        window.push_notification(
+            if raw.is_empty() {
+                "Cleared HTTP proxy setting.".to_string()
+            } else {
+                format!("Configured HTTP proxy: {raw}")
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn save_install_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pre = self.pre_hook_input.read(cx).value().trim().to_string();
+        let post = self.post_hook_input.read(cx).value().trim().to_string();
+        self.state.settings.pre_install_hook = (!pre.is_empty()).then_some(pre);
+        self.state.settings.post_install_hook = (!post.is_empty()).then_some(post);
+        self.state.save_settings();
+        window.push_notification("Saved pre/post-install hooks.", cx);
+        cx.notify();
+    }
+
+    pub fn set_queue_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        self.state.queue_paused = paused;
+        self.queue_paused_flag.store(paused, Ordering::Relaxed);
+        cx.notify();
+    }
+
+    pub fn rollback_task(&mut self, task_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
+            return;
+        };
+        let Some(prev_ver) = task.previous_version.clone() else {
+            window.push_notification("No previous version recorded for rollback.", cx);
+            return;
+        };
+        self.enqueue_package_op_with_options(
+            task.app_slug,
+            task.app_name.clone(),
+            task.package_id,
+            task.source,
+            QueueTaskKind::Install,
+            false,
+            Some(prev_ver.clone()),
+            None,
+            None,
+            None,
+            cx,
+        );
+        window.push_notification(
+            format!("Queued rollback for {} to v{prev_ver}.", task.app_name),
+            cx,
+        );
+    }
+
+    pub fn fetch_package_versions(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        if self.state.available_versions.contains_key(pkg_id)
+            || self.state.loading_versions.as_deref() == Some(pkg_id)
+        {
+            return;
+        }
+        let id = pkg_id.to_string();
+        self.state.loading_versions = Some(id.clone());
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let id_bg = id.clone();
+        rt.spawn(async move {
+            let res = WingetProvider::new().list_versions(&id_bg).await;
+            let _ = tx.send((id_bg, res));
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((pkg, res)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.loading_versions = None;
+                    if let Ok(versions) = res {
+                        app.state.available_versions.insert(pkg, versions);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn toggle_update_notes(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        if !self.state.expanded_update_notes.remove(pkg_id) {
+            self.state.expanded_update_notes.insert(pkg_id.to_string());
+            if !self.state.update_release_notes.contains_key(pkg_id) {
+                self.fetch_update_notes(pkg_id, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn fetch_update_notes(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        let key = pkg_id.to_string();
+        self.state.loading_update_notes = Some(key.clone());
+        let github_repo = self
+            .state
+            .curated_apps
+            .iter()
+            .find(|a| {
+                a.sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(&key))
+            })
+            .and_then(|a| a.sources.github_repo.clone());
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let pkg_bg = key.clone();
+
+        rt.spawn(async move {
+            let text = if let Some(repo) = github_repo
+                && let Ok(rel) = altair_pm::fetch_latest_release(&http, &repo).await
+            {
+                let header = format!(
+                    "{} ({})",
+                    rel.name.unwrap_or_else(|| rel.tag_name.clone()),
+                    rel.tag_name
+                );
+                let body = rel
+                    .body
+                    .unwrap_or_else(|| "No release notes text provided.".to_string());
+                format!("{header}\n\n{body}")
+            } else {
+                match WingetProvider::new().fetch_show_info(&pkg_bg).await {
+                    Ok(info) => info.lines().take(18).collect::<Vec<_>>().join("\n"),
+                    Err(err) => format!("Could not load notes: {err}"),
+                }
+            };
+            let _ = tx.send((pkg_bg, text));
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((pkg, notes)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.loading_update_notes = None;
+                    app.state.update_release_notes.insert(pkg, notes);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn import_gist_bundle(
+        &mut self,
+        auto_install: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw_url = self.gist_url_input.read(cx).value().trim().to_string();
+        if raw_url.is_empty() {
+            window.push_notification("Paste a GitHub Gist URL or raw .toml bundle URL.", cx);
+            return;
+        }
+        self.state.gist_loading = true;
+        cx.notify();
+
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            let result: anyhow::Result<AltairBundle> = async {
+                let toml_text = if raw_url.contains("gist.github.com/") && !raw_url.contains("/raw")
+                {
+                    let gist_id = raw_url
+                        .trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    if gist_id.is_empty() {
+                        anyhow::bail!("Could not extract Gist ID from URL");
+                    }
+                    let api_url = format!("https://api.github.com/gists/{gist_id}");
+                    let json: serde_json::Value = http
+                        .get(&api_url)
+                        .header("Accept", "application/vnd.github+json")
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json()
+                        .await?;
+                    let files = json["files"]
+                        .as_object()
+                        .ok_or_else(|| anyhow::anyhow!("Gist contains no files"))?;
+                    let chosen = files
+                        .iter()
+                        .find(|(name, _)| name.ends_with(".toml"))
+                        .or_else(|| files.iter().next())
+                        .ok_or_else(|| anyhow::anyhow!("Gist has no readable bundle files"))?
+                        .1;
+                    if let Some(content) = chosen["content"].as_str()
+                        && !content.trim().is_empty()
+                    {
+                        content.to_string()
+                    } else if let Some(raw_u) = chosen["raw_url"].as_str() {
+                        http.get(raw_u)
+                            .send()
+                            .await?
+                            .error_for_status()?
+                            .text()
+                            .await?
+                    } else {
+                        anyhow::bail!("Gist file content unavailable")
+                    }
+                } else {
+                    http.get(&raw_url)
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .text()
+                        .await?
+                };
+                AltairBundle::from_toml(&toml_text).map_err(Into::into)
+            }
+            .await;
+            let _ = tx.send(result);
+        });
+
+        cx.spawn_in(window, async move |this, window| {
+            if let Ok(res) = rx.await {
+                let _ = this.update_in(window, |app, win, cx| {
+                    app.state.gist_loading = false;
+                    match res {
+                        Ok(mut bundle) => {
+                            if bundle.meta.pack_id.is_none() {
+                                bundle.meta.pack_id = Some(bundle.file_slug());
+                            }
+                            let _ = save_custom_pack(&app.state.paths.packs_dir(), &bundle);
+                            app.state.custom_packs =
+                                load_custom_packs(&app.state.paths.packs_dir());
+                            app.state.imported_pack_preview = Some(bundle.clone());
+                            if auto_install {
+                                app.install_bundle_apps(&bundle, false, win, cx);
+                            } else {
+                                win.push_notification(
+                                    format!(
+                                        "Loaded bundle '{}' ({} apps) from Gist/URL.",
+                                        bundle.meta.name,
+                                        bundle.apps.len()
+                                    ),
+                                    cx,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            win.push_notification(format!("Gist restore failed: {err}"), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn prefetch_catalog_icons(&mut self, cx: &mut Context<Self>) {
+        if !self.state.settings.auto_fetch_icons {
+            return;
+        }
+        let icons_dir = self.state.paths.icons_cache_dir();
+        let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
+        let current_bytes = dir_size_bytes(&icons_dir);
+        if current_bytes >= max_bytes {
+            return;
+        }
+
+        let targets: Vec<(String, String)> = self
+            .state
+            .curated_apps
+            .iter()
+            .filter(|a| !self.state.icon_paths.contains_key(&a.slug))
+            .filter_map(|app| {
+                let url = app
+                    .media
+                    .icon
+                    .clone()
+                    .filter(|u| u.starts_with("http"))
+                    .or_else(|| {
+                        app.sources.github_repo.as_deref().and_then(|repo| {
+                            repo.split('/')
+                                .next()
+                                .filter(|o| !o.is_empty())
+                                .map(|owner| format!("https://github.com/{owner}.png?size=128"))
+                        })
+                    })
+                    .or_else(|| {
+                        reqwest::Url::parse(&app.homepage)
+                            .ok()
+                            .and_then(|u| u.host_str().map(str::to_string))
+                            .map(|host| {
+                                format!("https://www.google.com/s2/favicons?domain={host}&sz=128")
+                            })
+                    })?;
+                Some((app.slug.clone(), url))
+            })
+            .take(40)
+            .collect();
+
+        if targets.is_empty() {
+            return;
+        }
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(String, std::path::PathBuf)>();
+
+        rt.spawn(async move {
+            let _ = std::fs::create_dir_all(&icons_dir);
+            for (slug, url) in targets {
+                let Ok(resp) = http.get(&url).send().await else {
+                    continue;
+                };
+                if !resp.status().is_success() {
+                    continue;
+                }
+                let Ok(bytes) = resp.bytes().await else {
+                    continue;
+                };
+                // Validate PNG magic header before persisting for safe GPUI rendering.
+                if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() <= 512 * 1024 {
+                    let dest = icons_dir.join(format!("{slug}.png"));
+                    if std::fs::write(&dest, &bytes).is_ok() {
+                        let _ = tx.send((slug, dest));
+                    }
+                }
+            }
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some((slug, path)) = rx.recv().await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.icon_paths.insert(slug, path);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Lazily fetches and caches app screenshots on demand when viewing App Detail.
+    pub fn fetch_app_screenshots(
+        &mut self,
+        app: &CatalogApp,
+        force_refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.settings.auto_fetch_screenshots && !force_refresh {
+            return;
+        }
+        if self.state.loading_screenshots.as_deref() == Some(&app.slug) {
+            return;
+        }
+        const SCREENSHOT_MAX_AGE_SECS: u64 = 7 * 24 * 3600;
+        if !force_refresh
+            && let Some(existing) = self.state.cached_screenshots.get(&app.slug)
+            && !cache_files_need_refresh(existing, SCREENSHOT_MAX_AGE_SECS)
+        {
+            return;
+        }
+        let shots_root = self.state.paths.screenshots_cache_dir();
+        let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
+        if dir_size_bytes(&shots_root) >= max_bytes {
+            return;
+        }
+
+        let slug = app.slug.clone();
+        self.state.loading_screenshots = Some(slug.clone());
+        let seeded_urls = app.media.screenshots.clone();
+        let homepage = app.homepage.clone();
+        let github_repo = app.sources.github_repo.clone();
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<(String, Vec<std::path::PathBuf>)>();
+
+        rt.spawn(async move {
+            let mut urls: Vec<String> = seeded_urls
+                .into_iter()
+                .filter(|u| u.starts_with("http"))
+                .collect();
+
+            if urls.is_empty()
+                && let Some(repo) = github_repo.as_deref()
+            {
+                let api_url = format!("https://api.github.com/repos/{repo}/readme");
+                if let Ok(resp) = http
+                    .get(&api_url)
+                    .header("Accept", "application/vnd.github.raw+json")
+                    .send()
+                    .await
+                    && resp.status().is_success()
+                    && let Ok(md) = resp.text().await
+                {
+                    let base = format!("https://raw.githubusercontent.com/{repo}/HEAD/");
+                    urls.extend(extract_screenshot_urls(Some(&base), &md));
+                }
+                if urls.is_empty() {
+                    urls.push(format!("https://opengraph.githubassets.com/1/{repo}"));
+                }
+            }
+
+            if urls.is_empty()
+                && homepage.starts_with("http")
+                && let Ok(resp) = http.get(&homepage).send().await
+                && resp.status().is_success()
+                && let Ok(html) = resp.text().await
+            {
+                urls.extend(extract_screenshot_urls(Some(&homepage), &html));
+            }
+
+            let app_dir = shots_root.join(&slug);
+            if force_refresh {
+                let _ = std::fs::remove_dir_all(&app_dir);
+            }
+            let mut saved = Vec::new();
+            for url in urls.into_iter().take(6) {
+                if saved.len() >= 4 {
+                    break;
+                }
+                let Ok(resp) = http.get(&url).send().await else {
+                    continue;
+                };
+                if !resp.status().is_success() {
+                    continue;
+                }
+                let Ok(bytes) = resp.bytes().await else {
+                    continue;
+                };
+                if let Some(ext) = validate_image_bytes(&bytes) {
+                    if std::fs::create_dir_all(&app_dir).is_err() {
+                        break;
+                    }
+                    let dest = app_dir.join(format!("{}.{ext}", saved.len()));
+                    if std::fs::write(&dest, &bytes).is_ok() {
+                        saved.push(dest);
+                    }
+                }
+            }
+            let _ = tx.send((slug, saved));
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((slug, paths)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    if app.state.loading_screenshots.as_deref() == Some(&slug) {
+                        app.state.loading_screenshots = None;
+                    }
+                    if !paths.is_empty() {
+                        app.state.cached_screenshots.insert(slug, paths);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Re-evaluates Windows Smart Guards and running processes asynchronously.
@@ -534,6 +1517,219 @@ impl AltairApp {
                 }
             }
         }
+    }
+
+    /// Checks GitHub Releases for a newer Altair release and optionally auto-downloads it.
+    pub fn check_for_self_update(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if matches!(
+            self.state.self_update,
+            SelfUpdateStatus::Checking | SelfUpdateStatus::Downloading { .. }
+        ) {
+            return;
+        }
+        self.state.self_update = SelfUpdateStatus::Checking;
+        if self.state.remote_changelog.is_none() {
+            self.refresh_remote_changelog(cx);
+        }
+        cx.notify();
+
+        let http = self.state.http.clone();
+        let is_portable = self.state.paths.is_portable;
+        let current_ver = env!("CARGO_PKG_VERSION").to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        self.state.runtime.spawn(async move {
+            let res = altair_pm::check_for_altair_update(&http, &current_ver, is_portable)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(res) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                match res {
+                    Ok(Some(release)) => {
+                        let skipped = !manual
+                            && app.state.settings.skipped_self_version.as_deref()
+                                == Some(release.version.as_str());
+                        if skipped {
+                            app.state.self_update = SelfUpdateStatus::UpToDate;
+                        } else if app.state.settings.self_update_mode
+                            == SelfUpdateMode::AutoDownloadPrompt
+                        {
+                            app.start_self_update_download(release, cx);
+                            return;
+                        } else {
+                            let tag = release.tag_name.clone();
+                            app.state.self_update = SelfUpdateStatus::Available(release);
+                            app.notify_user(
+                                "Altair Update Available",
+                                &format!("Altair {tag} is available. Open Changelog to update."),
+                                cx,
+                            );
+                        }
+                    }
+                    Ok(None) => {
+                        app.state.self_update = SelfUpdateStatus::UpToDate;
+                        if manual {
+                            app.state.status_banner = Some(format!(
+                                "Altair v{} is up to date.",
+                                env!("CARGO_PKG_VERSION")
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        app.state.self_update = if manual {
+                            SelfUpdateStatus::Failed(err.clone())
+                        } else {
+                            SelfUpdateStatus::Idle
+                        };
+                        if manual {
+                            app.state.status_banner =
+                                Some(format!("Self-update check failed: {err}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Downloads and SHA-256 verifies an Altair release installer/binary into `self_update_dir`.
+    pub fn start_self_update_download(
+        &mut self,
+        release: SelfUpdateRelease,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            self.state.self_update,
+            SelfUpdateStatus::Downloading { .. } | SelfUpdateStatus::ReadyToInstall { .. }
+        ) {
+            return;
+        }
+
+        let rel_for_dl = release.clone();
+        self.state.self_update = SelfUpdateStatus::Downloading {
+            release: release.clone(),
+            percent: 0.0,
+        };
+        cx.notify();
+
+        let http = self.state.http.clone();
+        let dest_dir = self.state.paths.self_update_dir();
+        let (tx, mut rx) =
+            mpsc::unbounded_channel::<Result<Result<std::path::PathBuf, String>, f32>>();
+
+        self.state.runtime.spawn(async move {
+            let (prog_tx, mut prog_rx) = mpsc::unbounded_channel::<f32>();
+            let tx_prog = tx.clone();
+            let fwd = tokio::spawn(async move {
+                while let Some(pct) = prog_rx.recv().await {
+                    if tx_prog.send(Err(pct)).is_err() {
+                        break;
+                    }
+                }
+            });
+            let res =
+                altair_pm::download_and_verify_self_update(&http, &rel_for_dl, &dest_dir, prog_tx)
+                    .await
+                    .map_err(|e| e.to_string());
+            let _ = fwd.await;
+            let _ = tx.send(Ok(res));
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some(msg) = rx.recv().await {
+                let _ = this.update(cx, |app, cx| match msg {
+                    Err(pct) => {
+                        if let SelfUpdateStatus::Downloading { percent, .. } =
+                            &mut app.state.self_update
+                        {
+                            *percent = pct;
+                            cx.notify();
+                        }
+                    }
+                    Ok(Ok(path)) => {
+                        let tag = release.tag_name.clone();
+                        app.state.self_update = SelfUpdateStatus::ReadyToInstall {
+                            release: release.clone(),
+                            downloaded_path: path,
+                        };
+                        app.notify_user(
+                            "Altair Update Ready",
+                            &format!("Altair {tag} is verified and ready to install & restart."),
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                    Ok(Err(err)) => {
+                        app.state.self_update = SelfUpdateStatus::Failed(err.clone());
+                        app.state.status_banner =
+                            Some(format!("Self-update download failed: {err}"));
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Launches the downloaded self-update helper and quits Altair so the replacement succeeds.
+    pub fn apply_self_update_and_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let SelfUpdateStatus::ReadyToInstall {
+            downloaded_path, ..
+        } = &self.state.self_update
+        else {
+            return;
+        };
+
+        match altair_pm::install_downloaded_update_and_relaunch(
+            downloaded_path,
+            self.state.paths.is_portable,
+        ) {
+            Ok(()) => {
+                self.quitting = true;
+                cx.quit();
+            }
+            Err(err) => {
+                let msg = format!("Could not launch updater: {err}");
+                self.state.self_update = SelfUpdateStatus::Failed(msg.clone());
+                window.push_notification(msg, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    fn refresh_remote_changelog(&self, cx: &mut Context<Self>) {
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.state.runtime.spawn(async move {
+            let res = http
+                .get("https://raw.githubusercontent.com/dcryptoniun/AltairAppStore/main/CHANGELOG.md")
+                .timeout(Duration::from_secs(10))
+                .send()
+                .await
+                .ok();
+            let text = match res {
+                Some(r) if r.status().is_success() => r.text().await.ok(),
+                _ => None,
+            };
+            let _ = tx.send(text);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(md)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.remote_changelog = Some(md);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Sends both an in-app GPUI toast and a native Windows Action Center notification when enabled.
@@ -1067,14 +2263,89 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_package_op(
+        let prev_ver = self
+            .state
+            .installed
+            .iter()
+            .find(|i| {
+                i.winget_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(package_id))
+                    || i.id.eq_ignore_ascii_case(package_id)
+            })
+            .map(|i| i.installed_version.clone())
+            .filter(|v| !v.is_empty());
+
+        self.enqueue_package_op_with_options(
             None,
             name.to_string(),
             package_id.to_string(),
             source,
             QueueTaskKind::Update,
             false,
-            window,
+            None,
+            None,
+            None,
+            prev_ver,
+            cx,
+        );
+        let _ = window;
+    }
+
+    pub fn enqueue_install_from_detail(
+        &mut self,
+        slug: &str,
+        prefer_scoop: bool,
+        interactive: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(app) = self.resolve_catalog_app(slug) else {
+            return;
+        };
+        let (source, pkg_id) = if (prefer_scoop || self.state.settings.prefer_portable_scoop)
+            && let Some(scoop_id) = &app.sources.scoop
+        {
+            (PackageSourceKind::Scoop, scoop_id.clone())
+        } else if let Some((src, id)) = app.sources.preferred(&self.state.settings.source_priority)
+        {
+            (src, id.to_string())
+        } else {
+            window.push_notification(format!("No supported package source for {}", app.name), cx);
+            return;
+        };
+
+        let custom_loc = {
+            let v = self
+                .detail_location_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        let custom_args = {
+            let v = self
+                .detail_override_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            (!v.is_empty()).then_some(v)
+        };
+        let version = self.state.selected_install_version.clone();
+
+        self.enqueue_package_op_with_options(
+            Some(app.slug),
+            app.name,
+            pkg_id,
+            source,
+            QueueTaskKind::Install,
+            interactive,
+            version,
+            custom_loc,
+            custom_args,
+            None,
             cx,
         );
     }
@@ -1090,21 +2361,26 @@ impl AltairApp {
                     a.name.clone(),
                     a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
                     a.source,
+                    (!a.installed_version.is_empty()).then(|| a.installed_version.clone()),
                 )
             })
             .collect();
-        for (slug, name, pkg_id, src) in pending {
-            self.enqueue_package_op(
+        for (slug, name, pkg_id, src, prev_ver) in pending {
+            self.enqueue_package_op_with_options(
                 slug,
                 name,
                 pkg_id,
                 src,
                 QueueTaskKind::Update,
                 false,
-                window,
+                None,
+                None,
+                None,
+                prev_ver,
                 cx,
             );
         }
+        let _ = window;
     }
 
     pub fn enqueue_uninstall(
@@ -1170,13 +2446,17 @@ impl AltairApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_package_op_bg(
+        self.enqueue_package_op_with_options(
             app_slug,
             app_name,
             package_id,
             source,
             kind,
             interactive,
+            None,
+            None,
+            None,
+            None,
             cx,
         );
     }
@@ -1192,9 +2472,44 @@ impl AltairApp {
         interactive: bool,
         cx: &mut Context<Self>,
     ) {
-        let task_id =
-            self.state
-                .push_task(app_slug, app_name.clone(), package_id.clone(), source, kind);
+        self.enqueue_package_op_with_options(
+            app_slug,
+            app_name,
+            package_id,
+            source,
+            kind,
+            interactive,
+            None,
+            None,
+            None,
+            None,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_package_op_with_options(
+        &mut self,
+        app_slug: Option<String>,
+        app_name: String,
+        package_id: String,
+        source: PackageSourceKind,
+        kind: QueueTaskKind,
+        interactive: bool,
+        version: Option<String>,
+        override_location: Option<String>,
+        custom_args: Option<String>,
+        previous_version: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let task_id = self.state.push_task(
+            app_slug,
+            app_name.clone(),
+            package_id.clone(),
+            source,
+            kind,
+            previous_version,
+        );
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.cancel_flags.insert(task_id, cancel_flag.clone());
         cx.notify();
@@ -1202,12 +2517,35 @@ impl AltairApp {
         let (tx, mut rx) = mpsc::unbounded_channel::<ProgressEvent>();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
         let rt = self.state.runtime.clone();
+        let sem = self.state.download_semaphore.clone();
+        let paused_flag = self.queue_paused_flag.clone();
         let scope = self.state.settings.install_scope;
         let arch = self.state.settings.target_arch;
-        let custom_location = self.state.settings.custom_install_dir.clone();
+        let custom_location =
+            override_location.or_else(|| self.state.settings.custom_install_dir.clone());
+        let hooks_enabled = self.state.settings.enable_install_hooks
+            && matches!(
+                kind,
+                QueueTaskKind::Install | QueueTaskKind::Update | QueueTaskKind::Adopt
+            );
+        let pre_hook = if hooks_enabled {
+            self.state.settings.pre_install_hook.clone()
+        } else {
+            None
+        };
+        let post_hook = if hooks_enabled {
+            self.state.settings.post_install_hook.clone()
+        } else {
+            None
+        };
+        let app_name_bg = app_name.clone();
         let cancel_bg = cancel_flag.clone();
 
         rt.spawn(async move {
+            while paused_flag.load(Ordering::Relaxed) && !cancel_bg.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            let _permit = sem.acquire_owned().await;
             let (prog_tx, mut prog_rx) = mpsc::channel::<ProgressEvent>(64);
             let fwd_tx = tx.clone();
             let fwd = tokio::spawn(async move {
@@ -1223,43 +2561,70 @@ impl AltairApp {
                 arch,
                 interactive,
                 custom_location,
-                custom_args: None,
-                version: None,
+                custom_args,
+                version,
             };
 
             let op_fut = async {
+                if let Some(script) = pre_hook.as_deref() {
+                    altair_pm::run_install_hook(script, &app_name_bg, &package_id, "pre", &prog_tx)
+                        .await?;
+                }
                 match source {
                     PackageSourceKind::Scoop => {
                         let p = ScoopProvider::new();
                         match kind {
                             QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx).await
+                                p.install(&req, prog_tx.clone()).await?;
                             }
-                            QueueTaskKind::Update => p.upgrade(&package_id, prog_tx).await,
-                            QueueTaskKind::Uninstall => p.uninstall(&package_id, prog_tx).await,
+                            QueueTaskKind::Update => {
+                                p.upgrade(&package_id, prog_tx.clone()).await?
+                            }
+                            QueueTaskKind::Uninstall => {
+                                p.uninstall(&package_id, prog_tx.clone()).await?;
+                            }
                         }
                     }
                     PackageSourceKind::Chocolatey => {
                         let p = ChocoProvider::new();
                         match kind {
                             QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx).await
+                                p.install(&req, prog_tx.clone()).await?;
                             }
-                            QueueTaskKind::Update => p.upgrade(&package_id, prog_tx).await,
-                            QueueTaskKind::Uninstall => p.uninstall(&package_id, prog_tx).await,
+                            QueueTaskKind::Update => {
+                                p.upgrade(&package_id, prog_tx.clone()).await?
+                            }
+                            QueueTaskKind::Uninstall => {
+                                p.uninstall(&package_id, prog_tx.clone()).await?;
+                            }
                         }
                     }
                     _ => {
                         let p = WingetProvider::new();
                         match kind {
                             QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx).await
+                                p.install(&req, prog_tx.clone()).await?;
                             }
-                            QueueTaskKind::Update => p.upgrade(&package_id, prog_tx).await,
-                            QueueTaskKind::Uninstall => p.uninstall(&package_id, prog_tx).await,
+                            QueueTaskKind::Update => {
+                                p.upgrade(&package_id, prog_tx.clone()).await?
+                            }
+                            QueueTaskKind::Uninstall => {
+                                p.uninstall(&package_id, prog_tx.clone()).await?;
+                            }
                         }
                     }
                 }
+                if let Some(script) = post_hook.as_deref() {
+                    altair_pm::run_install_hook(
+                        script,
+                        &app_name_bg,
+                        &package_id,
+                        "post",
+                        &prog_tx,
+                    )
+                    .await?;
+                }
+                Ok(())
             };
 
             let res = tokio::select! {
@@ -1399,7 +2764,7 @@ impl AltairApp {
         .detach();
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let collapsed = self.state.sidebar_collapsed;
         let view = cx.entity();
         let update_count = self.state.actionable_updates().len();
@@ -1553,27 +2918,55 @@ impl AltairApp {
                 SidebarGroup::new("Altair").child(
                     SidebarMenu::new()
                         .child(nav_item(
+                            "Changelog",
+                            IconName::ScrollText,
+                            Screen::Changelog,
+                            self.state.has_ready_self_update_badge(),
+                        ))
+                        .child(nav_item(
                             "Settings",
                             IconName::Settings,
                             Screen::Settings,
                             None,
                         ))
-                        .child(nav_item("Sponsor", IconName::Heart, Screen::Support, None)),
+                        .child(nav_item(
+                            "Support",
+                            IconName::HandHelping,
+                            Screen::Support,
+                            None,
+                        ))
+                        .child(nav_item("Sponsor", IconName::Heart, Screen::Sponsor, None)),
                 ),
             )
             .footer(
                 SidebarFooter::new().child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .when(!collapsed, |this| {
-                            this.child(concat!("Altair v", env!("CARGO_PKG_VERSION")))
-                        }),
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .when(!collapsed, |this| {
+                                    this.child(concat!("Altair v", env!("CARGO_PKG_VERSION")))
+                                }),
+                        )
+                        .child(
+                            Button::new("sb-github-repo")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Github)
+                                .on_click(|_, _, cx| {
+                                    cx.open_url("https://github.com/dcryptoniun/AltairAppStore")
+                                }),
+                        ),
                 ),
             )
+            .into_any_element()
     }
 
-    fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_titlebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let v_pal = cx.entity();
         let v_ref = cx.entity();
         let v_sup = cx.entity();
@@ -1590,94 +2983,193 @@ impl AltairApp {
             )
         };
 
-        TitleBar::new().h(px(44.0)).child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap_3()
-                // Left wing: logo + app name + Sponsor button (left of centered search)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2p5()
-                        .items_center()
-                        .child(altair_logo(22.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("Altair App Store"),
-                        )
-                        .child(
-                            div().occlude().child(
-                                Button::new("tb-sponsor")
+        TitleBar::new()
+            .h(px(44.0))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    // Left wing: logo + app name + Sponsor button (left of centered search)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2p5()
+                            .items_center()
+                            .child(altair_logo(22.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Altair App Store"),
+                            )
+                            .child(
+                                div().occlude().child(
+                                    Button::new("tb-sponsor")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Heart)
+                                        .label("Sponsor")
+                                        .on_click(move |_, _, cx| {
+                                            v_sup.update(cx, |app, cx| {
+                                                app.navigate(Screen::Sponsor, cx);
+                                            });
+                                        }),
+                                ),
+                            ),
+                    )
+                    // Center: centered search input
+                    .child(
+                        div()
+                            .w(px(360.0))
+                            .max_w(px(440.0))
+                            .flex_shrink_0()
+                            .occlude()
+                            .child(
+                                Input::new(&self.search_input)
+                                    .cleanable(true)
+                                    .prefix(Icon::new(IconName::Search).small()),
+                            ),
+                    )
+                    // Right wing: Self-Update CTA (when available/ready) + Commands + Refresh
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .justify_end()
+                            .gap_1p5()
+                            .items_center()
+                            .occlude()
+                            .when_some(
+                                match &self.state.self_update {
+                                    SelfUpdateStatus::ReadyToInstall { release, .. } => {
+                                        Some((true, release.tag_name.clone()))
+                                    }
+                                    SelfUpdateStatus::Available(release) => {
+                                        Some((false, release.tag_name.clone()))
+                                    }
+                                    _ => None,
+                                },
+                                |this, (ready, tag)| {
+                                    let v_su = cx.entity();
+                                    this.child(
+                                        Button::new("tb-self-update")
+                                            .primary()
+                                            .xsmall()
+                                            .icon(if ready {
+                                                IconName::Rocket
+                                            } else {
+                                                IconName::CircleArrowUp
+                                            })
+                                            .label(if ready {
+                                                format!("Restart {tag}")
+                                            } else {
+                                                format!("Update {tag}")
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                v_su.update(cx, |app, cx| {
+                                                    app.navigate(Screen::Changelog, cx);
+                                                });
+                                            }),
+                                    )
+                                },
+                            )
+                            .child(
+                                Button::new("tb-palette")
                                     .ghost()
                                     .xsmall()
-                                    .icon(IconName::Heart)
-                                    .label("Sponsor")
+                                    .icon(IconName::Terminal)
+                                    .label(palette_label)
+                                    .on_click(move |_, window, cx| {
+                                        v_pal.update(cx, |app, cx| {
+                                            app.state.command_palette_open =
+                                                !app.state.command_palette_open;
+                                            if app.state.command_palette_open {
+                                                app.palette_input
+                                                    .focus_handle(cx)
+                                                    .focus(window, cx);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("tb-refresh")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::RefreshCw)
+                                    .loading(self.state.scanning_inventory)
+                                    .label(refresh_label)
                                     .on_click(move |_, _, cx| {
-                                        v_sup.update(cx, |app, cx| {
-                                            app.navigate(Screen::Support, cx);
+                                        v_ref.update(cx, |app, cx| {
+                                            app.refresh_installed_inventory(true, cx)
                                         });
                                     }),
                             ),
-                        ),
-                )
-                // Center: centered search input
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_self_update_banner(&self, view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        if self.state.screen == Screen::Changelog {
+            return None;
+        }
+        let SelfUpdateStatus::ReadyToInstall { release, .. } = &self.state.self_update else {
+            return None;
+        };
+        let v_inst = view.clone();
+        let v_chg = view.clone();
+        Some(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .px_4()
+                .py_2p5()
+                .rounded(px(10.0))
+                .bg(cx.theme().success.opacity(0.14))
+                .border_1()
+                .border_color(cx.theme().success.opacity(0.4))
                 .child(
                     div()
-                        .w(px(360.0))
-                        .max_w(px(440.0))
-                        .flex_shrink_0()
-                        .occlude()
-                        .child(
-                            Input::new(&self.search_input)
-                                .cleanable(true)
-                                .prefix(Icon::new(IconName::Search).small()),
-                        ),
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(format!(
+                            "Altair {} is downloaded & SHA-256 verified. Restart now to apply the update.",
+                            release.tag_name
+                        )),
                 )
-                // Right wing: Commands + Refresh
                 .child(
                     h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .justify_end()
-                        .gap_1p5()
-                        .items_center()
-                        .occlude()
+                        .gap_2()
                         .child(
-                            Button::new("tb-palette")
-                                .ghost()
+                            Button::new("su-banner-notes")
+                                .outline()
                                 .xsmall()
-                                .icon(IconName::Terminal)
-                                .label(palette_label)
-                                .on_click(move |_, window, cx| {
-                                    v_pal.update(cx, |app, cx| {
-                                        app.state.command_palette_open =
-                                            !app.state.command_palette_open;
-                                        if app.state.command_palette_open {
-                                            app.palette_input.focus_handle(cx).focus(window, cx);
-                                        }
-                                        cx.notify();
+                                .label("Changelog")
+                                .on_click(move |_, _, cx| {
+                                    v_chg.update(cx, |app, cx| {
+                                        app.navigate(Screen::Changelog, cx);
                                     });
                                 }),
                         )
                         .child(
-                            Button::new("tb-refresh")
-                                .ghost()
+                            Button::new("su-banner-restart")
+                                .primary()
                                 .xsmall()
-                                .icon(IconName::RefreshCw)
-                                .loading(self.state.scanning_inventory)
-                                .label(refresh_label)
-                                .on_click(move |_, _, cx| {
-                                    v_ref.update(cx, |app, cx| {
-                                        app.refresh_installed_inventory(true, cx)
+                                .icon(IconName::Rocket)
+                                .label(format!("Install {} & Restart", release.tag_name))
+                                .on_click(move |_, window, cx| {
+                                    v_inst.update(cx, |app, cx| {
+                                        app.apply_self_update_and_restart(window, cx);
                                     });
                                 }),
                         ),
-                ),
+                )
+                .into_any_element(),
         )
     }
 }
@@ -1687,6 +3179,7 @@ impl Render for AltairApp {
         let view = cx.entity();
         let floating = self.state.floating_queue_summary();
         let banner = self.state.status_banner.clone();
+        let self_update_banner = self.render_self_update_banner(&view, cx);
 
         div()
             .track_focus(&self.focus_handle)
@@ -1700,6 +3193,24 @@ impl Render for AltairApp {
                 let shift = ev.keystroke.modifiers.shift;
                 let alt = ev.keystroke.modifiers.alt;
                 let key = ev.keystroke.key.as_str();
+
+                if let Some((urls, idx)) = this.state.lightbox_media.clone() {
+                    if key.eq_ignore_ascii_case("escape") {
+                        this.state.lightbox_media = None;
+                        cx.notify();
+                        return;
+                    } else if key.eq_ignore_ascii_case("left") && !urls.is_empty() {
+                        let prev = if idx == 0 { urls.len() - 1 } else { idx - 1 };
+                        this.state.lightbox_media = Some((urls, prev));
+                        cx.notify();
+                        return;
+                    } else if key.eq_ignore_ascii_case("right") && !urls.is_empty() {
+                        let next = (idx + 1) % urls.len();
+                        this.state.lightbox_media = Some((urls, next));
+                        cx.notify();
+                        return;
+                    }
+                }
 
                 if let Some(target) = this.state.capturing_shortcut {
                     if key.eq_ignore_ascii_case("escape") {
@@ -1791,6 +3302,7 @@ impl Render for AltairApp {
                                     .overflow_y_scrollbar()
                                     .p_6()
                                     .gap_4()
+                                    .when_some(self_update_banner, |this, el| this.child(el))
                                     .when_some(banner, |this, msg| {
                                         let v_dismiss = view.clone();
                                         this.child(
@@ -1846,17 +3358,13 @@ impl Render for AltairApp {
                                             ),
                                             Screen::Packs => (
                                                 "scr-packs".to_string(),
-                                                views::packs::render_packs(
-                                                    &self.state,
-                                                    view.clone(),
-                                                    cx,
-                                                )
-                                                .into_any_element(),
+                                                views::packs::render_packs(self, view.clone(), cx)
+                                                    .into_any_element(),
                                             ),
                                             Screen::AppDetail(slug) => (
                                                 format!("scr-detail-{slug}"),
                                                 views::detail::render_app_detail(
-                                                    &self.state,
+                                                    self,
                                                     slug,
                                                     view.clone(),
                                                     cx,
@@ -1890,10 +3398,19 @@ impl Render for AltairApp {
                                                 )
                                                 .into_any_element(),
                                             ),
+                                            Screen::Changelog => (
+                                                "scr-changelog".to_string(),
+                                                views::changelog::render_changelog(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
                                             Screen::Settings => (
                                                 "scr-settings".to_string(),
                                                 views::settings::render_settings(
-                                                    &self.state,
+                                                    self,
                                                     view.clone(),
                                                     cx,
                                                 )
@@ -1901,7 +3418,12 @@ impl Render for AltairApp {
                                             ),
                                             Screen::Support => (
                                                 "scr-support".to_string(),
-                                                views::support::render_support(cx)
+                                                views::support::render_support(&self.state, cx)
+                                                    .into_any_element(),
+                                            ),
+                                            Screen::Sponsor => (
+                                                "scr-sponsor".to_string(),
+                                                views::sponsor::render_sponsor(cx)
                                                     .into_any_element(),
                                             ),
                                         };
@@ -1963,10 +3485,124 @@ impl Render for AltairApp {
                     &self.state,
                     &self.palette_input,
                     &self.palette_query,
-                    view,
+                    view.clone(),
                     cx,
                 );
                 this.child(animate_fade("cmd-palette-anim", reduced, overlay))
+            })
+            // Global Screenshot Lightbox Modal
+            .when_some(self.state.lightbox_media.as_ref(), |this, (urls, idx)| {
+                let total = urls.len().max(1);
+                let safe_idx = (*idx).min(total - 1);
+                let current_src = urls.get(safe_idx).cloned();
+                let v_prev = view.clone();
+                let v_next = view.clone();
+                let v_close = view;
+                this.child(
+                    div()
+                        .id("lightbox-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x0000_00D8))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_8()
+                        .on_click(move |_, _, cx| {
+                            v_close.update(cx, |app, cx| {
+                                app.state.lightbox_media = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(
+                            v_flex()
+                                .id("lightbox-card")
+                                .w(px(900.0))
+                                .max_w_full()
+                                .p_4()
+                                .gap_3()
+                                .rounded(px(14.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(format!(
+                                                    "Screenshot {} / {}  (Left/Right to navigate, Esc to close)",
+                                                    safe_idx + 1,
+                                                    total
+                                                )),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(
+                                                    Button::new("lb-prev")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .label("Prev")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_prev.update(cx, |app, cx| {
+                                                                if let Some((u, i)) =
+                                                                    &mut app.state.lightbox_media
+                                                                    && !u.is_empty()
+                                                                {
+                                                                    *i = if *i == 0 {
+                                                                        u.len() - 1
+                                                                    } else {
+                                                                        *i - 1
+                                                                    };
+                                                                }
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("lb-next")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .label("Next")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_next.update(cx, |app, cx| {
+                                                                if let Some((u, i)) =
+                                                                    &mut app.state.lightbox_media
+                                                                    && !u.is_empty()
+                                                                {
+                                                                    *i = (*i + 1) % u.len();
+                                                                }
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                .when_some(current_src, |this, media_src| {
+                                    let img_el = match media_src {
+                                        MediaSource::File(p) => img(p).w_full().max_h(px(540.0)),
+                                        MediaSource::Url(u) => img(u).w_full().max_h(px(540.0)),
+                                    };
+                                    this.child(
+                                        div()
+                                            .max_h(px(540.0))
+                                            .rounded(px(10.0))
+                                            .overflow_hidden()
+                                            .bg(rgba(0x0000_00FF))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(img_el),
+                                    )
+                                }),
+                        ),
+                )
             })
     }
 }

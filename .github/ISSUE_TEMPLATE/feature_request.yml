@@ -1,0 +1,23 @@
+name: Feature Request
+description: Suggest an enhancement or new capability for Altair App Store
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Briefly explain the workflow friction or goal.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the feature, shortcut, or UI behavior you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Mention any workarounds or similar tools you use today.

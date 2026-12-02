@@ -1,11 +1,12 @@
 use altair_catalog::{CatalogDb, CatalogStats};
 use altair_core::{
-    AltairSettings, AltairThemeDef, AppMedia, AppPaths, CatalogApp, CatalogSort, Category,
-    InstalledApp, PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus,
-    StarterPack,
+    AltairBundle, AltairSettings, AltairThemeDef, AppMedia, AppPaths, BundleAppEntry, CatalogApp,
+    CatalogSort, Category, InstalledApp, PackageSourceKind, PackageSources, QueueTask,
+    QueueTaskKind, QueueTaskStatus, StarterPack, load_custom_packs,
 };
 use altair_pm::{
-    GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, WingetSearchHit,
+    GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, SelfUpdateRelease,
+    WingetSearchHit,
 };
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
@@ -21,8 +22,29 @@ pub enum Screen {
     Library,
     Updates,
     Queue,
+    Changelog,
     Settings,
     Support,
+    Sponsor,
+}
+
+/// Live state of Altair's own in-app self-updater.
+#[derive(Debug, Clone, Default)]
+pub enum SelfUpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(SelfUpdateRelease),
+    Downloading {
+        release: SelfUpdateRelease,
+        percent: f32,
+    },
+    ReadyToInstall {
+        release: SelfUpdateRelease,
+        downloaded_path: std::path::PathBuf,
+    },
+    Failed(String),
 }
 
 /// Filter tabs for the Library (Installed Apps) screen.
@@ -83,15 +105,33 @@ pub struct AltairState {
     pub browse_sort: CatalogSort,
     pub browse_raw_sources: bool,
 
-    // App Detail state
+    // App Detail & Updates UI state
     pub detail_tab: AppDetailTab,
     pub release_notes: HashMap<String, GitHubReleaseInfo>,
     pub loading_release: Option<String>,
+    pub available_versions: HashMap<String, Vec<String>>,
+    pub loading_versions: Option<String>,
+    pub detail_options_open: bool,
+    pub selected_install_version: Option<String>,
+    pub expanded_update_notes: HashSet<String>,
+    pub update_release_notes: HashMap<String, String>,
+    pub loading_update_notes: Option<String>,
+    pub lightbox_media: Option<(Vec<MediaSource>, usize)>,
 
     // Catalog & Inventory data
     pub curated_apps: Vec<CatalogApp>,
     pub browse_results: Vec<CatalogApp>,
     pub starter_packs: Vec<StarterPack>,
+    pub custom_packs: Vec<AltairBundle>,
+    pub imported_pack_preview: Option<AltairBundle>,
+    pub pack_builder_open: bool,
+    pub pack_draft_id: Option<String>,
+    pub pack_draft_apps: Vec<BundleAppEntry>,
+    pub pack_builder_query: String,
+    pub gist_loading: bool,
+    pub icon_paths: HashMap<String, std::path::PathBuf>,
+    pub cached_screenshots: HashMap<String, Vec<std::path::PathBuf>>,
+    pub loading_screenshots: Option<String>,
     pub category_counts: HashMap<Category, usize>,
     pub catalog_stats: CatalogStats,
     pub installed: Vec<InstalledApp>,
@@ -113,9 +153,82 @@ pub struct AltairState {
     pub status_banner: Option<String>,
     pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,
 
+    // Altair self-updater & remote changelog
+    pub self_update: SelfUpdateStatus,
+    pub remote_changelog: Option<String>,
+
     // Queue & logs
     pub queue: Vec<QueueTask>,
     pub next_task_id: u64,
+    pub queue_paused: bool,
+    pub download_semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+/// Builds a shared `reqwest::Client`, honoring optional user HTTP(S)/SOCKS proxy configuration.
+pub fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder().user_agent("Altair-App-Store/0.3");
+    if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(proxy) = reqwest::Proxy::all(raw)
+    {
+        builder = builder.proxy(proxy);
+    }
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Scans existing validated icon PNG files inside `icons_cache_dir`.
+pub fn load_cached_icon_paths(icons_dir: &std::path::Path) -> HashMap<String, std::path::PathBuf> {
+    let mut map = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(icons_dir) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("png")
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+        {
+            map.insert(stem.to_string(), p);
+        }
+    }
+    map
+}
+
+/// Image source for Detail gallery & Lightbox (distinguishes local files from remote URLs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaSource {
+    File(std::path::PathBuf),
+    Url(String),
+}
+
+/// Scans cached screenshot files grouped per app slug inside `screenshots_cache_dir`.
+pub fn load_cached_screenshots(
+    screenshots_dir: &std::path::Path,
+) -> HashMap<String, Vec<std::path::PathBuf>> {
+    let mut map = HashMap::new();
+    let Ok(slug_dirs) = std::fs::read_dir(screenshots_dir) else {
+        return map;
+    };
+    for dir_entry in slug_dirs.flatten() {
+        let dir = dir_entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(slug) = dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.metadata().is_ok_and(|m| m.len() >= 4096))
+            .collect();
+        files.sort();
+        if !files.is_empty() {
+            map.insert(slug, files);
+        }
+    }
+    map
 }
 
 impl AltairState {
@@ -131,9 +244,15 @@ impl AltairState {
             ..Default::default()
         })?;
         let starter_packs = db.starter_packs()?;
+        let custom_packs = load_custom_packs(&paths.packs_dir());
+        let icon_paths = load_cached_icon_paths(&paths.icons_cache_dir());
+        let cached_screenshots = load_cached_screenshots(&paths.screenshots_cache_dir());
         let category_counts = db.category_counts()?;
         let catalog_stats = db.stats()?;
         let themes = crate::theme_loader::load_all_themes(&paths.themes_dir());
+        let download_semaphore = Arc::new(tokio::sync::Semaphore::new(
+            settings.max_parallel_downloads.clamp(1, 5) as usize,
+        ));
 
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
@@ -142,9 +261,7 @@ impl AltairState {
                 .build()?,
         );
 
-        let http = reqwest::Client::builder()
-            .user_agent("Altair-App-Store/0.1")
-            .build()?;
+        let http = build_http_client(settings.proxy_url.as_deref());
 
         // Instant startup inventory from Windows Registry ARP before WinGet finishes
         let reg_apps = altair_pm::scan_registry_installed_apps();
@@ -181,9 +298,27 @@ impl AltairState {
             detail_tab: AppDetailTab::Overview,
             release_notes: HashMap::new(),
             loading_release: None,
+            available_versions: HashMap::new(),
+            loading_versions: None,
+            detail_options_open: false,
+            selected_install_version: None,
+            expanded_update_notes: HashSet::new(),
+            update_release_notes: HashMap::new(),
+            loading_update_notes: None,
+            lightbox_media: None,
             browse_results: curated_apps.clone(),
             curated_apps,
             starter_packs,
+            custom_packs,
+            imported_pack_preview: None,
+            pack_builder_open: false,
+            pack_draft_id: None,
+            pack_draft_apps: Vec::new(),
+            pack_builder_query: String::new(),
+            gist_loading: false,
+            icon_paths,
+            cached_screenshots,
+            loading_screenshots: None,
             category_counts,
             catalog_stats,
             installed: initial_installed,
@@ -204,8 +339,12 @@ impl AltairState {
             capturing_shortcut: None,
             status_banner: None,
             cleanup_preview: None,
+            self_update: SelfUpdateStatus::Idle,
+            remote_changelog: None,
             queue: Vec::new(),
             next_task_id: 1,
+            queue_paused: false,
+            download_semaphore,
         })
     }
 
@@ -429,6 +568,7 @@ impl AltairState {
         package_id: String,
         source: PackageSourceKind,
         kind: QueueTaskKind,
+        previous_version: Option<String>,
     ) -> u64 {
         let id = self.next_task_id;
         self.next_task_id += 1;
@@ -444,6 +584,7 @@ impl AltairState {
                 status: QueueTaskStatus::Queued,
                 progress: 0.0,
                 speed_mbps: None,
+                previous_version,
                 logs: Vec::new(),
                 error: None,
                 created_at: Utc::now(),
@@ -483,6 +624,14 @@ impl AltairState {
     /// Persists `settings` to disk.
     pub fn save_settings(&self) {
         let _ = self.settings.save(&self.paths.config_path());
+    }
+
+    /// Returns a sidebar badge (`Some(1)`) when an Altair self-update is available or ready.
+    pub fn has_ready_self_update_badge(&self) -> Option<usize> {
+        match self.self_update {
+            SelfUpdateStatus::Available(_) | SelfUpdateStatus::ReadyToInstall { .. } => Some(1),
+            _ => None,
+        }
     }
 }
 

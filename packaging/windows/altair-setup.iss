@@ -57,7 +57,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Launch Altair automatically when signing in to Windows (minimized to tray)"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "autostart"; Description: "Launch Altair automatically when signing in to Windows"; GroupDescription: "Startup:"
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "altair.exe"; Flags: ignoreversion
@@ -71,8 +71,9 @@ Name: "{autoprograms}\Uninstall Altair App Store"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Altair App Store"; Filename: "{app}\altair.exe"; Tasks: desktopicon
 
 [Registry]
-; Matches altair-pm startup integration (HKCU\...\Run\AltairAppStore)
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AltairAppStore"; ValueData: """{app}\altair.exe"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
+; Matches altair-pm startup integration (HKCU\...\Run\AltairAppStore) and enables Task Manager StartupApproved state
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AltairAppStore"; ValueData: """{app}\altair.exe"""; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: binary; ValueName: "AltairAppStore"; ValueData: "02 00 00 00 00 00 00 00 00 00 00 00"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\altair.exe"; Description: "{cm:LaunchProgram,Altair App Store}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\altair.exe"; Parameters: "--open-window"; Verb: runas; Description: "Launch Altair App Store (as Administrator)"; Flags: shellexec postinstall skipifsilent

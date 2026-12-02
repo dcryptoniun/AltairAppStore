@@ -300,10 +300,13 @@ fn render_library_row(
     let key_pin = key.clone();
     let key_uninst = key.clone();
     let name_upd = app.name.clone();
+    let name_launch = app.name.clone();
     let name_uninst = app.name.clone();
     let name_clean = app.name.clone();
     let pub_clean = app.publisher.clone();
     let install_loc = app.install_location.clone();
+    let install_loc_launch = app.install_location.clone();
+    let v_launch = view.clone();
     let has_upd = app.has_pending_update();
     let src = app.source;
 
@@ -449,6 +452,20 @@ fn render_library_row(
                                     }),
                             )
                         })
+                        .child(
+                            Button::new(SharedString::from(format!("lib-launch-{key}")))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::ExternalLink)
+                                .label("Launch")
+                                .on_click(move |_, window, cx| {
+                                    let loc = install_loc_launch.clone();
+                                    let nm = name_launch.clone();
+                                    v_launch.update(cx, |this, cx| {
+                                        this.launch_app_from_library(loc, nm, window, cx)
+                                    });
+                                }),
+                        )
                         .when_some(slug, |this, s| {
                             this.child(
                                 Button::new(SharedString::from(format!("lib-open-{key}")))

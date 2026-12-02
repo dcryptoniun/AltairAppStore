@@ -34,6 +34,26 @@ pub enum TargetArch {
     X86,
 }
 
+/// Policy governing how Altair checks, downloads, and prompts for updates to Altair itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SelfUpdateMode {
+    Manual,
+    Notify,
+    #[default]
+    AutoDownloadPrompt,
+}
+
+impl SelfUpdateMode {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual Only",
+            Self::Notify => "Notify Only",
+            Self::AutoDownloadPrompt => "Auto-Download & Prompt",
+        }
+    }
+}
+
 /// Auto-update policy mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -140,7 +160,9 @@ impl AppPaths {
         fs::create_dir_all(&data_dir)?;
         fs::create_dir_all(&cache_dir)?;
         fs::create_dir_all(cache_dir.join("icons"))?;
+        fs::create_dir_all(cache_dir.join("screenshots"))?;
         fs::create_dir_all(data_dir.join("themes"))?;
+        fs::create_dir_all(data_dir.join("packs"))?;
         fs::create_dir_all(data_dir.join("logs"))?;
         Ok(Self {
             data_dir,
@@ -165,12 +187,24 @@ impl AppPaths {
         self.cache_dir.join("icons")
     }
 
+    pub fn screenshots_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("screenshots")
+    }
+
     pub fn themes_dir(&self) -> PathBuf {
         self.data_dir.join("themes")
     }
 
+    pub fn packs_dir(&self) -> PathBuf {
+        self.data_dir.join("packs")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
+    }
+
+    pub fn self_update_dir(&self) -> PathBuf {
+        self.cache_dir.join("self-update")
     }
 }
 
@@ -238,6 +272,11 @@ impl KeyboardShortcuts {
     }
 }
 
+/// Default helper returning `true` for newly introduced opt-out boolean settings.
+const fn default_true() -> bool {
+    true
+}
+
 /// Complete user configuration persisted in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -277,18 +316,31 @@ pub struct AltairSettings {
     pub custom_install_dir: Option<String>,
     pub prefer_portable_scoop: bool,
     pub clean_uninstall_scan: bool,
+    #[serde(default)]
+    pub enable_install_hooks: bool,
+    #[serde(default)]
+    pub pre_install_hook: Option<String>,
+    #[serde(default)]
+    pub post_install_hook: Option<String>,
 
     // Network & Performance
     pub max_parallel_downloads: u8,
-    pub bandwidth_limit_kbps: Option<u32>,
     pub proxy_url: Option<String>,
     pub cache_limit_mb: u32,
+    #[serde(default = "default_true")]
+    pub auto_fetch_icons: bool,
+    #[serde(default = "default_true")]
+    pub auto_fetch_screenshots: bool,
 
     // System Integration
     pub start_minimized_to_tray: bool,
     pub minimize_to_tray_on_close: bool,
     pub launch_at_login: bool,
     pub toast_notifications: bool,
+    #[serde(default)]
+    pub self_update_mode: SelfUpdateMode,
+    #[serde(default)]
+    pub skipped_self_version: Option<String>,
     pub shortcuts: KeyboardShortcuts,
 
     // User state lists
@@ -336,16 +388,22 @@ impl Default for AltairSettings {
             custom_install_dir: None,
             prefer_portable_scoop: false,
             clean_uninstall_scan: true,
+            enable_install_hooks: false,
+            pre_install_hook: None,
+            post_install_hook: None,
 
             max_parallel_downloads: 3,
-            bandwidth_limit_kbps: None,
             proxy_url: None,
             cache_limit_mb: 512,
+            auto_fetch_icons: true,
+            auto_fetch_screenshots: true,
 
             start_minimized_to_tray: false,
             minimize_to_tray_on_close: true,
-            launch_at_login: false,
+            launch_at_login: true,
             toast_notifications: true,
+            self_update_mode: SelfUpdateMode::AutoDownloadPrompt,
+            skipped_self_version: None,
             shortcuts: KeyboardShortcuts::default(),
 
             pinned_packages: Vec::new(),

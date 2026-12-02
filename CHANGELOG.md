@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- **In-App Self-Updater & Changelog Screen:** Added `altair-pm/src/self_update.rs` (`check_for_altair_update`, SHA-256 verification against `SHA256SUMS.txt`, and Setup Installer / Portable EXE swap & relaunch), **Altair Self-Update** policy selector (`Auto-Download & Prompt`, `Notify Only`, `Manual`) in Settings, TitleBar + banner **Install & Restart** prompt when an update is ready, and a dedicated **Changelog** view (`Screen::Changelog`) displaying bundled + live release history.
+- **Custom User App Packs & GitHub Gist Restore:** Built an interactive Custom Pack Builder under **Starter Packs** to create, edit, delete, save/download shareable `.toml` pack files (native Windows Save As / Open File pickers), restore bundles from GitHub Gist or raw URLs, and import any `.toml` pack to install all missing apps in one click.
+- **Cached Real App Icons & On-Demand Screenshots:** Automatically fetches and caches validated PNG icons (`cache/icons/`) and lazily fetches app screenshots on App Detail (`cache/screenshots/` from GitHub README / OpenGraph `og:image` with a manual Refresh button), with individual default-ON toggles in Settings, deterministic squircle fallbacks, and a clickable `Left`/`Right`/`Esc` lightbox modal.
+- **Separate Support & Sponsor Pages + Sidebar GitHub Link:** Split **Support** (direct GitHub **Report a Bug**, **Request a Feature**, **Suggest an App**, and **Browse Issues** buttons backed by `.github/ISSUE_TEMPLATE/feature_request.yml` and `bug_report.yml`) from **Sponsor** (GitHub Sponsors `@dcryptoniun`, Buy Me a Coffee `mayankmeena`, and `gerstudio.com`), and added a direct GitHub repository icon button next to the version label in the Sidebar footer.
+- **App Detail Version Picker & Install Options:** Added `winget show --versions` version selection alongside custom `--location` directory and `--override` installer flags directly on App Detail.
+- **Library App Launcher & Inline Update Notes:** Added a **Launch** button on Library rows (resolving installed `.exe` or Start Menu `.lnk` shortcuts) and an expandable **Release Notes** panel inside Updates rows.
+- **Queue Pause/Resume, Download Speed & Rollback:** Added **Pause/Resume Queue**, live `MB/s` download throughput tracking, configurable parallel queue concurrency (`1..=5`), and one-click **Rollback** to the previous version on completed updates.
+- **Settings Integrations:** Wired live Windows Personalization accent color sync (`HKCU\Software\Microsoft\Windows\DWM\AccentColor`), custom `.toml` theme import, HTTP proxy URL configuration, cache size limit selector & **Clear Cache**, opt-in **Pre/Post-Install PowerShell Hooks**, and Administrator privilege badge with one-click **Relaunch as Admin**.
+
+### Changed
+- Updated Starter Packs, Discover Spotlight, and Command Palette app chips to display cached real app icons alongside deterministic fallbacks.
+- Refreshed README screenshots showcase & Sponsor links and wired release-triggered rebuilds for `altair.gerstudio.com`.
+
+### Fixed
+- **Windows Boot / Sign-In Auto-Start:** Enabled `launch_at_login` by default, updated setup installer defaults, reset `Explorer\StartupApproved\Run` enabled flags when registering startup, and pinned startup working directory to the executable folder so Windows sign-in launches reliably.
+- **Setup Finish-Page Launch:** Configured Inno Setup `[Run]` with `Verb: runas` (`shellexec`) and `--open-window` so launching Altair directly after installation starts elevated and opens visibly in its main window instead of minimized.
+- **Local Screenshot Rendering:** Passed `PathBuf` image sources directly to GPUI in App Detail thumbnails and the Lightbox overlay so locally cached screenshots render reliably.
+
+### Removed
+- Removed unused `bandwidth_limit_kbps` field from `AltairSettings` (not supported by WinGet/Scoop CLIs).
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
@@ -51,5 +75,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.2.0

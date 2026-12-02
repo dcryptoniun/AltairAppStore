@@ -7,6 +7,7 @@ pub mod guards;
 pub mod provider;
 pub mod registry;
 pub mod scoop;
+pub mod self_update;
 pub mod startup;
 pub mod winget;
 
@@ -20,10 +21,20 @@ pub use guards::{
 pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scoop::ScoopProvider;
-pub use startup::{build_run_command, is_launch_at_login_registered, sync_launch_at_login};
+pub use self_update::{
+    SelfUpdateRelease, check_for_altair_update, cleanup_self_update_leftovers,
+    download_and_verify_self_update, install_downloaded_update_and_relaunch, is_newer_version,
+    parse_semver_tuple, parse_sha256sums_for, pick_self_update_asset, verify_sha256_bytes,
+};
+pub use startup::{
+    build_run_command, is_launch_at_login_registered, is_running_elevated,
+    is_startup_approved_bytes_enabled, launch_installed_app, relaunch_as_admin,
+    sync_launch_at_login,
+};
 pub use winget::{
-    WingetProvider, WingetSearchHit, parse_winget_list_table, parse_winget_search_table,
-    parse_winget_upgrade_table,
+    WingetProvider, WingetSearchHit, extract_mb_downloaded, parse_winget_list_table,
+    parse_winget_search_table, parse_winget_upgrade_table, parse_winget_versions_table,
+    run_install_hook,
 };
 
 use altair_core::{CatalogApp, InstalledApp};
@@ -131,5 +142,18 @@ mod tests {
         assert_eq!(hits2[0].name, "Inno Setup 6");
         assert_eq!(hits2[0].id, "JRSoftware.InnoSetup");
         assert_eq!(hits2[1].id, "JRSoftware.InnoSetup.7");
+    }
+
+    #[test]
+    fn parse_winget_versions_and_mb_downloaded() {
+        let versions_raw =
+            "Found Git [Git.Git]\r\nVersion\r\n-------\r\n2.47.1\r\n2.47.0.2\r\n2.46.2\r\n";
+        let versions = parse_winget_versions_table(versions_raw);
+        assert_eq!(versions, vec!["2.47.1", "2.47.0.2", "2.46.2"]);
+
+        let dl = extract_mb_downloaded("   18.5 MB / 64.0 MB").unwrap();
+        assert!((dl - 18.5).abs() < 0.01);
+        let kb = extract_mb_downloaded("  512 KB / 2048 KB").unwrap();
+        assert!((kb - 0.5).abs() < 0.01);
     }
 }

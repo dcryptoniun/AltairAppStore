@@ -1,18 +1,25 @@
 use crate::app::AltairApp;
 use crate::components::{badge_pill, filter_chip};
-use crate::state::{AltairState, ShortcutAction};
+use crate::state::ShortcutAction;
 use altair_core::{
-    BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, TargetArch, UpdateMode,
-    UpdateSchedule,
+    BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, SelfUpdateMode, TargetArch,
+    UpdateMode, UpdateSchedule,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Screen 8: Deep Settings & Customizations.
-pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_settings(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> impl IntoElement {
+    let state = &app_root.state;
     let s = &state.settings;
 
     v_flex()
@@ -52,10 +59,28 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                     v_flex()
                         .gap_1p5()
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Built-in & Custom .toml Themes"),
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Built-in & Custom .toml Themes"),
+                                )
+                                .child({
+                                    let v_imp_thm = view.clone();
+                                    Button::new("set-import-theme")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::Upload)
+                                        .label("Import .toml Theme")
+                                        .on_click(move |_, window, cx| {
+                                            v_imp_thm.update(cx, |app, cx| {
+                                                app.import_custom_theme_file(window, cx)
+                                            });
+                                        })
+                                }),
                         )
                         .child(
                             h_flex()
@@ -162,6 +187,66 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         move |checked, cx| {
                             v.update(cx, |app, cx| {
                                 app.state.settings.reduced_motion = checked;
+                                app.state.save_settings();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .py_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child("Sync Primary Accent with Windows Personalization"),
+                        )
+                        .child(
+                            Switch::new("set-win-accent")
+                                .checked(s.sync_windows_accent)
+                                .on_change({
+                                    let v = view.clone();
+                                    move |val, window, cx| {
+                                        let enabled = *val;
+                                        v.update(cx, |app, cx| {
+                                            app.set_sync_windows_accent(enabled, window, cx);
+                                        });
+                                    }
+                                }),
+                        ),
+                )
+                .child(toggle_row(
+                    "set-fetch-icons",
+                    "Automatically fetch & cache real app icons",
+                    s.auto_fetch_icons,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |checked, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.auto_fetch_icons = checked;
+                                app.state.save_settings();
+                                if checked {
+                                    app.prefetch_catalog_icons(cx);
+                                }
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "set-fetch-shots",
+                    "Automatically fetch & cache app screenshots on Detail view",
+                    s.auto_fetch_screenshots,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |checked, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.auto_fetch_screenshots = checked;
                                 app.state.save_settings();
                                 cx.notify();
                             });
@@ -322,6 +407,58 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                 )
                             }),
                         ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Altair Self-Update"),
+                        )
+                        .children(
+                            [
+                                SelfUpdateMode::AutoDownloadPrompt,
+                                SelfUpdateMode::Notify,
+                                SelfUpdateMode::Manual,
+                            ]
+                            .into_iter()
+                            .map(|mode| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("self-upd-{mode:?}"),
+                                    mode.display_label(),
+                                    s.self_update_mode == mode,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.self_update_mode = mode;
+                                            app.state.save_settings();
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        )
+                        .child({
+                            let v_chk = view.clone();
+                            Button::new("set-check-altair-update")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::RefreshCw)
+                                .label("Check Altair Update")
+                                .on_click(move |_, _, cx| {
+                                    v_chk.update(cx, |app, cx| {
+                                        app.check_for_self_update(true, cx);
+                                        app.navigate(crate::state::Screen::Changelog, cx);
+                                    });
+                                })
+                        }),
                 )
                 .child(toggle_row(
                     "gd-gaming",
@@ -647,7 +784,139 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                             })
                         }
                     },
-                )),
+                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Parallel Queue"),
+                        )
+                        .children([1u8, 2, 3, 4, 5].into_iter().map(|n| {
+                            let v = view.clone();
+                            filter_chip(
+                                &format!("par-{n}"),
+                                &format!("{n} concurrent"),
+                                s.max_parallel_downloads == n,
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    v.update(cx, |app, cx| {
+                                        app.set_max_parallel_downloads(n, cx);
+                                    });
+                                },
+                            )
+                        }))
+                        .child({
+                            let v_clr = view.clone();
+                            Button::new("set-clear-cache")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .label("Clear Cache")
+                                .on_click(move |_, window, cx| {
+                                    v_clr.update(cx, |app, cx| app.clear_app_cache(window, cx));
+                                })
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Cache Limit"),
+                        )
+                        .children([256u32, 512, 1024, 2048].into_iter().map(|mb| {
+                            let v = view.clone();
+                            filter_chip(
+                                &format!("cache-{mb}"),
+                                &format!("{mb} MB"),
+                                s.cache_limit_mb == mb,
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    v.update(cx, |app, cx| app.set_cache_limit_mb(mb, cx));
+                                },
+                            )
+                        })),
+                )
+                .child({
+                    let v_prx = view.clone();
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("HTTP Proxy URL"),
+                        )
+                        .child(div().flex_1().child(Input::new(&app_root.proxy_url_input).cleanable(true)))
+                        .child(
+                            Button::new("set-apply-proxy")
+                                .outline()
+                                .xsmall()
+                                .label("Apply Proxy")
+                                .on_click(move |_, window, cx| {
+                                    v_prx.update(cx, |app, cx| app.apply_proxy_setting(window, cx));
+                                }),
+                        )
+                })
+                .child(toggle_row(
+                    "inst-hooks-enable",
+                    "Enable Pre/Post-Install PowerShell Hooks (runs on Install & Update)",
+                    s.enable_install_hooks,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.enable_install_hooks = c;
+                                app.state.save_settings();
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .when(s.enable_install_hooks, |this| {
+                    let v_hk = view.clone();
+                    this.child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .grid()
+                                    .grid_cols(2)
+                                    .gap_2()
+                                    .child(Input::new(&app_root.pre_hook_input).cleanable(true))
+                                    .child(Input::new(&app_root.post_hook_input).cleanable(true)),
+                            )
+                            .child(
+                                h_flex().justify_end().child(
+                                    Button::new("set-save-hooks")
+                                        .outline()
+                                        .xsmall()
+                                        .label("Save Install Hooks")
+                                        .on_click(move |_, window, cx| {
+                                            v_hk.update(cx, |app, cx| {
+                                                app.save_install_hooks(window, cx);
+                                            });
+                                        }),
+                                ),
+                            ),
+                    )
+                }),
             cx,
         ))
         // 5. Keyboard Shortcuts
@@ -798,7 +1067,9 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                 ))
                 .child({
                     let startup_registered = altair_pm::is_launch_at_login_registered();
+                    let is_elevated = altair_pm::is_running_elevated();
                     let v_test = view.clone();
+                    let v_elev = view.clone();
                     let v_hide = view.clone();
                     let v_quit = view.clone();
                     div()
@@ -812,27 +1083,63 @@ pub fn render_settings(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                 .items_center()
                                 .flex_wrap()
                                 .gap_2()
-                                .child(badge_pill(
-                                    if startup_registered {
-                                        "Windows Startup: Registered"
-                                    } else {
-                                        "Windows Startup: Not Registered"
-                                    },
-                                    if startup_registered {
-                                        cx.theme().accent
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    },
-                                    if startup_registered {
-                                        cx.theme().accent.opacity(0.14)
-                                    } else {
-                                        cx.theme().popover
-                                    },
-                                ))
                                 .child(
                                     h_flex()
                                         .gap_1p5()
                                         .flex_wrap()
+                                        .child(badge_pill(
+                                            if startup_registered {
+                                                "Windows Startup: Registered"
+                                            } else {
+                                                "Windows Startup: Not Registered"
+                                            },
+                                            if startup_registered {
+                                                cx.theme().accent
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            },
+                                            if startup_registered {
+                                                cx.theme().accent.opacity(0.14)
+                                            } else {
+                                                cx.theme().popover
+                                            },
+                                        ))
+                                        .child(badge_pill(
+                                            if is_elevated {
+                                                "Privileges: Administrator"
+                                            } else {
+                                                "Privileges: Standard User"
+                                            },
+                                            if is_elevated {
+                                                cx.theme().success
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            },
+                                            if is_elevated {
+                                                cx.theme().success.opacity(0.14)
+                                            } else {
+                                                cx.theme().popover
+                                            },
+                                        )),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .flex_wrap()
+                                        .when(!is_elevated, |this| {
+                                            this.child(
+                                                Button::new("sys-relaunch-admin")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .icon(IconName::ShieldCheck)
+                                                    .label("Relaunch as Admin")
+                                                    .on_click(move |_, window, cx| {
+                                                        v_elev.update(cx, |app, cx| {
+                                                            app.relaunch_elevated(window, cx);
+                                                        });
+                                                    }),
+                                            )
+                                        })
                                         .child(
                                             Button::new("sys-test-toast")
                                                 .outline()

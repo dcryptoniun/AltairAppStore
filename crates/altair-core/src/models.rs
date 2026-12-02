@@ -405,6 +405,8 @@ pub struct QueueTask {
     pub status: QueueTaskStatus,
     pub progress: f32,
     pub speed_mbps: Option<f32>,
+    #[serde(default)]
+    pub previous_version: Option<String>,
     pub logs: Vec<String>,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,

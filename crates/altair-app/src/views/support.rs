@@ -1,11 +1,23 @@
 use crate::components::{altair_logo, badge_pill};
+use crate::state::AltairState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-/// Screen 9: Ethical Open-Source Support & Donations.
-pub fn render_support(cx: &App) -> impl IntoElement {
+const BUG_REPORT_URL: &str =
+    "https://github.com/dcryptoniun/AltairAppStore/issues/new?template=bug_report.yml";
+const FEATURE_REQUEST_URL: &str =
+    "https://github.com/dcryptoniun/AltairAppStore/issues/new?template=feature_request.yml";
+const APP_SUBMISSION_URL: &str =
+    "https://github.com/dcryptoniun/AltairAppStore/issues/new?template=app_submission.yml";
+const ALL_ISSUES_URL: &str = "https://github.com/dcryptoniun/AltairAppStore/issues";
+
+/// Dedicated Support, Bug Reporting & Feature Request Screen.
+pub fn render_support(state: &AltairState, cx: &App) -> impl IntoElement {
+    let logs_dir = state.paths.logs_dir();
+    let data_dir = state.paths.data_dir.clone();
+
     v_flex()
         .gap_5()
         .w_full()
@@ -15,7 +27,7 @@ pub fn render_support(cx: &App) -> impl IntoElement {
                 .rounded(px(16.0))
                 .bg(cx.theme().popover)
                 .border_1()
-                .border_color(cx.theme().primary.opacity(0.35))
+                .border_color(cx.theme().accent.opacity(0.35))
                 .child(
                     v_flex()
                         .gap_3()
@@ -23,21 +35,21 @@ pub fn render_support(cx: &App) -> impl IntoElement {
                             h_flex()
                                 .gap_4()
                                 .items_center()
-                                .child(altair_logo(56.0))
+                                .child(altair_logo(52.0))
                                 .child(
                                     v_flex()
                                         .gap_1p5()
                                         .child(badge_pill(
-                                            "100% OPEN SOURCE • ZERO TELEMETRY • ZERO ADS",
-                                            cx.theme().success,
-                                            cx.theme().success.opacity(0.16),
+                                            "GITHUB ISSUES • COMMUNITY SUPPORT",
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.16),
                                         ))
                                         .child(
                                             div()
                                                 .text_2xl()
                                                 .font_bold()
                                                 .text_color(cx.theme().foreground)
-                                                .child("Sponsor Altair App Store"),
+                                                .child("Help, Issues & Feature Requests"),
                                         ),
                                 ),
                         )
@@ -45,29 +57,54 @@ pub fn render_support(cx: &App) -> impl IntoElement {
                             div()
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
-                                .max_w(px(700.0))
-                                .child("Altair is independent, open-source software built in pure Rust with GPUI. Every feature is unlocked forever—no paywalls, no nagging popups, and no telemetry."),
+                                .max_w(px(720.0))
+                                .child("Found a bug, installer hiccup, or have an idea to make Altair better? Open a structured ticket directly on GitHub—every report is read and tracked."),
                         ),
                 ),
         )
         .child(
             div()
                 .grid()
-                .grid_cols(3)
+                .grid_cols(2)
                 .gap_4()
-                .child(funding_card(
-                    "Windows Code Signing",
-                    "Funds OV/Trusted Signing certificates so Windows SmartScreen trusts Altair releases out of the box.",
+                .child(action_card(
+                    "sup-card-bug",
+                    "Report a Bug / Issue",
+                    "Report crashes, WinGet/Scoop parsing errors, UI glitches, or startup issues using the Bug Report template.",
+                    "Open Bug Report Form",
+                    IconName::Bug,
+                    true,
+                    BUG_REPORT_URL,
                     cx,
                 ))
-                .child(funding_card(
-                    "Zero-Cost Catalog Infra",
-                    "Covers domain registration, CDN edge mirrors for catalog.sqlite.zst, and automated CI builds.",
+                .child(action_card(
+                    "sup-card-feat",
+                    "Request a Feature",
+                    "Propose new storefront features, keyboard workflows, package manager options, or Starter Pack improvements.",
+                    "Open Feature Request Form",
+                    IconName::Sparkles,
+                    true,
+                    FEATURE_REQUEST_URL,
                     cx,
                 ))
-                .child(funding_card(
-                    "Maintainer Time",
-                    "Supports ongoing WinGet/Scoop compatibility updates, curated app reviews, and new Windows features.",
+                .child(action_card(
+                    "sup-card-app",
+                    "Suggest a Curated App",
+                    "Recommend an awesome free/open-source Windows app or utility for Altair's curated catalog.",
+                    "Submit App Suggestion",
+                    IconName::Package,
+                    false,
+                    APP_SUBMISSION_URL,
+                    cx,
+                ))
+                .child(action_card(
+                    "sup-card-all",
+                    "Browse Open Issues",
+                    "Check existing discussions, known issues, and active roadmap fixes on GitHub before posting.",
+                    "View All GitHub Issues",
+                    IconName::Github,
+                    false,
+                    ALL_ISSUES_URL,
                     cx,
                 )),
         )
@@ -85,31 +122,46 @@ pub fn render_support(cx: &App) -> impl IntoElement {
                         .flex_wrap()
                         .gap_3()
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Every contribution directly supports code signing and open-source maintenance."),
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Local Diagnostics & Documentation"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "Altair v{} • App Data: {}",
+                                            env!("CARGO_PKG_VERSION"),
+                                            data_dir.display()
+                                        )),
+                                ),
                         )
                         .child(
                             h_flex()
                                 .gap_2()
                                 .flex_wrap()
                                 .child(
-                                    Button::new("sup-gh")
-                                        .primary()
-                                        .icon(IconName::Heart)
-                                        .label("Sponsor on GitHub")
-                                        .on_click(|_, _, cx| {
-                                            cx.open_url("https://github.com/sponsors/dcryptoniun")
+                                    Button::new("sup-open-logs")
+                                        .outline()
+                                        .icon(IconName::FolderOpen)
+                                        .label("Open Logs Folder")
+                                        .on_click(move |_, _, cx| {
+                                            cx.open_with_system(&logs_dir);
                                         }),
                                 )
                                 .child(
-                                    Button::new("sup-bmc")
+                                    Button::new("sup-open-docs")
                                         .outline()
-                                        .icon(IconName::Coffee)
-                                        .label("Buy Me a Coffee")
+                                        .icon(IconName::Globe)
+                                        .label("Website & Docs (altair.gerstudio.com)")
                                         .on_click(|_, _, cx| {
-                                            cx.open_url("https://buymeacoffee.com/mayankmeena")
+                                            cx.open_url("https://altair.gerstudio.com/docs");
                                         }),
                                 ),
                         ),
@@ -117,7 +169,26 @@ pub fn render_support(cx: &App) -> impl IntoElement {
         )
 }
 
-fn funding_card(title: &str, desc: &str, cx: &App) -> Div {
+#[allow(clippy::too_many_arguments)]
+fn action_card(
+    id: &'static str,
+    title: &str,
+    desc: &str,
+    btn_label: &str,
+    icon: IconName,
+    primary_style: bool,
+    target_url: &'static str,
+    cx: &App,
+) -> Div {
+    let btn = Button::new(SharedString::from(format!("{id}-btn")))
+        .icon(icon)
+        .label(btn_label.to_string());
+    let btn = if primary_style {
+        btn.primary()
+    } else {
+        btn.outline()
+    };
+
     div()
         .p_5()
         .rounded(px(12.0))
@@ -126,19 +197,29 @@ fn funding_card(title: &str, desc: &str, cx: &App) -> Div {
         .border_color(cx.theme().border)
         .child(
             v_flex()
-                .gap_2()
+                .gap_3()
+                .justify_between()
                 .child(
-                    div()
-                        .text_base()
-                        .font_semibold()
-                        .text_color(cx.theme().foreground)
-                        .child(title.to_string()),
+                    v_flex()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(title.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(desc.to_string()),
+                        ),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(desc.to_string()),
+                    h_flex()
+                        .justify_start()
+                        .child(btn.on_click(move |_, _, cx| cx.open_url(target_url))),
                 ),
         )
 }

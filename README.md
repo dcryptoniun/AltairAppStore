@@ -3,6 +3,10 @@
   <h1>Altair App Store</h1>
   <p><strong>A fast, GPU-accelerated, 100% open-source Windows App Store built in pure Rust with GPUI.</strong></p>
   <p>
+    <a href="https://github.com/dcryptoniun/AltairAppStore/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Release-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest Release" /></a>
+    <a href="https://altair.gerstudio.com"><img src="https://img.shields.io/badge/Website-altair.gerstudio.com-1F2937?style=for-the-badge" alt="Official Website" /></a>
+  </p>
+  <p>
     <a href="https://github.com/dcryptoniun/AltairAppStore/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dcryptoniun/AltairAppStore/ci.yml?branch=main&label=CI" alt="CI Status" /></a>
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4" alt="Windows 10 / 11" />
     <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-orange" alt="Built with Rust + GPUI" />
@@ -30,14 +34,19 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 | :---: | :---: |
 | <img src="screenshots/library.png" alt="Altair Installed Library" width="440" /> | <img src="screenshots/updates.png" alt="Altair Updates Center" width="440" /> |
 
+<p align="center">
+  <img src="screenshots/settings.png" alt="Altair Settings & Customization" width="440" />
+</p>
+
 ## Key Features
 
-- **Curated Storefront First, Full WinGet Live Search Second:** Canonical entries across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), SQLite **FTS5** + spaceless search over full `source2.msix` indexes, and automatic live `winget search` discovery.
+- **Curated Storefront First, Full WinGet Live Search Second:** Canonical entries across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), SQLite **FTS5** + spaceless search over full `source2.msix` indexes, automatic live `winget search` discovery, cached real app icons, and on-demand App Detail screenshots with a Lightbox viewer.
 - **True Native Performance:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, collapsible sidebar, configurable shortcuts, and `Ctrl+K` Command Palette.
-- **One-Click Starter Packs & `.toml` PC Snapshots:** Install curated stacks (*Fresh Windows Essentials*, *Privacy Hardened Setup*, *Developer Workstation*, *Creator & Streamer Studio*) or export/restore your installed setup as a `.toml` bundle.
-- **Unified Library, Updates Center & Smart Guards:** Fast startup detection via Windows Registry ARP merged with `winget` / `scoop` / `choco`, bulk update/uninstall actions, version pinning, skip/ignore controls, running-process detection, Windows Smart Guards (Gaming/Fullscreen, Metered Network, Battery Saver, Quiet Hours), and a **Clean Uninstall Leftover Scanner**.
-- **System Tray, Auto-Start & Windows Notification Center:** Minimize to tray on close, optional sign-in auto-start (`--minimized` / Window mode), and native Windows Action Center notifications alongside streamed terminal logs in the Activity Queue.
-- **Themeable & Ethical Open Source:** 6 built-in `.toml` themes (*Altair Midnight OLED*, *Fluent Mica Dark/Light*, *Catppuccin Mocha*, *Tokyo Night*, *Nord*), custom `.toml` theme loading, zero telemetry, zero ads, and zero paywalled features.
+- **Starter Packs, Custom User Packs & `.toml` PC Snapshots:** Install curated stacks (*Fresh Windows Essentials*, *Privacy Hardened Setup*, *Developer Workstation*, *Creator & Streamer Studio*), build your own custom app packs, save/share them as `.toml` files, import any pack or GitHub Gist to install all apps in one go, and export full PC snapshots.
+- **Unified Library, Updates Center & Smart Guards:** Fast startup detection via Windows Registry ARP merged with `winget` / `scoop` / `choco`, one-click **Launch** button, bulk update/uninstall actions, version pinning, skip/ignore controls, inline release notes, queue Pause/Resume, download speed & Rollback, running-process detection, Windows Smart Guards (Gaming/Fullscreen, Metered Network, Battery Saver, Quiet Hours), and a **Clean Uninstall Leftover Scanner**.
+- **In-App Self-Updater & Changelog:** Automatically checks GitHub Releases for newer Altair builds (`Auto-Download & Prompt`, `Notify Only`, or `Manual`), verifies SHA-256 checksums against `SHA256SUMS.txt`, prompts to install & restart for both Setup Installer and Portable builds, and includes a built-in **Changelog** screen.
+- **System Tray, Auto-Start & Windows Notification Center:** Minimize to tray on close, Windows sign-in auto-start enabled by default (`StartupApproved`-aware), elevated setup post-install launch option, and native Windows Action Center notifications alongside streamed terminal logs in the Activity Queue.
+- **Themeable & Ethical Open Source:** 6 built-in `.toml` themes (*Altair Midnight OLED*, *Fluent Mica Dark/Light*, *Catppuccin Mocha*, *Tokyo Night*, *Nord*), live Windows accent color sync, custom `.toml` theme loading, zero telemetry, zero ads, and zero paywalled features.
 
 ## Architecture
 

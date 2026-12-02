@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::badge_pill;
 use crate::state::AltairState;
-use altair_core::QueueTaskStatus;
+use altair_core::{QueueTaskKind, QueueTaskStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -16,6 +16,7 @@ use gpui_kit::*;
 pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let v_drawer = view.clone();
     let v_clear = view.clone();
+    let v_pause = view.clone();
 
     let combined_logs: String = state
         .queue
@@ -59,6 +60,22 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                 .child(
                     h_flex()
                         .gap_2()
+                        .child({
+                            let is_paused = state.queue_paused;
+                            Button::new("queue-pause-resume")
+                                .outline()
+                                .small()
+                                .label(if is_paused {
+                                    "Resume Queue"
+                                } else {
+                                    "Pause Queue"
+                                })
+                                .on_click(move |_, _, cx| {
+                                    v_pause.update(cx, |app, cx| {
+                                        app.set_queue_paused(!is_paused, cx);
+                                    });
+                                })
+                        })
                         .child(
                             Button::new("queue-toggle-logs")
                                 .outline()
@@ -155,10 +172,49 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 .gap_2()
                                                 .items_center()
                                                 .child(badge_pill(
-                                                    &format!("{status_label} ({:.0}%)", task.progress),
+                                                    &match task.speed_mbps {
+                                                        Some(spd) if task.status.is_active() => {
+                                                            format!(
+                                                                "{status_label} ({:.0}% • {spd:.1} MB/s)",
+                                                                task.progress
+                                                            )
+                                                        }
+                                                        _ => format!(
+                                                            "{status_label} ({:.0}%)",
+                                                            task.progress
+                                                        ),
+                                                    },
                                                     status_color,
                                                     status_color.opacity(0.16),
                                                 ))
+                                                .when(
+                                                    task.status == QueueTaskStatus::Completed
+                                                        && task.kind == QueueTaskKind::Update
+                                                        && task.previous_version.is_some(),
+                                                    |this| {
+                                                        let tid = task.id;
+                                                        let prev_v = task
+                                                            .previous_version
+                                                            .clone()
+                                                            .unwrap_or_default();
+                                                        let v_rb = view.clone();
+                                                        this.child(
+                                                            Button::new(SharedString::from(
+                                                                format!("q-rb-{tid}"),
+                                                            ))
+                                                            .outline()
+                                                            .xsmall()
+                                                            .label(format!("Rollback v{prev_v}"))
+                                                            .on_click(move |_, window, cx| {
+                                                                v_rb.update(cx, |app, cx| {
+                                                                    app.rollback_task(
+                                                                        tid, window, cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                        )
+                                                    },
+                                                )
                                                 .when(task.status.is_active(), |this| {
                                                     let tid = task.id;
                                                     let v_cancel = view.clone();

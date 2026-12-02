@@ -210,10 +210,15 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let v_upd = view.clone();
                     let v_skip = view.clone();
                     let v_ign = view.clone();
+                    let v_notes = view.clone();
                     let pkg1 = pkg_id.clone();
                     let pkg2 = pkg_id.clone();
                     let pkg3 = pkg_id.clone();
+                    let pkg4 = pkg_id.clone();
                     let av2 = avail.clone();
+                    let expanded_notes = state.expanded_update_notes.contains(&pkg_id);
+                    let notes_text = state.update_release_notes.get(&pkg_id).cloned();
+                    let loading_notes = state.loading_update_notes.as_deref() == Some(&pkg_id);
 
                     div()
                         .px_4()
@@ -279,6 +284,18 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             h_flex()
                                                 .gap_1p5()
                                                 .child(
+                                                    Button::new(SharedString::from(format!("upd-notes-{pkg_id}")))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label(if expanded_notes { "Hide Notes" } else { "Release Notes" })
+                                                        .on_click(move |_, _, cx| {
+                                                            let p = pkg4.clone();
+                                                            v_notes.update(cx, |this, cx| {
+                                                                this.toggle_update_notes(&p, cx)
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
                                                     Button::new(SharedString::from(format!("upd-skip-{pkg_id}")))
                                                         .ghost()
                                                         .xsmall()
@@ -324,6 +341,24 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         Progress::new(SharedString::from(format!("upd-prog-{pkg_id}")))
                                             .loading(task.progress <= 0.5)
                                             .value(task.progress),
+                                    )
+                                })
+                                .when(expanded_notes, |this| {
+                                    this.child(
+                                        div()
+                                            .p_3()
+                                            .rounded(px(8.0))
+                                            .bg(cx.theme().secondary)
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(if loading_notes {
+                                                "Loading release notes...".to_string()
+                                            } else {
+                                                notes_text.unwrap_or_else(|| {
+                                                    "No changelog notes published for this release."
+                                                        .to_string()
+                                                })
+                                            }),
                                     )
                                 }),
                         )

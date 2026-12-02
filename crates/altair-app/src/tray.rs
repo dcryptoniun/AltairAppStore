@@ -115,13 +115,18 @@ pub fn hide_main_window(_hwnd_val: isize) {}
 #[cfg(windows)]
 pub fn restore_main_window(hwnd_val: isize) {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    };
 
     if hwnd_val != 0 {
         let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
         // SAFETY: Valid HWND belonging to the current process's main GPUI window.
         unsafe {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
             let _ = SetForegroundWindow(hwnd);
         }
     }

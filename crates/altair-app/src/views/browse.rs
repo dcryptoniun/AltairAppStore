@@ -338,6 +338,7 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                     render_app_card(
                         "browse",
                         app,
+                        state.icon_paths.get(&app.slug).map(|p| p.as_path()),
                         installed,
                         active_task,
                         compact,

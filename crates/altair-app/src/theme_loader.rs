@@ -37,10 +37,11 @@ pub fn find_theme<'a>(themes: &'a [AltairThemeDef], name: &str) -> &'a AltairThe
         .unwrap_or(&themes[0])
 }
 
-/// Applies an `AltairThemeDef` and backdrop mode to GPUI Component's global `Theme`.
+/// Applies an `AltairThemeDef`, backdrop mode, and optional Windows DWM system accent to GPUI Component's global `Theme`.
 pub fn apply_theme(
     def: &AltairThemeDef,
     backdrop: BackdropMode,
+    sync_windows_accent: bool,
     window: Option<&mut Window>,
     cx: &mut App,
 ) {
@@ -56,7 +57,12 @@ pub fn apply_theme(
     let border = hex_to_hsla(&def.colors.border, 0xFFFF_FF18);
     let fg = hex_to_hsla(&def.colors.foreground, 0xF8FA_FCFF);
     let muted_fg = hex_to_hsla(&def.colors.muted_foreground, 0x94A3_B8FF);
-    let primary = hex_to_hsla(&def.colors.primary, 0x6366_F1FF);
+    let base_primary = hex_to_hsla(&def.colors.primary, 0x6366_F1FF);
+    let primary = if sync_windows_accent {
+        read_windows_dwm_accent().unwrap_or(base_primary)
+    } else {
+        base_primary
+    };
     let primary_fg = hex_to_hsla(&def.colors.primary_foreground, 0xFFFF_FFFF);
     let accent = hex_to_hsla(&def.colors.accent, 0x22D3_EEFF);
     let accent_fg = hex_to_hsla(&def.colors.accent_foreground, 0x041E_2BFF);
@@ -120,9 +126,45 @@ fn hex_to_hsla(hex: &str, fallback: u32) -> Hsla {
     rgba(val).into()
 }
 
+/// Converts a Windows `HKCU\Software\Microsoft\Windows\DWM\AccentColor` ABGR `u32` into opaque RGBA `u32`.
+pub fn dwm_abgr_to_rgba_u32(abgr: u32) -> u32 {
+    let r = abgr & 0xFF;
+    let g = (abgr >> 8) & 0xFF;
+    let b = (abgr >> 16) & 0xFF;
+    (r << 24) | (g << 16) | (b << 8) | 0xFF
+}
+
+/// Reads Windows DWM `AccentColor` from the current user registry when available.
+#[cfg(windows)]
+pub fn read_windows_dwm_accent() -> Option<Hsla> {
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let dwm = hkcu
+        .open_subkey_with_flags(r"Software\Microsoft\Windows\DWM", KEY_READ)
+        .ok()?;
+    let abgr: u32 = dwm
+        .get_value("AccentColor")
+        .or_else(|_| dwm.get_value("ColorizationColor"))
+        .ok()?;
+    Some(rgba(dwm_abgr_to_rgba_u32(abgr)).into())
+}
+
+#[cfg(not(windows))]
+pub fn read_windows_dwm_accent() -> Option<Hsla> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dwm_abgr_color_converts_to_rgba() {
+        // ABGR 0xFF_E0_70_20 => R=0x20, G=0x70, B=0xE0, A=0xFF => 0x2070E0FF
+        assert_eq!(dwm_abgr_to_rgba_u32(0xFF_E0_70_20), 0x2070_E0FF);
+    }
 
     #[test]
     fn builtin_themes_parse_with_valid_hex_colors() {
