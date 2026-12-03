@@ -1,6 +1,9 @@
-use altair_core::{AltairThemeDef, BackdropMode, ThemePolarity, parse_hex_u32_rgba};
+use altair_core::{
+    AltairSettings, AltairThemeDef, BackdropMode, ThemePolarity, contrast_foreground_hex,
+    normalize_hex_color, parse_hex_u32_rgba,
+};
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, Window, WindowBackgroundAppearance, rgb, rgba};
+use gpui_kit::{App, Hsla, Window, WindowBackgroundAppearance, px, rgb, rgba};
 use std::path::Path;
 
 const BUILTIN_THEMES: &[&str] = &[
@@ -37,11 +40,11 @@ pub fn find_theme<'a>(themes: &'a [AltairThemeDef], name: &str) -> &'a AltairThe
         .unwrap_or(&themes[0])
 }
 
-/// Applies an `AltairThemeDef`, backdrop mode, and optional Windows DWM system accent to GPUI Component's global `Theme`.
+/// Applies an `AltairThemeDef`, backdrop, custom/DWM accent, UI scale, and notification placement
+/// to GPUI Component's global `Theme`.
 pub fn apply_theme(
     def: &AltairThemeDef,
-    backdrop: BackdropMode,
-    sync_windows_accent: bool,
+    settings: &AltairSettings,
     window: Option<&mut Window>,
     cx: &mut App,
 ) {
@@ -58,18 +61,32 @@ pub fn apply_theme(
     let fg = hex_to_hsla(&def.colors.foreground, 0xF8FA_FCFF);
     let muted_fg = hex_to_hsla(&def.colors.muted_foreground, 0x94A3_B8FF);
     let base_primary = hex_to_hsla(&def.colors.primary, 0x6366_F1FF);
-    let primary = if sync_windows_accent {
-        read_windows_dwm_accent().unwrap_or(base_primary)
+    let base_primary_fg = hex_to_hsla(&def.colors.primary_foreground, 0xFFFF_FFFF);
+
+    let custom_hex = settings
+        .custom_accent_hex
+        .as_deref()
+        .and_then(normalize_hex_color);
+    let (primary, primary_fg) = if let Some(hex) = custom_hex {
+        let fg_hex = contrast_foreground_hex(&hex);
+        (
+            hex_to_hsla(&hex, 0x6366_F1FF),
+            hex_to_hsla(fg_hex, 0xFFFF_FFFF),
+        )
+    } else if settings.sync_windows_accent
+        && let Some((dwm_hsla, dwm_fg)) = read_windows_dwm_accent_with_fg()
+    {
+        (dwm_hsla, dwm_fg)
     } else {
-        base_primary
+        (base_primary, base_primary_fg)
     };
-    let primary_fg = hex_to_hsla(&def.colors.primary_foreground, 0xFFFF_FFFF);
     let accent = hex_to_hsla(&def.colors.accent, 0x22D3_EEFF);
     let accent_fg = hex_to_hsla(&def.colors.accent_foreground, 0x041E_2BFF);
     let success = hex_to_hsla(&def.colors.success, 0x22C5_5EFF);
     let warning = hex_to_hsla(&def.colors.warning, 0xF59E_0BFF);
     let danger = hex_to_hsla(&def.colors.danger, 0xEF44_44FF);
 
+    let backdrop = settings.backdrop;
     // For Mica/Acrylic, slightly lower the root background opacity so desktop tint shows through
     let window_bg = match backdrop {
         BackdropMode::Mica => bg.opacity(0.86),
@@ -77,8 +94,14 @@ pub fn apply_theme(
         BackdropMode::Solid => bg,
     };
 
+    let scale = settings.sanitized_font_scale();
+    let placement = crate::toasts::to_gpui_anchor(settings.notification_placement);
+
     Theme::update(cx, |theme| {
         theme.mode = mode;
+        theme.font_size = px(16.0 * scale);
+        theme.mono_font_size = px(13.0 * scale);
+        theme.notification.placement = placement;
         theme.colors.background = window_bg;
         theme.colors.foreground = fg;
         theme.colors.popover = surface;
@@ -134,9 +157,9 @@ pub fn dwm_abgr_to_rgba_u32(abgr: u32) -> u32 {
     (r << 24) | (g << 16) | (b << 8) | 0xFF
 }
 
-/// Reads Windows DWM `AccentColor` from the current user registry when available.
+/// Reads Windows DWM `AccentColor` alongside a readable foreground contrast color.
 #[cfg(windows)]
-pub fn read_windows_dwm_accent() -> Option<Hsla> {
+pub fn read_windows_dwm_accent_with_fg() -> Option<(Hsla, Hsla)> {
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 
@@ -148,11 +171,16 @@ pub fn read_windows_dwm_accent() -> Option<Hsla> {
         .get_value("AccentColor")
         .or_else(|_| dwm.get_value("ColorizationColor"))
         .ok()?;
-    Some(rgba(dwm_abgr_to_rgba_u32(abgr)).into())
+    let rgba_u32 = dwm_abgr_to_rgba_u32(abgr);
+    let r = ((rgba_u32 >> 24) & 0xFF) as u8;
+    let g = ((rgba_u32 >> 16) & 0xFF) as u8;
+    let b = ((rgba_u32 >> 8) & 0xFF) as u8;
+    let fg_hex = contrast_foreground_hex(&format!("#{r:02X}{g:02X}{b:02X}"));
+    Some((rgba(rgba_u32).into(), hex_to_hsla(fg_hex, 0xFFFF_FFFF)))
 }
 
 #[cfg(not(windows))]
-pub fn read_windows_dwm_accent() -> Option<Hsla> {
+pub fn read_windows_dwm_accent_with_fg() -> Option<(Hsla, Hsla)> {
     None
 }
 

@@ -120,6 +120,64 @@ pub enum CardDensity {
     Spacious,
 }
 
+/// Screen corner or center-edge anchor for in-app toast notifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotificationPlacement {
+    #[default]
+    TopRight,
+    TopLeft,
+    TopCenter,
+    BottomRight,
+    BottomLeft,
+    BottomCenter,
+}
+
+impl NotificationPlacement {
+    pub const fn all() -> [Self; 6] {
+        [
+            Self::TopLeft,
+            Self::TopCenter,
+            Self::TopRight,
+            Self::BottomLeft,
+            Self::BottomCenter,
+            Self::BottomRight,
+        ]
+    }
+
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::TopRight => "Top Right",
+            Self::TopLeft => "Top Left",
+            Self::TopCenter => "Top Center",
+            Self::BottomRight => "Bottom Right",
+            Self::BottomLeft => "Bottom Left",
+            Self::BottomCenter => "Bottom Center",
+        }
+    }
+}
+
+/// Saved presentation mode of the main desktop window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowModeState {
+    #[default]
+    Windowed,
+    Maximized,
+    Fullscreen,
+}
+
+/// Last known non-minimized window bounds and mode persisted across runs.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlacementState {
+    #[serde(default)]
+    pub mode: WindowModeState,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 /// Resolved filesystem paths for Altair (`%LocalAppData%\com.dc.Altair` or portable side-by-side).
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -293,6 +351,10 @@ const fn default_true() -> bool {
     true
 }
 
+const fn default_notification_duration() -> u8 {
+    5
+}
+
 /// Complete user configuration persisted in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -305,6 +367,8 @@ pub struct AltairSettings {
     pub card_density: CardDensity,
     pub font_scale: f32,
     pub reduced_motion: bool,
+    #[serde(default = "default_true")]
+    pub respect_os_reduced_motion: bool,
     pub sidebar_collapsed: bool,
 
     // Package Managers
@@ -318,6 +382,8 @@ pub struct AltairSettings {
     // Auto-Updates & Smart Guards
     pub update_mode: UpdateMode,
     pub update_schedule: UpdateSchedule,
+    #[serde(default)]
+    pub background_scheduler_enabled: bool,
     pub pause_on_gaming_fullscreen: bool,
     pub pause_on_metered_network: bool,
     pub pause_on_low_battery: bool,
@@ -339,7 +405,7 @@ pub struct AltairSettings {
     #[serde(default)]
     pub post_install_hook: Option<String>,
 
-    // Network & Performance
+    // Network, Catalog Sync & Performance
     pub max_parallel_downloads: u8,
     pub proxy_url: Option<String>,
     pub cache_limit_mb: u32,
@@ -347,16 +413,26 @@ pub struct AltairSettings {
     pub auto_fetch_icons: bool,
     #[serde(default = "default_true")]
     pub auto_fetch_screenshots: bool,
+    #[serde(default)]
+    pub catalog_manifest_url: Option<String>,
+    #[serde(default)]
+    pub synced_catalog_version: Option<String>,
 
-    // System Integration
+    // System Integration & Window State
     pub start_minimized_to_tray: bool,
     pub minimize_to_tray_on_close: bool,
     pub launch_at_login: bool,
     pub toast_notifications: bool,
     #[serde(default)]
+    pub notification_placement: NotificationPlacement,
+    #[serde(default = "default_notification_duration")]
+    pub notification_duration_secs: u8,
+    #[serde(default)]
     pub self_update_mode: SelfUpdateMode,
     #[serde(default)]
     pub skipped_self_version: Option<String>,
+    #[serde(default)]
+    pub window_placement: Option<WindowPlacementState>,
     pub shortcuts: KeyboardShortcuts,
 
     // User state lists
@@ -375,6 +451,7 @@ impl Default for AltairSettings {
             card_density: CardDensity::Comfortable,
             font_scale: 1.0,
             reduced_motion: false,
+            respect_os_reduced_motion: true,
             sidebar_collapsed: false,
 
             enable_winget: true,
@@ -391,6 +468,7 @@ impl Default for AltairSettings {
 
             update_mode: UpdateMode::Notify,
             update_schedule: UpdateSchedule::Every6Hours,
+            background_scheduler_enabled: false,
             pause_on_gaming_fullscreen: true,
             pause_on_metered_network: true,
             pause_on_low_battery: true,
@@ -413,13 +491,18 @@ impl Default for AltairSettings {
             cache_limit_mb: 512,
             auto_fetch_icons: true,
             auto_fetch_screenshots: true,
+            catalog_manifest_url: None,
+            synced_catalog_version: None,
 
             start_minimized_to_tray: false,
             minimize_to_tray_on_close: true,
             launch_at_login: true,
             toast_notifications: true,
+            notification_placement: NotificationPlacement::TopRight,
+            notification_duration_secs: 5,
             self_update_mode: SelfUpdateMode::AutoDownloadPrompt,
             skipped_self_version: None,
+            window_placement: None,
             shortcuts: KeyboardShortcuts::default(),
 
             pinned_packages: Vec::new(),
@@ -430,6 +513,20 @@ impl Default for AltairSettings {
 }
 
 impl AltairSettings {
+    /// Returns `font_scale` safely clamped to the supported UI range (`0.90..=1.15`).
+    pub fn sanitized_font_scale(&self) -> f32 {
+        if self.font_scale.is_finite() {
+            self.font_scale.clamp(0.90, 1.15)
+        } else {
+            1.0
+        }
+    }
+
+    /// Returns toast auto-hide duration in seconds (`2..=15`).
+    pub fn sanitized_notification_duration(&self) -> u64 {
+        u64::from(self.notification_duration_secs.clamp(2, 15))
+    }
+
     /// Loads settings from `path`, returning defaults if the file does not exist yet.
     pub fn load(path: &Path) -> Result<Self> {
         if !path.exists() {

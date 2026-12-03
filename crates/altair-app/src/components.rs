@@ -29,16 +29,42 @@ pub fn altair_logo(size_px: f32) -> Img {
         .rounded(px((size_px * 0.22).max(4.0)))
 }
 
-/// Renders a cached PNG application icon when available, falling back to a crisp monogram squircle.
-pub fn app_squircle_icon_with_cache(
-    app: &CatalogApp,
+/// Computes a crisp 1–2 uppercase character monogram and deterministic palette bucket for any app name.
+pub fn name_monogram_and_bucket(name: &str) -> (String, usize) {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let monogram = if words.len() >= 2 {
+        let mut s = String::with_capacity(2);
+        if let Some(c) = words[0].chars().next() {
+            s.push(c.to_ascii_uppercase());
+        }
+        if let Some(c) = words[1].chars().next() {
+            s.push(c.to_ascii_uppercase());
+        }
+        if s.is_empty() { "A".to_string() } else { s }
+    } else {
+        let trimmed = name.trim();
+        let mut s = String::with_capacity(2);
+        for c in trimmed.chars().take(2) {
+            s.push(c.to_ascii_uppercase());
+        }
+        if s.is_empty() { "A".to_string() } else { s }
+    };
+    let hash = name.bytes().fold(5381_usize, |acc, b| {
+        acc.wrapping_mul(33).wrapping_add(b as usize)
+    });
+    (monogram, hash % SQUIRCLE_PALETTE.len())
+}
+
+/// Shared icon renderer used across Catalog, Library, Updates, and Queue views.
+fn render_squircle_icon(
+    monogram: String,
+    bucket: usize,
     cached_icon: Option<&std::path::Path>,
     size_px: f32,
 ) -> Div {
     let radius = (size_px * 0.24).max(8.0);
-    if let Some(path) = cached_icon
-        && path.is_file()
-    {
+    // `state.icon_paths` only contains validated PNG paths, avoiding per-frame `stat()` calls.
+    if let Some(path) = cached_icon {
         return div()
             .w(px(size_px))
             .h(px(size_px))
@@ -57,14 +83,8 @@ pub fn app_squircle_icon_with_cache(
                     .rounded(px((radius - 2.0).max(4.0))),
             );
     }
-    app_squircle_icon(app, size_px)
-}
-
-/// Renders a crisp squircle application icon with deterministic monogram & accent fill.
-pub fn app_squircle_icon(app: &CatalogApp, size_px: f32) -> Div {
-    let (bg_hex, fg_hex) = SQUIRCLE_PALETTE[app.accent_bucket()];
-    let radius = (size_px * 0.24).max(8.0);
-    let font_size = (size_px * 0.36).max(12.0);
+    let (bg_hex, fg_hex) = SQUIRCLE_PALETTE[bucket % SQUIRCLE_PALETTE.len()];
+    let font_size = (size_px * 0.36).max(11.0);
     div()
         .w(px(size_px))
         .h(px(size_px))
@@ -79,7 +99,32 @@ pub fn app_squircle_icon(app: &CatalogApp, size_px: f32) -> Div {
         .text_color(rgba(fg_hex))
         .text_size(px(font_size))
         .font_bold()
-        .child(app.monogram())
+        .child(monogram)
+}
+
+/// Renders a cached PNG application icon when available, falling back to a crisp monogram squircle.
+pub fn app_squircle_icon_with_cache(
+    app: &CatalogApp,
+    cached_icon: Option<&std::path::Path>,
+    size_px: f32,
+) -> Div {
+    render_squircle_icon(app.monogram(), app.accent_bucket(), cached_icon, size_px)
+}
+
+/// Renders a cached PNG icon or deterministic monogram squircle for any named app (e.g. Library/Updates/Queue).
+pub fn installed_app_icon_with_cache(
+    name: &str,
+    cached_icon: Option<&std::path::Path>,
+    size_px: f32,
+) -> Div {
+    let (monogram, bucket) = name_monogram_and_bucket(name);
+    render_squircle_icon(monogram, bucket, cached_icon, size_px)
+}
+
+/// Renders a crisp squircle application icon with deterministic monogram & accent fill.
+#[allow(dead_code)]
+pub fn app_squircle_icon(app: &CatalogApp, size_px: f32) -> Div {
+    render_squircle_icon(app.monogram(), app.accent_bucket(), None, size_px)
 }
 
 /// Renders a compact pill badge (e.g., `FOSS`, `Portable`, `WinGet`).
@@ -95,7 +140,7 @@ pub fn badge_pill(label: &str, text_color: Hsla, bg_color: Hsla) -> Div {
         .child(label.to_string())
 }
 
-/// Applies a subtle fade + vertical slide-in entrance transition unless `reduced_motion` is enabled.
+/// Applies a subtle fade + gentle vertical slide-in entrance transition unless reduced motion is active.
 pub fn animate_enter(
     id: impl Into<SharedString>,
     reduced_motion: bool,
@@ -106,7 +151,7 @@ pub fn animate_enter(
     } else {
         EffectTransition::new(Duration::from_millis(160))
             .ease(ease_out_cubic)
-            .slide_y(px(8.0), px(0.0))
+            .slide_y(px(5.0), px(0.0))
             .fade(0.0, 1.0)
             .apply(element, id.into())
             .into_any_element()
@@ -122,7 +167,7 @@ pub fn animate_fade(
     if reduced_motion {
         element.into_any_element()
     } else {
-        EffectTransition::new(Duration::from_millis(140))
+        EffectTransition::new(Duration::from_millis(150))
             .ease(ease_out_cubic)
             .fade(0.0, 1.0)
             .apply(element, id.into())
@@ -413,4 +458,24 @@ pub fn filter_chip(
                 .when_some(icon, |this, ic| this.child(Icon::new(ic).small()))
                 .child(label.to_string()),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::name_monogram_and_bucket;
+
+    #[test]
+    fn monogram_extracts_initials_and_stable_bucket() {
+        let (m1, b1) = name_monogram_and_bucket("Visual Studio Code");
+        let (m2, b2) = name_monogram_and_bucket("Visual Studio Code");
+        assert_eq!(m1, "VS");
+        assert_eq!(m1, m2);
+        assert_eq!(b1, b2);
+
+        let (single, _) = name_monogram_and_bucket("7zip");
+        assert_eq!(single, "7Z");
+
+        let (empty, _) = name_monogram_and_bucket("   ");
+        assert_eq!(empty, "A");
+    }
 }

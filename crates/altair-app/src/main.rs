@@ -7,10 +7,13 @@ mod media;
 mod notifications;
 mod state;
 mod theme_loader;
+mod toasts;
 mod tray;
 mod views;
 
-use altair_core::{AltairSettings, AppPaths};
+use altair_catalog::CatalogDb;
+use altair_core::{AltairSettings, AppPaths, UpdateMode, WindowModeState, WindowPlacementState};
+use altair_pm::{PackageProvider, WingetProvider};
 use app::AltairApp;
 use gpui_kit::assets::AllAssets;
 use gpui_kit::component::TitleBar;
@@ -45,6 +48,163 @@ impl AssetSource for AltairAssets {
     }
 }
 
+/// Resolves initial `WindowBounds` from saved placement if visible on an attached display,
+/// or falls back cleanly to a centered default size while preserving `Maximized` / `Fullscreen` mode.
+pub(crate) fn resolve_window_bounds_for_displays(
+    saved: Option<WindowPlacementState>,
+    display_bounds: &[Bounds<Pixels>],
+    fallback_bounds: Bounds<Pixels>,
+) -> WindowBounds {
+    let Some(wp) = saved else {
+        return WindowBounds::Windowed(fallback_bounds);
+    };
+    let width = wp.width.max(900.0);
+    let height = wp.height.max(620.0);
+    let candidate = Bounds::new(point(px(wp.x), px(wp.y)), size(px(width), px(height)));
+    let intersects_any = !display_bounds.is_empty()
+        && display_bounds.iter().any(|d| {
+            let overlap_x = candidate.origin.x + candidate.size.width > d.origin.x + px(80.0)
+                && candidate.origin.x < d.origin.x + d.size.width - px(80.0);
+            let overlap_y = candidate.origin.y + candidate.size.height > d.origin.y + px(80.0)
+                && candidate.origin.y < d.origin.y + d.size.height - px(40.0);
+            overlap_x && overlap_y
+        });
+    let effective = if intersects_any || display_bounds.is_empty() {
+        candidate
+    } else {
+        Bounds::new(fallback_bounds.origin, size(px(width), px(height)))
+    };
+
+    match wp.mode {
+        WindowModeState::Windowed => WindowBounds::Windowed(effective),
+        WindowModeState::Maximized => WindowBounds::Maximized(effective),
+        WindowModeState::Fullscreen => WindowBounds::Fullscreen(effective),
+    }
+}
+
+/// Executes a headless Windows Task Scheduler background check (`--background-check`) without
+/// opening or flashing any GUI window.
+fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
+    if settings.update_mode == UpdateMode::Manual {
+        return;
+    }
+    let guards = altair_pm::evaluate_guards(settings);
+    if !guards.is_clear() {
+        tracing::info!(
+            "Skipping scheduled check due to active Smart Guards: {}",
+            guards.summary_reasons()
+        );
+        return;
+    }
+
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+
+    rt.block_on(async {
+        let winget = WingetProvider::new();
+        let Ok(winget_apps) = winget.list_installed().await else {
+            return;
+        };
+        let Ok(winget_updates) = winget.list_updates().await else {
+            return;
+        };
+        let curated = CatalogDb::open(&paths.catalog_db_path())
+            .ok()
+            .and_then(|db| {
+                db.query(&altair_core::CatalogQuery {
+                    limit: 500,
+                    ..Default::default()
+                })
+                .ok()
+            })
+            .unwrap_or_default();
+        let reg_apps = altair_pm::scan_registry_installed_apps();
+        let mut merged =
+            altair_pm::merge_installed_inventory(winget_apps, winget_updates, reg_apps, &curated);
+
+        for app in &mut merged {
+            let key = app.winget_id.as_deref().unwrap_or(&app.id);
+            app.is_pinned = settings
+                .pinned_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(key));
+            app.is_ignored = settings
+                .ignored_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(key));
+        }
+
+        let actionable: Vec<_> = merged
+            .iter()
+            .filter(|a| {
+                if a.is_pinned || a.is_ignored {
+                    return false;
+                }
+                if settings.auto_ignore_self_updaters && a.is_self_updating {
+                    return false;
+                }
+                let Some(avail) = &a.available_version else {
+                    return false;
+                };
+                let pkg_id = a.winget_id.as_deref().unwrap_or(&a.id);
+                !settings
+                    .skipped_versions
+                    .iter()
+                    .any(|(p, v)| p.eq_ignore_ascii_case(pkg_id) && v == avail)
+            })
+            .collect();
+
+        if actionable.is_empty() {
+            return;
+        }
+
+        if settings.update_mode == UpdateMode::Notify {
+            if settings.toast_notifications {
+                let _ = notifications::show_windows_toast(
+                    "Altair Updates Available",
+                    &format!(
+                        "{} app update(s) ready in Altair App Store.",
+                        actionable.len()
+                    ),
+                );
+            }
+            return;
+        }
+
+        // `UpdateMode::SilentAuto`: run safe user-scope / non-running upgrades only.
+        let running = altair_pm::running_process_names();
+        let elevated = altair_pm::is_running_elevated();
+        let mut updated = 0usize;
+        for app in actionable {
+            if !elevated && app.requires_admin_msi_upgrade() {
+                continue;
+            }
+            if altair_pm::is_app_running(app, &running) {
+                continue;
+            }
+            let pkg_id = app.winget_id.as_deref().unwrap_or(&app.id);
+            let (tx, _rx) = tokio::sync::mpsc::channel(16);
+            if winget
+                .upgrade_with_options(pkg_id, app.install_scope, false, false, tx)
+                .await
+                .is_ok()
+            {
+                updated += 1;
+            }
+        }
+        if updated > 0 && settings.toast_notifications {
+            let _ = notifications::show_windows_toast(
+                "Altair Auto-Update",
+                &format!("Updated {updated} app(s) silently in the background."),
+            );
+        }
+    });
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -53,12 +213,13 @@ fn main() {
         )
         .init();
 
+    let background_check = std::env::args().any(|a| a.eq_ignore_ascii_case("--background-check"));
     let force_open = std::env::args().any(|a| {
         a.eq_ignore_ascii_case("--open-window") || a.eq_ignore_ascii_case("--show-window")
     });
     let force_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
 
-    // When launched at Windows sign-in (`HKCU\...\Run`), Explorer may set cwd to System32.
+    // When launched at Windows sign-in or Task Scheduler, Explorer may set cwd to System32.
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
     {
@@ -70,25 +231,42 @@ fn main() {
         altair_pm::cleanup_self_update_leftovers(&paths.self_update_dir());
         notifications::init_windows_notifications(&paths.cache_dir, ALTAIR_ICON_PNG);
     }
+
+    let loaded_settings = resolved_paths
+        .as_ref()
+        .and_then(|p| AltairSettings::load(&p.config_path()).ok());
+
+    if background_check {
+        if let (Some(paths), Some(settings)) = (&resolved_paths, &loaded_settings) {
+            run_background_scheduler_pass(paths, settings);
+        }
+        return;
+    }
+
     let start_minimized = if force_open {
         false
     } else if force_minimized {
         true
     } else {
-        resolved_paths
+        loaded_settings
             .as_ref()
-            .and_then(|p| AltairSettings::load(&p.config_path()).ok())
             .is_some_and(|s| s.start_minimized_to_tray)
     };
+    let saved_placement = loaded_settings.as_ref().and_then(|s| s.window_placement);
 
     gpui_kit::application()
         .with_assets(AltairAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
 
-            let bounds = Bounds::centered(None, size(px(1240.0), px(820.0)), cx);
+            let fallback = Bounds::centered(None, size(px(1240.0), px(820.0)), cx);
+            let display_rects: Vec<Bounds<Pixels>> =
+                cx.displays().into_iter().map(|d| d.bounds()).collect();
+            let initial_bounds =
+                resolve_window_bounds_for_displays(saved_placement, &display_rects, fallback);
+
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(initial_bounds),
                 window_min_size: Some(size(px(900.0), px(620.0))),
                 titlebar: Some(TitleBar::title_bar_options()),
                 window_background: WindowBackgroundAppearance::Blurred,
@@ -98,8 +276,48 @@ fn main() {
             };
 
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| AltairApp::new(window, cx))
+                cx.new(|cx| AltairApp::new(window, start_minimized, cx))
             })
             .expect("Failed to open Altair App Store window");
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_window_bounds_for_displays;
+    use altair_core::{WindowModeState, WindowPlacementState};
+    use gpui_kit::{Bounds, WindowBounds, point, px, size};
+
+    #[test]
+    fn saved_window_bounds_preserve_mode_and_clamp_disconnected_monitors() {
+        let displays = vec![Bounds::new(
+            point(px(0.0), px(0.0)),
+            size(px(1920.0), px(1080.0)),
+        )];
+        let fallback = Bounds::new(point(px(340.0), px(130.0)), size(px(1240.0), px(820.0)));
+
+        let valid_max = WindowPlacementState {
+            mode: WindowModeState::Maximized,
+            x: 120.0,
+            y: 80.0,
+            width: 1400.0,
+            height: 900.0,
+        };
+        assert!(matches!(
+            resolve_window_bounds_for_displays(Some(valid_max), &displays, fallback),
+            WindowBounds::Maximized(b) if b.origin.x == px(120.0) && b.size.width == px(1400.0)
+        ));
+
+        let disconnected_monitor = WindowPlacementState {
+            mode: WindowModeState::Windowed,
+            x: 3200.0,
+            y: 400.0,
+            width: 1100.0,
+            height: 760.0,
+        };
+        assert!(matches!(
+            resolve_window_bounds_for_displays(Some(disconnected_monitor), &displays, fallback),
+            WindowBounds::Windowed(b) if b.origin == fallback.origin && b.size.width == px(1100.0)
+        ));
+    }
 }

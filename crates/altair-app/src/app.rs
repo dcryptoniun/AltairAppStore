@@ -6,12 +6,19 @@ use crate::state::{
     AltairState, MediaSource, Screen, SelfUpdateStatus, ShortcutAction, winget_hit_to_catalog_app,
 };
 use crate::theme_loader::{apply_theme, find_theme};
+use crate::toasts::{
+    ToastLevel, dismiss_toast_item, infer_toast_level, prune_expired_toasts, push_toast_item,
+    render_toast_overlay,
+};
 use crate::tray::{TrayController, TrayEvent};
 use crate::views;
+use altair_catalog::SyncOutcome;
 use altair_core::{
-    AltairBundle, AltairThemeDef, BackdropMode, BundleAppEntry, CatalogApp, KeyboardShortcuts,
-    PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus, SelfUpdateMode, UpdateMode,
-    delete_custom_pack, load_custom_packs, save_custom_pack,
+    AltairBundle, AltairThemeDef, BackdropMode, BundleAppEntry, CatalogApp, InstallScope,
+    InstalledApp, KeyboardShortcuts, NotificationPlacement, PackageSourceKind, QueueTask,
+    QueueTaskKind, QueueTaskStatus, SelfUpdateMode, UpdateMode, WindowModeState,
+    WindowPlacementState, delete_custom_pack, load_custom_packs, normalize_hex_color,
+    save_custom_pack,
 };
 use altair_pm::{
     ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, InstallRequest, PackageProvider,
@@ -28,7 +35,7 @@ use gpui_kit::component::sidebar::{
 };
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -53,28 +60,34 @@ pub struct AltairApp {
     pub proxy_url_input: Entity<InputState>,
     pub pre_hook_input: Entity<InputState>,
     pub post_hook_input: Entity<InputState>,
+    pub accent_hex_input: Entity<InputState>,
+    pub catalog_url_input: Entity<InputState>,
     queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
     main_hwnd: Option<isize>,
     tray: TrayController,
     quitting: bool,
+    toast_timer_running: bool,
+    bounds_save_seq: u64,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AltairApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, start_minimized: bool, cx: &mut Context<Self>) -> Self {
         let state = AltairState::bootstrap().expect("Failed to initialize Altair state");
 
+        if start_minimized && let Some(wp) = state.settings.window_placement {
+            match wp.mode {
+                WindowModeState::Maximized => window.zoom_window(),
+                WindowModeState::Fullscreen => window.toggle_fullscreen(),
+                WindowModeState::Windowed => {}
+            }
+        }
+
         let theme = find_theme(&state.themes, &state.settings.theme_name).clone();
-        apply_theme(
-            &theme,
-            state.settings.backdrop,
-            state.settings.sync_windows_accent,
-            Some(window),
-            cx,
-        );
+        apply_theme(&theme, &state.settings, Some(window), cx);
 
         let search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search apps, WinGet IDs, or press Ctrl+K...")
@@ -106,6 +119,12 @@ impl AltairApp {
         let init_proxy = state.settings.proxy_url.clone().unwrap_or_default();
         let init_pre = state.settings.pre_install_hook.clone().unwrap_or_default();
         let init_post = state.settings.post_install_hook.clone().unwrap_or_default();
+        let init_accent = state.settings.custom_accent_hex.clone().unwrap_or_default();
+        let init_catalog_url = state
+            .settings
+            .catalog_manifest_url
+            .clone()
+            .unwrap_or_default();
         let proxy_url_input = cx.new(|cx| {
             let mut st =
                 InputState::new(window, cx).placeholder("http://127.0.0.1:8080 or socks5://...");
@@ -127,6 +146,21 @@ impl AltairApp {
                 .placeholder("Optional PowerShell post-install command...");
             if !init_post.is_empty() {
                 st.set_value(init_post, window, cx);
+            }
+            st
+        });
+        let accent_hex_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx).placeholder("#6366F1");
+            if !init_accent.is_empty() {
+                st.set_value(init_accent, window, cx);
+            }
+            st
+        });
+        let catalog_url_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder(altair_catalog::DEFAULT_CATALOG_MANIFEST_URL);
+            if !init_catalog_url.is_empty() {
+                st.set_value(init_catalog_url, window, cx);
             }
             st
         });
@@ -210,6 +244,8 @@ impl AltairApp {
         window.on_window_should_close(cx, move |window, cx| {
             let hide = close_entity
                 .update(cx, |app, _cx| {
+                    app.capture_window_placement(window);
+                    app.state.save_settings();
                     if app.quitting || !app.state.settings.minimize_to_tray_on_close {
                         false
                     } else {
@@ -230,6 +266,10 @@ impl AltairApp {
                 true
             }
         });
+
+        subscriptions.push(cx.observe_window_bounds(window, |this, window, cx| {
+            this.on_window_bounds_changed(window, cx);
+        }));
 
         cx.spawn(async move |this, cx| {
             while let Some(ev) = tray_rx.recv().await {
@@ -260,12 +300,16 @@ impl AltairApp {
             proxy_url_input,
             pre_hook_input,
             post_hook_input,
+            accent_hex_input,
+            catalog_url_input,
             queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
             main_hwnd,
             tray,
             quitting: false,
+            toast_timer_running: false,
+            bounds_save_seq: 0,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
@@ -297,6 +341,7 @@ impl AltairApp {
         if self.state.screen != next {
             self.state.previous_screen = self.state.screen.clone();
             self.state.screen = next;
+            self.state.screen_anim_gen = self.state.screen_anim_gen.wrapping_add(1);
             cx.notify();
         }
     }
@@ -316,25 +361,33 @@ impl AltairApp {
         self.navigate(Screen::AppDetail(slug.to_string()), cx);
     }
 
+    /// Opens the App Detail screen for any installed app (curated or synthesized from system inventory).
+    pub fn open_installed_app_detail(&mut self, inst: &InstalledApp, cx: &mut Context<Self>) {
+        let slug = self.state.register_installed_detail_app(inst);
+        self.open_app_detail(&slug, cx);
+    }
+
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         let target = match &self.state.previous_screen {
             Screen::AppDetail(_) => Screen::Discover,
             other => other.clone(),
         };
-        self.state.screen = target;
-        cx.notify();
+        if self.state.screen != target {
+            self.state.screen = target;
+            self.state.screen_anim_gen = self.state.screen_anim_gen.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    fn apply_current_theme(&self, window: Option<&mut Window>, cx: &mut App) {
+        let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        apply_theme(&def, &self.state.settings, window, cx);
     }
 
     pub fn select_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let def = find_theme(&self.state.themes, name).clone();
         self.state.settings.theme_name = def.name.clone();
-        apply_theme(
-            &def,
-            self.state.settings.backdrop,
-            self.state.settings.sync_windows_accent,
-            Some(window),
-            cx,
-        );
+        apply_theme(&def, &self.state.settings, Some(window), cx);
         self.state.save_settings();
         cx.notify();
     }
@@ -346,14 +399,7 @@ impl AltairApp {
         cx: &mut Context<Self>,
     ) {
         self.state.settings.backdrop = mode;
-        let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
-        apply_theme(
-            &def,
-            mode,
-            self.state.settings.sync_windows_accent,
-            Some(window),
-            cx,
-        );
+        self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
         cx.notify();
     }
@@ -365,16 +411,220 @@ impl AltairApp {
         cx: &mut Context<Self>,
     ) {
         self.state.settings.sync_windows_accent = enabled;
-        let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
-        apply_theme(
-            &def,
-            self.state.settings.backdrop,
-            enabled,
-            Some(window),
-            cx,
-        );
+        if enabled {
+            self.state.settings.custom_accent_hex = None;
+        }
+        self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
         cx.notify();
+    }
+
+    pub fn set_custom_accent(
+        &mut self,
+        hex: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match hex {
+            Some(raw) => {
+                if let Some(norm) = normalize_hex_color(&raw) {
+                    self.state.settings.custom_accent_hex = Some(norm.clone());
+                    self.state.settings.sync_windows_accent = false;
+                    self.accent_hex_input.update(cx, |input, cx| {
+                        input.set_value(norm, window, cx);
+                    });
+                } else {
+                    self.push_toast(
+                        None,
+                        "Enter a valid #RRGGBB hex color (e.g. #38BDF8).".to_string(),
+                        Some(ToastLevel::Warning),
+                        cx,
+                    );
+                    return;
+                }
+            }
+            None => {
+                self.state.settings.custom_accent_hex = None;
+                self.accent_hex_input.update(cx, |input, cx| {
+                    input.set_value(String::new(), window, cx);
+                });
+            }
+        }
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn apply_custom_accent_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.accent_hex_input.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            self.set_custom_accent(None, window, cx);
+        } else {
+            self.set_custom_accent(Some(raw), window, cx);
+        }
+    }
+
+    pub fn set_font_scale(&mut self, scale: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.settings.font_scale = scale.clamp(0.90, 1.15);
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn set_notification_placement(
+        &mut self,
+        placement: NotificationPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.settings.notification_placement = placement;
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        self.push_toast(
+            Some("Notification Placement"),
+            format!("In-app toasts moved to {}.", placement.display_label()),
+            Some(ToastLevel::Info),
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn set_respect_os_reduced_motion(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.state.settings.respect_os_reduced_motion = enabled;
+        self.state.os_reduced_motion = altair_pm::os_animations_disabled();
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn set_background_scheduler(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.state.settings.background_scheduler_enabled = enabled;
+        self.state.save_settings();
+        match altair_pm::sync_background_scheduler(enabled, self.state.settings.update_schedule) {
+            Ok(()) => {
+                let msg = if enabled {
+                    format!(
+                        "Scheduled Windows background checks ({}).",
+                        self.state.settings.update_schedule.display_label()
+                    )
+                } else {
+                    "Disabled Windows Task Scheduler background checks.".to_string()
+                };
+                self.push_toast(None, msg, Some(ToastLevel::Success), cx);
+            }
+            Err(err) => {
+                self.push_toast(
+                    Some("Scheduler Error"),
+                    format!("Could not update Windows Task Scheduler: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn check_remote_catalog_update(&mut self, cx: &mut Context<Self>) {
+        if self.state.syncing_remote_catalog {
+            return;
+        }
+        let custom_url = self.catalog_url_input.read(cx).value().trim().to_string();
+        self.state.settings.catalog_manifest_url =
+            (!custom_url.is_empty()).then_some(custom_url.clone());
+        self.state.save_settings();
+
+        let feed_url = if custom_url.is_empty() {
+            altair_catalog::DEFAULT_CATALOG_MANIFEST_URL.to_string()
+        } else {
+            custom_url
+        };
+        self.state.syncing_remote_catalog = true;
+        cx.notify();
+
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let db_arc = self.state.db.clone();
+        let db_path = self.state.paths.catalog_db_path();
+        let current_ver = self.state.settings.synced_catalog_version.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            let outcome = altair_catalog::sync_from_manifest(
+                &http,
+                &feed_url,
+                current_ver.as_deref(),
+                &db_path,
+            )
+            .await;
+            let _ = tx.send(outcome);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.syncing_remote_catalog = false;
+                    match res {
+                        Ok(SyncOutcome::UpToDate(v)) => {
+                            app.push_toast(
+                                Some("Catalog Sync"),
+                                format!("Catalog is already up to date (v{v})."),
+                                Some(ToastLevel::Success),
+                                cx,
+                            );
+                        }
+                        Ok(SyncOutcome::NoRemoteFeed(_)) => {
+                            app.push_toast(
+                                Some("Catalog Sync"),
+                                format!(
+                                    "Using built-in curated catalog ({} apps) — no remote feed published at URL yet.",
+                                    app.state.curated_apps.len()
+                                ),
+                                Some(ToastLevel::Info),
+                                cx,
+                            );
+                        }
+                        Ok(SyncOutcome::Updated { version, .. }) => {
+                            app.state.settings.synced_catalog_version = Some(version.clone());
+                            app.state.save_settings();
+                            if let Ok(mut db) = db_arc.lock() {
+                                let _ = db.reopen(&app.state.paths.catalog_db_path());
+                                if let Ok(apps) = db.query(&altair_core::CatalogQuery {
+                                    limit: 500,
+                                    ..Default::default()
+                                }) {
+                                    app.state.curated_apps = apps;
+                                }
+                                if let Ok(packs) = db.starter_packs() {
+                                    app.state.starter_packs = packs;
+                                }
+                                if let Ok(counts) = db.category_counts() {
+                                    app.state.category_counts = counts;
+                                }
+                                if let Ok(stats) = db.stats() {
+                                    app.state.catalog_stats = stats;
+                                }
+                            }
+                            app.state.refresh_browse_results();
+                            app.push_toast(
+                                Some("Catalog Updated"),
+                                format!("Synced remote catalog v{version} cleanly."),
+                                Some(ToastLevel::Success),
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            app.push_toast(
+                                Some("Catalog Sync Failed"),
+                                err.to_string(),
+                                Some(ToastLevel::Error),
+                                cx,
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn import_custom_theme_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -391,8 +641,13 @@ impl AltairApp {
             let raw = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(err) => {
-                    let _ = this.update_in(window, |_, win, cx| {
-                        win.push_notification(format!("Could not read theme file: {err}"), cx);
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Could not read theme file: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
                     });
                     return Some(());
                 }
@@ -404,21 +659,33 @@ impl AltairApp {
                             format!("{}.toml", altair_core::sanitize_pack_slug(&parsed.name));
                         let dest = app.state.paths.themes_dir().join(dest_name);
                         if let Err(err) = std::fs::write(&dest, &raw) {
-                            win.push_notification(format!("Failed to save theme: {err}"), cx);
+                            app.push_toast(
+                                None,
+                                format!("Failed to save theme: {err}"),
+                                Some(ToastLevel::Error),
+                                cx,
+                            );
                             return;
                         }
                         app.state.themes =
                             crate::theme_loader::load_all_themes(&app.state.paths.themes_dir());
                         app.select_theme(&parsed.name, win, cx);
-                        win.push_notification(
+                        app.push_toast(
+                            None,
                             format!("Imported and activated theme '{}'", parsed.name),
+                            Some(ToastLevel::Success),
                             cx,
                         );
                     });
                 }
                 Err(err) => {
-                    let _ = this.update_in(window, |_, win, cx| {
-                        win.push_notification(format!("Invalid .toml theme: {err}"), cx);
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Invalid .toml theme: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
                     });
                 }
             }
@@ -535,7 +802,7 @@ impl AltairApp {
             let _ = tx.send(result);
         });
 
-        let win_handle = window.window_handle();
+        let _ = window;
         cx.spawn(async move |this, cx| {
             if let Ok((removed, remaining, errors)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
@@ -550,9 +817,16 @@ impl AltairApp {
                         )
                     };
                     app.state.status_banner = Some(msg.clone());
-                    let _ = win_handle.update(cx, |_, win, cx| {
-                        win.push_notification(msg, cx);
-                    });
+                    app.push_toast(
+                        None,
+                        msg,
+                        Some(if errors.is_empty() {
+                            ToastLevel::Success
+                        } else {
+                            ToastLevel::Warning
+                        }),
+                        cx,
+                    );
                     cx.notify();
                 });
             }
@@ -662,7 +936,7 @@ impl AltairApp {
 
     pub fn save_pack_draft(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AltairBundle> {
         let raw_name = self.pack_name_input.read(cx).value().trim().to_string();
@@ -672,7 +946,12 @@ impl AltairApp {
             raw_name
         };
         if self.state.pack_draft_apps.is_empty() {
-            window.push_notification("Add at least one app before saving your pack.", cx);
+            self.push_toast(
+                None,
+                "Add at least one app before saving your pack.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
             return None;
         }
         let desc = self.pack_desc_input.read(cx).value().trim().to_string();
@@ -687,19 +966,26 @@ impl AltairApp {
                 self.state.custom_packs = load_custom_packs(&self.state.paths.packs_dir());
                 self.state.pack_builder_open = false;
                 self.state.pack_draft_id = None;
-                window.push_notification(
+                self.push_toast(
+                    None,
                     format!(
                         "Saved custom pack '{}' ({} apps).",
                         pack.meta.name,
                         pack.apps.len()
                     ),
+                    Some(ToastLevel::Success),
                     cx,
                 );
                 cx.notify();
                 Some(pack)
             }
             Err(err) => {
-                window.push_notification(format!("Failed to save custom pack: {err}"), cx);
+                self.push_toast(
+                    None,
+                    format!("Failed to save custom pack: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
                 None
             }
         }
@@ -708,15 +994,20 @@ impl AltairApp {
     pub fn delete_custom_pack_by_id(
         &mut self,
         pack_id: &str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Err(err) = delete_custom_pack(&self.state.paths.packs_dir(), pack_id) {
-            window.push_notification(format!("Failed to delete pack: {err}"), cx);
+            self.push_toast(
+                None,
+                format!("Failed to delete pack: {err}"),
+                Some(ToastLevel::Error),
+                cx,
+            );
             return;
         }
         self.state.custom_packs = load_custom_packs(&self.state.paths.packs_dir());
-        window.push_notification("Removed custom pack.", cx);
+        self.push_toast(None, "Removed custom pack.", Some(ToastLevel::Success), cx);
         cx.notify();
     }
 
@@ -737,21 +1028,28 @@ impl AltairApp {
             match pack.save_to_file(&path) {
                 Ok(()) => {
                     let path_str = path.display().to_string();
-                    let _ = this.update_in(window, |_, win, cx| {
+                    let _ = this.update_in(window, |app, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
-                        win.push_notification(
+                        app.push_toast(
+                            None,
                             format!(
                                 "Saved '{}' ({} apps) to {path_str}",
                                 pack.meta.name,
                                 pack.apps.len()
                             ),
+                            Some(ToastLevel::Success),
                             cx,
                         );
                     });
                 }
                 Err(err) => {
-                    let _ = this.update_in(window, |_, win, cx| {
-                        win.push_notification(format!("Failed to save pack file: {err}"), cx);
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Failed to save pack file: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
                     });
                 }
             }
@@ -788,12 +1086,14 @@ impl AltairApp {
                         if auto_install {
                             app.install_bundle_apps(&bundle, false, win, cx);
                         } else {
-                            win.push_notification(
+                            app.push_toast(
+                                None,
                                 format!(
                                     "Imported '{}' ({} apps) — ready to install in one click.",
                                     bundle.meta.name,
                                     bundle.apps.len()
                                 ),
+                                Some(ToastLevel::Success),
                                 cx,
                             );
                         }
@@ -801,8 +1101,13 @@ impl AltairApp {
                     });
                 }
                 Err(err) => {
-                    let _ = this.update_in(window, |_, win, cx| {
-                        win.push_notification(format!("Failed to import pack file: {err}"), cx);
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Failed to import pack file: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
                     });
                 }
             }
@@ -818,7 +1123,7 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut queued = 0usize;
+        let mut items = Vec::new();
         for entry in &bundle.apps {
             let already_installed = self.state.installed.iter().any(|i| {
                 i.winget_id
@@ -827,27 +1132,36 @@ impl AltairApp {
                     || i.id.eq_ignore_ascii_case(&entry.package_id)
             });
             if include_installed || !already_installed {
-                self.enqueue_package_op(
-                    entry.slug.clone(),
-                    entry.name.clone(),
-                    entry.package_id.clone(),
-                    entry.source,
-                    QueueTaskKind::Install,
-                    false,
-                    window,
-                    cx,
-                );
-                queued += 1;
+                let no_admin = entry
+                    .slug
+                    .as_deref()
+                    .and_then(|s| self.resolve_catalog_app(s))
+                    .is_some_and(|a| a.no_admin_required);
+                items.push(PendingInstallItem {
+                    app_slug: entry.slug.clone(),
+                    app_name: entry.name.clone(),
+                    package_id: entry.package_id.clone(),
+                    source: entry.source,
+                    no_admin_required: no_admin,
+                    custom_args: entry.custom_args.clone(),
+                    version: entry.version.clone(),
+                });
             }
         }
+        let queued = items.len();
         if queued == 0 {
-            window.push_notification(
+            self.push_toast(
+                None,
                 format!("All apps in '{}' are already installed.", bundle.meta.name),
+                Some(ToastLevel::Info),
                 cx,
             );
         } else {
-            window.push_notification(
+            self.enqueue_detected_installs(items, window, cx);
+            self.push_toast(
+                None,
                 format!("Queued {queued} app(s) from '{}'.", bundle.meta.name),
+                Some(ToastLevel::Info),
                 cx,
             );
             self.navigate(Screen::Queue, cx);
@@ -884,17 +1198,24 @@ impl AltairApp {
             match bundle.save_to_file(&path) {
                 Ok(()) => {
                     let path_str = path.display().to_string();
-                    let _ = this.update_in(window, |_, win, cx| {
+                    let _ = this.update_in(window, |app, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
-                        win.push_notification(
+                        app.push_toast(
+                            None,
                             format!("Exported {} apps to {path_str}", bundle.apps.len()),
+                            Some(ToastLevel::Success),
                             cx,
                         );
                     });
                 }
                 Err(err) => {
-                    let _ = this.update_in(window, |_, win, cx| {
-                        win.push_notification(format!("Bundle export failed: {err}"), cx);
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Bundle export failed: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
                     });
                 }
             }
@@ -903,10 +1224,15 @@ impl AltairApp {
         .detach();
     }
 
-    pub fn relaunch_elevated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn relaunch_elevated(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         match altair_pm::relaunch_as_admin() {
             Ok(()) => self.quit_app(cx),
-            Err(err) => window.push_notification(format!("Elevation failed: {err}"), cx),
+            Err(err) => self.push_toast(
+                None,
+                format!("Elevation failed: {err}"),
+                Some(ToastLevel::Error),
+                cx,
+            ),
         }
     }
 
@@ -914,15 +1240,15 @@ impl AltairApp {
         &mut self,
         install_location: Option<String>,
         app_name: String,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Err(err) = altair_pm::launch_installed_app(install_location.as_deref(), &app_name) {
-            window.push_notification(err.to_string(), cx);
+            self.push_toast(None, err.to_string(), Some(ToastLevel::Warning), cx);
         }
     }
 
-    pub fn clear_app_cache(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn clear_app_cache(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let mut freed_bytes = 0u64;
         for dir in [
             self.state.paths.icons_cache_dir(),
@@ -946,7 +1272,12 @@ impl AltairApp {
         self.state.icon_paths.clear();
         self.state.cached_screenshots.clear();
         let freed_mb = freed_bytes as f64 / (1024.0 * 1024.0);
-        window.push_notification(format!("Cleared {freed_mb:.2} MB of cached files."), cx);
+        self.push_toast(
+            None,
+            format!("Cleared {freed_mb:.2} MB of cached files."),
+            Some(ToastLevel::Success),
+            cx,
+        );
         cx.notify();
     }
 
@@ -964,29 +1295,36 @@ impl AltairApp {
         cx.notify();
     }
 
-    pub fn apply_proxy_setting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn apply_proxy_setting(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.proxy_url_input.read(cx).value().trim().to_string();
         self.state.settings.proxy_url = (!raw.is_empty()).then_some(raw.clone());
         self.state.http = crate::state::build_http_client(self.state.settings.proxy_url.as_deref());
         self.state.save_settings();
-        window.push_notification(
+        self.push_toast(
+            None,
             if raw.is_empty() {
                 "Cleared HTTP proxy setting.".to_string()
             } else {
                 format!("Configured HTTP proxy: {raw}")
             },
+            Some(ToastLevel::Success),
             cx,
         );
         cx.notify();
     }
 
-    pub fn save_install_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn save_install_hooks(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let pre = self.pre_hook_input.read(cx).value().trim().to_string();
         let post = self.post_hook_input.read(cx).value().trim().to_string();
         self.state.settings.pre_install_hook = (!pre.is_empty()).then_some(pre);
         self.state.settings.post_install_hook = (!post.is_empty()).then_some(post);
         self.state.save_settings();
-        window.push_notification("Saved pre/post-install hooks.", cx);
+        self.push_toast(
+            None,
+            "Saved pre/post-install hooks.",
+            Some(ToastLevel::Success),
+            cx,
+        );
         cx.notify();
     }
 
@@ -996,12 +1334,17 @@ impl AltairApp {
         cx.notify();
     }
 
-    pub fn rollback_task(&mut self, task_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn rollback_task(&mut self, task_id: u64, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
             return;
         };
         let Some(prev_ver) = task.previous_version.clone() else {
-            window.push_notification("No previous version recorded for rollback.", cx);
+            self.push_toast(
+                None,
+                "No previous version recorded for rollback.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
             return;
         };
         self.enqueue_package_op_with_options(
@@ -1017,8 +1360,10 @@ impl AltairApp {
             },
             cx,
         );
-        window.push_notification(
+        self.push_toast(
+            None,
             format!("Queued rollback for {} to v{prev_ver}.", task.app_name),
+            Some(ToastLevel::Info),
             cx,
         );
     }
@@ -1123,7 +1468,12 @@ impl AltairApp {
     ) {
         let raw_url = self.gist_url_input.read(cx).value().trim().to_string();
         if raw_url.is_empty() {
-            window.push_notification("Paste a GitHub Gist URL or raw .toml bundle URL.", cx);
+            self.push_toast(
+                None,
+                "Paste a GitHub Gist URL or raw .toml bundle URL.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
             return;
         }
         self.state.gist_loading = true;
@@ -1208,18 +1558,25 @@ impl AltairApp {
                             if auto_install {
                                 app.install_bundle_apps(&bundle, false, win, cx);
                             } else {
-                                win.push_notification(
+                                app.push_toast(
+                                    None,
                                     format!(
                                         "Loaded bundle '{}' ({} apps) from Gist/URL.",
                                         bundle.meta.name,
                                         bundle.apps.len()
                                     ),
+                                    Some(ToastLevel::Success),
                                     cx,
                                 );
                             }
                         }
                         Err(err) => {
-                            win.push_notification(format!("Gist restore failed: {err}"), cx);
+                            app.push_toast(
+                                None,
+                                format!("Gist restore failed: {err}"),
+                                Some(ToastLevel::Error),
+                                cx,
+                            );
                         }
                     }
                     cx.notify();
@@ -1281,30 +1638,50 @@ impl AltairApp {
 
         rt.spawn(async move {
             let _ = std::fs::create_dir_all(&icons_dir);
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+            let mut handles = Vec::with_capacity(targets.len());
             for (slug, url) in targets {
-                let Ok(resp) = http.get(&url).send().await else {
-                    continue;
-                };
-                if !resp.status().is_success() {
-                    continue;
-                }
-                let Ok(bytes) = resp.bytes().await else {
-                    continue;
-                };
-                // Validate PNG magic header before persisting for safe GPUI rendering.
-                if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() <= 512 * 1024 {
-                    let dest = icons_dir.join(format!("{slug}.png"));
-                    if std::fs::write(&dest, &bytes).is_ok() {
-                        let _ = tx.send((slug, dest));
+                let permit = sem.clone();
+                let http = http.clone();
+                let icons_dir = icons_dir.clone();
+                let tx = tx.clone();
+                handles.push(tokio::spawn(async move {
+                    let Ok(_guard) = permit.acquire().await else {
+                        return;
+                    };
+                    let Ok(resp) = http.get(&url).send().await else {
+                        return;
+                    };
+                    if !resp.status().is_success() {
+                        return;
                     }
-                }
+                    let Ok(bytes) = resp.bytes().await else {
+                        return;
+                    };
+                    // Validate PNG magic header before persisting for safe GPUI rendering.
+                    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() <= 512 * 1024 {
+                        let dest = icons_dir.join(format!("{slug}.png"));
+                        if std::fs::write(&dest, &bytes).is_ok() {
+                            let _ = tx.send((slug, dest));
+                        }
+                    }
+                }));
+            }
+            for h in handles {
+                let _ = h.await;
             }
         });
 
         cx.spawn(async move |this, cx| {
-            while let Some((slug, path)) = rx.recv().await {
+            while let Some(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while let Ok(more) = rx.try_recv() {
+                    batch.push(more);
+                }
                 let _ = this.update(cx, |app, cx| {
-                    app.state.icon_paths.insert(slug, path);
+                    for (slug, path) in batch {
+                        app.state.icon_paths.insert(slug, path);
+                    }
                     cx.notify();
                 });
             }
@@ -1772,7 +2149,7 @@ impl AltairApp {
     }
 
     /// Launches the downloaded self-update helper and quits Altair so the replacement succeeds.
-    pub fn apply_self_update_and_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn apply_self_update_and_restart(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let SelfUpdateStatus::ReadyToInstall {
             downloaded_path, ..
         } = &self.state.self_update
@@ -1791,7 +2168,7 @@ impl AltairApp {
             Err(err) => {
                 let msg = format!("Could not launch updater: {err}");
                 self.state.self_update = SelfUpdateStatus::Failed(msg.clone());
-                window.push_notification(msg, cx);
+                self.push_toast(Some("Self-Update Error"), msg, Some(ToastLevel::Error), cx);
                 cx.notify();
             }
         }
@@ -1825,8 +2202,127 @@ impl AltairApp {
         .detach();
     }
 
+    /// Captures the current window mode and non-minimized bounds into `settings.window_placement`.
+    fn capture_window_placement(&mut self, window: &Window) {
+        if let Some(hwnd) = self.main_hwnd
+            && !crate::tray::is_window_visible_and_not_iconic(hwnd)
+        {
+            return;
+        }
+        let wb = window.window_bounds();
+        let (mode, b) = match wb {
+            WindowBounds::Windowed(b) => (WindowModeState::Windowed, b),
+            WindowBounds::Maximized(b) => (WindowModeState::Maximized, b),
+            WindowBounds::Fullscreen(b) => (WindowModeState::Fullscreen, b),
+        };
+        let width = f32::from(b.size.width);
+        let height = f32::from(b.size.height);
+        if width < 600.0 || height < 400.0 {
+            return;
+        }
+        let prev = self.state.settings.window_placement;
+        let next = match mode {
+            WindowModeState::Windowed => WindowPlacementState {
+                mode,
+                x: f32::from(b.origin.x),
+                y: f32::from(b.origin.y),
+                width,
+                height,
+            },
+            // Keep last known normal restore rect when Maximized/Fullscreen.
+            WindowModeState::Maximized | WindowModeState::Fullscreen => {
+                if let Some(old) = prev {
+                    WindowPlacementState { mode, ..old }
+                } else {
+                    WindowPlacementState {
+                        mode,
+                        x: f32::from(b.origin.x),
+                        y: f32::from(b.origin.y),
+                        width,
+                        height,
+                    }
+                }
+            }
+        };
+        self.state.settings.window_placement = Some(next);
+    }
+
+    fn on_window_bounds_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.capture_window_placement(window);
+        self.bounds_save_seq = self.bounds_save_seq.wrapping_add(1);
+        let seq = self.bounds_save_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |app, _cx| {
+                if app.bounds_save_seq == seq {
+                    app.state.save_settings();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Displays an in-app toast in Altair's jitter-free overlay and arms auto-dismiss timing.
+    pub fn push_toast(
+        &mut self,
+        title: Option<&str>,
+        message: impl Into<String>,
+        level: Option<ToastLevel>,
+        cx: &mut Context<Self>,
+    ) {
+        let msg = message.into();
+        let resolved_level = level.unwrap_or_else(|| infer_toast_level(title, &msg));
+        let dur = self.state.settings.sanitized_notification_duration();
+        push_toast_item(
+            &mut self.state.toasts,
+            &mut self.state.next_toast_id,
+            title.map(str::to_string),
+            msg,
+            resolved_level,
+            dur,
+            std::time::Instant::now(),
+        );
+        self.ensure_toast_timer(cx);
+        cx.notify();
+    }
+
+    fn ensure_toast_timer(&mut self, cx: &mut Context<Self>) {
+        if self.toast_timer_running || self.state.toasts.is_empty() {
+            return;
+        }
+        self.toast_timer_running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(450))
+                    .await;
+                let keep_going = this
+                    .update(cx, |app, cx| {
+                        let changed =
+                            prune_expired_toasts(&mut app.state.toasts, std::time::Instant::now());
+                        if changed {
+                            cx.notify();
+                        }
+                        if app.state.toasts.is_empty() {
+                            app.toast_timer_running = false;
+                            false
+                        } else {
+                            true
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Shows an in-app toast when Altair is open in the foreground, or a Windows notification when in the background.
-    pub fn notify_user(&self, title: &str, message: &str, cx: &mut App) {
+    pub fn notify_user(&mut self, title: &str, message: &str, cx: &mut Context<Self>) {
         if !self.state.settings.toast_notifications {
             return;
         }
@@ -1835,28 +2331,33 @@ impl AltairApp {
             .map(crate::tray::is_window_open_and_foreground)
             .unwrap_or(false);
         if in_foreground {
-            let msg_owned = message.to_string();
-            let _ = self.window_handle.update(cx, |_, window, cx| {
-                window.push_notification(msg_owned, cx);
-            });
+            self.push_toast(Some(title), message, None, cx);
         } else if !crate::notifications::show_windows_toast(title, message) {
             self.tray.show_notification(title, message);
         }
     }
 
-    /// Sends a sample notification immediately when testing notification settings.
-    pub fn send_test_notification(&self, cx: &mut App) {
-        let msg = "Notifications are active in Windows Notification Center.";
-        if !crate::notifications::show_windows_toast("Altair App Store", msg) {
-            self.tray.show_notification("Altair App Store", msg);
+    /// Sends a sample notification immediately when testing notification settings or placement.
+    pub fn send_test_notification(&mut self, cx: &mut Context<Self>) {
+        let msg = format!(
+            "Preview toast active at {}.",
+            self.state.settings.notification_placement.display_label()
+        );
+        self.push_toast(
+            Some("Altair App Store"),
+            msg.clone(),
+            Some(ToastLevel::Success),
+            cx,
+        );
+        if !crate::notifications::show_windows_toast("Altair App Store", &msg) {
+            self.tray.show_notification("Altair App Store", &msg);
         }
-        let _ = self.window_handle.update(cx, |_, window, cx| {
-            window.push_notification(msg, cx);
-        });
     }
 
-    /// Hides the main window silently into the Windows System Tray.
+    /// Hides the main window silently into the Windows System Tray while saving its placement.
     pub fn hide_to_tray(&mut self, window: &mut Window) {
+        self.capture_window_placement(window);
+        self.state.save_settings();
         if let Some(hwnd) = self.main_hwnd {
             crate::tray::hide_main_window(hwnd);
         } else {
@@ -1864,10 +2365,16 @@ impl AltairApp {
         }
     }
 
-    /// Restores and activates the main window from the Windows System Tray.
+    /// Restores and activates the main window from the Windows System Tray in its saved mode.
     pub fn restore_from_tray(&mut self, cx: &mut Context<Self>) {
+        let saved_mode = self
+            .state
+            .settings
+            .window_placement
+            .map(|w| w.mode)
+            .unwrap_or_default();
         if let Some(hwnd) = self.main_hwnd {
-            crate::tray::restore_main_window(hwnd);
+            crate::tray::restore_main_window(hwnd, saved_mode);
         }
         let _ = self.window_handle.update(cx, |_, window, _cx| {
             window.activate_window();
@@ -1920,30 +2427,24 @@ impl AltairApp {
                 let key = app.winget_id.as_deref().unwrap_or(&app.id);
                 self.state.selected_library_ids.contains(key) && app.has_pending_update()
             })
-            .map(|a| {
-                (
-                    a.catalog_slug.clone(),
-                    a.name.clone(),
-                    a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
-                    a.source,
-                )
+            .map(|a| PendingUpgradeItem {
+                app_slug: a.catalog_slug.clone(),
+                app_name: a.name.clone(),
+                package_id: a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
+                source: a.source,
+                previous_version: (!a.installed_version.is_empty())
+                    .then(|| a.installed_version.clone()),
             })
             .collect();
         let count = targets.len();
-        for (slug, name, pkg_id, src) in targets {
-            self.enqueue_package_op(
-                slug,
-                name,
-                pkg_id,
-                src,
-                QueueTaskKind::Update,
-                false,
-                window,
+        if count > 0 {
+            self.enqueue_detected_upgrades(targets, window, cx);
+            self.push_toast(
+                None,
+                format!("Queued updates for {count} selected app(s)."),
+                Some(ToastLevel::Info),
                 cx,
             );
-        }
-        if count > 0 {
-            window.push_notification(format!("Queued updates for {count} selected app(s)."), cx);
         }
     }
 
@@ -1981,7 +2482,12 @@ impl AltairApp {
         }
         if count > 0 {
             self.state.selected_library_ids.clear();
-            window.push_notification(format!("Queued uninstall for {count} selected app(s)."), cx);
+            self.push_toast(
+                None,
+                format!("Queued uninstall for {count} selected app(s)."),
+                Some(ToastLevel::Info),
+                cx,
+            );
         }
     }
 
@@ -2195,19 +2701,105 @@ impl AltairApp {
     }
 
     pub fn install_pack(&mut self, slugs: &[String], window: &mut Window, cx: &mut Context<Self>) {
-        let mut count = 0usize;
+        let mut items = Vec::new();
         for slug in slugs {
             if let Some(app) = self.resolve_catalog_app(slug)
                 && self.state.find_installed_for_app(&app).is_none()
             {
-                self.enqueue_install_app(&app, false, false, window, cx);
-                count += 1;
+                let (source, pkg_id) = if self.state.settings.prefer_portable_scoop
+                    && let Some(scoop_id) = &app.sources.scoop
+                {
+                    (PackageSourceKind::Scoop, scoop_id.clone())
+                } else if let Some((src, id)) =
+                    app.sources.preferred(&self.state.settings.source_priority)
+                {
+                    (src, id.to_string())
+                } else {
+                    continue;
+                };
+                items.push(PendingInstallItem {
+                    app_slug: Some(app.slug.clone()),
+                    app_name: app.name.clone(),
+                    package_id: pkg_id,
+                    source,
+                    no_admin_required: app.no_admin_required,
+                    custom_args: None,
+                    version: None,
+                });
             }
         }
+        let count = items.len();
         if count == 0 {
-            window.push_notification("All apps in this Starter Pack are already installed.", cx);
+            self.push_toast(
+                None,
+                "All apps in this Starter Pack are already installed.",
+                Some(ToastLevel::Info),
+                cx,
+            );
         } else {
-            window.push_notification(format!("Queued {count} app(s) from Starter Pack"), cx);
+            self.enqueue_detected_installs(items, window, cx);
+            self.push_toast(
+                None,
+                format!("Queued {count} app(s) from Starter Pack"),
+                Some(ToastLevel::Info),
+                cx,
+            );
+        }
+    }
+
+    /// Batches machine-scope / admin-required installs under one single-UAC prompt when possible
+    /// while queuing per-user/Scoop installs normally.
+    fn enqueue_detected_installs(
+        &mut self,
+        items: Vec<PendingInstallItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_elevated = altair_pm::is_running_elevated();
+        let is_machine = self.state.settings.install_scope == InstallScope::Machine;
+        let mut elevated_batch: Vec<QueueTask> = Vec::new();
+
+        for item in items {
+            let needs_single_uac = !is_elevated
+                && is_machine
+                && !item.no_admin_required
+                && !matches!(item.source, PackageSourceKind::Scoop);
+            if needs_single_uac {
+                elevated_batch.push(QueueTask {
+                    id: 0,
+                    app_slug: item.app_slug,
+                    app_name: item.app_name,
+                    package_id: item.package_id,
+                    source: item.source,
+                    kind: QueueTaskKind::Install,
+                    status: QueueTaskStatus::Queued,
+                    progress: 0.0,
+                    speed_mbps: None,
+                    logs: Vec::new(),
+                    error: None,
+                    previous_version: item.version,
+                    created_at: Utc::now(),
+                    finished_at: None,
+                });
+            } else {
+                self.enqueue_package_op_with_options(
+                    item.app_slug,
+                    item.app_name,
+                    item.package_id,
+                    item.source,
+                    QueueTaskKind::Install,
+                    false,
+                    PackageOpOptions {
+                        version: item.version,
+                        custom_args: item.custom_args,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
+        }
+        if !elevated_batch.is_empty() {
+            self.enqueue_tasks_elevated(elevated_batch, window, cx);
         }
     }
 
@@ -2322,7 +2914,12 @@ impl AltairApp {
         {
             (src, id.to_string())
         } else {
-            window.push_notification(format!("No supported package source for {}", app.name), cx);
+            self.push_toast(
+                None,
+                format!("No supported package source for {}", app.name),
+                Some(ToastLevel::Warning),
+                cx,
+            );
             return;
         };
 
@@ -2411,9 +3008,15 @@ impl AltairApp {
         {
             (src, id.to_string())
         } else {
-            window.push_notification(format!("No supported package source for {}", app.name), cx);
+            self.push_toast(
+                None,
+                format!("No supported package source for {}", app.name),
+                Some(ToastLevel::Warning),
+                cx,
+            );
             return;
         };
+        let _ = window;
 
         let custom_loc = {
             let v = self
@@ -2559,6 +3162,70 @@ impl AltairApp {
         cx.notify();
     }
 
+    /// Removes a single finished/failed/cancelled entry from the Activity Queue.
+    pub fn remove_queue_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        self.state
+            .queue
+            .retain(|t| !(t.id == task_id && !t.status.is_active()));
+        cx.notify();
+    }
+
+    /// Clears captured terminal log lines for a single queue task.
+    pub fn clear_task_logs(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        if let Some(t) = self.state.queue.iter_mut().find(|q| q.id == task_id) {
+            t.logs.clear();
+            cx.notify();
+        }
+    }
+
+    /// Clears captured terminal log lines across all queue entries without removing tasks.
+    pub fn clear_all_queue_logs(&mut self, cx: &mut Context<Self>) {
+        for task in &mut self.state.queue {
+            task.logs.clear();
+        }
+        cx.notify();
+    }
+
+    /// Opens the App Detail screen for a queued task via its catalog slug, installed match, or curated WinGet ID.
+    pub fn open_queue_task_detail(
+        &mut self,
+        app_slug: Option<&str>,
+        package_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(slug) = app_slug
+            && self.state.resolve_catalog_app(slug).is_some()
+        {
+            self.open_app_detail(slug, cx);
+            return;
+        }
+        if let Some(inst) = self.state.find_installed_by_package_id(package_id).cloned() {
+            self.open_installed_app_detail(&inst, cx);
+            return;
+        }
+        if let Some(slug) = self
+            .state
+            .curated_apps
+            .iter()
+            .find(|a| {
+                a.sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(|w| w.eq_ignore_ascii_case(package_id))
+            })
+            .map(|a| a.slug.clone())
+        {
+            self.open_app_detail(&slug, cx);
+            return;
+        }
+        self.push_toast(
+            None,
+            format!("No cached detail entry available for {package_id}."),
+            Some(ToastLevel::Info),
+            cx,
+        );
+    }
+
     pub fn retry_task(&mut self, task_id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
             return;
@@ -2612,7 +3279,12 @@ impl AltairApp {
     pub fn retry_all_failed_as_admin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let failed: Vec<QueueTask> = self.state.failed_tasks().into_iter().cloned().collect();
         if failed.is_empty() {
-            window.push_notification("No failed tasks in the Queue to retry.", cx);
+            self.push_toast(
+                None,
+                "No failed tasks in the Queue to retry.",
+                Some(ToastLevel::Info),
+                cx,
+            );
             return;
         }
         self.enqueue_tasks_elevated(failed, window, cx);
@@ -2665,9 +3337,15 @@ impl AltairApp {
         }
 
         if queued_tasks.is_empty() {
-            window.push_notification("Selected tasks are already running in Queue.", cx);
+            self.push_toast(
+                None,
+                "Selected tasks are already running in Queue.",
+                Some(ToastLevel::Info),
+                cx,
+            );
             return;
         }
+        let _ = window;
         cx.notify();
 
         let specs: Vec<ElevatedCommandSpec> =
@@ -2688,49 +3366,65 @@ impl AltairApp {
             let mut failed = 0usize;
             let mut last_error: Option<String> = None;
 
-            while let Some(ev) = rx.recv().await {
-                match ev {
-                    ElevatedBatchEvent::Started(idx) => {
-                        if let Some((tid, _, _)) = meta.get(idx) {
-                            let tid = *tid;
-                            let _ = this.update(cx, |app, cx| {
-                                if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == tid) {
+            while let Some(first_ev) = rx.recv().await {
+                let mut batch = vec![first_ev];
+                while let Ok(more) = rx.try_recv() {
+                    batch.push(more);
+                }
+
+                let mut pending_updates: Vec<ElevatedBatchEvent> = Vec::with_capacity(batch.len());
+                for ev in batch {
+                    match &ev {
+                        ElevatedBatchEvent::Finished { index, result } => {
+                            if let Some((_, name, kind)) = meta.get(*index) {
+                                match result {
+                                    Ok(()) => succeeded += 1,
+                                    Err(e) => {
+                                        failed += 1;
+                                        last_error = Some(format!(
+                                            "{} failed for {name}: {e}",
+                                            kind.label()
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        ElevatedBatchEvent::Started(_) | ElevatedBatchEvent::Output(_, _) => {}
+                    }
+                    pending_updates.push(ev);
+                }
+
+                let _ = this.update(cx, |app, cx| {
+                    for ev in pending_updates {
+                        match ev {
+                            ElevatedBatchEvent::Started(idx) => {
+                                if let Some((tid, _, _)) = meta.get(idx)
+                                    && let Some(t) =
+                                        app.state.queue.iter_mut().find(|q| q.id == *tid)
+                                {
                                     t.status = QueueTaskStatus::Installing;
                                     t.logs.push(
                                         "[admin] Running with Administrator privileges..."
                                             .to_string(),
                                     );
                                 }
-                                cx.notify();
-                            });
-                        }
-                    }
-                    ElevatedBatchEvent::Output(idx, pev) => {
-                        if let Some((tid, _, _)) = meta.get(idx) {
-                            let tid = *tid;
-                            let _ = this.update(cx, |app, cx| {
-                                if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == tid) {
+                            }
+                            ElevatedBatchEvent::Output(idx, pev) => {
+                                if let Some((tid, _, _)) = meta.get(idx)
+                                    && let Some(t) =
+                                        app.state.queue.iter_mut().find(|q| q.id == *tid)
+                                {
                                     apply_progress_event_to_task(t, pev);
                                 }
-                                cx.notify();
-                            });
-                        }
-                    }
-                    ElevatedBatchEvent::Finished { index, result } => {
-                        if let Some((tid, name, kind)) = meta.get(index).cloned() {
-                            match &result {
-                                Ok(()) => succeeded += 1,
-                                Err(e) => {
-                                    failed += 1;
-                                    last_error =
-                                        Some(format!("{} failed for {name}: {e}", kind.label()));
-                                }
                             }
-                            let _ = this.update(cx, |app, cx| {
-                                if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == tid) {
+                            ElevatedBatchEvent::Finished { index, result } => {
+                                if let Some((tid, _, _)) = meta.get(index)
+                                    && let Some(t) =
+                                        app.state.queue.iter_mut().find(|q| q.id == *tid)
+                                {
                                     t.finished_at = Some(Utc::now());
                                     t.speed_mbps = None;
-                                    match &result {
+                                    match result {
                                         Ok(()) => {
                                             t.status = QueueTaskStatus::Completed;
                                             t.progress = 100.0;
@@ -2741,11 +3435,11 @@ impl AltairApp {
                                         }
                                     }
                                 }
-                                cx.notify();
-                            });
+                            }
                         }
                     }
-                }
+                    cx.notify();
+                });
             }
 
             let summary = if meta.len() == 1 {
@@ -3079,10 +3773,14 @@ impl AltairApp {
         cx.spawn(async move |this, cx| {
             let mut done_rx = Some(done_rx);
             loop {
-                while let Ok(ev) = rx.try_recv() {
+                let events: Vec<ProgressEvent> =
+                    std::iter::from_fn(|| rx.try_recv().ok()).collect();
+                if !events.is_empty() {
                     let _ = this.update(cx, |app, cx| {
                         if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == task_id) {
-                            apply_progress_event_to_task(t, ev);
+                            for ev in events {
+                                apply_progress_event_to_task(t, ev);
+                            }
                             cx.notify();
                         }
                     });
@@ -3666,6 +4364,17 @@ impl AltairApp {
     }
 }
 
+/// Target package entry passed to [`AltairApp::enqueue_detected_installs`].
+struct PendingInstallItem {
+    app_slug: Option<String>,
+    app_name: String,
+    package_id: String,
+    source: PackageSourceKind,
+    no_admin_required: bool,
+    custom_args: Option<String>,
+    version: Option<String>,
+}
+
 /// Target package entry passed to [`AltairApp::enqueue_detected_upgrades`].
 struct PendingUpgradeItem {
     app_slug: Option<String>,
@@ -3990,9 +4699,24 @@ impl Render for AltairApp {
                     key,
                 ) {
                     this.search_input.focus_handle(cx).focus(window, cx);
+                } else if ctrl && !shift && !alt && !platform && !function {
+                    match key {
+                        "1" => this.navigate(Screen::Discover, cx),
+                        "2" => this.navigate(Screen::Browse, cx),
+                        "3" => this.navigate(Screen::Packs, cx),
+                        "4" => this.navigate(Screen::Library, cx),
+                        "5" => this.navigate(Screen::Updates, cx),
+                        "6" => this.navigate(Screen::Queue, cx),
+                        "7" => this.navigate(Screen::Settings, cx),
+                        _ => {}
+                    }
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {
                     this.state.command_palette_open = false;
                     cx.notify();
+                } else if key.eq_ignore_ascii_case("escape")
+                    && matches!(this.state.screen, Screen::AppDetail(_))
+                {
+                    this.go_back(cx);
                 }
             }))
             .child(self.render_titlebar(cx))
@@ -4088,10 +4812,11 @@ impl Render for AltairApp {
                                         )
                                     })
                                     .child({
-                                        let reduced = self.state.settings.reduced_motion;
+                                        let reduced = self.state.effective_reduced_motion();
+                                        let anim_gen = self.state.screen_anim_gen;
                                         let (anim_id, content) = match &self.state.screen {
                                             Screen::Discover => (
-                                                "scr-discover".to_string(),
+                                                format!("scr-discover-{anim_gen}"),
                                                 views::discover::render_discover(
                                                     &self.state,
                                                     view.clone(),
@@ -4100,7 +4825,7 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Browse => (
-                                                "scr-browse".to_string(),
+                                                format!("scr-browse-{anim_gen}"),
                                                 views::browse::render_browse(
                                                     &self.state,
                                                     view.clone(),
@@ -4109,12 +4834,12 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Packs => (
-                                                "scr-packs".to_string(),
+                                                format!("scr-packs-{anim_gen}"),
                                                 views::packs::render_packs(self, view.clone(), cx)
                                                     .into_any_element(),
                                             ),
                                             Screen::AppDetail(slug) => (
-                                                format!("scr-detail-{slug}"),
+                                                format!("scr-detail-{slug}-{anim_gen}"),
                                                 views::detail::render_app_detail(
                                                     self,
                                                     slug,
@@ -4124,7 +4849,7 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Library => (
-                                                "scr-library".to_string(),
+                                                format!("scr-library-{anim_gen}"),
                                                 views::library::render_library(
                                                     &self.state,
                                                     view.clone(),
@@ -4133,7 +4858,7 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Updates => (
-                                                "scr-updates".to_string(),
+                                                format!("scr-updates-{anim_gen}"),
                                                 views::updates::render_updates(
                                                     &self.state,
                                                     view.clone(),
@@ -4142,7 +4867,7 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Queue => (
-                                                "scr-queue".to_string(),
+                                                format!("scr-queue-{anim_gen}"),
                                                 views::queue::render_queue(
                                                     &self.state,
                                                     view.clone(),
@@ -4151,7 +4876,7 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Changelog => (
-                                                "scr-changelog".to_string(),
+                                                format!("scr-changelog-{anim_gen}"),
                                                 views::changelog::render_changelog(
                                                     &self.state,
                                                     view.clone(),
@@ -4160,7 +4885,7 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Settings => (
-                                                "scr-settings".to_string(),
+                                                format!("scr-settings-{anim_gen}"),
                                                 views::settings::render_settings(
                                                     self,
                                                     view.clone(),
@@ -4169,12 +4894,12 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                             Screen::Support => (
-                                                "scr-support".to_string(),
+                                                format!("scr-support-{anim_gen}"),
                                                 views::support::render_support(&self.state, cx)
                                                     .into_any_element(),
                                             ),
                                             Screen::Sponsor => (
-                                                "scr-sponsor".to_string(),
+                                                format!("scr-sponsor-{anim_gen}"),
                                                 views::sponsor::render_sponsor(cx)
                                                     .into_any_element(),
                                             ),
@@ -4189,7 +4914,7 @@ impl Render for AltairApp {
                             // Floating Queue Pill
                             .when_some(floating, |this, (active_n, total_n, avg_pct)| {
                                 let v_q = view.clone();
-                                let reduced = self.state.settings.reduced_motion;
+                                let reduced = self.state.effective_reduced_motion();
                                 let pill_label = if avg_pct >= 1.0 {
                                     format!("Processing {active_n}/{total_n} ({avg_pct:.0}%)")
                                 } else {
@@ -4227,12 +4952,45 @@ impl Render for AltairApp {
                                             ),
                                     );
                                 this.child(animate_fade("floating-queue-anim", reduced, pill))
-                            }),
+                            })
+                            // Smooth, configurable in-app toast overlay
+                            .when_some(
+                                render_toast_overlay(
+                                    &self.state.toasts,
+                                    self.state.settings.notification_placement,
+                                    self.state.effective_reduced_motion(),
+                                    floating.is_some(),
+                                    {
+                                        let v_hover = view.clone();
+                                        move |tid, hovered, cx| {
+                                            v_hover.update(cx, |app, _cx| {
+                                                if let Some(t) =
+                                                    app.state.toasts.iter_mut().find(|x| x.id == tid)
+                                                {
+                                                    t.hovered = hovered;
+                                                }
+                                            });
+                                        }
+                                    },
+                                    {
+                                        let v_dismiss = view.clone();
+                                        move |tid, cx| {
+                                            v_dismiss.update(cx, |app, cx| {
+                                                if dismiss_toast_item(&mut app.state.toasts, tid) {
+                                                    cx.notify();
+                                                }
+                                            });
+                                        }
+                                    },
+                                    cx,
+                                ),
+                                |this, toast_layer| this.child(toast_layer),
+                            ),
                     ),
             )
             // Global Ctrl+K Command Palette overlay
             .when(self.state.command_palette_open, |this| {
-                let reduced = self.state.settings.reduced_motion;
+                let reduced = self.state.effective_reduced_motion();
                 let overlay = views::palette::render_command_palette(
                     &self.state,
                     &self.palette_input,

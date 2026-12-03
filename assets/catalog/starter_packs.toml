@@ -29,3 +29,28 @@ tagline = "Open-source recording, 3D rendering, audio & painting suite"
 description = "Complete studio stack with OBS Studio, Audacity, Blender, Krita, and Inkscape—zero subscriptions."
 app_slugs = ["obs-studio", "audacity", "blender", "krita", "inkscape"]
 accent_hex = "#F59E0B"
+
+
+[[packs]]
+slug = "rust-cli-power-pack"
+name = "Rust & Terminal Power Pack"
+tagline = "Modern Rust-built CLI speedups replacing legacy shell tools"
+description = "Equips Windows Terminal with Starship prompt, ripgrep, fd, bat, eza, zoxide, fzf, and lazygit—portable and telemetry-free."
+app_slugs = ["windows-terminal", "starship", "ripgrep", "fd", "bat", "eza", "zoxide", "fzf", "lazygit"]
+accent_hex = "#F97316"
+
+[[packs]]
+slug = "hardware-tuning-diagnostics"
+name = "PC Diagnostics & Tuning"
+tagline = "Hardware sensors, drive SMART health, boot USBs & silent fan control"
+description = "Essential rig builder and troubleshooter kit: HWiNFO, CPU-Z, GPU-Z, CrystalDiskInfo, Fan Control, WizTree, and Rufus."
+app_slugs = ["hwinfo", "cpuz", "gpuz", "crystaldiskinfo", "fancontrol", "wiztree", "rufus"]
+accent_hex = "#14B8A6"
+
+[[packs]]
+slug = "retro-gaming-streaming"
+name = "Gaming & Streaming Rig"
+tagline = "Playnite hub, low-latency streaming & flagship open emulators"
+description = "Combines Steam, Playnite, Heroic, Sunshine host, Moonlight client, Dolphin, and PCSX2 for couch or desk play."
+app_slugs = ["steam", "playnite", "heroic", "sunshine", "moonlight", "dolphin-emulator", "pcsx2"]
+accent_hex = "#EC4899"

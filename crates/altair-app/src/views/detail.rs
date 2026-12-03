@@ -3,15 +3,14 @@ use crate::components::{
     active_task_pill, app_squircle_icon_with_cache, badge_pill, filter_chip, loading_banner,
 };
 use crate::state::{AltairState, AppDetailTab, MediaSource, Screen};
+use crate::toasts::ToastLevel;
 use altair_core::{BadgeKind, CatalogApp, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -80,20 +79,26 @@ pub fn render_app_detail(
                     h_flex()
                         .gap_2()
                         .when_some(winget_id.clone(), |this, wg| {
+                            let v_copy = view.clone();
                             this.child(
                                 Button::new("detail-copy-wg")
                                     .outline()
                                     .small()
                                     .icon(IconName::Copy)
                                     .label(format!("Copy {wg}"))
-                                    .on_click(move |_, window, cx| {
+                                    .on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             wg.clone(),
                                         ));
-                                        window.push_notification(
-                                            format!("Copied {wg} to clipboard"),
-                                            cx,
-                                        );
+                                        let wg_copy = wg.clone();
+                                        v_copy.update(cx, |app, cx| {
+                                            app.push_toast(
+                                                None,
+                                                format!("Copied {wg_copy} to clipboard"),
+                                                Some(ToastLevel::Success),
+                                                cx,
+                                            );
+                                        });
                                     }),
                             )
                         })
@@ -221,7 +226,10 @@ pub fn render_app_detail(
                                     let id_for_uninst =
                                         inst.winget_id.clone().unwrap_or_else(|| inst.id.clone());
                                     let name_for_uninst = inst.name.clone();
+                                    let name_for_launch = inst.name.clone();
+                                    let loc_for_launch = inst.install_location.clone();
                                     let src_for_uninst = inst.source;
+                                    let v_launch = v_uninstall.clone();
                                     h_flex()
                                         .gap_2()
                                         .when(has_upd, |this| {
@@ -247,6 +255,21 @@ pub fn render_app_detail(
                                                     }),
                                             )
                                         })
+                                        .child(
+                                            Button::new("detail-launch")
+                                                .outline()
+                                                .icon(IconName::ExternalLink)
+                                                .label("Launch")
+                                                .on_click(move |_, window, cx| {
+                                                    let loc = loc_for_launch.clone();
+                                                    let nm = name_for_launch.clone();
+                                                    v_launch.update(cx, |this, cx| {
+                                                        this.launch_app_from_library(
+                                                            loc, nm, window, cx,
+                                                        )
+                                                    });
+                                                }),
+                                        )
                                         .child(
                                             Button::new("detail-uninstall")
                                                 .danger()

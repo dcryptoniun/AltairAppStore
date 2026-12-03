@@ -1,5 +1,7 @@
 use crate::app::AltairApp;
-use crate::components::{active_task_pill, badge_pill, loading_banner};
+use crate::components::{
+    active_task_pill, badge_pill, installed_app_icon_with_cache, loading_banner,
+};
 use crate::state::{AltairState, Screen};
 use altair_core::{InstallScope, UpdateMode};
 use gpui_kit::assets::IconName;
@@ -221,6 +223,11 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let avail = app.available_version.clone().unwrap_or_default();
                     let name = app.name.clone();
                     let src = app.source;
+                    let icon_path = app
+                        .catalog_slug
+                        .as_deref()
+                        .and_then(|slug| state.icon_paths.get(slug))
+                        .map(|p| p.as_path());
                     let active_task = state.active_task_for_installed(app);
                     let failed_task_id = state.latest_failed_task_for_installed(app).map(|t| t.id);
                     let is_running = state.is_installed_app_running(app);
@@ -229,6 +236,8 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let v_skip = view.clone();
                     let v_ign = view.clone();
                     let v_notes = view.clone();
+                    let v_det = view.clone();
+                    let inst_det = app.clone();
                     let pkg1 = pkg_id.clone();
                     let pkg2 = pkg_id.clone();
                     let pkg3 = pkg_id.clone();
@@ -253,11 +262,26 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .justify_between()
                                         .items_center()
                                         .gap_3()
-                                        .child(
+                                        .child(installed_app_icon_with_cache(
+                                            &app.name,
+                                            icon_path,
+                                            32.0,
+                                        ))
+                                        .child({
+                                            let v_title = view.clone();
+                                            let inst_title = app.clone();
                                             v_flex()
+                                                .id(SharedString::from(format!("upd-info-{pkg_id}")))
                                                 .flex_1()
                                                 .min_w_0()
                                                 .gap_1()
+                                                .cursor_pointer()
+                                                .on_click(move |_, _, cx| {
+                                                    let inst = inst_title.clone();
+                                                    v_title.update(cx, |this, cx| {
+                                                        this.open_installed_app_detail(&inst, cx);
+                                                    });
+                                                })
                                                 .child(
                                                     h_flex()
                                                         .gap_2()
@@ -315,13 +339,25 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                         .text_xs()
                                                         .text_color(cx.theme().muted_foreground)
                                                         .child(format!("{pkg_id} • {}", src.display_name())),
-                                                ),
-                                        )
+                                                )
+                                        })
                                         .child(if let Some(task) = active_task {
                                             h_flex().child(active_task_pill(task, cx))
                                         } else {
                                             h_flex()
                                                 .gap_1p5()
+                                                .child(
+                                                    Button::new(SharedString::from(format!("upd-det-{pkg_id}")))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Details")
+                                                        .on_click(move |_, _, cx| {
+                                                            let inst = inst_det.clone();
+                                                            v_det.update(cx, |this, cx| {
+                                                                this.open_installed_app_detail(&inst, cx);
+                                                            });
+                                                        }),
+                                                )
                                                 .child(
                                                     Button::new(SharedString::from(format!("upd-notes-{pkg_id}")))
                                                         .ghost()

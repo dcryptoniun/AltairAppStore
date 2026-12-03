@@ -13,10 +13,14 @@ pub struct CatalogManifest {
     pub generated_at: String,
 }
 
+/// Default community catalog manifest URL (can be overridden in Settings).
+pub const DEFAULT_CATALOG_MANIFEST_URL: &str = "https://raw.githubusercontent.com/dcryptoniun/AltairAppStore/main/assets/catalog/manifest.json";
+
 /// Result of checking & applying a remote `catalog.sqlite.zst` update.
 #[derive(Debug, Clone)]
 pub enum SyncOutcome {
     UpToDate(String),
+    NoRemoteFeed(String),
     Updated { version: String, bytes: usize },
 }
 
@@ -62,13 +66,13 @@ pub async fn sync_from_manifest(
     current_version: Option<&str>,
     dest_sqlite: &Path,
 ) -> Result<SyncOutcome> {
-    let manifest: CatalogManifest = client
-        .get(manifest_url)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+    let resp = client.get(manifest_url).send().await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(SyncOutcome::NoRemoteFeed(
+            current_version.unwrap_or("bundled").to_string(),
+        ));
+    }
+    let manifest: CatalogManifest = resp.error_for_status()?.json().await?;
 
     if current_version == Some(manifest.version.as_str()) {
         return Ok(SyncOutcome::UpToDate(manifest.version));

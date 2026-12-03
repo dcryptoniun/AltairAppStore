@@ -1,8 +1,9 @@
+use crate::toasts::ToastItem;
 use altair_catalog::{CatalogDb, CatalogStats};
 use altair_core::{
-    AltairBundle, AltairSettings, AltairThemeDef, AppMedia, AppPaths, BundleAppEntry, CatalogApp,
-    CatalogSort, Category, InstalledApp, PackageSourceKind, PackageSources, QueueTask,
-    QueueTaskKind, QueueTaskStatus, StarterPack, load_custom_packs,
+    AltairBundle, AltairSettings, AltairThemeDef, AppMedia, AppPaths, BadgeKind, BundleAppEntry,
+    CatalogApp, CatalogSort, Category, InstallScope, InstalledApp, PackageSourceKind,
+    PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack, load_custom_packs,
 };
 use altair_pm::{
     GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, SelfUpdateRelease,
@@ -153,9 +154,15 @@ pub struct AltairState {
     pub status_banner: Option<String>,
     pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,
 
-    // Altair self-updater & remote changelog
+    // Altair self-updater, catalog sync & smooth in-app toasts
     pub self_update: SelfUpdateStatus,
     pub remote_changelog: Option<String>,
+    pub syncing_remote_catalog: bool,
+    pub synthesized_detail_apps: HashMap<String, CatalogApp>,
+    pub screen_anim_gen: u64,
+    pub os_reduced_motion: bool,
+    pub toasts: Vec<ToastItem>,
+    pub next_toast_id: u64,
 
     // Queue & logs
     pub queue: Vec<QueueTask>,
@@ -341,6 +348,12 @@ impl AltairState {
             cleanup_preview: None,
             self_update: SelfUpdateStatus::Idle,
             remote_changelog: None,
+            syncing_remote_catalog: false,
+            synthesized_detail_apps: HashMap::new(),
+            screen_anim_gen: 1,
+            os_reduced_motion: altair_pm::os_animations_disabled(),
+            toasts: Vec::new(),
+            next_toast_id: 1,
             queue: Vec::new(),
             next_task_id: 1,
             queue_paused: false,
@@ -406,7 +419,8 @@ impl AltairState {
         }
     }
 
-    /// Resolves a `CatalogApp` by slug across curated, browse, live WinGet results, and SQLite.
+    /// Resolves a `CatalogApp` by slug across curated, browse, live WinGet results,
+    /// on-demand installed detail entries, and SQLite.
     pub fn resolve_catalog_app(&self, slug: &str) -> Option<CatalogApp> {
         self.curated_apps
             .iter()
@@ -419,12 +433,46 @@ impl AltairState {
                     .find(|a| a.slug == slug)
                     .cloned()
             })
+            .or_else(|| self.synthesized_detail_apps.get(slug).cloned())
             .or_else(|| {
                 self.db
                     .lock()
                     .ok()
                     .and_then(|db| db.get_by_slug(slug).ok().flatten())
             })
+    }
+
+    /// Resolves a curated/SQLite slug or registers a synthesized `CatalogApp` for any installed app
+    /// so every Library & Updates row can open the full App Detail screen.
+    pub fn register_installed_detail_app(&mut self, inst: &InstalledApp) -> String {
+        if let Some(slug) = &inst.catalog_slug
+            && self.resolve_catalog_app(slug).is_some()
+        {
+            return slug.clone();
+        }
+        let target_id = inst.winget_id.as_deref().unwrap_or(&inst.id);
+        if let Some(curated) = self.curated_apps.iter().find(|a| {
+            [
+                a.sources.winget.as_deref(),
+                a.sources.scoop.as_deref(),
+                a.sources.choco.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|cid| cid.eq_ignore_ascii_case(target_id))
+        }) {
+            return curated.slug.clone();
+        }
+        let synth = installed_app_to_catalog_app(inst);
+        let slug = synth.slug.clone();
+        self.synthesized_detail_apps.insert(slug.clone(), synth);
+        slug
+    }
+
+    /// Effective reduced-motion check combining user preference and Windows OS animation setting.
+    pub fn effective_reduced_motion(&self) -> bool {
+        self.settings.reduced_motion
+            || (self.settings.respect_os_reduced_motion && self.os_reduced_motion)
     }
 
     /// Returns top matching apps for the `Ctrl+K` Command Palette across curated and live results.
@@ -458,6 +506,14 @@ impl AltairState {
             inst.catalog_slug.as_deref() == Some(app.slug.as_str())
                 || (wg_lower.is_some()
                     && inst.winget_id.as_deref().map(str::to_ascii_lowercase) == wg_lower)
+                || (app.sources.scoop.is_some()
+                    && inst.source == PackageSourceKind::Scoop
+                    && Some(inst.id.as_str()) == app.sources.scoop.as_deref())
+                || (app.sources.choco.is_some()
+                    && inst.source == PackageSourceKind::Chocolatey
+                    && Some(inst.id.as_str()) == app.sources.choco.as_deref())
+                || inst.id.eq_ignore_ascii_case(&app.slug)
+                || installed_synthetic_slug(inst) == app.slug
         })
     }
 
@@ -743,6 +799,110 @@ pub fn catalog_app_matches_query(app: &CatalogApp, query: &str) -> bool {
             .tags
             .iter()
             .any(|t| t.to_ascii_lowercase().contains(&q_lower))
+}
+
+/// Deterministic detail slug for non-curated installed applications.
+pub fn installed_synthetic_slug(inst: &InstalledApp) -> String {
+    let raw_key = inst.winget_id.as_deref().unwrap_or(&inst.id);
+    let sanitized: String = raw_key
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("inst-{}", sanitized.trim_matches('-'))
+}
+
+/// Converts an installed system/package-manager record into a rich `CatalogApp` for App Detail.
+pub fn installed_app_to_catalog_app(inst: &InstalledApp) -> CatalogApp {
+    let raw_key = inst.winget_id.as_deref().unwrap_or(&inst.id);
+    let slug = inst
+        .catalog_slug
+        .clone()
+        .unwrap_or_else(|| installed_synthetic_slug(inst));
+
+    let scope_desc = match inst.install_scope {
+        Some(InstallScope::Machine) => "All Users (HKLM / Machine)",
+        Some(InstallScope::User) => "Per-User (HKCU / User Profile)",
+        None => "Unknown Scope",
+    };
+    let mut details = vec![
+        format!("Source: {}", inst.source.display_name()),
+        format!("Package ID: {raw_key}"),
+        format!("Install Scope: {scope_desc}"),
+    ];
+    if !inst.installed_version.is_empty() {
+        details.push(format!("Installed Version: v{}", inst.installed_version));
+    }
+    if let Some(avail) = &inst.available_version {
+        details.push(format!("Available Update: v{avail}"));
+    }
+    if let Some(loc) = &inst.install_location {
+        details.push(format!("Install Folder: {loc}"));
+    }
+    if let Some(kb) = inst.estimated_size_kb {
+        details.push(format!("Estimated Footprint: {:.1} MB", kb as f64 / 1024.0));
+    }
+
+    let winget = inst
+        .winget_id
+        .clone()
+        .or_else(|| (inst.source == PackageSourceKind::Winget).then(|| inst.id.clone()));
+    let scoop = (inst.source == PackageSourceKind::Scoop).then(|| inst.id.clone());
+    let choco = (inst.source == PackageSourceKind::Chocolatey).then(|| inst.id.clone());
+    let mut badges = Vec::new();
+    if inst.source != PackageSourceKind::Unknown {
+        badges.push(BadgeKind::Verified);
+    }
+    if inst.install_scope == Some(InstallScope::User) {
+        badges.push(BadgeKind::NoAdminRequired);
+    }
+    if inst.is_self_updating {
+        badges.push(BadgeKind::SelfUpdating);
+    }
+
+    CatalogApp {
+        slug,
+        name: inst.name.clone(),
+        publisher: if inst.publisher.is_empty() {
+            "Installed Application".to_string()
+        } else {
+            inst.publisher.clone()
+        },
+        summary: format!(
+            "Installed locally via {} ({scope_desc}).",
+            inst.source.display_name()
+        ),
+        description: details.join(" • "),
+        categories: vec!["utilities".to_string()],
+        tags: vec![inst.source.display_name().to_ascii_lowercase()],
+        badges,
+        license: String::new(),
+        homepage: String::new(),
+        repository: None,
+        version: inst
+            .available_version
+            .clone()
+            .unwrap_or_else(|| inst.installed_version.clone()),
+        size_mb: inst.estimated_size_kb.map(|kb| kb as f32 / 1024.0),
+        installer_type: if inst.is_msi() {
+            "msi".to_string()
+        } else {
+            String::new()
+        },
+        self_updating: inst.is_self_updating,
+        no_admin_required: inst.install_scope == Some(InstallScope::User),
+        sources: PackageSources {
+            winget,
+            scoop,
+            choco,
+            github_repo: None,
+            portable_available: inst.source == PackageSourceKind::Scoop,
+        },
+        media: AppMedia::default(),
+        is_curated: false,
+        popularity_score: 50,
+        updated_at: inst.install_date.clone(),
+    }
 }
 
 /// Maps a live `winget search` row into a browsable & installable `CatalogApp`.

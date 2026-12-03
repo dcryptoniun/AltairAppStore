@@ -1409,3 +1409,2065 @@ scoop = "main/fd"
 choco = "fd"
 github_repo = "sharkdp/fd"
 portable_available = true
+
+
+[[apps]]
+slug = "vivaldi"
+name = "Vivaldi"
+publisher = "Vivaldi Technologies"
+summary = "Highly customizable Chromium browser with tab tiling, workspaces & built-in ad blocker."
+description = "Power-user web browser offering split-screen tab tiling, built-in mail/notes, and rich keyboard shortcuts."
+categories = ["browsers"]
+tags = ["browser", "tabs", "customizable"]
+badges = ["verified", "self-updating"]
+license = "Freeware"
+homepage = "https://vivaldi.com"
+version = "7.2"
+size_mb = 112.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "Vivaldi.Vivaldi"
+scoop = "extras/vivaldi"
+choco = "vivaldi"
+portable_available = false
+
+[[apps]]
+slug = "floorp"
+name = "Floorp"
+publisher = "Ablaze"
+summary = "Firefox-based browser focused on workspace organization, privacy & UI customization."
+description = "Open-source Firefox derivative offering flexible sidebars, dual-tab split views, and zero telemetry."
+categories = ["browsers", "foss-gems"]
+tags = ["browser", "firefox", "privacy", "foss"]
+badges = ["foss", "verified", "no-telemetry", "self-updating"]
+license = "MPL-2.0"
+homepage = "https://floorp.app"
+repository = "https://github.com/Floorp-Projects/Floorp"
+version = "11.23"
+size_mb = 84.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "Ablaze.Floorp"
+scoop = "extras/floorp"
+github_repo = "Floorp-Projects/Floorp"
+portable_available = true
+
+[[apps]]
+slug = "tor-browser"
+name = "Tor Browser"
+publisher = "The Tor Project"
+summary = "Maximum-anonymity browser routing traffic through the decentralized Tor onion network."
+description = "Hardened Firefox ESR pre-configured for multi-hop encrypted routing and strict anti-fingerprinting."
+categories = ["browsers", "security", "foss-gems"]
+tags = ["browser", "tor", "anonymity", "privacy"]
+badges = ["foss", "verified", "no-telemetry", "portable", "no-admin", "self-updating"]
+license = "MPL-2.0 / BSD-3-Clause"
+homepage = "https://www.torproject.org"
+version = "14.0"
+size_mb = 98.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 89
+
+[apps.sources]
+winget = "TorProject.TorBrowser"
+scoop = "extras/tor-browser"
+choco = "tor-browser"
+portable_available = true
+
+[[apps]]
+slug = "waterfox"
+name = "Waterfox"
+publisher = "Waterfox"
+summary = "Fast privacy-minded Firefox fork with telemetry stripped cleanly."
+description = "64-bit Gecko browser supporting WebExtensions, private search defaults, and clean UI."
+categories = ["browsers", "foss-gems"]
+tags = ["browser", "firefox", "privacy"]
+badges = ["foss", "verified", "no-telemetry", "self-updating"]
+license = "MPL-2.0"
+homepage = "https://www.waterfox.net"
+repository = "https://github.com/BrowserWorks/Waterfox"
+version = "6.5"
+size_mb = 80.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 79
+
+[apps.sources]
+winget = "Waterfox.Waterfox"
+scoop = "extras/waterfox"
+github_repo = "BrowserWorks/Waterfox"
+portable_available = false
+
+[[apps]]
+slug = "gh-cli"
+name = "GitHub CLI"
+publisher = "GitHub"
+summary = "Official GitHub command-line workflow for pull requests, issues, Actions & Releases."
+description = "Manage repos, PRs, releases, and workflows directly from PowerShell or Windows Terminal."
+categories = ["developer", "foss-gems"]
+tags = ["git", "github", "cli", "pr"]
+badges = ["foss", "verified", "portable", "no-admin"]
+license = "MIT"
+homepage = "https://cli.github.com"
+repository = "https://github.com/cli/cli"
+version = "2.67.0"
+size_mb = 14.0
+installer_type = "msi"
+self_updating = false
+no_admin_required = true
+popularity_score = 93
+
+[apps.sources]
+winget = "GitHub.cli"
+scoop = "main/gh"
+choco = "gh"
+github_repo = "cli/cli"
+portable_available = true
+
+[[apps]]
+slug = "git-lfs"
+name = "Git LFS"
+publisher = "GitHub"
+summary = "Git extension for versioning large binary assets, models, and game textures."
+description = "Replaces large assets inside Git repositories with lightweight text pointers backed by LFS storage."
+categories = ["developer", "foss-gems"]
+tags = ["git", "lfs", "binaries", "cli"]
+badges = ["foss", "verified"]
+license = "MIT"
+homepage = "https://git-lfs.com"
+repository = "https://github.com/git-lfs/git-lfs"
+version = "3.6.1"
+size_mb = 6.5
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "GitHub.GitLFS"
+scoop = "main/git-lfs"
+choco = "git-lfs"
+github_repo = "git-lfs/git-lfs"
+portable_available = false
+
+[[apps]]
+slug = "nodejs-lts"
+name = "Node.js LTS"
+publisher = "OpenJS Foundation"
+summary = "Long-term support JavaScript & TypeScript runtime with npm."
+description = "Official LTS release of the V8-powered Node.js server and build runtime."
+categories = ["developer"]
+tags = ["node", "javascript", "typescript", "npm"]
+badges = ["foss", "verified"]
+license = "MIT"
+homepage = "https://nodejs.org"
+repository = "https://github.com/nodejs/node"
+version = "22.14.0"
+size_mb = 31.0
+installer_type = "msi"
+self_updating = false
+no_admin_required = false
+popularity_score = 95
+
+[apps.sources]
+winget = "OpenJS.NodeJS.LTS"
+scoop = "main/nodejs-lts"
+choco = "nodejs-lts"
+github_repo = "nodejs/node"
+portable_available = true
+
+[[apps]]
+slug = "python3"
+name = "Python 3.13"
+publisher = "Python Software Foundation"
+summary = "Official CPython 3.13 interpreter, pip & standard library for Windows."
+description = "General-purpose scripting, AI/ML tooling, automation, and data engineering runtime."
+categories = ["developer", "ai"]
+tags = ["python", "pip", "scripting", "ml"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "PSF-2.0"
+homepage = "https://www.python.org"
+repository = "https://github.com/python/cpython"
+version = "3.13.2"
+size_mb = 27.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = true
+popularity_score = 96
+
+[apps.sources]
+winget = "Python.Python.3.13"
+scoop = "main/python"
+choco = "python313"
+github_repo = "python/cpython"
+portable_available = true
+
+[[apps]]
+slug = "go"
+name = "Go Programming Language"
+publisher = "Google"
+summary = "Fast statically typed compiled language and toolchain."
+description = "Official Go compiler, `go test`, and module tooling for CLI and backend services."
+categories = ["developer", "foss-gems"]
+tags = ["golang", "go", "compiler", "cli"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "BSD-3-Clause"
+homepage = "https://go.dev"
+repository = "https://github.com/golang/go"
+version = "1.24.0"
+size_mb = 74.0
+installer_type = "msi"
+self_updating = false
+no_admin_required = false
+popularity_score = 90
+
+[apps.sources]
+winget = "GoLang.Go"
+scoop = "main/go"
+choco = "golang"
+github_repo = "golang/go"
+portable_available = true
+
+[[apps]]
+slug = "uv"
+name = "uv"
+publisher = "Astral"
+summary = "Blazingly fast Python package & project manager written in Rust."
+description = "Drop-in replacement for pip, pip-tools, and virtualenv running orders of magnitude faster."
+categories = ["developer", "ai", "foss-gems"]
+tags = ["python", "pip", "rust", "venv"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://docs.astral.sh/uv"
+repository = "https://github.com/astral-sh/uv"
+version = "0.6.3"
+size_mb = 18.0
+installer_type = "zip"
+self_updating = true
+no_admin_required = true
+popularity_score = 92
+
+[apps.sources]
+winget = "astral-sh.uv"
+scoop = "main/uv"
+github_repo = "astral-sh/uv"
+portable_available = true
+
+[[apps]]
+slug = "starship"
+name = "Starship"
+publisher = "Starship Contributors"
+summary = "Minimal, blazing-fast, infinitely customizable prompt for PowerShell, bash & zsh."
+description = "Rust-built cross-shell prompt highlighting Git status, Rust/Node/Python toolchains, and command timings."
+categories = ["developer", "utilities", "foss-gems"]
+tags = ["prompt", "terminal", "powershell", "rust"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "ISC"
+homepage = "https://starship.rs"
+repository = "https://github.com/starship/starship"
+version = "1.22.1"
+size_mb = 3.2
+installer_type = "msi"
+self_updating = false
+no_admin_required = true
+popularity_score = 89
+
+[apps.sources]
+winget = "Starship.Starship"
+scoop = "main/starship"
+choco = "starship"
+github_repo = "starship/starship"
+portable_available = true
+
+[[apps]]
+slug = "bat"
+name = "bat"
+publisher = "David Peter"
+summary = "A cat(1) clone with syntax highlighting, line numbers & Git integration."
+description = "Rust CLI file viewer supporting 200+ languages and automatic paging."
+categories = ["developer", "foss-gems"]
+tags = ["cli", "cat", "rust", "syntax"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/sharkdp/bat"
+repository = "https://github.com/sharkdp/bat"
+version = "0.25.0"
+size_mb = 4.1
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 88
+
+[apps.sources]
+winget = "sharkdp.bat"
+scoop = "main/bat"
+choco = "bat"
+github_repo = "sharkdp/bat"
+portable_available = true
+
+[[apps]]
+slug = "eza"
+name = "eza"
+publisher = "eza community"
+summary = "Modern, maintained Rust replacement for ls with tree view, icons & Git status."
+description = "Colorized terminal directory listing tool built for modern terminal emulators."
+categories = ["developer", "foss-gems"]
+tags = ["cli", "ls", "rust", "terminal"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT"
+homepage = "https://eza.rocks"
+repository = "https://github.com/eza-community/eza"
+version = "0.20.22"
+size_mb = 1.6
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 84
+
+[apps.sources]
+winget = "eza-community.eza"
+scoop = "main/eza"
+github_repo = "eza-community/eza"
+portable_available = true
+
+[[apps]]
+slug = "fzf"
+name = "fzf"
+publisher = "Junegunn Choi"
+summary = "Blazingly fast command-line fuzzy finder for files, history & processes."
+description = "Interactive Unix-style filter for PowerShell, terminals, and Neovim."
+categories = ["developer", "utilities", "foss-gems"]
+tags = ["fuzzy", "search", "cli", "terminal"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT"
+homepage = "https://github.com/junegunn/fzf"
+repository = "https://github.com/junegunn/fzf"
+version = "0.60.2"
+size_mb = 1.9
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 89
+
+[apps.sources]
+winget = "junegunn.fzf"
+scoop = "main/fzf"
+choco = "fzf"
+github_repo = "junegunn/fzf"
+portable_available = true
+
+[[apps]]
+slug = "zoxide"
+name = "zoxide"
+publisher = "Ajeet D'Souza"
+summary = "Smarter cd command remembering your most frequently used directories."
+description = "Fast Rust directory jumper integrating smoothly with PowerShell, cmd, and bash."
+categories = ["developer", "utilities", "foss-gems"]
+tags = ["cd", "cli", "rust", "shell"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT"
+homepage = "https://github.com/ajeetdsouza/zoxide"
+repository = "https://github.com/ajeetdsouza/zoxide"
+version = "0.9.7"
+size_mb = 0.8
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 86
+
+[apps.sources]
+winget = "ajeetdsouza.zoxide"
+scoop = "main/zoxide"
+github_repo = "ajeetdsouza/zoxide"
+portable_available = true
+
+[[apps]]
+slug = "lazygit"
+name = "lazygit"
+publisher = "Jesse Duffield"
+summary = "Simple, ultra-productive terminal UI for staging, rebasing & managing Git repos."
+description = "Interactive keyboard-driven TUI wrapping interactive rebase, diff hunk staging, and worktrees."
+categories = ["developer", "foss-gems"]
+tags = ["git", "tui", "cli", "terminal"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT"
+homepage = "https://github.com/jesseduffield/lazygit"
+repository = "https://github.com/jesseduffield/lazygit"
+version = "0.46.0"
+size_mb = 9.5
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 88
+
+[apps.sources]
+winget = "JesseDuffield.lazygit"
+scoop = "extras/lazygit"
+choco = "lazygit"
+github_repo = "jesseduffield/lazygit"
+portable_available = true
+
+[[apps]]
+slug = "delta"
+name = "git-delta"
+publisher = "Dan Davison"
+summary = "Syntax-highlighting pager for Git, diff, and grep output."
+description = "Side-by-side diffs, moved-code detection, and word-level inline diff highlighting written in Rust."
+categories = ["developer", "foss-gems"]
+tags = ["git", "diff", "rust", "cli"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT"
+homepage = "https://dandavison.github.io/delta"
+repository = "https://github.com/dandavison/delta"
+version = "0.18.2"
+size_mb = 4.6
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 83
+
+[apps.sources]
+winget = "dandavison.delta"
+scoop = "main/delta"
+github_repo = "dandavison/delta"
+portable_available = true
+
+[[apps]]
+slug = "helix"
+name = "Helix"
+publisher = "Helix Contributors"
+summary = "Post-modern modal text editor in Rust with built-in Tree-sitter and LSP."
+description = "Zero-config batteries-included modal code editor inspired by Kakoune and Neovim."
+categories = ["developer", "foss-gems"]
+tags = ["editor", "rust", "modal", "lsp"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MPL-2.0"
+homepage = "https://helix-editor.com"
+repository = "https://github.com/helix-editor/helix"
+version = "25.01.1"
+size_mb = 19.0
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 85
+
+[apps.sources]
+winget = "Helix.Helix"
+scoop = "main/helix"
+github_repo = "helix-editor/helix"
+portable_available = true
+
+[[apps]]
+slug = "wezterm"
+name = "WezTerm"
+publisher = "Wez Furlong"
+summary = "GPU-accelerated cross-platform terminal emulator & multiplexer written in Rust."
+description = "Scriptable Lua-configured terminal featuring tabs, split panes, ligatures, and SSH domains."
+categories = ["developer", "foss-gems"]
+tags = ["terminal", "gpu", "rust", "lua"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT"
+homepage = "https://wezterm.org"
+repository = "https://github.com/wezterm/wezterm"
+version = "20240203"
+size_mb = 28.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = true
+popularity_score = 87
+
+[apps.sources]
+winget = "wez.wezterm"
+scoop = "extras/wezterm"
+choco = "wezterm"
+github_repo = "wezterm/wezterm"
+portable_available = true
+
+[[apps]]
+slug = "alacritty"
+name = "Alacritty"
+publisher = "Alacritty Contributors"
+summary = "Minimalist OpenGL terminal emulator built in Rust for raw typing latency."
+description = "Lightweight, high-FPS GPU terminal configured cleanly via TOML."
+categories = ["developer", "foss-gems"]
+tags = ["terminal", "gpu", "rust"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "Apache-2.0"
+homepage = "https://alacritty.org"
+repository = "https://github.com/alacritty/alacritty"
+version = "0.15.1"
+size_mb = 6.2
+installer_type = "msi"
+self_updating = false
+no_admin_required = true
+popularity_score = 86
+
+[apps.sources]
+winget = "Alacritty.Alacritty"
+scoop = "extras/alacritty"
+choco = "alacritty"
+github_repo = "alacritty/alacritty"
+portable_available = true
+
+[[apps]]
+slug = "dbeaver"
+name = "DBeaver Community"
+publisher = "DBeaver Corp"
+summary = "Universal open-source SQL client supporting PostgreSQL, MySQL, SQLite, DuckDB & more."
+description = "Cross-engine ER diagrams, visual query builder, CSV/JSON export, and SSH tunnels."
+categories = ["developer", "foss-gems"]
+tags = ["sql", "database", "postgres", "sqlite"]
+badges = ["foss", "verified"]
+license = "Apache-2.0"
+homepage = "https://dbeaver.io"
+repository = "https://github.com/dbeaver/dbeaver"
+version = "24.3.5"
+size_mb = 128.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 88
+
+[apps.sources]
+winget = "DBeaver.DBeaver"
+scoop = "extras/dbeaver"
+choco = "dbeaver"
+github_repo = "dbeaver/dbeaver"
+portable_available = true
+
+[[apps]]
+slug = "insomnia"
+name = "Insomnia"
+publisher = "Kong Inc."
+summary = "Desktop API design & testing studio for REST, GraphQL, gRPC & WebSockets."
+description = "Collaborative API testing client with environment secrets and OpenAPI specs."
+categories = ["developer"]
+tags = ["api", "rest", "graphql", "grpc"]
+badges = ["verified", "self-updating"]
+license = "Apache-2.0"
+homepage = "https://insomnia.rest"
+repository = "https://github.com/Kong/insomnia"
+version = "10.3.1"
+size_mb = 148.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 81
+
+[apps.sources]
+winget = "Insomnia.Insomnia"
+scoop = "extras/insomnia"
+github_repo = "Kong/insomnia"
+portable_available = false
+
+[[apps]]
+slug = "podman-desktop"
+name = "Podman Desktop"
+publisher = "Red Hat"
+summary = "Open-source, daemonless GUI for building and running OCI containers & Kubernetes locally."
+description = "Drop-in container workflow compatible with Dockerfiles and Compose without background root daemons."
+categories = ["developer", "foss-gems"]
+tags = ["containers", "podman", "docker", "kubernetes"]
+badges = ["foss", "verified", "self-updating"]
+license = "Apache-2.0"
+homepage = "https://podman-desktop.io"
+repository = "https://github.com/podman-desktop/podman-desktop"
+version = "1.16.2"
+size_mb = 136.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "RedHat.Podman-Desktop"
+scoop = "extras/podman-desktop"
+github_repo = "podman-desktop/podman-desktop"
+portable_available = false
+
+[[apps]]
+slug = "jetbrains-toolbox"
+name = "JetBrains Toolbox"
+publisher = "JetBrains"
+summary = "Unified manager for installing, updating & rolling back JetBrains IDEs cleanly."
+description = "Handles IntelliJ IDEA, RustRover, PyCharm, WebStorm, CLion, and Rider versions seamlessly."
+categories = ["developer"]
+tags = ["ide", "jetbrains", "rustrover", "intellij"]
+badges = ["verified", "self-updating", "no-admin"]
+license = "Proprietary (Freeware)"
+homepage = "https://www.jetbrains.com/toolbox-app"
+version = "2.5.4"
+size_mb = 94.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 85
+
+[apps.sources]
+winget = "JetBrains.Toolbox"
+scoop = "extras/jetbrains-toolbox"
+choco = "jetbrainstoolbox"
+portable_available = false
+
+[[apps]]
+slug = "sublime-text"
+name = "Sublime Text 4"
+publisher = "Sublime HQ"
+summary = "Ultra-responsive native C++ text & code editor with instant large-file loading."
+description = "GPU-rendered lightweight code editor known for multi-cursor editing and Goto Anything speed."
+categories = ["developer", "productivity"]
+tags = ["editor", "code", "fast"]
+badges = ["verified", "self-updating"]
+license = "Proprietary (Evaluation)"
+homepage = "https://www.sublimetext.com"
+version = "4.0"
+size_mb = 22.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "SublimeHQ.SublimeText.4"
+scoop = "extras/sublime-text"
+choco = "sublimetext4"
+portable_available = true
+
+[[apps]]
+slug = "notepadplusplus"
+name = "Notepad++"
+publisher = "Don Ho"
+summary = "Classic lightweight Windows source & plain-text editor replacing Notepad."
+description = "Fast Win32 editor supporting plugins, hex/compare tools, macros, and tabbed multi-encoding files."
+categories = ["developer", "utilities", "foss-gems"]
+tags = ["editor", "notepad", "win32", "fast"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://notepad-plus-plus.org"
+repository = "https://github.com/notepad-plus-plus/notepad-plus-plus"
+version = "8.7.7"
+size_mb = 5.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 94
+
+[apps.sources]
+winget = "Notepad++.Notepad++"
+scoop = "extras/notepadplusplus"
+choco = "notepadplusplus"
+github_repo = "notepad-plus-plus/notepad-plus-plus"
+portable_available = true
+
+[[apps]]
+slug = "cmake"
+name = "CMake"
+publisher = "Kitware"
+summary = "Industry-standard cross-platform build system generator for C, C++ & native Rust FFI."
+description = "Generates Ninja, Visual Studio MSBuild, and Makefile build pipelines reliably."
+categories = ["developer"]
+tags = ["build", "cpp", "cmake", "compiler"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "BSD-3-Clause"
+homepage = "https://cmake.org"
+repository = "https://github.com/Kitware/CMake"
+version = "3.31.5"
+size_mb = 38.0
+installer_type = "msi"
+self_updating = false
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "Kitware.CMake"
+scoop = "main/cmake"
+choco = "cmake"
+github_repo = "Kitware/CMake"
+portable_available = true
+
+[[apps]]
+slug = "llvm"
+name = "LLVM / Clang"
+publisher = "LLVM Project"
+summary = "LLVM compiler toolchain including clang, clangd, lld linker & lldb."
+description = "Essential native C/C++/Rust build and bindgen toolchain on Windows."
+categories = ["developer"]
+tags = ["clang", "llvm", "compiler", "bindgen"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "Apache-2.0 WITH LLVM-exception"
+homepage = "https://llvm.org"
+repository = "https://github.com/llvm/llvm-project"
+version = "19.1.7"
+size_mb = 285.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 83
+
+[apps.sources]
+winget = "LLVM.LLVM"
+scoop = "main/llvm"
+choco = "llvm"
+github_repo = "llvm/llvm-project"
+portable_available = false
+
+[[apps]]
+slug = "foobar2000"
+name = "foobar2000"
+publisher = "Peter Pawlowski"
+summary = "Lightweight, modular audiophile music player supporting lossless FLAC, DSD & gapless playback."
+description = "Low-footprint native Windows audio player with deep tagging and DSP component extensibility."
+categories = ["media"]
+tags = ["music", "audio", "flac", "player"]
+badges = ["verified", "no-telemetry", "portable"]
+license = "Freeware"
+homepage = "https://www.foobar2000.org"
+version = "2.24.2"
+size_mb = 6.5
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 87
+
+[apps.sources]
+winget = "PeterPawlowski.foobar2000"
+scoop = "extras/foobar2000"
+choco = "foobar2000"
+portable_available = true
+
+[[apps]]
+slug = "handbrake"
+name = "HandBrake"
+publisher = "HandBrake Team"
+summary = "Open-source video transcoder supporting H.265, AV1 & hardware NVENC/QSV."
+description = "Convert virtually any video format into crisp, compact MP4 or MKV files cleanly."
+categories = ["media", "foss-gems"]
+tags = ["video", "transcoder", "av1", "ffmpeg"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-2.0"
+homepage = "https://handbrake.fr"
+repository = "https://github.com/HandBrake/HandBrake"
+version = "1.9.1"
+size_mb = 26.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 89
+
+[apps.sources]
+winget = "HandBrake.HandBrake"
+scoop = "extras/handbrake"
+choco = "handbrake"
+github_repo = "HandBrake/HandBrake"
+portable_available = true
+
+[[apps]]
+slug = "ffmpeg"
+name = "FFmpeg"
+publisher = "FFmpeg Project (Gyan)"
+summary = "Universal audio/video conversion, streaming & muxing toolkit."
+description = "Complete LGPL/GPL command-line media engine powering countless video editors and converters."
+categories = ["media", "developer", "foss-gems"]
+tags = ["video", "audio", "cli", "codec"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "GPL-3.0"
+homepage = "https://ffmpeg.org"
+version = "7.1"
+size_mb = 88.0
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 94
+
+[apps.sources]
+winget = "Gyan.FFmpeg"
+scoop = "main/ffmpeg"
+choco = "ffmpeg"
+portable_available = true
+
+[[apps]]
+slug = "yt-dlp"
+name = "yt-dlp"
+publisher = "yt-dlp Contributors"
+summary = "Actively maintained command-line audio & video downloader for thousands of sites."
+description = "Feature-rich youtube-dl fork supporting sponsorblock skipping, subtitles, and best-quality muxing."
+categories = ["media", "utilities", "foss-gems"]
+tags = ["video", "download", "cli", "python"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "Unlicense"
+homepage = "https://github.com/yt-dlp/yt-dlp"
+repository = "https://github.com/yt-dlp/yt-dlp"
+version = "2025.02.19"
+size_mb = 18.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 93
+
+[apps.sources]
+winget = "yt-dlp.yt-dlp"
+scoop = "main/yt-dlp"
+choco = "yt-dlp"
+github_repo = "yt-dlp/yt-dlp"
+portable_available = true
+
+[[apps]]
+slug = "kdenlive"
+name = "Kdenlive"
+publisher = "KDE Community"
+summary = "Free, open-source non-linear multi-track video editor built by KDE."
+description = "Supports proxy editing, GPU effects, keyframes, audio ducking, and crisp multi-format exports."
+categories = ["media", "design", "foss-gems"]
+tags = ["video", "editor", "kde", "nle"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://kdenlive.org"
+version = "24.12.2"
+size_mb = 142.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 87
+
+[apps.sources]
+winget = "KDE.Kdenlive"
+scoop = "extras/kdenlive"
+choco = "kdenlive"
+portable_available = true
+
+[[apps]]
+slug = "losslesscut"
+name = "LosslessCut"
+publisher = "Mikael Finstad"
+summary = "Instant lossless video/audio trimming & remuxing without re-encoding."
+description = "Cut, merge, and extract tracks from large screen captures or GoPro footage in seconds."
+categories = ["media", "utilities", "foss-gems"]
+tags = ["video", "cut", "ffmpeg", "lossless"]
+badges = ["foss", "verified", "portable", "no-admin"]
+license = "GPL-2.0"
+homepage = "https://mifi.no/losslesscut"
+repository = "https://github.com/mifi/losslesscut"
+version = "3.64.0"
+size_mb = 118.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 86
+
+[apps.sources]
+winget = "mifi.losslesscut"
+scoop = "extras/losslesscut"
+github_repo = "mifi/losslesscut"
+portable_available = true
+
+[[apps]]
+slug = "stremio"
+name = "Stremio"
+publisher = "Smart Code Ltd"
+summary = "Modern media center aggregating streams, local library & add-ons."
+description = "Clean cross-device media interface supporting hardware-accelerated playback and Chromecast."
+categories = ["media"]
+tags = ["media", "streaming", "player"]
+badges = ["verified", "self-updating"]
+license = "GPL-2.0"
+homepage = "https://www.stremio.com"
+repository = "https://github.com/Stremio/stremio-shell"
+version = "4.4.168"
+size_mb = 92.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 84
+
+[apps.sources]
+winget = "Stremio.Stremio"
+scoop = "extras/stremio"
+github_repo = "Stremio/stremio-shell"
+portable_available = false
+
+[[apps]]
+slug = "figma"
+name = "Figma"
+publisher = "Figma Inc."
+summary = "Collaborative interface design, prototyping & design systems desktop client."
+description = "Dedicated desktop shell for Figma files with local font agent integration."
+categories = ["design"]
+tags = ["ui", "ux", "design", "prototype"]
+badges = ["verified", "self-updating", "no-admin"]
+license = "Proprietary"
+homepage = "https://www.figma.com"
+version = "125.0"
+size_mb = 115.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 91
+
+[apps.sources]
+winget = "Figma.Figma"
+choco = "figma"
+portable_available = false
+
+[[apps]]
+slug = "paintdotnet"
+name = "Paint.NET"
+publisher = "dotPDN LLC"
+summary = "Fast, clean layer-aware image & photo editor native to Windows."
+description = "Beloved Win32 image editor bridging simple Paint utilities and heavy raster suites."
+categories = ["design"]
+tags = ["image", "photo", "layers", "windows"]
+badges = ["verified", "self-updating"]
+license = "Freeware"
+homepage = "https://www.getpaint.net"
+version = "5.1.4"
+size_mb = 62.0
+installer_type = "msi"
+self_updating = true
+no_admin_required = false
+popularity_score = 92
+
+[apps.sources]
+winget = "dotPDN.PaintDotNet"
+scoop = "extras/paint.net"
+choco = "paint.net"
+portable_available = true
+
+[[apps]]
+slug = "darktable"
+name = "darktable"
+publisher = "darktable Team"
+summary = "Open-source photography RAW developer and virtual lighttable workflow."
+description = "Non-destructive RAW editing, color grading, tethering, and lens correction alternative to Lightroom."
+categories = ["design", "foss-gems"]
+tags = ["photo", "raw", "photography", "foss"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-3.0"
+homepage = "https://www.darktable.org"
+repository = "https://github.com/darktable-org/darktable"
+version = "5.0.1"
+size_mb = 116.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "darktable.darktable"
+scoop = "extras/darktable"
+choco = "darktable"
+github_repo = "darktable-org/darktable"
+portable_available = false
+
+[[apps]]
+slug = "godot"
+name = "Godot Engine"
+publisher = "Godot Engine Contributors"
+summary = "Zero-royalty, open-source 2D & 3D game engine in a single compact executable."
+description = "MIT-licensed game creation suite with GDScript, C#, Forward+ Vulkan renderer, and instant exports."
+categories = ["design", "developer", "gaming", "foss-gems"]
+tags = ["gamedev", "engine", "3d", "2d", "vulkan"]
+badges = ["foss", "verified", "portable", "no-admin", "no-telemetry"]
+license = "MIT"
+homepage = "https://godotengine.org"
+repository = "https://github.com/godotengine/godot"
+version = "4.4"
+size_mb = 68.0
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 91
+
+[apps.sources]
+winget = "GodotEngine.GodotEngine"
+scoop = "extras/godot"
+github_repo = "godotengine/godot"
+portable_available = true
+
+[[apps]]
+slug = "drawio"
+name = "draw.io Desktop"
+publisher = "JGraph"
+summary = "Offline diagramming & flowchart studio for architecture, UML & network diagrams."
+description = "Privacy-first diagrams.net desktop app storing clean XML/SVG/PNG files locally."
+categories = ["design", "productivity", "foss-gems"]
+tags = ["diagrams", "flowchart", "uml", "offline"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "Apache-2.0"
+homepage = "https://www.drawio.com"
+repository = "https://github.com/jgraph/drawio-desktop"
+version = "26.0.15"
+size_mb = 98.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 88
+
+[apps.sources]
+winget = "JGraph.Draw"
+scoop = "extras/drawio"
+choco = "drawio"
+github_repo = "jgraph/drawio-desktop"
+portable_available = true
+
+[[apps]]
+slug = "notion"
+name = "Notion"
+publisher = "Notion Labs"
+summary = "Connected workspace for docs, databases, wikis & project boards."
+description = "Desktop application for personal and team notes, Kanban boards, and knowledge wikis."
+categories = ["productivity"]
+tags = ["notes", "wiki", "workspace", "kanban"]
+badges = ["verified", "self-updating", "no-admin"]
+license = "Proprietary"
+homepage = "https://www.notion.com"
+version = "4.7"
+size_mb = 132.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 89
+
+[apps.sources]
+winget = "Notion.Notion"
+choco = "notion"
+portable_available = false
+
+[[apps]]
+slug = "logseq"
+name = "Logseq"
+publisher = "Logseq"
+summary = "Privacy-first local-first outliner & knowledge graph over plain Markdown files."
+description = "Open-source networked thought workspace with daily journals, flashcards, and PDF annotations."
+categories = ["productivity", "foss-gems"]
+tags = ["notes", "markdown", "outliner", "pkm"]
+badges = ["foss", "verified", "no-telemetry", "self-updating"]
+license = "AGPL-3.0"
+homepage = "https://logseq.com"
+repository = "https://github.com/logseq/logseq"
+version = "0.10.9"
+size_mb = 128.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 83
+
+[apps.sources]
+winget = "Logseq.Logseq"
+scoop = "extras/logseq"
+github_repo = "logseq/logseq"
+portable_available = false
+
+[[apps]]
+slug = "joplin"
+name = "Joplin"
+publisher = "Laurent Cozic"
+summary = "Open-source Markdown note-taking & to-do app with end-to-end encrypted sync."
+description = "Supports notebooks, web clipping, E2EE sync across S3/WebDAV/Dropbox/Nextcloud, and plugins."
+categories = ["productivity", "foss-gems"]
+tags = ["notes", "markdown", "encrypted", "sync"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "AGPL-3.0"
+homepage = "https://joplinapp.org"
+repository = "https://github.com/laurent22/joplin"
+version = "3.2.12"
+size_mb = 148.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 84
+
+[apps.sources]
+winget = "Joplin.Joplin"
+scoop = "extras/joplin"
+choco = "joplin"
+github_repo = "laurent22/joplin"
+portable_available = true
+
+[[apps]]
+slug = "sumatrapdf"
+name = "SumatraPDF"
+publisher = "Krzysztof Kowalczyk"
+summary = "Tiny, instant-opening Windows reader for PDF, EPUB, MOBI, CBZ & XPS."
+description = "Blazingly fast open-source PDF viewer starting in milliseconds without bloatware services."
+categories = ["productivity", "utilities", "foss-gems"]
+tags = ["pdf", "epub", "reader", "lightweight"]
+badges = ["foss", "verified", "no-telemetry", "portable", "no-admin"]
+license = "GPL-3.0"
+homepage = "https://www.sumatrapdfreader.org"
+repository = "https://github.com/sumatrapdfreader/sumatrapdf"
+version = "3.5.2"
+size_mb = 8.4
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 92
+
+[apps.sources]
+winget = "SumatraPDF.SumatraPDF"
+scoop = "extras/sumatrapdf"
+choco = "sumatrapdf"
+github_repo = "sumatrapdfreader/sumatrapdf"
+portable_available = true
+
+[[apps]]
+slug = "anki"
+name = "Anki"
+publisher = "Anki Contributors"
+summary = "Spaced-repetition flashcards powered by FSRS scheduling."
+description = "Smart memory deck software syncing multimedia cards cleanly across desktop and mobile."
+categories = ["productivity", "foss-gems"]
+tags = ["flashcards", "study", "memory", "learning"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "AGPL-3.0"
+homepage = "https://apps.ankiweb.net"
+repository = "https://github.com/ankitects/anki"
+version = "25.02"
+size_mb = 138.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = true
+popularity_score = 89
+
+[apps.sources]
+winget = "Anki.Anki"
+scoop = "extras/anki"
+choco = "anki"
+github_repo = "ankitects/anki"
+portable_available = false
+
+[[apps]]
+slug = "calibre"
+name = "calibre"
+publisher = "Kovid Goyal"
+summary = "Complete e-book library manager, converter, and DRM-free reader."
+description = "Organize, convert, edit metadata, and sync EPUB/AZW3 libraries cleanly to e-readers."
+categories = ["productivity", "foss-gems"]
+tags = ["ebook", "epub", "kindle", "library"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://calibre-ebook.com"
+repository = "https://github.com/kovidgoyal/calibre"
+version = "7.26.0"
+size_mb = 185.0
+installer_type = "msi"
+self_updating = false
+no_admin_required = false
+popularity_score = 87
+
+[apps.sources]
+winget = "calibre.calibre"
+scoop = "extras/calibre"
+choco = "calibre"
+github_repo = "kovidgoyal/calibre"
+portable_available = true
+
+[[apps]]
+slug = "flow-launcher"
+name = "Flow Launcher"
+publisher = "Flow Launcher Team"
+summary = "Fast Spotlight-style Windows launcher with plugins for Everything, Web & Terminal."
+description = "Open-source keyboard launcher indexing apps, browser bookmarks, calculations, and clipboard actions."
+categories = ["utilities", "productivity", "foss-gems"]
+tags = ["launcher", "spotlight", "search", "productivity"]
+badges = ["foss", "verified", "no-telemetry", "self-updating", "portable"]
+license = "MIT"
+homepage = "https://www.flowlauncher.com"
+repository = "https://github.com/Flow-Launcher/Flow.Launcher"
+version = "1.19.5"
+size_mb = 48.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 88
+
+[apps.sources]
+winget = "Flow-Launcher.Flow-Launcher"
+scoop = "extras/flow-launcher"
+github_repo = "Flow-Launcher/Flow.Launcher"
+portable_available = true
+
+[[apps]]
+slug = "rufus"
+name = "Rufus"
+publisher = "Pete Batard"
+summary = "Tiny, ultra-reliable tool for creating bootable Windows & Linux USB drives."
+description = "Format USB sticks and flash ISO images fast—including optional Windows 11 local-account setup flags."
+categories = ["utilities", "foss-gems"]
+tags = ["usb", "iso", "bootable", "windows"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://rufus.ie"
+repository = "https://github.com/pbatard/rufus"
+version = "4.6"
+size_mb = 1.5
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 96
+
+[apps.sources]
+winget = "Rufus.Rufus"
+scoop = "extras/rufus"
+choco = "rufus"
+github_repo = "pbatard/rufus"
+portable_available = true
+
+[[apps]]
+slug = "hwinfo"
+name = "HWiNFO"
+publisher = "Martin Malik / REALiX"
+summary = "Comprehensive hardware inventory, sensor monitoring & thermal telemetry suite."
+description = "Real-time CPU/GPU/VRM voltages, fan curves, SSD SMART health, and OSD diagnostics."
+categories = ["utilities"]
+tags = ["hardware", "sensors", "temps", "monitoring"]
+badges = ["verified", "portable"]
+license = "Freeware"
+homepage = "https://www.hwinfo.com"
+version = "8.22"
+size_mb = 14.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 92
+
+[apps.sources]
+winget = "REALiX.HWiNFO"
+scoop = "extras/hwinfo"
+choco = "hwinfo"
+portable_available = true
+
+[[apps]]
+slug = "cpuz"
+name = "CPU-Z"
+publisher = "CPUID"
+summary = "Lightweight Windows system profiler reporting CPU, RAM & motherboard specs."
+description = "Classic diagnostic snapshot utility for processor stepping, memory timings, and quick benchmarks."
+categories = ["utilities"]
+tags = ["cpu", "ram", "diagnostics", "hardware"]
+badges = ["verified", "portable"]
+license = "Freeware"
+homepage = "https://www.cpuid.com"
+version = "2.14"
+size_mb = 2.4
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 88
+
+[apps.sources]
+winget = "CPUID.CPU-Z"
+scoop = "extras/cpu-z"
+choco = "cpu-z"
+portable_available = true
+
+[[apps]]
+slug = "gpuz"
+name = "GPU-Z"
+publisher = "TechPowerUp"
+summary = "Detailed graphics card telemetry, clock, BIOS & sensor monitor."
+description = "Inspect shader counts, PCIe link width, VRAM manufacturer, and live GPU loads."
+categories = ["utilities", "gaming"]
+tags = ["gpu", "graphics", "sensors", "hardware"]
+badges = ["verified", "portable"]
+license = "Freeware"
+homepage = "https://www.techpowerup.com/gpuz"
+version = "2.64"
+size_mb = 10.5
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 87
+
+[apps.sources]
+winget = "TechPowerUp.GPU-Z"
+scoop = "extras/gpu-z"
+choco = "gpu-z"
+portable_available = true
+
+[[apps]]
+slug = "crystaldiskinfo"
+name = "CrystalDiskInfo"
+publisher = "hiyohiyo"
+summary = "SSD & HDD S.M.A.R.T. health, wear level & temperature monitor."
+description = "Instant drive health grading, NVMe temperature alerts, and power-on hour diagnostics."
+categories = ["utilities", "foss-gems"]
+tags = ["ssd", "nvme", "smart", "disk"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "MIT"
+homepage = "https://crystalmark.info"
+repository = "https://github.com/hiyohiyo/CrystalDiskInfo"
+version = "9.5.0"
+size_mb = 7.8
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 90
+
+[apps.sources]
+winget = "CrystalDewWorld.CrystalDiskInfo"
+scoop = "extras/crystaldiskinfo"
+choco = "crystaldiskinfo"
+github_repo = "hiyohiyo/CrystalDiskInfo"
+portable_available = true
+
+[[apps]]
+slug = "auto-dark-mode"
+name = "Auto Dark Mode"
+publisher = "Armin Osaj"
+summary = "Automatically switches Windows 10/11 Light and Dark themes on sunrise/sunset schedules."
+description = "Seamless theme, wallpaper, accent, and custom script switching synchronized with local daylight."
+categories = ["utilities", "foss-gems"]
+tags = ["theme", "dark-mode", "windows", "scheduler"]
+badges = ["foss", "verified", "no-telemetry", "self-updating", "no-admin"]
+license = "GPL-3.0"
+homepage = "https://github.com/AutoDarkMode/Windows-Auto-Night-Mode"
+repository = "https://github.com/AutoDarkMode/Windows-Auto-Night-Mode"
+version = "10.4.2"
+size_mb = 16.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 87
+
+[apps.sources]
+winget = "Armin2208.WindowsAutoNightMode"
+scoop = "extras/auto-dark-mode"
+github_repo = "AutoDarkMode/Windows-Auto-Night-Mode"
+portable_available = false
+
+[[apps]]
+slug = "twinkle-tray"
+name = "Twinkle Tray"
+publisher = "Xander Frangos"
+summary = "Control brightness levels across external DDC/CI monitors from the Windows taskbar."
+description = "Unifies multi-monitor brightness sliders, keyboard hotkeys, and time-of-day dimming."
+categories = ["utilities", "foss-gems"]
+tags = ["monitor", "brightness", "ddc", "tray"]
+badges = ["foss", "verified", "no-telemetry", "self-updating", "no-admin"]
+license = "MIT"
+homepage = "https://twinkletray.com"
+repository = "https://github.com/xanderfrangos/twinkle-tray"
+version = "1.16.4"
+size_mb = 78.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 86
+
+[apps.sources]
+winget = "xanderfrangos.twinkletray"
+scoop = "extras/twinkle-tray"
+github_repo = "xanderfrangos/twinkle-tray"
+portable_available = false
+
+[[apps]]
+slug = "quicklook"
+name = "QuickLook"
+publisher = "Paddy Xu"
+summary = "Instant Spacebar file preview for images, PDFs, code, videos & archives in Explorer."
+description = "Lightweight macOS-style quick file previewer triggered via Spacebar in File Explorer."
+categories = ["utilities", "foss-gems"]
+tags = ["preview", "explorer", "spacebar", "files"]
+badges = ["foss", "verified", "no-telemetry", "no-admin"]
+license = "GPL-3.0"
+homepage = "https://pooi.moe/QuickLook"
+repository = "https://github.com/QL-Win/QuickLook"
+version = "4.0.0"
+size_mb = 64.0
+installer_type = "msi"
+self_updating = false
+no_admin_required = true
+popularity_score = 89
+
+[apps.sources]
+winget = "QL-Win.QuickLook"
+scoop = "extras/quicklook"
+choco = "quicklook"
+github_repo = "QL-Win/QuickLook"
+portable_available = true
+
+[[apps]]
+slug = "windhawk"
+name = "Windhawk"
+publisher = "Michael Maltsev (Ramen Software)"
+summary = "Clean modular customization engine for Windows taskbar, explorer & UI tweaks."
+description = "Open-source Windows mod marketplace enabling clean taskbar clock/grouping tweaks and explorer refinements."
+categories = ["utilities", "foss-gems"]
+tags = ["customization", "windows", "taskbar", "mods"]
+badges = ["foss", "verified", "no-telemetry", "self-updating"]
+license = "GPL-3.0"
+homepage = "https://windhawk.net"
+repository = "https://github.com/ramensoftware/windhawk"
+version = "1.5.1"
+size_mb = 18.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 88
+
+[apps.sources]
+winget = "RamenSoftware.Windhawk"
+scoop = "extras/windhawk"
+github_repo = "ramensoftware/windhawk"
+portable_available = true
+
+[[apps]]
+slug = "flameshot"
+name = "Flameshot"
+publisher = "Flameshot Contributors"
+summary = "Powerful open-source screenshot annotator with arrows, blur & quick copy."
+description = "Cross-platform capture utility with clean instant inline drawing, pixelation, and custom save actions."
+categories = ["utilities", "design", "foss-gems"]
+tags = ["screenshot", "annotation", "blur", "capture"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://flameshot.org"
+repository = "https://github.com/flameshot-org/flameshot"
+version = "12.1.0"
+size_mb = 19.0
+installer_type = "msi"
+self_updating = false
+no_admin_required = true
+popularity_score = 85
+
+[apps.sources]
+winget = "Flameshot.Flameshot"
+scoop = "extras/flameshot"
+choco = "flameshot"
+github_repo = "flameshot-org/flameshot"
+portable_available = true
+
+[[apps]]
+slug = "fancontrol"
+name = "Fan Control"
+publisher = "Remi Mercier"
+summary = "Highly customizable GPU/CPU fan curve & temperature-source controller."
+description = "Lightweight Windows service UI blending multiple temperature sensors into silent custom fan profiles."
+categories = ["utilities", "gaming", "foss-gems"]
+tags = ["fans", "cooling", "quiet", "hardware"]
+badges = ["foss", "verified", "no-telemetry", "self-updating", "portable"]
+license = "GPL-3.0"
+homepage = "https://getfancontrol.com"
+repository = "https://github.com/Rem0o/FanControl.Releases"
+version = "213"
+size_mb = 22.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 90
+
+[apps.sources]
+winget = "Rem0o.FanControl"
+scoop = "extras/fancontrol"
+github_repo = "Rem0o/FanControl.Releases"
+portable_available = true
+
+[[apps]]
+slug = "sysinternals-suite"
+name = "Microsoft Sysinternals Suite"
+publisher = "Microsoft"
+summary = "Essential deep Windows internals toolkit (Process Explorer, Autoruns, Procmon & TCPView)."
+description = "Official Microsoft diagnostic utilities for troubleshooting processes, startup entries, handles, and file I/O."
+categories = ["utilities", "developer", "security"]
+tags = ["process-explorer", "autoruns", "procmon", "diagnostics"]
+badges = ["verified", "portable"]
+license = "Proprietary (Freeware)"
+homepage = "https://learn.microsoft.com/sysinternals"
+version = "2025.02"
+size_mb = 52.0
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 91
+
+[apps.sources]
+winget = "Microsoft.Sysinternals.Suite"
+scoop = "extras/sysinternals"
+choco = "sysinternals"
+portable_available = true
+
+[[apps]]
+slug = "glazewm"
+name = "GlazeWM"
+publisher = "Lars Berger"
+summary = "i3-inspired tiling window manager for Windows 10 & 11."
+description = "Lightweight YAML-configured tiling manager bringing keyboard-first workspaces to Windows."
+categories = ["utilities", "productivity", "foss-gems"]
+tags = ["tiling", "window-manager", "i3", "keyboard"]
+badges = ["foss", "verified", "no-telemetry", "portable", "no-admin"]
+license = "GPL-3.0"
+homepage = "https://github.com/glzr-io/glazewm"
+repository = "https://github.com/glzr-io/glazewm"
+version = "3.7.0"
+size_mb = 5.4
+installer_type = "msi"
+self_updating = false
+no_admin_required = true
+popularity_score = 86
+
+[apps.sources]
+winget = "glzr-io.glazewm"
+scoop = "extras/glazewm"
+github_repo = "glzr-io/glazewm"
+portable_available = true
+
+[[apps]]
+slug = "gog-galaxy"
+name = "GOG GALAXY"
+publisher = "GOG"
+summary = "DRM-free PC game library client unifying GOG, Steam, Epic & achievements."
+description = "Official launcher for GOG DRM-free releases featuring optional unified library tracking."
+categories = ["gaming"]
+tags = ["games", "drm-free", "gog", "launcher"]
+badges = ["verified", "self-updating"]
+license = "Proprietary"
+homepage = "https://www.gog.com/galaxy"
+version = "2.0.81"
+size_mb = 185.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "GOG.Galaxy"
+choco = "goggalaxy"
+portable_available = false
+
+[[apps]]
+slug = "prism-launcher"
+name = "Prism Launcher"
+publisher = "Prism Launcher Contributors"
+summary = "Open-source Minecraft launcher supporting isolated instances, Modrinth & CurseForge packs."
+description = "Fast Qt-based launcher keeping modded Java Edition profiles cleanly separated without telemetry."
+categories = ["gaming", "foss-gems"]
+tags = ["minecraft", "mods", "launcher", "foss"]
+badges = ["foss", "verified", "no-telemetry", "portable", "no-admin"]
+license = "GPL-3.0"
+homepage = "https://prismlauncher.org"
+repository = "https://github.com/PrismLauncher/PrismLauncher"
+version = "9.2"
+size_mb = 42.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 89
+
+[apps.sources]
+winget = "PrismLauncher.PrismLauncher"
+scoop = "games/prismlauncher"
+github_repo = "PrismLauncher/PrismLauncher"
+portable_available = true
+
+[[apps]]
+slug = "dolphin-emulator"
+name = "Dolphin Emulator"
+publisher = "Dolphin Team"
+summary = "Gold-standard open-source GameCube & Wii emulator with 4K upscaling & Netplay."
+description = "High-compatibility emulator featuring Vulkan/D3D12 backends, shader caching, and controller profiles."
+categories = ["gaming", "foss-gems"]
+tags = ["emulator", "gamecube", "wii", "vulkan"]
+badges = ["foss", "verified", "no-telemetry", "portable", "self-updating"]
+license = "GPL-2.0"
+homepage = "https://dolphin-emu.org"
+repository = "https://github.com/dolphin-emu/dolphin"
+version = "2412"
+size_mb = 28.0
+installer_type = "7z"
+self_updating = true
+no_admin_required = true
+popularity_score = 88
+
+[apps.sources]
+winget = "DolphinEmulator.Dolphin"
+scoop = "games/dolphin"
+github_repo = "dolphin-emu/dolphin"
+portable_available = true
+
+[[apps]]
+slug = "pcsx2"
+name = "PCSX2"
+publisher = "PCSX2 Team"
+summary = "High-performance open-source PlayStation 2 emulator with Qt UI & per-game patches."
+description = "Supports Vulkan/D3D12 upscaling, save states, RetroAchievements, and widescreen patches."
+categories = ["gaming", "foss-gems"]
+tags = ["emulator", "ps2", "gaming", "vulkan"]
+badges = ["foss", "verified", "no-telemetry", "portable", "self-updating"]
+license = "GPL-3.0"
+homepage = "https://pcsx2.net"
+repository = "https://github.com/PCSX2/pcsx2"
+version = "2.2.0"
+size_mb = 46.0
+installer_type = "7z"
+self_updating = true
+no_admin_required = true
+popularity_score = 87
+
+[apps.sources]
+winget = "PCSX2Team.PCSX2"
+scoop = "games/pcsx2"
+github_repo = "PCSX2/pcsx2"
+portable_available = true
+
+[[apps]]
+slug = "moonlight"
+name = "Moonlight Game Streaming"
+publisher = "Moonlight Stream"
+summary = "Ultra-low-latency open-source game streaming client supporting HDR & 120+ FPS."
+description = "Stream your gaming PC desktop or Sunshine host to any Windows laptop with controller pass-through."
+categories = ["gaming", "cloud", "foss-gems"]
+tags = ["streaming", "remote", "hdr", "gaming"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://moonlight-stream.org"
+repository = "https://github.com/moonlight-stream/moonlight-qt"
+version = "6.1.0"
+size_mb = 44.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 88
+
+[apps.sources]
+winget = "MoonlightGameStreamingProject.Moonlight"
+scoop = "games/moonlight"
+choco = "moonlight-qt"
+github_repo = "moonlight-stream/moonlight-qt"
+portable_available = true
+
+[[apps]]
+slug = "sunshine"
+name = "Sunshine"
+publisher = "LizardByte"
+summary = "Self-hosted low-latency game streaming host compatible with Moonlight clients."
+description = "Open-source NVENC/AMF/QuickSync host turning your GPU rig into a personal cloud gaming server."
+categories = ["gaming", "cloud", "foss-gems"]
+tags = ["streaming", "host", "moonlight", "nvenc"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-3.0"
+homepage = "https://app.lizardbyte.dev/Sunshine"
+repository = "https://github.com/LizardByte/Sunshine"
+version = "2025.01"
+size_mb = 58.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 87
+
+[apps.sources]
+winget = "LizardByte.Sunshine"
+scoop = "games/sunshine"
+github_repo = "LizardByte/Sunshine"
+portable_available = true
+
+[[apps]]
+slug = "mullvad-vpn"
+name = "Mullvad VPN"
+publisher = "Mullvad VPN AB"
+summary = "Audited, anonymous WireGuard VPN requiring zero email addresses."
+description = "Open-source desktop VPN client built for anonymity, split-tunneling, and multihop WireGuard."
+categories = ["security", "foss-gems"]
+tags = ["vpn", "wireguard", "privacy", "audited"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-3.0"
+homepage = "https://mullvad.net"
+repository = "https://github.com/mullvad/mullvadvpn-app"
+version = "2025.3"
+size_mb = 98.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 92
+
+[apps.sources]
+winget = "MullvadVPN.MullvadVPN"
+choco = "mullvad-app"
+github_repo = "mullvad/mullvadvpn-app"
+portable_available = false
+
+[[apps]]
+slug = "wireguard"
+name = "WireGuard"
+publisher = "WireGuard"
+summary = "Fast, modern cryptographic VPN tunnel for self-hosted meshes and servers."
+description = "Official lean Windows kernel-tunnel client using Noise protocol cryptography."
+categories = ["security", "foss-gems"]
+tags = ["vpn", "tunnel", "networking", "crypto"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-2.0"
+homepage = "https://www.wireguard.com"
+version = "0.5.3"
+size_mb = 3.2
+installer_type = "msi"
+self_updating = true
+no_admin_required = false
+popularity_score = 89
+
+[apps.sources]
+winget = "WireGuard.WireGuard"
+choco = "wireguard"
+portable_available = false
+
+[[apps]]
+slug = "cryptomator"
+name = "Cryptomator"
+publisher = "Skymatic GmbH"
+summary = "Transparent client-side AES encryption for OneDrive, Dropbox, Google Drive & local folders."
+description = "Mounts virtual encrypted drives locally so cloud providers never see plaintext files or filenames."
+categories = ["security", "cloud", "foss-gems"]
+tags = ["encryption", "cloud", "vault", "privacy"]
+badges = ["foss", "verified", "no-telemetry", "self-updating"]
+license = "GPL-3.0"
+homepage = "https://cryptomator.org"
+repository = "https://github.com/cryptomator/cryptomator"
+version = "1.15.1"
+size_mb = 76.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 88
+
+[apps.sources]
+winget = "Cryptomator.Cryptomator"
+scoop = "extras/cryptomator"
+choco = "cryptomator"
+github_repo = "cryptomator/cryptomator"
+portable_available = false
+
+[[apps]]
+slug = "portmaster"
+name = "Portmaster"
+publisher = "Safing"
+summary = "Open-source privacy application firewall monitoring & blocking unwanted outbound connections."
+description = "Inspect live per-app network traffic, enforce DNS-over-HTTPS, and block trackers system-wide."
+categories = ["security", "foss-gems"]
+tags = ["firewall", "privacy", "dns", "network"]
+badges = ["foss", "verified", "no-telemetry", "self-updating"]
+license = "GPL-3.0"
+homepage = "https://safing.io"
+repository = "https://github.com/safing/portmaster"
+version = "1.6.10"
+size_mb = 62.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "Safing.Portmaster"
+choco = "portmaster"
+github_repo = "safing/portmaster"
+portable_available = false
+
+[[apps]]
+slug = "simplewall"
+name = "simplewall"
+publisher = "Henry++"
+summary = "Ultra-tiny open-source Windows Filtering Platform (WFP) app blocker."
+description = "1 MB native Win32 firewall interface managing Windows outbound rules without heavy background drivers."
+categories = ["security", "utilities", "foss-gems"]
+tags = ["firewall", "wfp", "lightweight", "privacy"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://www.henrypp.org/product/simplewall"
+repository = "https://github.com/henrypp/simplewall"
+version = "3.8.5"
+size_mb = 1.6
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 85
+
+[apps.sources]
+winget = "Henry++.simplewall"
+scoop = "extras/simplewall"
+choco = "simplewall"
+github_repo = "henrypp/simplewall"
+portable_available = true
+
+[[apps]]
+slug = "winscp"
+name = "WinSCP"
+publisher = "Martin Prikryl"
+summary = "Trusted Windows SFTP, SCP, WebDAV & S3 dual-pane file transfer client."
+description = "Scriptable SSH/SFTP file manager with PuTTY integration and folder synchronization."
+categories = ["cloud", "developer", "foss-gems"]
+tags = ["sftp", "ssh", "ftp", "transfer"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-3.0"
+homepage = "https://winscp.net"
+repository = "https://github.com/winscp/winscp"
+version = "6.3.7"
+size_mb = 11.4
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 90
+
+[apps.sources]
+winget = "WinSCP.WinSCP"
+scoop = "extras/winscp"
+choco = "winscp"
+github_repo = "winscp/winscp"
+portable_available = true
+
+[[apps]]
+slug = "nmap"
+name = "Nmap"
+publisher = "Gordon Lyon"
+summary = "Industry-standard network discovery & security port auditing scanner."
+description = "Audits open ports, host OS fingerprints, and LAN services cleanly."
+categories = ["security", "developer", "foss-gems"]
+tags = ["network", "security", "scanner", "ports"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "NPSL"
+homepage = "https://nmap.org"
+repository = "https://github.com/nmap/nmap"
+version = "7.95"
+size_mb = 28.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "Insecure.Nmap"
+choco = "nmap"
+github_repo = "nmap/nmap"
+portable_available = false
+
+[[apps]]
+slug = "element"
+name = "Element"
+publisher = "Element"
+summary = "Decentralized, end-to-end encrypted Matrix team & community chat client."
+description = "Open federated messaging supporting voice rooms, bridges, and self-hosted Matrix homeservers."
+categories = ["communication", "security", "foss-gems"]
+tags = ["matrix", "chat", "e2ee", "federated"]
+badges = ["foss", "verified", "self-updating"]
+license = "Apache-2.0"
+homepage = "https://element.io"
+repository = "https://github.com/element-hq/element-desktop"
+version = "1.11.93"
+size_mb = 118.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 83
+
+[apps.sources]
+winget = "Element.Element"
+scoop = "extras/element"
+choco = "element-desktop"
+github_repo = "element-hq/element-desktop"
+portable_available = false
+
+[[apps]]
+slug = "vesktop"
+name = "Vesktop"
+publisher = "Vencord"
+summary = "Faster, lighter open-source Discord desktop client with Vencord & Wayland/Windows fixes."
+description = "Snappy custom Discord wrapper bundling Venmic audio screen-share support and clean privacy defaults."
+categories = ["communication", "gaming", "foss-gems"]
+tags = ["discord", "chat", "voice", "foss"]
+badges = ["foss", "verified", "self-updating", "no-admin"]
+license = "GPL-3.0"
+homepage = "https://vesktop.dev"
+repository = "https://github.com/Vencord/Vesktop"
+version = "1.5.5"
+size_mb = 104.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 85
+
+[apps.sources]
+winget = "Vencord.Vesktop"
+scoop = "extras/vesktop"
+github_repo = "Vencord/Vesktop"
+portable_available = true
+
+[[apps]]
+slug = "betterbird"
+name = "Betterbird"
+publisher = "Betterbird Team"
+summary = "Enhanced Thunderbird fork fixing long-standing bugs with multi-line views & faster sync."
+description = "Drop-in Thunderbird profile replacement adding encrypted search refinements and layout tweaks."
+categories = ["communication", "productivity", "foss-gems"]
+tags = ["email", "imap", "calendar", "thunderbird"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MPL-2.0"
+homepage = "https://www.betterbird.eu"
+repository = "https://github.com/Betterbird/thunderbird-patches"
+version = "128.7"
+size_mb = 64.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 81
+
+[apps.sources]
+winget = "Betterbird.Betterbird"
+scoop = "extras/betterbird"
+github_repo = "Betterbird/thunderbird-patches"
+portable_available = false
+
+[[apps]]
+slug = "anythingllm"
+name = "AnythingLLM"
+publisher = "Mintplex Labs"
+summary = "All-in-one private desktop AI workspace with RAG documents, local LLMs & agents."
+description = "Connect Ollama/LM Studio models to local PDFs, codebases, and vector stores completely offline."
+categories = ["ai", "productivity", "foss-gems"]
+tags = ["llm", "rag", "local-ai", "documents"]
+badges = ["foss", "verified", "no-telemetry", "self-updating", "no-admin"]
+license = "MIT"
+homepage = "https://anythingllm.com"
+repository = "https://github.com/Mintplex-Labs/anything-llm"
+version = "1.7.5"
+size_mb = 215.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 87
+
+[apps.sources]
+winget = "MintplexLabs.AnythingLLM"
+github_repo = "Mintplex-Labs/anything-llm"
+portable_available = false
+
+[[apps]]
+slug = "cherry-studio"
+name = "Cherry Studio"
+publisher = "CherryHQ"
+summary = "Polished multi-provider desktop AI client supporting Ollama, OpenAI, Gemini & Claude."
+description = "Switch seamlessly between local models and API keys with built-in Markdown, code preview, and MCP support."
+categories = ["ai", "developer"]
+tags = ["ai", "llm", "mcp", "chat"]
+badges = ["foss", "verified", "self-updating", "no-admin"]
+license = "Apache-2.0"
+homepage = "https://cherry-ai.com"
+repository = "https://github.com/CherryHQ/cherry-studio"
+version = "1.0.5"
+size_mb = 124.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = true
+popularity_score = 85
+
+[apps.sources]
+winget = "KangfenMao.CherryStudio"
+github_repo = "CherryHQ/cherry-studio"
+portable_available = true
+
+[[apps]]
+slug = "qbittorrent"
+name = "qBittorrent"
+publisher = "The qBittorrent Project"
+summary = "Clean, ad-free, open-source BitTorrent client for downloading Linux ISOs & large assets."
+description = "Lightweight Qt client with sequential download, RSS feeds, IP filtering, and zero spyware."
+categories = ["cloud", "foss-gems"]
+tags = ["torrent", "iso", "p2p", "download"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "GPL-2.0"
+homepage = "https://www.qbittorrent.org"
+repository = "https://github.com/qbittorrent/qBittorrent"
+version = "5.0.4"
+size_mb = 35.0
+installer_type = "exe"
+self_updating = false
+no_admin_required = false
+popularity_score = 93
+
+[apps.sources]
+winget = "qBittorrent.qBittorrent"
+scoop = "extras/qbittorrent"
+choco = "qbittorrent"
+github_repo = "qbittorrent/qBittorrent"
+portable_available = true
+
+[[apps]]
+slug = "filezilla"
+name = "FileZilla"
+publisher = "Tim Kosse"
+summary = "Fast cross-platform FTP, FTPS & SFTP client with site manager."
+description = "Reliable dual-pane remote file uploader and directory comparer."
+categories = ["cloud", "developer"]
+tags = ["ftp", "sftp", "upload", "files"]
+badges = ["foss", "verified"]
+license = "GPL-2.0"
+homepage = "https://filezilla-project.org"
+version = "3.68.1"
+size_mb = 13.0
+installer_type = "exe"
+self_updating = true
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "TimKosse.FileZilla.Client"
+scoop = "extras/filezilla"
+choco = "filezilla"
+portable_available = false
+
+[[apps]]
+slug = "nextcloud-desktop"
+name = "Nextcloud Desktop"
+publisher = "Nextcloud GmbH"
+summary = "Self-hosted file sync, virtual files & end-to-end encrypted folder client."
+description = "Sync personal or team Nextcloud servers natively into Windows File Explorer with virtual file placeholders."
+categories = ["cloud", "foss-gems"]
+tags = ["sync", "self-hosted", "cloud", "files"]
+badges = ["foss", "verified", "no-telemetry", "self-updating"]
+license = "GPL-2.0"
+homepage = "https://nextcloud.com"
+repository = "https://github.com/nextcloud/desktop"
+version = "3.15.3"
+size_mb = 128.0
+installer_type = "msi"
+self_updating = true
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "Nextcloud.NextcloudDesktop"
+choco = "nextcloud-client"
+github_repo = "nextcloud/desktop"
+portable_available = false
+
+[[apps]]
+slug = "croc"
+name = "croc"
+publisher = "Zack Scholl"
+summary = "Send files & folders peer-to-peer cleanly across computers with PAKE encryption."
+description = "Single-binary zero-config CLI tool transferring encrypted directories quickly across networks."
+categories = ["cloud", "utilities", "foss-gems"]
+tags = ["transfer", "p2p", "encrypted", "cli"]
+badges = ["foss", "verified", "no-telemetry", "portable", "no-admin"]
+license = "MIT"
+homepage = "https://schollz.com/software/croc"
+repository = "https://github.com/schollz/croc"
+version = "10.1.3"
+size_mb = 4.2
+installer_type = "zip"
+self_updating = false
+no_admin_required = true
+popularity_score = 85
+
+[apps.sources]
+winget = "schollz.croc"
+scoop = "main/croc"
+choco = "croc"
+github_repo = "schollz/croc"
+portable_available = true

@@ -1,7 +1,11 @@
 use crate::app::AltairApp;
-use crate::components::{active_task_pill, badge_pill, filter_chip, loading_banner};
+use crate::components::{
+    active_task_pill, badge_pill, filter_chip, installed_app_icon_with_cache, loading_banner,
+};
 use crate::state::{AltairState, LibraryFilter};
-use altair_core::{InstallScope, InstalledApp, PackageSourceKind, QueueTask};
+use altair_core::{
+    CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTask, QueueTaskStatus,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -243,29 +247,48 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
             )
         })
         // Rows
-        .child(
+        .child({
+            let can_elevate = !altair_pm::is_running_elevated();
+            let has_active_queue = state.queue.iter().any(|t| t.status.is_active());
+            let has_failed_queue = can_elevate
+                && state
+                    .queue
+                    .iter()
+                    .any(|t| t.status == QueueTaskStatus::Failed);
             v_flex()
                 .gap_1p5()
                 .children(filtered.into_iter().take(150).map(|app| {
                     let key = app.winget_id.as_deref().unwrap_or(&app.id);
                     let selected = state.selected_library_ids.contains(key);
-                    let active_task = state.active_task_for_installed(app);
-                    let failed_task_id = state
-                        .latest_failed_task_for_installed(app)
-                        .filter(|_| !altair_pm::is_running_elevated())
-                        .map(|t| t.id);
+                    let active_task = if has_active_queue {
+                        state.active_task_for_installed(app)
+                    } else {
+                        None
+                    };
+                    let failed_task_id = if has_failed_queue {
+                        state.latest_failed_task_for_installed(app).map(|t| t.id)
+                    } else {
+                        None
+                    };
+                    let icon_path = app
+                        .catalog_slug
+                        .as_deref()
+                        .and_then(|slug| state.icon_paths.get(slug))
+                        .map(|p| p.as_path());
                     let is_running = state.is_installed_app_running(app);
                     render_library_row(
                         app,
+                        icon_path,
                         selected,
                         active_task,
                         failed_task_id,
                         is_running,
+                        state.settings.card_density,
                         view.clone(),
                         cx,
                     )
-                })),
-        )
+                }))
+        })
 }
 
 fn lib_filter_chip(
@@ -291,18 +314,23 @@ fn lib_filter_chip(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_library_row(
     app: &InstalledApp,
+    icon_path: Option<&Path>,
     selected: bool,
     active_task: Option<&QueueTask>,
     failed_task_id: Option<u64>,
     is_running: bool,
+    density: CardDensity,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Div {
     let key = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
-    let slug = app.catalog_slug.clone();
+    let inst_for_title = app.clone();
+    let inst_for_btn = app.clone();
     let v_sel = view.clone();
+    let v_title = view.clone();
     let v_det = view.clone();
     let v_upd = view.clone();
     let v_admin = view.clone();
@@ -324,9 +352,15 @@ fn render_library_row(
     let has_upd = app.has_pending_update();
     let src = app.source;
 
+    let row_pad_y = match density {
+        CardDensity::Compact => px(6.0),
+        CardDensity::Comfortable => px(10.0),
+        CardDensity::Spacious => px(14.0),
+    };
+
     div()
         .px_4()
-        .py_2p5()
+        .py(row_pad_y)
         .rounded(px(10.0))
         .bg(if selected {
             cx.theme().secondary
@@ -363,11 +397,20 @@ fn render_library_row(
                             });
                         }),
                 )
+                .child(installed_app_icon_with_cache(&app.name, icon_path, 34.0))
                 .child(
                     v_flex()
+                        .id(SharedString::from(format!("lib-info-{key}")))
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            let inst = inst_for_title.clone();
+                            v_title.update(cx, |this, cx| {
+                                this.open_installed_app_detail(&inst, cx);
+                            });
+                        })
                         .child(
                             h_flex()
                                 .gap_2()
@@ -508,18 +551,18 @@ fn render_library_row(
                                     });
                                 }),
                         )
-                        .when_some(slug, |this, s| {
-                            this.child(
-                                Button::new(SharedString::from(format!("lib-open-{key}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Details")
-                                    .on_click(move |_, _, cx| {
-                                        let sl = s.clone();
-                                        v_det.update(cx, |this, cx| this.open_app_detail(&sl, cx));
-                                    }),
-                            )
-                        })
+                        .child(
+                            Button::new(SharedString::from(format!("lib-open-{key}")))
+                                .ghost()
+                                .xsmall()
+                                .label("Details")
+                                .on_click(move |_, _, cx| {
+                                    let inst = inst_for_btn.clone();
+                                    v_det.update(cx, |this, cx| {
+                                        this.open_installed_app_detail(&inst, cx);
+                                    });
+                                }),
+                        )
                         .child(
                             Button::new(SharedString::from(format!("lib-pin-{key}")))
                                 .ghost()
