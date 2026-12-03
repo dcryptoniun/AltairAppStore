@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{active_task_pill, badge_pill, loading_banner};
 use crate::state::{AltairState, Screen};
-use altair_core::UpdateMode;
+use altair_core::{InstallScope, UpdateMode};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -14,8 +14,11 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     let updates = state.actionable_updates();
     let v_check = view.clone();
     let v_all = view.clone();
+    let v_admin_all = view.clone();
     let v_guards = view.clone();
     let v_set = view.clone();
+    let can_elevate = !altair_pm::is_running_elevated();
+    let failed_count = state.failed_tasks().len();
     let policy_label = match state.settings.update_mode {
         UpdateMode::Manual => "Manual Only",
         UpdateMode::Notify => "Notify Me",
@@ -101,6 +104,19 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             .on_click(move |_, window, cx| {
                                                 v_all.update(cx, |app, cx| {
                                                     app.enqueue_update_all(window, cx)
+                                                });
+                                            }),
+                                    )
+                                })
+                                .when(can_elevate && failed_count > 0, |this| {
+                                    this.child(
+                                        Button::new("upd-retry-admin-all")
+                                            .outline()
+                                            .icon(IconName::ShieldCheck)
+                                            .label(format!("Retry Failed as Admin ({failed_count})"))
+                                            .on_click(move |_, window, cx| {
+                                                v_admin_all.update(cx, |app, cx| {
+                                                    app.retry_all_failed_as_admin(window, cx);
                                                 });
                                             }),
                                     )
@@ -206,8 +222,10 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let name = app.name.clone();
                     let src = app.source;
                     let active_task = state.active_task_for_installed(app);
+                    let failed_task_id = state.latest_failed_task_for_installed(app).map(|t| t.id);
                     let is_running = state.is_installed_app_running(app);
                     let v_upd = view.clone();
+                    let v_admin = view.clone();
                     let v_skip = view.clone();
                     let v_ign = view.clone();
                     let v_notes = view.clone();
@@ -256,6 +274,27 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                             cx.theme().accent,
                                                             cx.theme().accent.opacity(0.16),
                                                         ))
+                                                        .when_some(app.install_scope, |this, sc| {
+                                                            let label = match sc {
+                                                                InstallScope::Machine => "All Users",
+                                                                InstallScope::User => "Per-User",
+                                                            };
+                                                            this.child(badge_pill(
+                                                                label,
+                                                                cx.theme().muted_foreground,
+                                                                cx.theme().secondary,
+                                                            ))
+                                                        })
+                                                        .when(
+                                                            can_elevate && app.requires_admin_msi_upgrade(),
+                                                            |this| {
+                                                                this.child(badge_pill(
+                                                                    "Needs Admin",
+                                                                    cx.theme().warning,
+                                                                    cx.theme().warning.opacity(0.16),
+                                                                ))
+                                                            },
+                                                        )
                                                         .when(app.is_self_updating, |this| {
                                                             this.child(badge_pill(
                                                                 "Self-Updater",
@@ -319,6 +358,27 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                                 this.ignore_package(&p, cx)
                                                             });
                                                         }),
+                                                )
+                                                .when_some(
+                                                    failed_task_id.filter(|_| can_elevate),
+                                                    |this, ftid| {
+                                                        this.child(
+                                                            Button::new(SharedString::from(
+                                                                format!("upd-admin-{pkg_id}"),
+                                                            ))
+                                                            .outline()
+                                                            .small()
+                                                            .icon(IconName::ShieldCheck)
+                                                            .label("Retry Admin")
+                                                            .on_click(move |_, window, cx| {
+                                                                v_admin.update(cx, |app, cx| {
+                                                                    app.retry_task_as_admin(
+                                                                        ftid, window, cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                        )
+                                                    },
                                                 )
                                                 .child(
                                                     Button::new(SharedString::from(format!("upd-go-{pkg_id}")))

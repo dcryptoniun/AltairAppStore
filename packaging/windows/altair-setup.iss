@@ -76,4 +76,4 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: binary; ValueName: "AltairAppStore"; ValueData: "02 00 00 00 00 00 00 00 00 00 00 00"; Tasks: autostart; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\altair.exe"; Parameters: "--open-window"; Verb: runas; Description: "Launch Altair App Store (as Administrator)"; Flags: shellexec postinstall skipifsilent
+Filename: "{app}\altair.exe"; Parameters: "--open-window"; Description: "Launch Altair App Store"; Flags: shellexec nowait postinstall skipifsilent runasoriginaluser

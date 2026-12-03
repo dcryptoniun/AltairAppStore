@@ -286,13 +286,15 @@ pub fn install_downloaded_update_and_relaunch(
         return Ok(());
     }
 
-    // Inno Setup installer: wait for current PID exit, run installer silently with elevation, then reopen Altair.
+    // Inno Setup installer: wait for current PID exit, run installer silently (elevate only when needed), then reopen Altair.
     let pid = std::process::id();
     let setup_escaped = downloaded_path.to_string_lossy().replace('\'', "''");
     let exe_escaped = current_exe.to_string_lossy().replace('\'', "''");
+    let needs_elevation = dir_requires_elevation(exe_dir);
+    let verb_clause = if needs_elevation { " -Verb RunAs" } else { "" };
     let script = format!(
         "Wait-Process -Id {pid} -Timeout 20 -ErrorAction SilentlyContinue; \
-         $p = Start-Process -FilePath '{setup_escaped}' -ArgumentList '/SP-','/SILENT','/CLOSEAPPLICATIONS' -Verb RunAs -PassThru; \
+         $p = Start-Process -FilePath '{setup_escaped}' -ArgumentList '/SP-','/SILENT','/CLOSEAPPLICATIONS'{verb_clause} -PassThru; \
          if ($p) {{ $p.WaitForExit() }}; \
          if (Test-Path '{exe_escaped}') {{ Start-Process -FilePath '{exe_escaped}' -ArgumentList '--open-window' }}"
     );
@@ -303,6 +305,22 @@ pub fn install_downloaded_update_and_relaunch(
         .spawn()
         .context("Failed to launch Inno Setup self-updater helper")?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn dir_requires_elevation(dir: &Path) -> bool {
+    let probe = dir.join(".altair_write_probe");
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            false
+        }
+        Err(_) => true,
+    }
 }
 
 #[cfg(not(windows))]

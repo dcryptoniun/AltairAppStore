@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{active_task_pill, badge_pill, filter_chip, loading_banner};
 use crate::state::{AltairState, LibraryFilter};
-use altair_core::{InstalledApp, PackageSourceKind, QueueTask};
+use altair_core::{InstallScope, InstalledApp, PackageSourceKind, QueueTask};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -250,8 +250,20 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let key = app.winget_id.as_deref().unwrap_or(&app.id);
                     let selected = state.selected_library_ids.contains(key);
                     let active_task = state.active_task_for_installed(app);
+                    let failed_task_id = state
+                        .latest_failed_task_for_installed(app)
+                        .filter(|_| !altair_pm::is_running_elevated())
+                        .map(|t| t.id);
                     let is_running = state.is_installed_app_running(app);
-                    render_library_row(app, selected, active_task, is_running, view.clone(), cx)
+                    render_library_row(
+                        app,
+                        selected,
+                        active_task,
+                        failed_task_id,
+                        is_running,
+                        view.clone(),
+                        cx,
+                    )
                 })),
         )
 }
@@ -283,6 +295,7 @@ fn render_library_row(
     app: &InstalledApp,
     selected: bool,
     active_task: Option<&QueueTask>,
+    failed_task_id: Option<u64>,
     is_running: bool,
     view: Entity<AltairApp>,
     cx: &App,
@@ -292,6 +305,7 @@ fn render_library_row(
     let v_sel = view.clone();
     let v_det = view.clone();
     let v_upd = view.clone();
+    let v_admin = view.clone();
     let v_pin = view.clone();
     let v_uninst = view.clone();
     let v_clean = view.clone();
@@ -366,6 +380,17 @@ fn render_library_row(
                                         .truncate()
                                         .child(app.name.clone()),
                                 )
+                                .when_some(app.install_scope, |this, sc| {
+                                    let label = match sc {
+                                        InstallScope::Machine => "All Users",
+                                        InstallScope::User => "Per-User",
+                                    };
+                                    this.child(badge_pill(
+                                        label,
+                                        cx.theme().muted_foreground,
+                                        cx.theme().secondary,
+                                    ))
+                                })
                                 .when(app.is_pinned, |this| {
                                     this.child(badge_pill(
                                         "Pinned",
@@ -441,6 +466,23 @@ fn render_library_row(
                                     }),
                             )
                         })
+                        .when_some(
+                            failed_task_id.filter(|_| active_task.is_none()),
+                            |this, ftid| {
+                                this.child(
+                                    Button::new(SharedString::from(format!("lib-admin-{key}")))
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::ShieldCheck)
+                                        .label("Retry Admin")
+                                        .on_click(move |_, window, cx| {
+                                            v_admin.update(cx, |app, cx| {
+                                                app.retry_task_as_admin(ftid, window, cx);
+                                            });
+                                        }),
+                                )
+                            },
+                        )
                         .when_some(install_loc, |this, loc| {
                             this.child(
                                 Button::new(SharedString::from(format!("lib-dir-{key}")))

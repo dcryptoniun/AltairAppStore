@@ -255,6 +255,22 @@ impl KeyboardShortcuts {
             && key.eq_ignore_ascii_case(target)
     }
 
+    /// Matches a keybinding only when OS-reserved modifiers (`Win`/`Platform` and `Fn`) are not pressed.
+    pub fn matches_unreserved(
+        binding: &str,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        platform: bool,
+        function: bool,
+        key: &str,
+    ) -> bool {
+        if platform || function {
+            return false;
+        }
+        Self::matches(binding, ctrl, shift, alt, key)
+    }
+
     /// Formats a binding like `"ctrl+b"` into display casing `"Ctrl+B"`.
     pub fn format_display(binding: &str) -> String {
         binding

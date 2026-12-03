@@ -1,5 +1,5 @@
 use crate::provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
-use altair_core::{InstalledApp, PackageSourceKind, TargetArch};
+use altair_core::{InstallScope, InstalledApp, PackageSourceKind, TargetArch};
 use anyhow::{Context, Result, anyhow};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -26,6 +26,158 @@ pub struct WingetProvider;
 impl WingetProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    /// Builds exact `winget install` CLI arguments from `InstallRequest`.
+    pub fn build_install_args(req: &InstallRequest) -> Vec<String> {
+        let mut args = vec![
+            "install".into(),
+            "--id".into(),
+            req.package_id.clone(),
+            "--exact".into(),
+            "--accept-package-agreements".into(),
+            "--accept-source-agreements".into(),
+            "--disable-interactivity".into(),
+            "--scope".into(),
+            req.scope.as_winget_arg().into(),
+        ];
+        args.push(if req.interactive {
+            "--interactive".into()
+        } else {
+            "--silent".into()
+        });
+        if let Some(ver) = &req.version {
+            args.push("--version".into());
+            args.push(ver.clone());
+        }
+        match req.arch {
+            TargetArch::X64 => {
+                args.push("--architecture".into());
+                args.push("x64".into());
+            }
+            TargetArch::Arm64 => {
+                args.push("--architecture".into());
+                args.push("arm64".into());
+            }
+            TargetArch::X86 => {
+                args.push("--architecture".into());
+                args.push("x86".into());
+            }
+            TargetArch::Auto => {}
+        }
+        if let Some(loc) = &req.custom_location
+            && !loc.trim().is_empty()
+        {
+            args.push("--location".into());
+            args.push(loc.clone());
+        }
+        if let Some(extra) = &req.custom_args
+            && !extra.trim().is_empty()
+        {
+            args.push("--override".into());
+            args.push(extra.clone());
+        }
+        args
+    }
+
+    /// Builds exact `winget upgrade` CLI arguments.
+    pub fn build_upgrade_args(package_id: &str) -> Vec<String> {
+        Self::build_upgrade_args_with_options(package_id, None, false, false)
+    }
+
+    /// Builds `winget upgrade` CLI arguments with auto-detected scope, optional `ALLUSERS=1`, or `--uninstall-previous`.
+    pub fn build_upgrade_args_with_options(
+        package_id: &str,
+        scope: Option<InstallScope>,
+        force_allusers: bool,
+        uninstall_previous: bool,
+    ) -> Vec<String> {
+        let mut args = vec![
+            "upgrade".into(),
+            "--id".into(),
+            package_id.to_string(),
+            "--exact".into(),
+            "--silent".into(),
+            "--accept-package-agreements".into(),
+            "--accept-source-agreements".into(),
+            "--disable-interactivity".into(),
+        ];
+        if let Some(sc) = scope {
+            args.push("--scope".into());
+            args.push(sc.as_winget_arg().into());
+        }
+        if force_allusers {
+            args.push("--custom".into());
+            args.push("ALLUSERS=1".into());
+        }
+        if uninstall_previous {
+            args.push("--uninstall-previous".into());
+        }
+        args
+    }
+
+    /// Builds exact `winget uninstall` CLI arguments.
+    pub fn build_uninstall_args(package_id: &str) -> Vec<String> {
+        vec![
+            "uninstall".into(),
+            "--id".into(),
+            package_id.to_string(),
+            "--exact".into(),
+            "--silent".into(),
+            "--disable-interactivity".into(),
+        ]
+    }
+
+    /// Runs `winget upgrade` with detected scope, optional `ALLUSERS=1`, or `--uninstall-previous`.
+    pub async fn upgrade_with_options(
+        &self,
+        package_id: &str,
+        scope: Option<InstallScope>,
+        force_allusers: bool,
+        uninstall_previous: bool,
+        tx: mpsc::Sender<ProgressEvent>,
+    ) -> Result<()> {
+        Self::run_streaming(
+            Self::build_upgrade_args_with_options(
+                package_id,
+                scope,
+                force_allusers,
+                uninstall_previous,
+            ),
+            tx,
+        )
+        .await
+    }
+
+    /// Performs a two-step clean upgrade (`winget uninstall` then `winget install`), skipping leftover deletion so user settings are preserved.
+    pub async fn clean_upgrade(
+        &self,
+        package_id: &str,
+        scope: InstallScope,
+        tx: mpsc::Sender<ProgressEvent>,
+    ) -> Result<()> {
+        let _ = tx
+            .send(ProgressEvent::LogLine(
+                "[altair] Clean Upgrade (step 1/2): Removing older installer while preserving your %AppData% settings...".to_string(),
+            ))
+            .await;
+        Self::run_streaming(Self::build_uninstall_args(package_id), tx.clone()).await?;
+        let _ = tx
+            .send(ProgressEvent::LogLine(
+                "[altair] Clean Upgrade (step 2/2): Installing latest release...".to_string(),
+            ))
+            .await;
+        let req = InstallRequest {
+            package_id: package_id.to_string(),
+            source: PackageSourceKind::Winget,
+            scope,
+            arch: TargetArch::Auto,
+            interactive: false,
+            custom_location: None,
+            custom_args: None,
+            version: None,
+        };
+        Self::run_streaming(Self::build_install_args(&req), tx).await
     }
 
     /// Queries the live WinGet catalog via `winget search`.
@@ -129,7 +281,8 @@ impl WingetProvider {
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -141,29 +294,23 @@ impl WingetProvider {
         let out_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
             let mut prev_sample: Option<(f32, std::time::Instant)> = None;
+            let mut failure_hint: Option<String> = None;
+            let mut installer_log: Option<String> = None;
             while let Ok(Some(line)) = reader.next_line().await {
                 for segment in line.split('\r') {
                     let clean = segment.trim();
                     if clean.is_empty() || is_spinner_noise(clean) {
                         continue;
                     }
-                    let lower = clean.to_ascii_lowercase();
-                    if lower.contains("downloading") || lower.contains("found ") {
+                    if let Some(path) = extract_installer_log_path(clean) {
+                        installer_log = Some(path.to_string());
+                    }
+                    if is_winget_failure_line(clean) {
+                        failure_hint = Some(clean.to_string());
+                    }
+                    if let Some(status_label) = classify_winget_status(clean) {
                         let _ = tx_out
-                            .send(ProgressEvent::Status("Downloading...".to_string()))
-                            .await;
-                    } else if lower.contains("starting package install")
-                        || lower.contains("installing")
-                        || lower.contains("extracting")
-                    {
-                        let _ = tx_out
-                            .send(ProgressEvent::Status("Installing...".to_string()))
-                            .await;
-                    } else if lower.contains("starting package uninstall")
-                        || lower.contains("uninstalling")
-                    {
-                        let _ = tx_out
-                            .send(ProgressEvent::Status("Uninstalling...".to_string()))
+                            .send(ProgressEvent::Status(status_label.to_string()))
                             .await;
                     }
 
@@ -197,27 +344,37 @@ impl WingetProvider {
                     let _ = tx_out.send(ProgressEvent::LogLine(clean.to_string())).await;
                 }
             }
+            (failure_hint, installer_log)
         });
 
         let tx_err = tx.clone();
         let err_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr).lines();
+            let mut last_err: Option<String> = None;
             while let Ok(Some(line)) = reader.next_line().await {
                 let clean = line.trim();
                 if !clean.is_empty() {
+                    last_err = Some(clean.to_string());
                     let _ = tx_err
                         .send(ProgressEvent::LogLine(format!("[stderr] {clean}")))
                         .await;
                 }
             }
+            last_err
         });
 
         let status = child.wait().await?;
-        let _ = out_task.await;
-        let _ = err_task.await;
+        let (out_hint, installer_log) = out_task.await.ok().unwrap_or((None, None));
+        let err_hint = err_task.await.ok().flatten();
 
         if !status.success() {
-            return Err(anyhow!("winget exited with status {status}"));
+            let msi_detail = installer_log.as_deref().and_then(read_msi_failure_detail);
+            return Err(anyhow!(format_winget_error(
+                status,
+                out_hint,
+                err_hint,
+                msi_detail.as_deref()
+            )));
         }
         let _ = tx
             .send(ProgressEvent::Progress {
@@ -259,80 +416,15 @@ impl PackageProvider for WingetProvider {
     }
 
     async fn install(&self, req: &InstallRequest, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let mut args = vec![
-            "install".into(),
-            "--id".into(),
-            req.package_id.clone(),
-            "--exact".into(),
-            "--accept-package-agreements".into(),
-            "--accept-source-agreements".into(),
-            "--disable-interactivity".into(),
-            "--scope".into(),
-            req.scope.as_winget_arg().into(),
-        ];
-        args.push(if req.interactive {
-            "--interactive".into()
-        } else {
-            "--silent".into()
-        });
-        if let Some(ver) = &req.version {
-            args.push("--version".into());
-            args.push(ver.clone());
-        }
-        match req.arch {
-            TargetArch::X64 => {
-                args.push("--architecture".into());
-                args.push("x64".into());
-            }
-            TargetArch::Arm64 => {
-                args.push("--architecture".into());
-                args.push("arm64".into());
-            }
-            TargetArch::X86 => {
-                args.push("--architecture".into());
-                args.push("x86".into());
-            }
-            TargetArch::Auto => {}
-        }
-        if let Some(loc) = &req.custom_location
-            && !loc.trim().is_empty()
-        {
-            args.push("--location".into());
-            args.push(loc.clone());
-        }
-        if let Some(extra) = &req.custom_args
-            && !extra.trim().is_empty()
-        {
-            args.push("--override".into());
-            args.push(extra.clone());
-        }
-        Self::run_streaming(args, tx).await
+        Self::run_streaming(Self::build_install_args(req), tx).await
     }
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let args = vec![
-            "upgrade".into(),
-            "--id".into(),
-            package_id.to_string(),
-            "--exact".into(),
-            "--silent".into(),
-            "--accept-package-agreements".into(),
-            "--accept-source-agreements".into(),
-            "--disable-interactivity".into(),
-        ];
-        Self::run_streaming(args, tx).await
+        Self::run_streaming(Self::build_upgrade_args(package_id), tx).await
     }
 
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let args = vec![
-            "uninstall".into(),
-            "--id".into(),
-            package_id.to_string(),
-            "--exact".into(),
-            "--silent".into(),
-            "--disable-interactivity".into(),
-        ];
-        Self::run_streaming(args, tx).await
+        Self::run_streaming(Self::build_uninstall_args(package_id), tx).await
     }
 }
 
@@ -372,6 +464,7 @@ pub fn parse_winget_list_table(output: &str) -> Vec<InstalledApp> {
             catalog_slug: None,
             install_location: None,
             uninstall_command: None,
+            install_scope: None,
             is_pinned: false,
             is_ignored: false,
             is_self_updating: false,
@@ -537,14 +630,139 @@ fn slice_cols(line: &str, start_col: usize, end_col: usize) -> String {
         .to_string()
 }
 
-fn is_spinner_noise(line: &str) -> bool {
+/// Classifies a WinGet output line into a progress status label.
+/// Checks `"uninstall"` tokens before `"install"` so `"uninstalling"` is never misclassified.
+pub fn classify_winget_status(line: &str) -> Option<&'static str> {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("starting package uninstall") || lower.contains("uninstalling") {
+        Some("Uninstalling...")
+    } else if lower.contains("downloading") || lower.contains("found ") {
+        Some("Downloading...")
+    } else if lower.contains("starting package install")
+        || lower.contains("installing")
+        || lower.contains("extracting")
+    {
+        Some("Installing...")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn is_winget_failure_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("failed with exit code")
+        || lower.contains("install technology is different")
+        || lower.contains("no applicable upgrade")
+        || lower.contains("hash does not match")
+        || lower.contains("requires administrator")
+        || lower.contains("must be run as administrator")
+        || lower.contains("installer failed")
+        || lower.contains("uninstall failed")
+        || lower.contains("0x80072ee2")
+}
+
+pub(crate) fn extract_installer_log_path(line: &str) -> Option<&str> {
+    line.strip_prefix("Installer log is available at:")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+}
+
+/// Reads an MSI / WinGet diagnostic log file (UTF-8 or UTF-16LE) and extracts the root cause line.
+pub fn read_msi_failure_detail(log_path: &str) -> Option<String> {
+    let bytes = std::fs::read(log_path).ok()?;
+    let text = if bytes.starts_with(&[0xFF, 0xFE]) {
+        let (pairs, _) = bytes[2..].as_chunks::<2>();
+        let u16s: Vec<u16> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("already installed for everyone") || lower.contains("allusers=1") {
+            let clean = trimmed
+                .split_once("-- ")
+                .map(|(_, rhs)| rhs.trim())
+                .unwrap_or(trimmed);
+            return Some(clean.to_string());
+        }
+    }
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some((_, msg)) = trimmed.split_once("-- ") {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("error")
+                || lower.contains("another version")
+                || lower.contains("cannot ")
+                || lower.contains("failed")
+            {
+                return Some(msg.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Formats a captured failure line, optional MSI log detail, and exit code into an actionable message.
+pub fn format_winget_error_message(
+    code: i32,
+    hint: Option<&str>,
+    msi_detail: Option<&str>,
+) -> String {
+    let Some(msg) = hint else {
+        return match msi_detail {
+            Some(detail) => format!("winget exited with code {code}: {detail}"),
+            None => format!("winget exited with code {code}"),
+        };
+    };
+    let lower = msg.to_ascii_lowercase();
+    if let Some(detail) = msi_detail {
+        let detail_lower = detail.to_ascii_lowercase();
+        if detail_lower.contains("already installed for everyone")
+            || detail_lower.contains("allusers=1")
+        {
+            return format!(
+                "{msg} ({detail}) — click Retry as Admin to upgrade in Machine Scope (ALLUSERS=1)."
+            );
+        }
+        return format!("{msg} ({detail})");
+    }
+    if lower.contains("1603") {
+        format!("{msg} — close the running app or click Retry as Admin.")
+    } else if lower.contains("install technology is different") {
+        format!("{msg} — click Clean Upgrade to replace the older installer format automatically.")
+    } else if lower.contains("0x80072ee2") {
+        format!(
+            "{msg} — network timeout reaching Microsoft Store / CDN; check connection and Retry."
+        )
+    } else {
+        format!("{msg} (exit code {code})")
+    }
+}
+
+/// Formats a non-zero WinGet exit status alongside its captured failure reason & remediation hint.
+pub fn format_winget_error(
+    status: std::process::ExitStatus,
+    out_hint: Option<String>,
+    err_hint: Option<String>,
+    msi_detail: Option<&str>,
+) -> String {
+    let code = status.code().unwrap_or(-1);
+    let detail = out_hint.or(err_hint);
+    format_winget_error_message(code, detail.as_deref(), msi_detail)
+}
+
+pub(crate) fn is_spinner_noise(line: &str) -> bool {
     matches!(line, "-" | "\\" | "|" | "/")
         || line
             .chars()
             .all(|c| matches!(c, '█' | '▒' | '░' | ' ' | '-'))
 }
 
-fn extract_percentage(line: &str) -> Option<f32> {
+pub(crate) fn extract_percentage(line: &str) -> Option<f32> {
     let pct_pos = line.find('%')?;
     let prefix = &line[..pct_pos];
     let digits: String = prefix
@@ -559,7 +777,7 @@ fn extract_percentage(line: &str) -> Option<f32> {
 }
 
 /// Estimates download percentage from WinGet lines like `12.4 MB / 42.5 MB`.
-fn extract_mb_ratio(line: &str) -> Option<f32> {
+pub(crate) fn extract_mb_ratio(line: &str) -> Option<f32> {
     let slash_pos = line.find('/')?;
     let left = line[..slash_pos].trim();
     let right = line[slash_pos + 1..].trim();

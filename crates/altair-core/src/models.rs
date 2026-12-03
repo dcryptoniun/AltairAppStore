@@ -334,6 +334,8 @@ pub struct InstalledApp {
     pub catalog_slug: Option<String>,
     pub install_location: Option<String>,
     pub uninstall_command: Option<String>,
+    #[serde(default)]
+    pub install_scope: Option<crate::settings::InstallScope>,
     pub is_pinned: bool,
     pub is_ignored: bool,
     pub is_self_updating: bool,
@@ -352,10 +354,22 @@ impl InstalledApp {
             _ => false,
         }
     }
+
+    /// Returns `true` when Registry uninstall metadata indicates an MSI / Windows Installer package.
+    pub fn is_msi(&self) -> bool {
+        self.uninstall_command
+            .as_deref()
+            .is_some_and(|cmd| cmd.to_ascii_lowercase().contains("msiexec"))
+    }
+
+    /// Returns `true` when upgrading silently in per-machine mode requires Administrator privileges.
+    pub fn requires_admin_msi_upgrade(&self) -> bool {
+        self.install_scope == Some(crate::settings::InstallScope::Machine) && self.is_msi()
+    }
 }
 
 /// Type of package operation in the activity queue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QueueTaskKind {
     Install,

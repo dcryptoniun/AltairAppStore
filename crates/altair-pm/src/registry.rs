@@ -1,4 +1,4 @@
-use altair_core::{InstalledApp, PackageSourceKind};
+use altair_core::{InstallScope, InstalledApp, PackageSourceKind};
 use std::collections::HashSet;
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
@@ -90,6 +90,15 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
 
+            let is_user_path = install_location
+                .as_deref()
+                .is_some_and(|loc| loc.to_ascii_lowercase().contains("\\appdata\\local\\"));
+            let install_scope = Some(if hive == HKEY_CURRENT_USER || is_user_path {
+                InstallScope::User
+            } else {
+                InstallScope::Machine
+            });
+
             apps.push(InstalledApp {
                 id: key_name,
                 name,
@@ -101,6 +110,7 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
                 catalog_slug: None,
                 install_location,
                 uninstall_command,
+                install_scope,
                 is_pinned: false,
                 is_ignored: false,
                 is_self_updating: false,

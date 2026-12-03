@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::badge_pill;
+use crate::components::{badge_pill, format_task_status_label};
 use crate::state::AltairState;
 use altair_core::{QueueTaskKind, QueueTaskStatus};
 use gpui_kit::assets::IconName;
@@ -17,6 +17,9 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
     let v_drawer = view.clone();
     let v_clear = view.clone();
     let v_pause = view.clone();
+    let v_admin_all = view.clone();
+    let failed_count = state.failed_tasks().len();
+    let can_elevate = !altair_pm::is_running_elevated();
 
     let combined_logs: String = state
         .queue
@@ -60,6 +63,20 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                 .child(
                     h_flex()
                         .gap_2()
+                        .when(can_elevate && failed_count > 0, |this| {
+                            this.child(
+                                Button::new("queue-retry-admin-all")
+                                    .primary()
+                                    .small()
+                                    .icon(IconName::ShieldCheck)
+                                    .label(format!("Retry Failed as Admin ({failed_count})"))
+                                    .on_click(move |_, window, cx| {
+                                        v_admin_all.update(cx, |app, cx| {
+                                            app.retry_all_failed_as_admin(window, cx);
+                                        });
+                                    }),
+                            )
+                        })
                         .child({
                             let is_paused = state.queue_paused;
                             Button::new("queue-pause-resume")
@@ -122,14 +139,22 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
             v_flex()
                 .gap_2()
                 .children(state.queue.iter().map(|task| {
-                    let (status_label, status_color) = match task.status {
-                        QueueTaskStatus::Queued => ("Queued", cx.theme().muted_foreground),
-                        QueueTaskStatus::Downloading => ("Downloading", cx.theme().primary),
-                        QueueTaskStatus::Installing => ("Installing", cx.theme().accent),
-                        QueueTaskStatus::Completed => ("Completed", cx.theme().success),
-                        QueueTaskStatus::Failed => ("Failed", cx.theme().danger),
-                        QueueTaskStatus::Cancelled => ("Cancelled", cx.theme().warning),
+                    let status_color = match task.status {
+                        QueueTaskStatus::Queued => cx.theme().muted_foreground,
+                        QueueTaskStatus::Downloading | QueueTaskStatus::Installing => {
+                            if task.kind == QueueTaskKind::Uninstall {
+                                cx.theme().warning
+                            } else if task.status == QueueTaskStatus::Downloading {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().accent
+                            }
+                        }
+                        QueueTaskStatus::Completed => cx.theme().success,
+                        QueueTaskStatus::Failed => cx.theme().danger,
+                        QueueTaskStatus::Cancelled => cx.theme().warning,
                     };
+                    let status_text = format_task_status_label(task);
 
                     div()
                         .p_4()
@@ -174,15 +199,11 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 .child(badge_pill(
                                                     &match task.speed_mbps {
                                                         Some(spd) if task.status.is_active() => {
-                                                            format!(
-                                                                "{status_label} ({:.0}% • {spd:.1} MB/s)",
-                                                                task.progress
-                                                            )
+                                                            format!("{status_text} • {spd:.1} MB/s")
                                                         }
-                                                        _ => format!(
-                                                            "{status_label} ({:.0}%)",
-                                                            task.progress
-                                                        ),
+                                                        _ if !task.status.is_active() => status_text,
+                                                        _ if task.progress >= 1.0 => status_text,
+                                                        _ => format!("{status_text} ({:.0}%)", task.progress),
                                                     },
                                                     status_color,
                                                     status_color.opacity(0.16),
@@ -242,19 +263,51 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                     |this| {
                                                         let tid = task.id;
                                                         let v_retry = view.clone();
+                                                        let v_admin = view.clone();
+                                                        let show_admin = can_elevate
+                                                            && task.status == QueueTaskStatus::Failed;
+                                                        let is_tech_mismatch = is_tech_mismatch_error(
+                                                            task.error.as_deref(),
+                                                        );
                                                         this.child(
                                                             Button::new(SharedString::from(format!(
                                                                 "q-retry-{tid}"
                                                             )))
                                                             .outline()
                                                             .xsmall()
-                                                            .label("Retry")
+                                                            .label(if is_tech_mismatch {
+                                                                "Clean Upgrade (Preserves Settings)"
+                                                            } else {
+                                                                "Retry"
+                                                            })
                                                             .on_click(move |_, window, cx| {
                                                                 v_retry.update(cx, |app, cx| {
                                                                     app.retry_task(tid, window, cx);
                                                                 });
                                                             }),
                                                         )
+                                                        .when(show_admin, |b| {
+                                                            b.child(
+                                                                Button::new(SharedString::from(
+                                                                    format!("q-admin-{tid}"),
+                                                                ))
+                                                                .primary()
+                                                                .xsmall()
+                                                                .icon(IconName::ShieldCheck)
+                                                                .label(if is_tech_mismatch {
+                                                                    "Clean Upgrade (Admin)"
+                                                                } else {
+                                                                    "Retry as Admin"
+                                                                })
+                                                                .on_click(move |_, window, cx| {
+                                                                    v_admin.update(cx, |app, cx| {
+                                                                        app.retry_task_as_admin(
+                                                                            tid, window, cx,
+                                                                        );
+                                                                    });
+                                                                }),
+                                                            )
+                                                        })
                                                     },
                                                 ),
                                         ),
@@ -268,11 +321,25 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                     .value(task.progress),
                                 )
                                 .when_some(task.error.as_ref(), |this, err| {
+                                    let is_tech_mismatch =
+                                        is_tech_mismatch_error(Some(err.as_str()));
                                     this.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().danger)
-                                            .child(err.clone()),
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().danger)
+                                                    .child(err.clone()),
+                                            )
+                                            .when(is_tech_mismatch, |b| {
+                                                b.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child("Clean Upgrade removes the previous installer first and installs the new release cleanly. Your app settings & %AppData% files are preserved (leftover cleanup is skipped)."),
+                                                )
+                                            }),
                                     )
                                 }),
                         )
@@ -332,4 +399,11 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                     ),
             )
         })
+}
+
+fn is_tech_mismatch_error(err: Option<&str>) -> bool {
+    err.is_some_and(|e| {
+        e.to_ascii_lowercase()
+            .contains("install technology is different")
+    })
 }
