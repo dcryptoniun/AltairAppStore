@@ -24,17 +24,34 @@ pub struct CatalogDb {
 }
 
 impl CatalogDb {
+    /// Applies SQLite performance pragmas shared across disk-backed connections.
+    fn configure_pragmas(conn: &Connection) -> Result<()> {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        conn.pragma_update(None, "mmap_size", 67_108_864_i64)?;
+        Ok(())
+    }
+
     /// Opens (or creates) the catalog SQLite database at `path` and ensures schema migrations.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path).with_context(|| format!("Open SQLite at {path:?}"))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        Self::configure_pragmas(&conn)?;
         let db = Self { conn };
         db.init_schema()?;
         Ok(db)
+    }
+
+    /// Reopens the SQLite connection after an atomic catalog file swap.
+    pub fn reopen(&mut self, path: &Path) -> Result<()> {
+        let conn = Connection::open(path).with_context(|| format!("Reopen SQLite at {path:?}"))?;
+        Self::configure_pragmas(&conn)?;
+        self.conn = conn;
+        self.init_schema()?;
+        Ok(())
     }
 
     /// Opens an isolated in-memory catalog database (for unit tests).

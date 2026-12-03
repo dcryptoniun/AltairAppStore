@@ -2,8 +2,9 @@ use crate::app::AltairApp;
 use crate::components::{badge_pill, filter_chip};
 use crate::state::ShortcutAction;
 use altair_core::{
-    BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, SelfUpdateMode, TargetArch,
-    UpdateMode, UpdateSchedule,
+    BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, NotificationPlacement,
+    SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule, normalize_hex_color,
+    parse_hex_u32_rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -177,6 +178,164 @@ pub fn render_settings(
                             }),
                         ),
                 )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("UI Font Scale"),
+                        )
+                        .children(
+                            [
+                                ("90%", 0.90_f32),
+                                ("100%", 1.00_f32),
+                                ("110%", 1.10_f32),
+                                ("115%", 1.15_f32),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, sc)| {
+                                let v = view.clone();
+                                filter_chip(
+                                    &format!("scale-{lbl}"),
+                                    lbl,
+                                    (s.sanitized_font_scale() - sc).abs() < 0.02,
+                                    None,
+                                    cx,
+                                    move |window, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.set_font_scale(sc, window, cx)
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .gap_1p5()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .w(px(140.0))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Custom Accent"),
+                                )
+                                .child({
+                                    let v_def = view.clone();
+                                    filter_chip(
+                                        "acc-default",
+                                        "Theme Default",
+                                        s.custom_accent_hex.is_none() && !s.sync_windows_accent,
+                                        None,
+                                        cx,
+                                        move |window, cx| {
+                                            v_def.update(cx, |app, cx| {
+                                                app.set_custom_accent(None, window, cx);
+                                            });
+                                        },
+                                    )
+                                })
+                                .children(
+                                    [
+                                        ("Indigo", "#6366F1"),
+                                        ("Sky", "#0EA5E9"),
+                                        ("Cyan", "#22D3EE"),
+                                        ("Emerald", "#10B981"),
+                                        ("Amber", "#F59E0B"),
+                                        ("Rose", "#F43F5E"),
+                                        ("Violet", "#A855F7"),
+                                        ("Pink", "#EC4899"),
+                                    ]
+                                    .into_iter()
+                                    .map(|(lbl, hex)| {
+                                        let v = view.clone();
+                                        let active = s
+                                            .custom_accent_hex
+                                            .as_deref()
+                                            .and_then(normalize_hex_color)
+                                            .as_deref()
+                                            == Some(hex);
+                                        let color_u32 =
+                                            parse_hex_u32_rgba(hex).unwrap_or(0x6366_F1FF);
+                                        div()
+                                            .id(SharedString::from(format!("acc-sw-{lbl}")))
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded(px(8.0))
+                                            .cursor_pointer()
+                                            .bg(if active {
+                                                cx.theme().secondary
+                                            } else {
+                                                cx.theme().popover
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                cx.theme().primary
+                                            } else {
+                                                cx.theme().border
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .on_click(move |_, window, cx| {
+                                                v.update(cx, |app, cx| {
+                                                    app.set_custom_accent(
+                                                        Some(hex.to_string()),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            })
+                                            .child(
+                                                div()
+                                                    .w(px(12.0))
+                                                    .h(px(12.0))
+                                                    .rounded_full()
+                                                    .bg(rgba(color_u32)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(lbl),
+                                            )
+                                    }),
+                                ),
+                        )
+                        .child({
+                            let v_hex = view.clone();
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .pl(px(148.0))
+                                .child(
+                                    div()
+                                        .w(px(150.0))
+                                        .child(Input::new(&app_root.accent_hex_input).cleanable(true)),
+                                )
+                                .child(
+                                    Button::new("set-apply-accent-hex")
+                                        .outline()
+                                        .xsmall()
+                                        .label("Apply Hex")
+                                        .on_click(move |_, window, cx| {
+                                            v_hex.update(cx, |app, cx| {
+                                                app.apply_custom_accent_from_input(window, cx);
+                                            });
+                                        }),
+                                )
+                        }),
+                )
                 .child(toggle_row(
                     "set-reduced-motion",
                     "Reduced Motion (disable spring/transition effects)",
@@ -189,6 +348,20 @@ pub fn render_settings(
                                 app.state.settings.reduced_motion = checked;
                                 app.state.save_settings();
                                 cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "set-os-motion",
+                    "Respect Windows Visual Effects 'Animation effects' preference",
+                    s.respect_os_reduced_motion,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |checked, cx| {
+                            v.update(cx, |app, cx| {
+                                app.set_respect_os_reduced_motion(checked, cx);
                             });
                         }
                     },
@@ -401,6 +574,11 @@ pub fn render_settings(
                                         v.update(cx, |app, cx| {
                                             app.state.settings.update_schedule = sched;
                                             app.state.save_settings();
+                                            if app.state.settings.background_scheduler_enabled {
+                                                let _ = altair_pm::sync_background_scheduler(
+                                                    true, sched,
+                                                );
+                                            }
                                             cx.notify();
                                         });
                                     },
@@ -408,6 +586,20 @@ pub fn render_settings(
                             }),
                         ),
                 )
+                .child(toggle_row(
+                    "upd-bg-sched",
+                    "Enable Windows Task Scheduler background update checks (runs headless even when Altair is closed)",
+                    s.background_scheduler_enabled,
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.set_background_scheduler(c, cx);
+                            });
+                        }
+                    },
+                ))
                 .child(
                     h_flex()
                         .gap_2()
@@ -873,6 +1065,42 @@ pub fn render_settings(
                                 }),
                         )
                 })
+                .child({
+                    let v_cat = view.clone();
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Catalog Feed URL"),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(220.0))
+                                .child(Input::new(&app_root.catalog_url_input).cleanable(true)),
+                        )
+                        .child(
+                            Button::new("set-sync-catalog")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::RefreshCw)
+                                .label(if state.syncing_remote_catalog {
+                                    "Checking..."
+                                } else {
+                                    "Check Catalog Updates"
+                                })
+                                .on_click(move |_, _, cx| {
+                                    v_cat.update(cx, |app, cx| {
+                                        app.check_remote_catalog_update(cx);
+                                    });
+                                }),
+                        )
+                })
                 .child(toggle_row(
                     "inst-hooks-enable",
                     "Enable Pre/Post-Install PowerShell Hooks (runs on Install & Update)",
@@ -1065,6 +1293,64 @@ pub fn render_settings(
                         }
                     },
                 ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Toast Placement"),
+                        )
+                        .children(NotificationPlacement::all().into_iter().map(|pl| {
+                            let v = view.clone();
+                            filter_chip(
+                                &format!("toast-pl-{pl:?}"),
+                                pl.display_label(),
+                                s.notification_placement == pl,
+                                None,
+                                cx,
+                                move |window, cx| {
+                                    v.update(cx, |app, cx| {
+                                        app.set_notification_placement(pl, window, cx);
+                                    });
+                                },
+                            )
+                        })),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .text_xs()
+                                .w(px(140.0))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Toast Duration"),
+                        )
+                        .children([3u8, 5, 8, 12].into_iter().map(|secs| {
+                            let v = view.clone();
+                            filter_chip(
+                                &format!("toast-dur-{secs}"),
+                                &format!("{secs}s"),
+                                s.sanitized_notification_duration() == u64::from(secs),
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    v.update(cx, |app, cx| {
+                                        app.state.settings.notification_duration_secs = secs;
+                                        app.state.save_settings();
+                                        cx.notify();
+                                    });
+                                },
+                            )
+                        })),
+                )
                 .child({
                     let startup_registered = altair_pm::is_launch_at_login_registered();
                     let is_elevated = altair_pm::is_running_elevated();

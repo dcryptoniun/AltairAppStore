@@ -7,7 +7,10 @@ pub mod winget_index;
 
 pub use db::{CatalogDb, CatalogStats};
 pub use seed::{load_bundled_curated_apps, load_bundled_starter_packs};
-pub use sync::{CatalogManifest, SyncOutcome, sync_from_manifest, verify_and_install_zst};
+pub use sync::{
+    CatalogManifest, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_from_manifest,
+    verify_and_install_zst,
+};
 pub use winget_index::{
     WINGET_SOURCE2_URL, WingetIndexPackage, download_and_import_source2,
     extract_db_from_msix_bytes, find_local_winget_db, parse_winget_sqlite,
@@ -139,7 +142,12 @@ mod tests {
     fn starter_packs_reference_valid_curated_slugs() {
         let apps = load_bundled_curated_apps().unwrap();
         let packs = load_bundled_starter_packs().unwrap();
-        assert_eq!(packs.len(), 4);
+        assert!(
+            apps.len() >= 120,
+            "Expected 120+ curated apps, got {}",
+            apps.len()
+        );
+        assert_eq!(packs.len(), 7);
         let slugs: std::collections::HashSet<&str> = apps.iter().map(|a| a.slug.as_str()).collect();
         for pack in &packs {
             assert!(!pack.app_slugs.is_empty());

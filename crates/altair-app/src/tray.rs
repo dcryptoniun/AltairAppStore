@@ -1,3 +1,4 @@
+use altair_core::WindowModeState;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -111,21 +112,25 @@ pub fn hide_main_window(hwnd_val: isize) {
 #[cfg(not(windows))]
 pub fn hide_main_window(_hwnd_val: isize) {}
 
-/// Restores and foregrounds the main Altair window from the system tray.
+/// Restores and foregrounds the main Altair window from the system tray while preserving
+/// its saved presentation mode (`Windowed` vs. `Maximized` / `Fullscreen`).
 #[cfg(windows)]
-pub fn restore_main_window(hwnd_val: isize) {
+pub fn restore_main_window(hwnd_val: isize, mode: WindowModeState) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        IsIconic, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SetForegroundWindow, ShowWindow,
     };
 
     if hwnd_val != 0 {
         let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
         // SAFETY: Valid HWND belonging to the current process's main GPUI window.
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else if mode == WindowModeState::Maximized {
+                let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
             }
             let _ = SetForegroundWindow(hwnd);
         }
@@ -133,7 +138,26 @@ pub fn restore_main_window(hwnd_val: isize) {
 }
 
 #[cfg(not(windows))]
-pub fn restore_main_window(_hwnd_val: isize) {}
+pub fn restore_main_window(_hwnd_val: isize, _mode: WindowModeState) {}
+
+/// Returns `true` when the main Altair window is currently visible and not taskbar-minimized.
+#[cfg(windows)]
+pub fn is_window_visible_and_not_iconic(hwnd_val: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+
+    if hwnd_val == 0 {
+        return false;
+    }
+    let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
+    // SAFETY: Valid HWND handle belonging to this process's main window.
+    unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
+}
+
+#[cfg(not(windows))]
+pub fn is_window_visible_and_not_iconic(_hwnd_val: isize) -> bool {
+    false
+}
 
 /// Returns `true` when the main Altair window is currently visible, non-minimized, and focused in the foreground.
 #[cfg(windows)]

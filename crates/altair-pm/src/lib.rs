@@ -7,6 +7,7 @@ pub mod github;
 pub mod guards;
 pub mod provider;
 pub mod registry;
+pub mod scheduler;
 pub mod scoop;
 pub mod self_update;
 pub mod startup;
@@ -22,6 +23,7 @@ pub use guards::{
 };
 pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
+pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
 pub use scoop::ScoopProvider;
 pub use self_update::{
     SelfUpdateRelease, check_for_altair_update, cleanup_self_update_leftovers,

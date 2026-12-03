@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
+### Added
+- **Customizable Accent Colors, UI Scale & OS Motion Sync (`altair-core`, `theme_loader.rs`, Settings):** Wired custom accent color selection (`custom_accent_hex`) with curated swatches, live `#RRGGBB` Hex entry, and automatic contrast foreground computation; wired `font_scale` (`90%`–`115%`) UI scaling; and synced Windows *"Show animations"* (`SPI_GETCLIENTAREAANIMATION`) alongside `reduced_motion`.
+- **Persistent Window Placement & Strict Tray-Only Boot Mode (`main.rs`, `tray.rs`, `app.rs`):** Saved and restored window mode (`Windowed`, `Maximized`, `Fullscreen`) and monitor-clamped `(x, y, width, height)` geometry across launches and tray hides; enforced silent background-only startup (`--minimized` / `start_minimized_to_tray`) so the window opens strictly on explicit System Tray or notification actions.
+- **Jitter-Free In-App Toast Overlay & Notification Placement (`toasts.rs`, Settings):** Replaced `gpui-component`'s dual-spring `96px` toast animation with a GPU-smooth custom in-app toast overlay featuring configurable 6-corner **Notification Placement**, customizable toast duration, hover-to-pause, click-to-dismiss, auto-clearance above the floating queue pill, and an interactive **Preview Toast** button.
+- **Universal App Detail & Post-Operation Controls (`views/{library,updates,queue,detail}.rs`, `state.rs`):** Enabled clicking rows or **Details** on every installed or queued application (curated or non-curated Registry/WinGet/Scoop/Chocolatey); added **Launch** and **Details** buttons directly on completed **Queue** entries (`Install`/`Update`/`Adopt`), added **Launch** on **App Detail**, added individual entry removal (`×`) and per-card **Clear Log** / Terminal Drawer **Clear Logs** actions, and rendered cached/monogram app icons across **Library**, **Updates**, and **Queue**.
+- **Single-UAC Pack Batching, Windows Task Scheduler & Expanded Catalog (`altair-pm/src/scheduler.rs`, `altair-catalog`, `assets/catalog/`):** Added upfront single-UAC batch detection for Starter Packs, Custom Packs, Bundle Restores, and Bulk Actions; opt-in headless `--background-check` Windows Task Scheduler (`schtasks`) update checks; remote `catalog.sqlite.zst` sync UI in Settings; and expanded `curated.toml` & `starter_packs.toml` to 139 curated Windows apps and 7 Starter Packs.
+- **Quick Screen Shortcuts (`app.rs`):** Added `Ctrl+1`–`Ctrl+7` shortcuts to jump directly between Discover, Browse, Starter Packs, Library, Updates, Queue, and Settings alongside `Esc` back-navigation from App Detail.
+
+### Changed
+- **Runtime, SQLite & UI Performance (`db.rs`, `components.rs`, `app.rs`, `views/library.rs`):** Stabilized screen-entrance animation keys across background progress updates, enabled SQLite `temp_store = MEMORY` and 64 MB `mmap_size`, eliminated per-frame `is_file()` disk stat and repeated per-row elevation checks during renders, batched `ProgressEvent` and `ElevatedBatchEvent` UI notifications once per tick, and parallelized catalog icon prefetch downloads.
+
 ## [0.3.1] - 2026-12-03
 
 ### Added
@@ -94,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.2.0

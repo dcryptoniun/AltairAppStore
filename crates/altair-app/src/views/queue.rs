@@ -1,14 +1,13 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, format_task_status_label};
+use crate::components::{badge_pill, format_task_status_label, installed_app_icon_with_cache};
 use crate::state::AltairState;
+use crate::toasts::ToastLevel;
 use altair_core::{QueueTaskKind, QueueTaskStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -155,6 +154,20 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                         QueueTaskStatus::Cancelled => cx.theme().warning,
                     };
                     let status_text = format_task_status_label(task);
+                    let installed_match = state.find_installed_by_package_id(&task.package_id);
+                    let icon_path = task
+                        .app_slug
+                        .as_deref()
+                        .or_else(|| installed_match.and_then(|i| i.catalog_slug.as_deref()))
+                        .and_then(|slug| state.icon_paths.get(slug))
+                        .map(|p| p.as_path());
+                    let launch_loc = installed_match.and_then(|i| i.install_location.clone());
+                    let tid = task.id;
+                    let can_launch = task.status == QueueTaskStatus::Completed
+                        && task.kind != QueueTaskKind::Uninstall;
+                    let can_open_detail = task.kind != QueueTaskKind::Uninstall
+                        || task.status != QueueTaskStatus::Completed;
+                    let has_logs = !task.logs.is_empty();
 
                     div()
                         .p_4()
@@ -169,32 +182,60 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                     h_flex()
                                         .justify_between()
                                         .items_center()
+                                        .gap_2()
                                         .child(
                                             h_flex()
-                                                .gap_2()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_2p5()
                                                 .items_center()
+                                                .child(installed_app_icon_with_cache(
+                                                    &task.app_name,
+                                                    icon_path,
+                                                    32.0,
+                                                ))
                                                 .child(badge_pill(
                                                     task.kind.label(),
                                                     cx.theme().foreground,
                                                     cx.theme().secondary,
                                                 ))
-                                                .child(
+                                                .child({
+                                                    let v_name = view.clone();
+                                                    let slug = task.app_slug.clone();
+                                                    let pkg = task.package_id.clone();
                                                     div()
+                                                        .id(SharedString::from(format!(
+                                                            "q-title-{tid}"
+                                                        )))
                                                         .text_sm()
                                                         .font_semibold()
                                                         .text_color(cx.theme().foreground)
-                                                        .child(task.app_name.clone()),
-                                                )
+                                                        .truncate()
+                                                        .cursor_pointer()
+                                                        .on_click(move |_, _, cx| {
+                                                            let s = slug.clone();
+                                                            let p = pkg.clone();
+                                                            v_name.update(cx, |app, cx| {
+                                                                app.open_queue_task_detail(
+                                                                    s.as_deref(),
+                                                                    &p,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        })
+                                                        .child(task.app_name.clone())
+                                                })
                                                 .child(
                                                     div()
                                                         .text_xs()
                                                         .text_color(cx.theme().muted_foreground)
+                                                        .truncate()
                                                         .child(task.package_id.clone()),
                                                 ),
                                         )
                                         .child(
                                             h_flex()
-                                                .gap_2()
+                                                .gap_1p5()
                                                 .items_center()
                                                 .child(badge_pill(
                                                     &match task.speed_mbps {
@@ -208,12 +249,58 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                     status_color,
                                                     status_color.opacity(0.16),
                                                 ))
+                                                .when(can_launch, |this| {
+                                                    let v_launch = view.clone();
+                                                    let app_nm = task.app_name.clone();
+                                                    let loc = launch_loc.clone();
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "q-launch-{tid}"
+                                                        )))
+                                                        .primary()
+                                                        .xsmall()
+                                                        .icon(IconName::ExternalLink)
+                                                        .label("Launch")
+                                                        .on_click(move |_, window, cx| {
+                                                            let nm = app_nm.clone();
+                                                            let l = loc.clone();
+                                                            v_launch.update(cx, |app, cx| {
+                                                                app.launch_app_from_library(
+                                                                    l, nm, window, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                    )
+                                                })
+                                                .when(can_open_detail, |this| {
+                                                    let v_det = view.clone();
+                                                    let slug = task.app_slug.clone();
+                                                    let pkg = task.package_id.clone();
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "q-det-{tid}"
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Details")
+                                                        .on_click(move |_, _, cx| {
+                                                            let s = slug.clone();
+                                                            let p = pkg.clone();
+                                                            v_det.update(cx, |app, cx| {
+                                                                app.open_queue_task_detail(
+                                                                    s.as_deref(),
+                                                                    &p,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                    )
+                                                })
                                                 .when(
                                                     task.status == QueueTaskStatus::Completed
                                                         && task.kind == QueueTaskKind::Update
                                                         && task.previous_version.is_some(),
                                                     |this| {
-                                                        let tid = task.id;
                                                         let prev_v = task
                                                             .previous_version
                                                             .clone()
@@ -237,7 +324,6 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                     },
                                                 )
                                                 .when(task.status.is_active(), |this| {
-                                                    let tid = task.id;
                                                     let v_cancel = view.clone();
                                                     this.child(
                                                         Button::new(SharedString::from(format!(
@@ -261,7 +347,6 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                             | QueueTaskStatus::Cancelled
                                                     ),
                                                     |this| {
-                                                        let tid = task.id;
                                                         let v_retry = view.clone();
                                                         let v_admin = view.clone();
                                                         let show_admin = can_elevate
@@ -309,7 +394,39 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                             )
                                                         })
                                                     },
-                                                ),
+                                                )
+                                                .when(!task.status.is_active() && has_logs, |this| {
+                                                    let v_clr = view.clone();
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "q-clrlog-{tid}"
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Clear Log")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_clr.update(cx, |app, cx| {
+                                                                app.clear_task_logs(tid, cx);
+                                                            });
+                                                        }),
+                                                    )
+                                                })
+                                                .when(!task.status.is_active(), |this| {
+                                                    let v_rm = view.clone();
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "q-rm-{tid}"
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(IconName::X)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_rm.update(cx, |app, cx| {
+                                                                app.remove_queue_task(tid, cx);
+                                                            });
+                                                        }),
+                                                    )
+                                                }),
                                         ),
                                 )
                                 .child(
@@ -370,19 +487,46 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                             .text_color(cx.theme().accent)
                                             .child("POWER-USER TERMINAL STREAM"),
                                     )
-                                    .child(
-                                        Button::new("copy-logs")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Copy)
-                                            .label("Copy Log")
-                                            .on_click(move |_, window, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    logs_for_copy.clone(),
-                                                ));
-                                                window.push_notification("Copied logs to clipboard", cx);
-                                            }),
-                                    ),
+                                    .child({
+                                        let v_copy = view.clone();
+                                        let v_clr = view.clone();
+                                        h_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                Button::new("clear-logs")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(IconName::Trash)
+                                                    .label("Clear Logs")
+                                                    .on_click(move |_, _, cx| {
+                                                        v_clr.update(cx, |app, cx| {
+                                                            app.clear_all_queue_logs(cx);
+                                                        });
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new("copy-logs")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(IconName::Copy)
+                                                    .label("Copy Log")
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.write_to_clipboard(
+                                                            ClipboardItem::new_string(
+                                                                logs_for_copy.clone(),
+                                                            ),
+                                                        );
+                                                        v_copy.update(cx, |app, cx| {
+                                                            app.push_toast(
+                                                                None,
+                                                                "Copied logs to clipboard",
+                                                                Some(ToastLevel::Success),
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            )
+                                    }),
                             )
                             .child(
                                 div()

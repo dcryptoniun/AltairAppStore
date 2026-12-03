@@ -17,10 +17,12 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
-    SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule,
+    NotificationPlacement, SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule, WindowModeState,
+    WindowPlacementState,
 };
 pub use theme::{
-    AltairThemeColors, AltairThemeDef, ThemePolarity, parse_hex_rgba, parse_hex_u32_rgba,
+    AltairThemeColors, AltairThemeDef, ThemePolarity, contrast_foreground_hex, normalize_hex_color,
+    parse_hex_rgba, parse_hex_u32_rgba,
 };
 
 #[cfg(test)]
@@ -148,5 +150,28 @@ mod tests {
             KeyboardShortcuts::format_display("ctrl+shift+k"),
             "Ctrl+Shift+K"
         );
+    }
+
+    #[test]
+    fn settings_v031_migration_and_hex_accent_helpers() {
+        let legacy_toml = r#"
+            theme_name = "Tokyo Night"
+            font_scale = 2.5
+        "#;
+        let parsed: AltairSettings = toml::from_str(legacy_toml).unwrap();
+        assert_eq!(
+            parsed.notification_placement,
+            NotificationPlacement::TopRight
+        );
+        assert_eq!(parsed.sanitized_notification_duration(), 5);
+        assert!(parsed.respect_os_reduced_motion);
+        assert!(!parsed.background_scheduler_enabled);
+        assert_eq!(parsed.sanitized_font_scale(), 1.15);
+
+        assert_eq!(normalize_hex_color("38bdf8").as_deref(), Some("#38BDF8"));
+        assert_eq!(normalize_hex_color("#0ea").as_deref(), Some("#00EEAA"));
+        assert_eq!(normalize_hex_color("not-hex"), None);
+        assert_eq!(contrast_foreground_hex("#22D3EE"), "#090D16");
+        assert_eq!(contrast_foreground_hex("#4F46E5"), "#FFFFFF");
     }
 }

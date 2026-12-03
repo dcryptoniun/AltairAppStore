@@ -101,3 +101,34 @@ pub fn parse_hex_u32_rgba(hex: &str) -> Result<u32> {
     let (r, g, b, a) = parse_hex_rgba(hex)?;
     Ok(((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | (a as u32))
 }
+
+/// Normalizes a `#RRGGBB`, `RRGGBB`, or `#RGB` string into uppercase `#RRGGBB`.
+pub fn normalize_hex_color(raw: &str) -> Option<String> {
+    let stripped = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if stripped.len() == 3 && stripped.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut out = String::from("#");
+        for ch in stripped.chars() {
+            let up = ch.to_ascii_uppercase();
+            out.push(up);
+            out.push(up);
+        }
+        return Some(out);
+    }
+    if stripped.len() == 6 && stripped.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Some(format!("#{}", stripped.to_ascii_uppercase()));
+    }
+    None
+}
+
+/// Chooses a readable dark or white foreground color for a given accent hex background.
+pub fn contrast_foreground_hex(hex: &str) -> &'static str {
+    let Ok((r, g, b, _)) = parse_hex_rgba(hex) else {
+        return "#FFFFFF";
+    };
+    let luminance = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0;
+    if luminance > 0.62 {
+        "#090D16"
+    } else {
+        "#FFFFFF"
+    }
+}
