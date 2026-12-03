@@ -461,6 +461,16 @@ impl AltairState {
         })
     }
 
+    /// Finds an installed entry matching a package ID (`winget_id` or `id`).
+    pub fn find_installed_by_package_id(&self, pkg_id: &str) -> Option<&InstalledApp> {
+        self.installed.iter().find(|inst| {
+            inst.winget_id
+                .as_deref()
+                .is_some_and(|w| w.eq_ignore_ascii_case(pkg_id))
+                || inst.id.eq_ignore_ascii_case(pkg_id)
+        })
+    }
+
     /// Finds an active queue task for a given catalog app across all configured package IDs.
     pub fn active_task_for_app(&self, app: &CatalogApp) -> Option<&QueueTask> {
         self.queue.iter().find(|t| {
@@ -498,6 +508,62 @@ impl AltairState {
             }
             inst.id.eq_ignore_ascii_case(&t.package_id)
         })
+    }
+
+    /// Returns unique latest `Failed` queue tasks (ignoring packages whose newer task succeeded/is running).
+    pub fn failed_tasks(&self) -> Vec<&QueueTask> {
+        let mut seen_keys: HashSet<(String, QueueTaskKind)> = HashSet::new();
+        let mut failed = Vec::new();
+        // `self.queue` stores newest tasks first (`push_task` inserts at index 0).
+        for task in &self.queue {
+            let key = (task.package_id.to_ascii_lowercase(), task.kind);
+            if !seen_keys.insert(key) {
+                continue;
+            }
+            if task.status == QueueTaskStatus::Failed {
+                failed.push(task);
+            }
+        }
+        failed
+    }
+
+    /// Returns the newest matching queue task for `app` if that newest task has `Failed` status.
+    pub fn latest_failed_task_for_app(&self, app: &CatalogApp) -> Option<&QueueTask> {
+        self.queue
+            .iter()
+            .find(|t| {
+                if t.app_slug.as_deref() == Some(app.slug.as_str()) {
+                    return true;
+                }
+                let pid = t.package_id.as_str();
+                [
+                    app.sources.winget.as_deref(),
+                    app.sources.scoop.as_deref(),
+                    app.sources.choco.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|candidate| candidate.eq_ignore_ascii_case(pid))
+            })
+            .filter(|t| t.status == QueueTaskStatus::Failed)
+    }
+
+    /// Returns the newest matching queue task for `inst` if that newest task has `Failed` status.
+    pub fn latest_failed_task_for_installed(&self, inst: &InstalledApp) -> Option<&QueueTask> {
+        self.queue
+            .iter()
+            .find(|t| {
+                if inst.catalog_slug.is_some() && t.app_slug == inst.catalog_slug {
+                    return true;
+                }
+                if let Some(wg) = &inst.winget_id
+                    && wg.eq_ignore_ascii_case(&t.package_id)
+                {
+                    return true;
+                }
+                inst.id.eq_ignore_ascii_case(&t.package_id)
+            })
+            .filter(|t| t.status == QueueTaskStatus::Failed)
     }
 
     /// Number of actionable updates (excluding pinned, ignored, and skipped versions).
@@ -560,7 +626,9 @@ impl AltairState {
         Some((running, total, (sum_pct / total as f32).clamp(0.0, 100.0)))
     }
 
-    /// Allocates and pushes a new queued task, returning its task ID.
+    /// Allocates and pushes a new queued task, clearing any superseded failed/cancelled
+    /// entries for the same package & operation lane so retried operations never leave
+    /// stale retry buttons behind. Returns the newly allocated task ID.
     pub fn push_task(
         &mut self,
         app_slug: Option<String>,
@@ -570,6 +638,15 @@ impl AltairState {
         kind: QueueTaskKind,
         previous_version: Option<String>,
     ) -> u64 {
+        prune_superseded_tasks(&mut self.queue, app_slug.as_deref(), &package_id, kind);
+        if self.failed_tasks().is_empty()
+            && self.status_banner.as_deref().is_some_and(|msg| {
+                let lower = msg.to_ascii_lowercase();
+                lower.contains("failed") || lower.contains("1603") || lower.contains("cancelled")
+            })
+        {
+            self.status_banner = None;
+        }
         let id = self.next_task_id;
         self.next_task_id += 1;
         self.queue.insert(
@@ -726,5 +803,122 @@ pub fn winget_hit_to_catalog_app(hit: WingetSearchHit) -> CatalogApp {
         is_curated: false,
         popularity_score: 10,
         updated_at: None,
+    }
+}
+
+fn same_operation_lane(a: QueueTaskKind, b: QueueTaskKind) -> bool {
+    a == b
+        || matches!(
+            (a, b),
+            (
+                QueueTaskKind::Install | QueueTaskKind::Adopt,
+                QueueTaskKind::Install | QueueTaskKind::Adopt
+            )
+        )
+}
+
+/// Removes prior `Failed` or `Cancelled` tasks for the same package/slug and operation lane
+/// when a fresh retry or re-queued operation starts.
+fn prune_superseded_tasks(
+    queue: &mut Vec<QueueTask>,
+    app_slug: Option<&str>,
+    package_id: &str,
+    kind: QueueTaskKind,
+) {
+    queue.retain(|q| {
+        let is_superseded_status = matches!(
+            q.status,
+            QueueTaskStatus::Failed | QueueTaskStatus::Cancelled
+        );
+        let same_target = q.package_id.eq_ignore_ascii_case(package_id)
+            || app_slug.is_some_and(|slug| q.app_slug.as_deref() == Some(slug));
+        !(is_superseded_status && same_target && same_operation_lane(q.kind, kind))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_task(
+        id: u64,
+        slug: Option<&str>,
+        package_id: &str,
+        kind: QueueTaskKind,
+        status: QueueTaskStatus,
+    ) -> QueueTask {
+        QueueTask {
+            id,
+            app_slug: slug.map(str::to_string),
+            app_name: package_id.to_string(),
+            package_id: package_id.to_string(),
+            source: PackageSourceKind::Winget,
+            kind,
+            status,
+            progress: 0.0,
+            speed_mbps: None,
+            previous_version: None,
+            logs: Vec::new(),
+            error: Some("failed".to_string()),
+            created_at: Utc::now(),
+            finished_at: Some(Utc::now()),
+        }
+    }
+
+    #[test]
+    fn prune_superseded_tasks_removes_matching_failed_and_cancelled_only() {
+        let mut queue = vec![
+            sample_task(
+                1,
+                Some("wordcraft"),
+                "ArtCraft.WordCraft",
+                QueueTaskKind::Update,
+                QueueTaskStatus::Failed,
+            ),
+            sample_task(
+                2,
+                Some("audacity"),
+                "Audacity.Audacity",
+                QueueTaskKind::Update,
+                QueueTaskStatus::Cancelled,
+            ),
+            sample_task(
+                3,
+                Some("wordcraft"),
+                "ArtCraft.WordCraft",
+                QueueTaskKind::Update,
+                QueueTaskStatus::Completed,
+            ),
+            sample_task(
+                4,
+                Some("wordcraft"),
+                "ArtCraft.WordCraft",
+                QueueTaskKind::Uninstall,
+                QueueTaskStatus::Failed,
+            ),
+        ];
+
+        prune_superseded_tasks(
+            &mut queue,
+            None,
+            "artcraft.wordcraft",
+            QueueTaskKind::Update,
+        );
+
+        let ids: Vec<u64> = queue.iter().map(|t| t.id).collect();
+        // Failed Update for WordCraft (#1) is removed; Completed Update (#3),
+        // Uninstall (#4), and unrelated Audacity (#2) remain.
+        assert_eq!(ids, vec![2, 3, 4]);
+
+        // Cross-source Install retry matching by slug clears prior Failed/Cancelled Install/Adopt too.
+        queue.push(sample_task(
+            5,
+            Some("git"),
+            "Git.Git",
+            QueueTaskKind::Install,
+            QueueTaskStatus::Failed,
+        ));
+        prune_superseded_tasks(&mut queue, Some("git"), "git", QueueTaskKind::Adopt);
+        assert!(!queue.iter().any(|t| t.id == 5));
     }
 }

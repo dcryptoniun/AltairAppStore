@@ -10,12 +10,12 @@ use crate::tray::{TrayController, TrayEvent};
 use crate::views;
 use altair_core::{
     AltairBundle, AltairThemeDef, BackdropMode, BundleAppEntry, CatalogApp, KeyboardShortcuts,
-    PackageSourceKind, QueueTaskKind, QueueTaskStatus, SelfUpdateMode, UpdateMode,
+    PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus, SelfUpdateMode, UpdateMode,
     delete_custom_pack, load_custom_packs, save_custom_pack,
 };
 use altair_pm::{
-    ChocoProvider, InstallRequest, PackageProvider, ProgressEvent, ScoopProvider,
-    SelfUpdateRelease, WingetProvider,
+    ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, InstallRequest, PackageProvider,
+    ProgressEvent, ScoopProvider, SelfUpdateRelease, WingetProvider,
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
@@ -272,7 +272,7 @@ impl AltairApp {
 
         // Kick off background WinGet inventory, icon caching & auto-update scheduler
         // (screenshots are fetched lazily on-demand when opening App Detail)
-        app.refresh_installed_inventory(false, cx);
+        app.refresh_installed_inventory_with_options(false, true, cx);
         if app.state.settings.auto_fetch_icons {
             app.prefetch_catalog_icons(cx);
         }
@@ -480,25 +480,84 @@ impl AltairApp {
     }
 
     pub fn preview_leftovers(&mut self, app_name: &str, publisher: &str, cx: &mut Context<Self>) {
-        let entries = altair_pm::scan_leftovers(app_name, publisher);
-        self.state.cleanup_preview = Some((app_name.to_string(), entries));
-        cx.notify();
+        let name_owned = app_name.to_string();
+        let pub_owned = publisher.to_string();
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let entries = tokio::task::spawn_blocking(move || {
+                altair_pm::scan_leftovers(&name_owned, &pub_owned)
+            })
+            .await
+            .unwrap_or_default();
+            let _ = tx.send(entries);
+        });
+        let app_label = app_name.to_string();
+        cx.spawn(async move |this, cx| {
+            if let Ok(entries) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.cleanup_preview = Some((app_label, entries));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn delete_previewed_leftovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((app_name, entries)) = self.state.cleanup_preview.take() else {
             return;
         };
-        let mut removed = 0usize;
-        for entry in entries {
-            if std::fs::remove_dir_all(&entry.path).is_ok() {
-                removed += 1;
-            }
+        if entries.is_empty() {
+            cx.notify();
+            return;
         }
-        window.push_notification(
-            format!("Removed {removed} leftover folder(s) for {app_name}"),
-            cx,
-        );
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let mut removed = 0usize;
+                let mut remaining = Vec::new();
+                let mut errors = Vec::new();
+                for entry in entries {
+                    match std::fs::remove_dir_all(&entry.path) {
+                        Ok(()) => removed += 1,
+                        Err(err) => {
+                            errors.push(format!("{}: {err}", entry.path.display()));
+                            remaining.push(entry);
+                        }
+                    }
+                }
+                (removed, remaining, errors)
+            })
+            .await
+            .unwrap_or_default();
+            let _ = tx.send(result);
+        });
+
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok((removed, remaining, errors)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    let msg = if errors.is_empty() {
+                        format!("Removed {removed} leftover folder(s) for {app_name}.")
+                    } else {
+                        app.state.cleanup_preview = Some((app_name.clone(), remaining));
+                        format!(
+                            "Removed {removed} leftover folder(s) for {app_name}; {} could not be deleted (in use or needs Admin): {}",
+                            errors.len(),
+                            errors.join("; ")
+                        )
+                    };
+                    app.state.status_banner = Some(msg.clone());
+                    let _ = win_handle.update(cx, |_, win, cx| {
+                        win.push_notification(msg, cx);
+                    });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
         cx.notify();
     }
 
@@ -952,10 +1011,10 @@ impl AltairApp {
             task.source,
             QueueTaskKind::Install,
             false,
-            Some(prev_ver.clone()),
-            None,
-            None,
-            None,
+            PackageOpOptions {
+                version: Some(prev_ver.clone()),
+                ..Default::default()
+            },
             cx,
         );
         window.push_notification(
@@ -1434,7 +1493,7 @@ impl AltairApp {
                             .map(|last| (Utc::now() - last).num_seconds().max(0) as u64)
                             .unwrap_or(interval_secs);
                         if elapsed >= interval_secs {
-                            app.refresh_installed_inventory(false, cx);
+                            app.refresh_installed_inventory_with_options(false, true, cx);
                         }
                     }
                     cx.notify();
@@ -1475,43 +1534,77 @@ impl AltairApp {
                 );
             }
             UpdateMode::SilentAuto => {
+                let is_elevated = altair_pm::is_running_elevated();
                 let mut to_queue = Vec::new();
                 let mut skipped_running = 0usize;
+                let mut skipped_admin = 0usize;
                 for app in pending {
                     if self.state.active_task_for_installed(app).is_some() {
+                        continue;
+                    }
+                    let pkg_id = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
+                    let failed_previously = self
+                        .state
+                        .queue
+                        .iter()
+                        .find(|t| {
+                            t.kind == QueueTaskKind::Update
+                                && t.package_id.eq_ignore_ascii_case(&pkg_id)
+                        })
+                        .is_some_and(|latest| latest.status == QueueTaskStatus::Failed);
+                    if failed_previously {
                         continue;
                     }
                     if self.state.is_installed_app_running(app) {
                         skipped_running += 1;
                         continue;
                     }
+                    if !is_elevated && app.requires_admin_msi_upgrade() {
+                        skipped_admin += 1;
+                        continue;
+                    }
+                    let prev_ver =
+                        (!app.installed_version.is_empty()).then(|| app.installed_version.clone());
                     to_queue.push((
                         app.catalog_slug.clone(),
                         app.name.clone(),
-                        app.winget_id.clone().unwrap_or_else(|| app.id.clone()),
+                        pkg_id,
                         app.source,
+                        prev_ver,
+                        app.install_scope,
                     ));
                 }
                 let queued = to_queue.len();
-                for (slug, name, pkg_id, src) in to_queue {
-                    self.enqueue_package_op_bg(
+                for (slug, name, pkg_id, src, prev_ver, detected_scope) in to_queue {
+                    self.enqueue_package_op_with_options(
                         slug,
                         name,
                         pkg_id,
                         src,
                         QueueTaskKind::Update,
                         false,
+                        PackageOpOptions {
+                            previous_version: prev_ver,
+                            scope_override: detected_scope,
+                            ..Default::default()
+                        },
                         cx,
                     );
                 }
-                if queued > 0 || skipped_running > 0 {
-                    let msg = if skipped_running > 0 {
-                        format!(
-                            "Auto-update queued {queued} app(s); skipped {skipped_running} running app(s)."
-                        )
-                    } else {
-                        format!("Auto-update queued {queued} background update(s).")
-                    };
+                if queued > 0 || skipped_running > 0 || skipped_admin > 0 {
+                    let mut parts = Vec::new();
+                    if queued > 0 {
+                        parts.push(format!("queued {queued} app(s)"));
+                    }
+                    if skipped_running > 0 {
+                        parts.push(format!("skipped {skipped_running} running"));
+                    }
+                    if skipped_admin > 0 {
+                        parts.push(format!(
+                            "skipped {skipped_admin} All-Users MSI needing Admin UAC"
+                        ));
+                    }
+                    let msg = format!("Auto-update {}.", parts.join("; "));
                     self.state.status_banner = Some(msg.clone());
                     self.notify_user("Auto-Update", &msg, cx);
                 }
@@ -1732,18 +1825,23 @@ impl AltairApp {
         .detach();
     }
 
-    /// Sends both an in-app GPUI toast and a native Windows Action Center notification when enabled.
+    /// Shows an in-app toast when Altair is open in the foreground, or a Windows notification when in the background.
     pub fn notify_user(&self, title: &str, message: &str, cx: &mut App) {
         if !self.state.settings.toast_notifications {
             return;
         }
-        if !crate::notifications::show_windows_toast(title, message) {
+        let in_foreground = self
+            .main_hwnd
+            .map(crate::tray::is_window_open_and_foreground)
+            .unwrap_or(false);
+        if in_foreground {
+            let msg_owned = message.to_string();
+            let _ = self.window_handle.update(cx, |_, window, cx| {
+                window.push_notification(msg_owned, cx);
+            });
+        } else if !crate::notifications::show_windows_toast(title, message) {
             self.tray.show_notification(title, message);
         }
-        let msg_owned = message.to_string();
-        let _ = self.window_handle.update(cx, |_, window, cx| {
-            window.push_notification(msg_owned, cx);
-        });
     }
 
     /// Sends a sample notification immediately when testing notification settings.
@@ -1888,6 +1986,15 @@ impl AltairApp {
     }
 
     pub fn refresh_installed_inventory(&mut self, manual: bool, cx: &mut Context<Self>) {
+        self.refresh_installed_inventory_with_options(manual, false, cx);
+    }
+
+    pub fn refresh_installed_inventory_with_options(
+        &mut self,
+        manual: bool,
+        allow_auto_policy: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.scanning_inventory {
             return;
         }
@@ -1968,9 +2075,7 @@ impl AltairApp {
                             app.state.installed.len(),
                             upd_count
                         ));
-                    } else if !app.state.auto_update_startup_done
-                        || app.state.settings.update_schedule.interval_secs().is_some()
-                    {
+                    } else if allow_auto_policy {
                         app.state.auto_update_startup_done = true;
                         app.maybe_apply_auto_update_policy(cx);
                     }
@@ -2242,13 +2347,19 @@ impl AltairApp {
         if let Some(app) = self.resolve_catalog_app(slug)
             && let Some((src, id)) = app.sources.preferred(&self.state.settings.source_priority)
         {
-            self.enqueue_package_op(
-                Some(app.slug.clone()),
-                app.name.clone(),
-                id.to_string(),
-                src,
-                QueueTaskKind::Update,
-                false,
+            let prev_ver = self
+                .state
+                .find_installed_for_app(&app)
+                .map(|i| i.installed_version.clone())
+                .filter(|v| !v.is_empty());
+            self.enqueue_detected_upgrades(
+                vec![PendingUpgradeItem {
+                    app_slug: Some(app.slug.clone()),
+                    app_name: app.name.clone(),
+                    package_id: id.to_string(),
+                    source: src,
+                    previous_version: prev_ver,
+                }],
                 window,
                 cx,
             );
@@ -2265,31 +2376,20 @@ impl AltairApp {
     ) {
         let prev_ver = self
             .state
-            .installed
-            .iter()
-            .find(|i| {
-                i.winget_id
-                    .as_deref()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(package_id))
-                    || i.id.eq_ignore_ascii_case(package_id)
-            })
+            .find_installed_by_package_id(package_id)
             .map(|i| i.installed_version.clone())
             .filter(|v| !v.is_empty());
-
-        self.enqueue_package_op_with_options(
-            None,
-            name.to_string(),
-            package_id.to_string(),
-            source,
-            QueueTaskKind::Update,
-            false,
-            None,
-            None,
-            None,
-            prev_ver,
+        self.enqueue_detected_upgrades(
+            vec![PendingUpgradeItem {
+                app_slug: None,
+                app_name: name.to_string(),
+                package_id: package_id.to_string(),
+                source,
+                previous_version: prev_ver,
+            }],
+            window,
             cx,
         );
-        let _ = window;
     }
 
     pub fn enqueue_install_from_detail(
@@ -2342,10 +2442,12 @@ impl AltairApp {
             source,
             QueueTaskKind::Install,
             interactive,
-            version,
-            custom_loc,
-            custom_args,
-            None,
+            PackageOpOptions {
+                version,
+                override_location: custom_loc,
+                custom_args,
+                ..Default::default()
+            },
             cx,
         );
     }
@@ -2355,32 +2457,71 @@ impl AltairApp {
             .state
             .actionable_updates()
             .into_iter()
-            .map(|a| {
-                (
-                    a.catalog_slug.clone(),
-                    a.name.clone(),
-                    a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
-                    a.source,
-                    (!a.installed_version.is_empty()).then(|| a.installed_version.clone()),
-                )
+            .map(|a| PendingUpgradeItem {
+                app_slug: a.catalog_slug.clone(),
+                app_name: a.name.clone(),
+                package_id: a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
+                source: a.source,
+                previous_version: (!a.installed_version.is_empty())
+                    .then(|| a.installed_version.clone()),
             })
             .collect();
-        for (slug, name, pkg_id, src, prev_ver) in pending {
-            self.enqueue_package_op_with_options(
-                slug,
-                name,
-                pkg_id,
-                src,
-                QueueTaskKind::Update,
-                false,
-                None,
-                None,
-                None,
-                prev_ver,
-                cx,
-            );
+        self.enqueue_detected_upgrades(pending, window, cx);
+    }
+
+    /// Enqueues updates using auto-detected install scope (`All Users` vs `Per-User`).
+    /// All-Users MSI updates batch automatically into a single UAC prompt when not elevated
+    /// instead of hitting predictable MSI exit code `1603`.
+    fn enqueue_detected_upgrades(
+        &mut self,
+        items: Vec<PendingUpgradeItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_elevated = altair_pm::is_running_elevated();
+        let mut elevated_batch: Vec<QueueTask> = Vec::new();
+        for item in items {
+            let inst = self.state.find_installed_by_package_id(&item.package_id);
+            let detected_scope = inst.and_then(|a| a.install_scope);
+            let needs_admin_msi =
+                !is_elevated && inst.is_some_and(|a| a.requires_admin_msi_upgrade());
+            if needs_admin_msi && !matches!(item.source, PackageSourceKind::Scoop) {
+                elevated_batch.push(QueueTask {
+                    id: 0,
+                    app_slug: item.app_slug,
+                    app_name: item.app_name,
+                    package_id: item.package_id,
+                    source: item.source,
+                    kind: QueueTaskKind::Update,
+                    status: QueueTaskStatus::Queued,
+                    progress: 0.0,
+                    speed_mbps: None,
+                    logs: Vec::new(),
+                    error: None,
+                    previous_version: item.previous_version,
+                    created_at: Utc::now(),
+                    finished_at: None,
+                });
+            } else {
+                self.enqueue_package_op_with_options(
+                    item.app_slug,
+                    item.app_name,
+                    item.package_id,
+                    item.source,
+                    QueueTaskKind::Update,
+                    false,
+                    PackageOpOptions {
+                        previous_version: item.previous_version,
+                        scope_override: detected_scope,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
         }
-        let _ = window;
+        if !elevated_batch.is_empty() {
+            self.enqueue_tasks_elevated(elevated_batch, window, cx);
+        }
     }
 
     pub fn enqueue_uninstall(
@@ -2422,16 +2563,213 @@ impl AltairApp {
         let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
             return;
         };
-        self.enqueue_package_op(
+        let is_tech_mismatch = task.error.as_deref().is_some_and(|e| {
+            e.to_ascii_lowercase()
+                .contains("install technology is different")
+        });
+        let inst = self.state.find_installed_by_package_id(&task.package_id);
+        let detected_scope = inst.and_then(|a| a.install_scope);
+        let is_elevated = altair_pm::is_running_elevated();
+        let needs_admin = !is_elevated
+            && (inst.is_some_and(|a| a.requires_admin_msi_upgrade())
+                || (is_tech_mismatch
+                    && detected_scope == Some(altair_core::InstallScope::Machine)));
+        if needs_admin {
+            self.enqueue_tasks_elevated(vec![task], window, cx);
+            return;
+        }
+        self.enqueue_package_op_inner(
             task.app_slug,
             task.app_name,
             task.package_id,
             task.source,
             task.kind,
             false,
-            window,
+            PackageOpOptions {
+                previous_version: task.previous_version,
+                scope_override: detected_scope,
+                clean_upgrade: is_tech_mismatch,
+                ..Default::default()
+            },
             cx,
         );
+    }
+
+    /// Retries a single failed/cancelled task in a one-shot UAC-elevated runner.
+    pub fn retry_task_as_admin(
+        &mut self,
+        task_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
+            return;
+        };
+        self.enqueue_tasks_elevated(vec![task], window, cx);
+    }
+
+    /// Retries all unique failed tasks sequentially under a single UAC elevation prompt.
+    pub fn retry_all_failed_as_admin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let failed: Vec<QueueTask> = self.state.failed_tasks().into_iter().cloned().collect();
+        if failed.is_empty() {
+            window.push_notification("No failed tasks in the Queue to retry.", cx);
+            return;
+        }
+        self.enqueue_tasks_elevated(failed, window, cx);
+    }
+
+    fn enqueue_tasks_elevated(
+        &mut self,
+        source_tasks: Vec<QueueTask>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = self.state.settings.install_scope;
+        let arch = self.state.settings.target_arch;
+        let custom_dir = self.state.settings.custom_install_dir.clone();
+
+        let mut queued_tasks: Vec<(u64, String, QueueTaskKind, ElevatedCommandSpec)> = Vec::new();
+        for task in source_tasks {
+            if self.state.queue.iter().any(|q| {
+                q.status.is_active()
+                    && q.kind == task.kind
+                    && q.package_id.eq_ignore_ascii_case(&task.package_id)
+            }) {
+                continue;
+            }
+            let inst = self.state.find_installed_by_package_id(&task.package_id);
+            let detected_scope = inst.and_then(|a| a.install_scope);
+            let detected_msi = inst.is_some_and(|a| a.is_msi());
+            let spec = build_elevated_command_spec(
+                &task,
+                scope,
+                detected_scope,
+                detected_msi,
+                arch,
+                custom_dir.clone(),
+            );
+            let new_id = self.state.push_task(
+                task.app_slug.clone(),
+                task.app_name.clone(),
+                task.package_id.clone(),
+                task.source,
+                task.kind,
+                task.previous_version.clone(),
+            );
+            if let Some(note) = &spec.note
+                && let Some(queued) = self.state.queue.iter_mut().find(|q| q.id == new_id)
+            {
+                queued.logs.push(note.clone());
+            }
+            queued_tasks.push((new_id, task.app_name, task.kind, spec));
+        }
+
+        if queued_tasks.is_empty() {
+            window.push_notification("Selected tasks are already running in Queue.", cx);
+            return;
+        }
+        cx.notify();
+
+        let specs: Vec<ElevatedCommandSpec> =
+            queued_tasks.iter().map(|(_, _, _, s)| s.clone()).collect();
+        let meta: Vec<(u64, String, QueueTaskKind)> = queued_tasks
+            .into_iter()
+            .map(|(id, nm, kd, _)| (id, nm, kd))
+            .collect();
+
+        let rt = self.state.runtime.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel::<ElevatedBatchEvent>();
+        rt.spawn(async move {
+            altair_pm::run_elevated_batch(specs, tx).await;
+        });
+
+        cx.spawn(async move |this, cx| {
+            let mut succeeded = 0usize;
+            let mut failed = 0usize;
+            let mut last_error: Option<String> = None;
+
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    ElevatedBatchEvent::Started(idx) => {
+                        if let Some((tid, _, _)) = meta.get(idx) {
+                            let tid = *tid;
+                            let _ = this.update(cx, |app, cx| {
+                                if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == tid) {
+                                    t.status = QueueTaskStatus::Installing;
+                                    t.logs.push(
+                                        "[admin] Running with Administrator privileges..."
+                                            .to_string(),
+                                    );
+                                }
+                                cx.notify();
+                            });
+                        }
+                    }
+                    ElevatedBatchEvent::Output(idx, pev) => {
+                        if let Some((tid, _, _)) = meta.get(idx) {
+                            let tid = *tid;
+                            let _ = this.update(cx, |app, cx| {
+                                if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == tid) {
+                                    apply_progress_event_to_task(t, pev);
+                                }
+                                cx.notify();
+                            });
+                        }
+                    }
+                    ElevatedBatchEvent::Finished { index, result } => {
+                        if let Some((tid, name, kind)) = meta.get(index).cloned() {
+                            match &result {
+                                Ok(()) => succeeded += 1,
+                                Err(e) => {
+                                    failed += 1;
+                                    last_error =
+                                        Some(format!("{} failed for {name}: {e}", kind.label()));
+                                }
+                            }
+                            let _ = this.update(cx, |app, cx| {
+                                if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == tid) {
+                                    t.finished_at = Some(Utc::now());
+                                    t.speed_mbps = None;
+                                    match &result {
+                                        Ok(()) => {
+                                            t.status = QueueTaskStatus::Completed;
+                                            t.progress = 100.0;
+                                        }
+                                        Err(e) => {
+                                            t.status = QueueTaskStatus::Failed;
+                                            t.error = Some(e.to_string());
+                                        }
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        }
+                    }
+                }
+            }
+
+            let summary = if meta.len() == 1 {
+                if failed == 0 {
+                    format!(
+                        "Admin {} completed for {}.",
+                        meta[0].2.label().to_lowercase(),
+                        meta[0].1
+                    )
+                } else {
+                    last_error.unwrap_or_else(|| format!("Admin retry failed for {}.", meta[0].1))
+                }
+            } else {
+                format!("Admin retry finished: {succeeded} succeeded, {failed} failed.")
+            };
+
+            let _ = this.update(cx, |app, cx| {
+                app.state.status_banner = Some(summary.clone());
+                app.refresh_installed_inventory(false, cx);
+                app.notify_user("Altair Admin Retry", &summary, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2453,36 +2791,7 @@ impl AltairApp {
             source,
             kind,
             interactive,
-            None,
-            None,
-            None,
-            None,
-            cx,
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn enqueue_package_op_bg(
-        &mut self,
-        app_slug: Option<String>,
-        app_name: String,
-        package_id: String,
-        source: PackageSourceKind,
-        kind: QueueTaskKind,
-        interactive: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.enqueue_package_op_with_options(
-            app_slug,
-            app_name,
-            package_id,
-            source,
-            kind,
-            interactive,
-            None,
-            None,
-            None,
-            None,
+            PackageOpOptions::default(),
             cx,
         );
     }
@@ -2496,14 +2805,91 @@ impl AltairApp {
         source: PackageSourceKind,
         kind: QueueTaskKind,
         interactive: bool,
-        version: Option<String>,
-        override_location: Option<String>,
-        custom_args: Option<String>,
-        previous_version: Option<String>,
+        opts: PackageOpOptions,
         cx: &mut Context<Self>,
     ) {
-        let task_id = self.state.push_task(
+        self.enqueue_package_op_inner(
             app_slug,
+            app_name,
+            package_id,
+            source,
+            kind,
+            interactive,
+            opts,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_package_op_inner(
+        &mut self,
+        app_slug: Option<String>,
+        app_name: String,
+        package_id: String,
+        source: PackageSourceKind,
+        kind: QueueTaskKind,
+        interactive: bool,
+        opts: PackageOpOptions,
+        cx: &mut Context<Self>,
+    ) {
+        let PackageOpOptions {
+            version,
+            override_location,
+            custom_args,
+            previous_version,
+            scope_override,
+            force_allusers,
+            clean_upgrade,
+        } = opts;
+        if self.state.queue.iter().any(|q| {
+            q.status.is_active() && q.kind == kind && q.package_id.eq_ignore_ascii_case(&package_id)
+        }) {
+            self.state.status_banner = Some(format!(
+                "{} is already queued or running for {app_name}.",
+                kind.label()
+            ));
+            cx.notify();
+            return;
+        }
+
+        let resolved_slug = app_slug.or_else(|| {
+            self.state
+                .curated_apps
+                .iter()
+                .find(|a| {
+                    [
+                        a.sources.winget.as_deref(),
+                        a.sources.scoop.as_deref(),
+                        a.sources.choco.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|id| id.eq_ignore_ascii_case(&package_id))
+                })
+                .map(|a| a.slug.clone())
+        });
+
+        let leftover_publisher = self
+            .state
+            .installed
+            .iter()
+            .find(|i| {
+                i.winget_id
+                    .as_deref()
+                    .is_some_and(|w| w.eq_ignore_ascii_case(&package_id))
+                    || i.id.eq_ignore_ascii_case(&package_id)
+            })
+            .map(|i| i.publisher.clone())
+            .or_else(|| {
+                resolved_slug
+                    .as_deref()
+                    .and_then(|s| self.resolve_catalog_app(s))
+                    .map(|c| c.publisher)
+            })
+            .unwrap_or_default();
+
+        let task_id = self.state.push_task(
+            resolved_slug,
             app_name.clone(),
             package_id.clone(),
             source,
@@ -2515,12 +2901,14 @@ impl AltairApp {
         cx.notify();
 
         let (tx, mut rx) = mpsc::unbounded_channel::<ProgressEvent>();
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<anyhow::Result<()>>();
+        let (done_tx, done_rx) =
+            tokio::sync::oneshot::channel::<(anyhow::Result<()>, Vec<altair_pm::LeftoverEntry>)>();
         let rt = self.state.runtime.clone();
         let sem = self.state.download_semaphore.clone();
         let paused_flag = self.queue_paused_flag.clone();
         let scope = self.state.settings.install_scope;
         let arch = self.state.settings.target_arch;
+        let clean_scan = self.state.settings.clean_uninstall_scan;
         let custom_location =
             override_location.or_else(|| self.state.settings.custom_install_dir.clone());
         let hooks_enabled = self.state.settings.enable_install_hooks
@@ -2545,134 +2933,156 @@ impl AltairApp {
             while paused_flag.load(Ordering::Relaxed) && !cancel_bg.load(Ordering::Relaxed) {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            let _permit = sem.acquire_owned().await;
-            let (prog_tx, mut prog_rx) = mpsc::channel::<ProgressEvent>(64);
-            let fwd_tx = tx.clone();
-            let fwd = tokio::spawn(async move {
-                while let Some(ev) = prog_rx.recv().await {
-                    let _ = fwd_tx.send(ev);
-                }
-            });
 
-            let req = InstallRequest {
-                package_id: package_id.clone(),
-                source,
-                scope,
-                arch,
-                interactive,
-                custom_location,
-                custom_args,
-                version,
-            };
+            let res = if cancel_bg.load(Ordering::Relaxed) {
+                drop(tx);
+                Err(anyhow::anyhow!("Cancelled by user"))
+            } else {
+                let _permit = sem.acquire_owned().await;
+                if cancel_bg.load(Ordering::Relaxed) {
+                    drop(tx);
+                    Err(anyhow::anyhow!("Cancelled by user"))
+                } else {
+                    let (prog_tx, mut prog_rx) = mpsc::channel::<ProgressEvent>(64);
+                    let fwd_tx = tx.clone();
+                    let fwd = tokio::spawn(async move {
+                        while let Some(ev) = prog_rx.recv().await {
+                            let _ = fwd_tx.send(ev);
+                        }
+                    });
+                    drop(tx);
 
-            let op_fut = async {
-                if let Some(script) = pre_hook.as_deref() {
-                    altair_pm::run_install_hook(script, &app_name_bg, &package_id, "pre", &prog_tx)
-                        .await?;
-                }
-                match source {
-                    PackageSourceKind::Scoop => {
-                        let p = ScoopProvider::new();
-                        match kind {
-                            QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx.clone()).await?;
+                    let req = InstallRequest {
+                        package_id: package_id.clone(),
+                        source,
+                        scope,
+                        arch,
+                        interactive,
+                        custom_location,
+                        custom_args,
+                        version,
+                    };
+
+                    let op_fut = async {
+                        if let Some(script) = pre_hook.as_deref() {
+                            altair_pm::run_install_hook(
+                                script,
+                                &app_name_bg,
+                                &package_id,
+                                "pre",
+                                &prog_tx,
+                            )
+                            .await?;
+                        }
+                        match source {
+                            PackageSourceKind::Scoop => {
+                                let p = ScoopProvider::new();
+                                match kind {
+                                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                                        p.install(&req, prog_tx.clone()).await?;
+                                    }
+                                    QueueTaskKind::Update => {
+                                        p.upgrade(&package_id, prog_tx.clone()).await?
+                                    }
+                                    QueueTaskKind::Uninstall => {
+                                        p.uninstall(&package_id, prog_tx.clone()).await?;
+                                    }
+                                }
                             }
-                            QueueTaskKind::Update => {
-                                p.upgrade(&package_id, prog_tx.clone()).await?
+                            PackageSourceKind::Chocolatey => {
+                                let p = ChocoProvider::new();
+                                match kind {
+                                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                                        p.install(&req, prog_tx.clone()).await?;
+                                    }
+                                    QueueTaskKind::Update => {
+                                        p.upgrade(&package_id, prog_tx.clone()).await?
+                                    }
+                                    QueueTaskKind::Uninstall => {
+                                        p.uninstall(&package_id, prog_tx.clone()).await?;
+                                    }
+                                }
                             }
-                            QueueTaskKind::Uninstall => {
-                                p.uninstall(&package_id, prog_tx.clone()).await?;
+                            _ => {
+                                let p = WingetProvider::new();
+                                match kind {
+                                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                                        p.install(&req, prog_tx.clone()).await?;
+                                    }
+                                    QueueTaskKind::Update => {
+                                        if clean_upgrade {
+                                            p.clean_upgrade(
+                                                &package_id,
+                                                scope_override.unwrap_or(scope),
+                                                prog_tx.clone(),
+                                            )
+                                            .await?
+                                        } else {
+                                            p.upgrade_with_options(
+                                                &package_id,
+                                                scope_override,
+                                                force_allusers,
+                                                false,
+                                                prog_tx.clone(),
+                                            )
+                                            .await?
+                                        }
+                                    }
+                                    QueueTaskKind::Uninstall => {
+                                        p.uninstall(&package_id, prog_tx.clone()).await?;
+                                    }
+                                }
                             }
                         }
-                    }
-                    PackageSourceKind::Chocolatey => {
-                        let p = ChocoProvider::new();
-                        match kind {
-                            QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx.clone()).await?;
-                            }
-                            QueueTaskKind::Update => {
-                                p.upgrade(&package_id, prog_tx.clone()).await?
-                            }
-                            QueueTaskKind::Uninstall => {
-                                p.uninstall(&package_id, prog_tx.clone()).await?;
-                            }
+                        if let Some(script) = post_hook.as_deref() {
+                            altair_pm::run_install_hook(
+                                script,
+                                &app_name_bg,
+                                &package_id,
+                                "post",
+                                &prog_tx,
+                            )
+                            .await?;
                         }
-                    }
-                    _ => {
-                        let p = WingetProvider::new();
-                        match kind {
-                            QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                p.install(&req, prog_tx.clone()).await?;
+                        Ok(())
+                    };
+
+                    let op_res = tokio::select! {
+                        r = op_fut => r,
+                        _ = async {
+                            while !cancel_bg.load(Ordering::Relaxed) {
+                                tokio::time::sleep(Duration::from_millis(120)).await;
                             }
-                            QueueTaskKind::Update => {
-                                p.upgrade(&package_id, prog_tx.clone()).await?
-                            }
-                            QueueTaskKind::Uninstall => {
-                                p.uninstall(&package_id, prog_tx.clone()).await?;
-                            }
-                        }
-                    }
+                        } => Err(anyhow::anyhow!("Cancelled by user")),
+                    };
+
+                    // Drop original sender BEFORE awaiting forwarder so `prog_rx` closes cleanly.
+                    drop(prog_tx);
+                    let _ = fwd.await;
+                    op_res
                 }
-                if let Some(script) = post_hook.as_deref() {
-                    altair_pm::run_install_hook(
-                        script,
-                        &app_name_bg,
-                        &package_id,
-                        "post",
-                        &prog_tx,
-                    )
-                    .await?;
-                }
-                Ok(())
             };
 
-            let res = tokio::select! {
-                r = op_fut => r,
-                _ = async {
-                    while !cancel_bg.load(Ordering::Relaxed) {
-                        tokio::time::sleep(Duration::from_millis(120)).await;
-                    }
-                } => Err(anyhow::anyhow!("Cancelled by user")),
+            let leftovers = if res.is_ok() && kind == QueueTaskKind::Uninstall && clean_scan {
+                let app_scan = app_name_bg;
+                let pub_scan = leftover_publisher;
+                tokio::task::spawn_blocking(move || altair_pm::scan_leftovers(&app_scan, &pub_scan))
+                    .await
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
             };
 
-            let _ = fwd.await;
-            let _ = done_tx.send(res);
+            let _ = done_tx.send((res, leftovers));
         });
 
-        let clean_scan = self.state.settings.clean_uninstall_scan;
         cx.spawn(async move |this, cx| {
             let mut done_rx = Some(done_rx);
             loop {
                 while let Ok(ev) = rx.try_recv() {
                     let _ = this.update(cx, |app, cx| {
                         if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == task_id) {
-                            if t.status == QueueTaskStatus::Cancelled {
-                                return;
-                            }
-                            match ev {
-                                ProgressEvent::Status(_) => {
-                                    t.status = QueueTaskStatus::Installing;
-                                }
-                                ProgressEvent::Progress {
-                                    percent,
-                                    speed_mbps,
-                                } => {
-                                    t.status = if percent < 60.0 {
-                                        QueueTaskStatus::Downloading
-                                    } else {
-                                        QueueTaskStatus::Installing
-                                    };
-                                    t.progress = percent;
-                                    t.speed_mbps = speed_mbps;
-                                }
-                                ProgressEvent::LogLine(line) => {
-                                    if t.status == QueueTaskStatus::Queued {
-                                        t.status = QueueTaskStatus::Downloading;
-                                    }
-                                    t.logs.push(line);
-                                }
-                            }
+                            apply_progress_event_to_task(t, ev);
                             cx.notify();
                         }
                     });
@@ -2680,7 +3090,9 @@ impl AltairApp {
 
                 if let Some(mut drx) = done_rx.take() {
                     match drx.try_recv() {
-                        Ok(result) => {
+                        Ok((result, leftovers)) => {
+                            let remaining_events: Vec<ProgressEvent> =
+                                std::iter::from_fn(|| rx.try_recv().ok()).collect();
                             let mut toast_msg: Option<String> = None;
                             let _ = this.update(cx, |app, cx| {
                                 app.cancel_flags.remove(&task_id);
@@ -2688,6 +3100,9 @@ impl AltairApp {
                                 if let Some(t) =
                                     app.state.queue.iter_mut().find(|q| q.id == task_id)
                                 {
+                                    for ev in remaining_events {
+                                        apply_progress_event_to_task(t, ev);
+                                    }
                                     t.finished_at = Some(Utc::now());
                                     if t.status == QueueTaskStatus::Cancelled {
                                         was_cancelled = true;
@@ -2696,10 +3111,12 @@ impl AltairApp {
                                             Ok(()) => {
                                                 t.status = QueueTaskStatus::Completed;
                                                 t.progress = 100.0;
+                                                t.speed_mbps = None;
                                             }
                                             Err(e) => {
                                                 t.status = QueueTaskStatus::Failed;
                                                 t.error = Some(e.to_string());
+                                                t.speed_mbps = None;
                                             }
                                         }
                                     }
@@ -2715,17 +3132,15 @@ impl AltairApp {
                                                 QueueTaskKind::Uninstall => "Uninstalled",
                                             };
                                             let mut msg = format!("{verb} {app_name}.");
-                                            if kind == QueueTaskKind::Uninstall && clean_scan {
-                                                let leftovers =
-                                                    altair_pm::scan_leftovers(&app_name, "");
-                                                if !leftovers.is_empty() {
-                                                    msg.push_str(&format!(
-                                                        " {} leftover folder(s) detected in Library.",
-                                                        leftovers.len()
-                                                    ));
-                                                    app.state.cleanup_preview =
-                                                        Some((app_name.clone(), leftovers));
-                                                }
+                                            if kind == QueueTaskKind::Uninstall
+                                                && !leftovers.is_empty()
+                                            {
+                                                msg.push_str(&format!(
+                                                    " {} leftover folder(s) detected.",
+                                                    leftovers.len()
+                                                ));
+                                                app.state.cleanup_preview =
+                                                    Some((app_name.clone(), leftovers));
                                             }
                                             app.state.status_banner = Some(msg.clone());
                                             toast_msg = Some(msg);
@@ -3172,6 +3587,260 @@ impl AltairApp {
                 .into_any_element(),
         )
     }
+
+    fn render_cleanup_banner(&self, view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        if self.state.screen == Screen::Library {
+            return None;
+        }
+        let (app_name, entries) = self.state.cleanup_preview.as_ref()?;
+        if entries.is_empty() {
+            return None;
+        }
+        let total_mb = entries.iter().map(|e| e.size_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
+        let v_del = view.clone();
+        let v_lib = view.clone();
+        let v_dis = view.clone();
+        Some(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .px_4()
+                .py_2p5()
+                .rounded(px(10.0))
+                .bg(cx.theme().warning.opacity(0.14))
+                .border_1()
+                .border_color(cx.theme().warning.opacity(0.45))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(format!(
+                            "Clean Uninstall: {} leftover folder(s) found for {app_name} ({total_mb:.2} MB).",
+                            entries.len()
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("gl-clean-dismiss")
+                                .ghost()
+                                .xsmall()
+                                .label("Dismiss")
+                                .on_click(move |_, _, cx| {
+                                    v_dis.update(cx, |app, cx| {
+                                        app.state.cleanup_preview = None;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("gl-clean-library")
+                                .outline()
+                                .xsmall()
+                                .label("Review in Library")
+                                .on_click(move |_, _, cx| {
+                                    v_lib.update(cx, |app, cx| {
+                                        app.navigate(Screen::Library, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("gl-clean-delete")
+                                .danger()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .label("Delete Leftovers")
+                                .on_click(move |_, window, cx| {
+                                    v_del.update(cx, |app, cx| {
+                                        app.delete_previewed_leftovers(window, cx);
+                                    });
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// Target package entry passed to [`AltairApp::enqueue_detected_upgrades`].
+struct PendingUpgradeItem {
+    app_slug: Option<String>,
+    app_name: String,
+    package_id: String,
+    source: PackageSourceKind,
+    previous_version: Option<String>,
+}
+
+/// Optional overrides passed into `enqueue_package_op_with_options` / `enqueue_package_op_inner`.
+#[derive(Default)]
+struct PackageOpOptions {
+    version: Option<String>,
+    override_location: Option<String>,
+    custom_args: Option<String>,
+    previous_version: Option<String>,
+    scope_override: Option<altair_core::InstallScope>,
+    force_allusers: bool,
+    clean_upgrade: bool,
+}
+
+/// Maps a queued package operation into CLI arguments for single-UAC elevated retry execution.
+fn build_elevated_command_spec(
+    task: &QueueTask,
+    settings_scope: altair_core::InstallScope,
+    detected_scope: Option<altair_core::InstallScope>,
+    detected_msi: bool,
+    arch: altair_core::TargetArch,
+    custom_location: Option<String>,
+) -> ElevatedCommandSpec {
+    let effective_scope = detected_scope.unwrap_or(settings_scope);
+    let req = InstallRequest {
+        package_id: task.package_id.clone(),
+        source: task.source,
+        scope: effective_scope,
+        arch,
+        interactive: false,
+        custom_location,
+        custom_args: None,
+        version: task
+            .previous_version
+            .clone()
+            .filter(|_| task.kind == QueueTaskKind::Install),
+    };
+    match task.source {
+        PackageSourceKind::Chocolatey => {
+            let subcmd = match task.kind {
+                QueueTaskKind::Install | QueueTaskKind::Adopt => "install",
+                QueueTaskKind::Update => "upgrade",
+                QueueTaskKind::Uninstall => "uninstall",
+            };
+            let args = vec![
+                subcmd.to_string(),
+                task.package_id.clone(),
+                "-y".to_string(),
+                "--no-progress".to_string(),
+            ];
+            ElevatedCommandSpec {
+                display_cmd: format!("choco {}", args.join(" ")),
+                program: "choco".to_string(),
+                args,
+                machine_fallback_args: None,
+                follow_up_args: None,
+                note: None,
+            }
+        }
+        _ => {
+            let err_lower = task.error.as_deref().unwrap_or("").to_ascii_lowercase();
+            let is_tech_mismatch = err_lower.contains("install technology is different");
+            if task.kind == QueueTaskKind::Update && is_tech_mismatch {
+                let uninstall_args = WingetProvider::build_uninstall_args(&task.package_id);
+                let install_args = WingetProvider::build_install_args(&req);
+                return ElevatedCommandSpec {
+                    display_cmd: format!(
+                        "winget {} && winget {}",
+                        uninstall_args.join(" "),
+                        install_args.join(" ")
+                    ),
+                    program: "winget".to_string(),
+                    args: uninstall_args,
+                    machine_fallback_args: None,
+                    follow_up_args: Some(install_args),
+                    note: Some(
+                        "[admin] Clean Upgrade removes the previous installer and installs the new release cleanly. Your app settings & %AppData% files are preserved (leftover deletion is skipped)."
+                            .to_string(),
+                    ),
+                };
+            }
+
+            let needs_machine = detected_scope == Some(altair_core::InstallScope::Machine)
+                || err_lower.contains("already installed for everyone")
+                || err_lower.contains("allusers=1");
+            let force_allusers = needs_machine
+                && (detected_msi
+                    || err_lower.contains("allusers=1")
+                    || err_lower.contains("already installed for everyone"));
+            let scope_arg = if needs_machine {
+                Some(altair_core::InstallScope::Machine)
+            } else {
+                detected_scope
+            };
+            let args = match task.kind {
+                QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                    WingetProvider::build_install_args(&req)
+                }
+                QueueTaskKind::Update => WingetProvider::build_upgrade_args_with_options(
+                    &task.package_id,
+                    scope_arg,
+                    force_allusers,
+                    false,
+                ),
+                QueueTaskKind::Uninstall => WingetProvider::build_uninstall_args(&task.package_id),
+            };
+            let machine_fallback_args = if task.kind == QueueTaskKind::Update && !force_allusers {
+                Some(WingetProvider::build_upgrade_args_with_options(
+                    &task.package_id,
+                    Some(altair_core::InstallScope::Machine),
+                    true,
+                    false,
+                ))
+            } else {
+                None
+            };
+            ElevatedCommandSpec {
+                display_cmd: format!("winget {}", args.join(" ")),
+                program: "winget".to_string(),
+                args,
+                machine_fallback_args,
+                follow_up_args: None,
+                note: None,
+            }
+        }
+    }
+}
+
+/// Applies a streamed provider progress event onto a queued task without mislabeling uninstalls.
+fn apply_progress_event_to_task(task: &mut QueueTask, ev: ProgressEvent) {
+    if task.status == QueueTaskStatus::Cancelled {
+        return;
+    }
+    match ev {
+        ProgressEvent::Status(status_text) => {
+            let lower = status_text.to_ascii_lowercase();
+            task.status = if task.kind != QueueTaskKind::Uninstall && lower.contains("downloading")
+            {
+                QueueTaskStatus::Downloading
+            } else {
+                QueueTaskStatus::Installing
+            };
+        }
+        ProgressEvent::Progress {
+            percent,
+            speed_mbps,
+        } => {
+            task.status = if task.kind == QueueTaskKind::Uninstall {
+                QueueTaskStatus::Installing
+            } else if percent < 60.0 {
+                QueueTaskStatus::Downloading
+            } else {
+                QueueTaskStatus::Installing
+            };
+            task.progress = percent;
+            task.speed_mbps = speed_mbps;
+        }
+        ProgressEvent::LogLine(line) => {
+            if task.status == QueueTaskStatus::Queued {
+                task.status = if task.kind == QueueTaskKind::Uninstall {
+                    QueueTaskStatus::Installing
+                } else {
+                    QueueTaskStatus::Downloading
+                };
+            }
+            task.logs.push(line);
+        }
+    }
 }
 
 impl Render for AltairApp {
@@ -3180,6 +3849,7 @@ impl Render for AltairApp {
         let floating = self.state.floating_queue_summary();
         let banner = self.state.status_banner.clone();
         let self_update_banner = self.render_self_update_banner(&view, cx);
+        let cleanup_banner = self.render_cleanup_banner(&view, cx);
 
         div()
             .track_focus(&self.focus_handle)
@@ -3192,6 +3862,8 @@ impl Render for AltairApp {
                 let ctrl = ev.keystroke.modifiers.control;
                 let shift = ev.keystroke.modifiers.shift;
                 let alt = ev.keystroke.modifiers.alt;
+                let platform = ev.keystroke.modifiers.platform;
+                let function = ev.keystroke.modifiers.function;
                 let key = ev.keystroke.key.as_str();
 
                 if let Some((urls, idx)) = this.state.lightbox_media.clone() {
@@ -3218,10 +3890,21 @@ impl Render for AltairApp {
                         cx.notify();
                         return;
                     }
-                    if matches!(
-                        key.to_ascii_lowercase().as_str(),
-                        "control" | "shift" | "alt" | "platform" | "meta" | "win"
-                    ) {
+                    if platform
+                        || function
+                        || matches!(
+                            key.to_ascii_lowercase().as_str(),
+                            "control"
+                                | "shift"
+                                | "alt"
+                                | "platform"
+                                | "meta"
+                                | "win"
+                                | "super"
+                                | "printscreen"
+                                | "snapshot"
+                        )
+                    {
                         return;
                     }
                     let mut parts = Vec::new();
@@ -3257,26 +3940,55 @@ impl Render for AltairApp {
                 }
 
                 let shortcuts = &this.state.settings.shortcuts;
-                if KeyboardShortcuts::matches(&shortcuts.command_palette, ctrl, shift, alt, key) {
+                if KeyboardShortcuts::matches_unreserved(
+                    &shortcuts.command_palette,
+                    ctrl,
+                    shift,
+                    alt,
+                    platform,
+                    function,
+                    key,
+                ) {
                     this.state.command_palette_open = !this.state.command_palette_open;
                     if this.state.command_palette_open {
                         this.palette_input.focus_handle(cx).focus(window, cx);
                     }
                     cx.notify();
-                } else if KeyboardShortcuts::matches(
+                } else if KeyboardShortcuts::matches_unreserved(
                     &shortcuts.toggle_sidebar,
                     ctrl,
                     shift,
                     alt,
+                    platform,
+                    function,
                     key,
                 ) {
                     this.toggle_sidebar(cx);
-                } else if KeyboardShortcuts::matches(&shortcuts.refresh, ctrl, shift, alt, key)
-                    || (!ctrl && !shift && !alt && key.eq_ignore_ascii_case("f5"))
+                } else if KeyboardShortcuts::matches_unreserved(
+                    &shortcuts.refresh,
+                    ctrl,
+                    shift,
+                    alt,
+                    platform,
+                    function,
+                    key,
+                ) || (!ctrl
+                    && !shift
+                    && !alt
+                    && !platform
+                    && !function
+                    && key.eq_ignore_ascii_case("f5"))
                 {
                     this.refresh_installed_inventory(true, cx);
-                } else if KeyboardShortcuts::matches(&shortcuts.focus_search, ctrl, shift, alt, key)
-                {
+                } else if KeyboardShortcuts::matches_unreserved(
+                    &shortcuts.focus_search,
+                    ctrl,
+                    shift,
+                    alt,
+                    platform,
+                    function,
+                    key,
+                ) {
                     this.search_input.focus_handle(cx).focus(window, cx);
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {
                     this.state.command_palette_open = false;
@@ -3303,12 +4015,22 @@ impl Render for AltairApp {
                                     .p_6()
                                     .gap_4()
                                     .when_some(self_update_banner, |this, el| this.child(el))
+                                    .when_some(cleanup_banner, |this, el| this.child(el))
                                     .when_some(banner, |this, msg| {
                                         let v_dismiss = view.clone();
+                                        let v_admin = view.clone();
+                                        let failed_n = self.state.failed_tasks().len();
+                                        let show_admin_retry = failed_n > 0
+                                            && !altair_pm::is_running_elevated()
+                                            && (msg.contains("failed")
+                                                || msg.contains("1603")
+                                                || msg.contains("Admin"));
                                         this.child(
                                             h_flex()
                                                 .justify_between()
                                                 .items_center()
+                                                .flex_wrap()
+                                                .gap_2()
                                                 .px_4()
                                                 .py_2p5()
                                                 .rounded(px(10.0))
@@ -3322,16 +4044,46 @@ impl Render for AltairApp {
                                                         .child(msg),
                                                 )
                                                 .child(
-                                                    Button::new("dismiss-banner")
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .icon(IconName::X)
-                                                        .on_click(move |_, _, cx| {
-                                                            v_dismiss.update(cx, |app, cx| {
-                                                                app.state.status_banner = None;
-                                                                cx.notify();
-                                                            });
-                                                        }),
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .when(show_admin_retry, |b| {
+                                                            b.child(
+                                                                Button::new("banner-retry-admin")
+                                                                    .outline()
+                                                                    .xsmall()
+                                                                    .icon(IconName::ShieldCheck)
+                                                                    .label(format!(
+                                                                        "Retry Failed as Admin ({failed_n})"
+                                                                    ))
+                                                                    .on_click(move |_, window, cx| {
+                                                                        v_admin.update(
+                                                                            cx,
+                                                                            |app, cx| {
+                                                                                app.retry_all_failed_as_admin(
+                                                                                    window, cx,
+                                                                                );
+                                                                            },
+                                                                        );
+                                                                    }),
+                                                            )
+                                                        })
+                                                        .child(
+                                                            Button::new("dismiss-banner")
+                                                                .ghost()
+                                                                .xsmall()
+                                                                .icon(IconName::X)
+                                                                .on_click(move |_, _, cx| {
+                                                                    v_dismiss.update(
+                                                                        cx,
+                                                                        |app, cx| {
+                                                                            app.state.status_banner =
+                                                                                None;
+                                                                            cx.notify();
+                                                                        },
+                                                                    );
+                                                                }),
+                                                        ),
                                                 ),
                                         )
                                     })

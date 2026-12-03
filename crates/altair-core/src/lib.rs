@@ -56,6 +56,7 @@ mod tests {
             catalog_slug: Some("vlc".into()),
             install_location: None,
             uninstall_command: None,
+            install_scope: None,
             is_pinned: true,
             is_ignored: false,
             is_self_updating: false,
@@ -131,6 +132,18 @@ mod tests {
             "r"
         ));
         assert!(KeyboardShortcuts::matches("f5", false, false, false, "f5"));
+        assert!(KeyboardShortcuts::matches_unreserved(
+            "ctrl+k", true, false, false, false, false, "k"
+        ));
+        assert!(!KeyboardShortcuts::matches_unreserved(
+            "ctrl+k", true, false, false, true, false, "k"
+        ));
+        assert!(!KeyboardShortcuts::matches_unreserved(
+            "f5", false, false, false, true, false, "f5"
+        ));
+        assert!(!KeyboardShortcuts::matches_unreserved(
+            "f5", false, false, false, false, true, "f5"
+        ));
         assert_eq!(
             KeyboardShortcuts::format_display("ctrl+shift+k"),
             "Ctrl+Shift+K"

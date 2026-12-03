@@ -45,12 +45,14 @@ impl ScoopProvider {
         cmd.arg("/C").arg(&exe).args(&args);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         let mut child = cmd.spawn().context("Failed to spawn scoop")?;
         let stdout = child.stdout.take().context("Missing scoop stdout")?;
+        let stderr = child.stderr.take().context("Missing scoop stderr")?;
         let tx_out = tx.clone();
         let out_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
@@ -61,9 +63,22 @@ impl ScoopProvider {
                 }
             }
         });
+        let tx_err = tx.clone();
+        let err_task = tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let clean = line.trim();
+                if !clean.is_empty() {
+                    let _ = tx_err
+                        .send(ProgressEvent::LogLine(format!("[stderr] {clean}")))
+                        .await;
+                }
+            }
+        });
 
         let status = child.wait().await?;
         let _ = out_task.await;
+        let _ = err_task.await;
         if !status.success() {
             return Err(anyhow!("scoop exited with status {status}"));
         }
@@ -135,6 +150,7 @@ impl PackageProvider for ScoopProvider {
                 catalog_slug: None,
                 install_location: Some(path.to_string_lossy().into_owned()),
                 uninstall_command: None,
+                install_scope: Some(altair_core::InstallScope::User),
                 is_pinned: false,
                 is_ignored: false,
                 is_self_updating: false,

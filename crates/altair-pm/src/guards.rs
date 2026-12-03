@@ -411,6 +411,7 @@ mod tests {
             catalog_slug: Some(slug.into()),
             install_location: None,
             uninstall_command: None,
+            install_scope: None,
             is_pinned: false,
             is_ignored: false,
             is_self_updating: self_updating,

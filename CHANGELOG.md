@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-03
+
+### Added
+- **Auto-Detected Install Scope (`All Users` / `Per-User`) & Smart Scope Routing:** Detected per-app installation scope (`HKLM` vs `HKCU` + MSI uninstall string detection) during Windows Registry ARP scanning, surfaced **All Users**, **Per-User**, and **Needs Admin** badges in **Library** and **Updates**, automatically passed `--scope machine` (+ `--custom ALLUSERS=1` for All-Users MSIs) so updates match how apps were installed, skipped non-elevated background auto-updates for All-Users MSIs to prevent predictable `1603` loops, and routed manual All-Users MSI updates through a single UAC prompt upfront.
+- **2-Step Clean Upgrade (Preserves Settings) & One-Shot Elevated Retry (`altair-pm/src/elevated.rs`, Queue, Updates, Library, Detail, Failure Banner):** Added **Retry as Admin** on failed Queue cards, **Retry Failed as Admin** on the Queue header and failure banners (executing all failed tasks sequentially under one single UAC prompt with live log streaming while keeping the GUI standard-user), true 2-step **Clean Upgrade (Preserves Settings)** (`winget uninstall` followed by `winget install --scope <detected>`) with an explicit notice that app settings & `%AppData%` profiles are preserved (leftover cleanup is skipped), automatic `--scope machine --custom ALLUSERS=1` fallback when MSI `1603` reports per-machine installation, and **Retry Admin** shortcuts on failed apps in **Updates**, **Library**, and **App Detail**.
+
+### Fixed
+- **Queue Completion Deadlock at 100% & Semaphore Starvation:** Dropped the original `prog_tx` channel sender before awaiting the progress-forwarding task in `enqueue_package_op_with_options`, fixing the deadlock that froze installs, updates (including failed auto-updates holding parallel semaphore permits and blocking subsequent queued apps), and uninstalls in active/processing state.
+- **Silent Auto-Update Re-Queue Loop & Actionable WinGet / MSI Error Surfacing:** Stopped post-operation inventory refreshes from immediately re-triggering auto-updates outside startup/scheduled ticks, skipped packages whose latest update already failed during the session, preserved `previous_version` for auto-update rollback, parsed WinGet `Installer log is available at: ...` files for real MSI `1603` causes (such as `ALLUSERS=1`), and surfaced `0x80072ee2` network timeout and technology-mismatch hints directly in Queue cards.
+- **Foreground vs. Background Notifications (`app.rs`, `tray.rs`):** Showed only in-app toast notifications when the Altair window is visible and focused in the foreground, reserving Windows Action Center / tray notifications for background, minimized, or hidden-to-tray states.
+- **Uninstall Status Classification & Queue Labels:** Checked `"uninstalling"` before `"installing"` in `WingetProvider::classify_winget_status` and rendered task-kind-aware status badges across Queue rows (`Uninstalling`, `Updating`, `Installing`), eliminating misleading `"Installing"`/`"Downloading"` labels during uninstalls.
+- **Post-Uninstall Leftover Prompt Visibility & Performance:** Moved leftover directory scans and deletions onto background blocking tasks, looked up installed/curated publisher names instead of passing `""`, surfaced any per-folder deletion errors, and rendered a global **Clean Uninstall Leftovers** prompt banner across all screens (not just Library).
+- **Windows Shortcut Focus & Standard-User Setup Launch:** Stopped launching Altair elevated by default from the Setup finish page (`altair-setup.iss` now uses `runasoriginaluser` without `Verb: runas`, and the Inno Setup self-updater only elevates when writing to restricted directories), preventing Windows UIPI from blocking third-party screenshot/global hotkeys while Altair is focused; also guarded `on_key_down` / `KeyboardShortcuts::matches_unreserved` against `Win` (`platform`) and `Fn` modifiers.
+- **Queue Retry Deduplication (`state.rs`):** Automatically pruned superseded `Failed` or `Cancelled` queue entries (and cleared stale failure banners once no failed tasks remain) whenever an operation is retried via **Retry**, **Retry as Admin**, **Clean Upgrade**, **Update**, **Install**, **Uninstall**, or **Retry Failed as Admin**, preventing stale failed cards and duplicate retry buttons.
+- **Child Process Cancellation & Registry Merge Metadata:** Added `kill_on_drop(true)` across `WingetProvider`, `ScoopProvider`, and `ChocoProvider`, drained Scoop/Choco `stderr` streams cleanly, preserved Registry ARP `install_location`, `uninstall_command`, `estimated_size_kb`, `install_date`, and `publisher` when merging WinGet inventory, retained `previous_version` for App Detail updates to enable Queue rollback, and prevented duplicate active queue submissions.
+
+### Changed
+- Added a Windows UIPI guidance notice in Settings when Altair is explicitly running with Administrator privileges.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
@@ -75,6 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.2.0

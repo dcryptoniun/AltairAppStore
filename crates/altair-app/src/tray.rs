@@ -135,6 +135,29 @@ pub fn restore_main_window(hwnd_val: isize) {
 #[cfg(not(windows))]
 pub fn restore_main_window(_hwnd_val: isize) {}
 
+/// Returns `true` when the main Altair window is currently visible, non-minimized, and focused in the foreground.
+#[cfg(windows)]
+pub fn is_window_open_and_foreground(hwnd_val: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindowVisible};
+
+    if hwnd_val == 0 {
+        return false;
+    }
+    let hwnd = HWND(hwnd_val as *mut core::ffi::c_void);
+    // SAFETY: Valid HWND handle belonging to this process's main window.
+    unsafe {
+        IsWindowVisible(hwnd).as_bool()
+            && !IsIconic(hwnd).as_bool()
+            && GetForegroundWindow() == hwnd
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_window_open_and_foreground(_hwnd_val: isize) -> bool {
+    false
+}
+
 #[cfg(windows)]
 mod win32 {
     use super::{TrayEvent, TrayOutMsg};

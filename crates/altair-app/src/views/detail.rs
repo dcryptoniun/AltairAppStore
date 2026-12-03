@@ -32,6 +32,11 @@ pub fn render_app_detail(
 
     let installed = state.find_installed_for_app(&app);
     let active_task = state.active_task_for_app(&app);
+    let failed_task_id = state
+        .latest_failed_task_for_app(&app)
+        .filter(|_| active_task.is_none() && !altair_pm::is_running_elevated())
+        .map(|t| t.id);
+    let v_admin = view.clone();
     let primary_cat = app
         .categories
         .first()
@@ -286,10 +291,27 @@ pub fn render_app_detail(
                                 }))
                                 .when(active_task.is_none(), |this| {
                                     let v_opts = view.clone();
+                                    let v_adm = v_admin.clone();
                                     this.child(
                                         h_flex()
                                             .gap_2()
                                             .flex_wrap()
+                                            .when_some(failed_task_id, |this, ftid| {
+                                                this.child(
+                                                    Button::new("detail-retry-admin")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .icon(IconName::ShieldCheck)
+                                                        .label("Retry Last Failed as Admin")
+                                                        .on_click(move |_, window, cx| {
+                                                            v_adm.update(cx, |app, cx| {
+                                                                app.retry_task_as_admin(
+                                                                    ftid, window, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                )
+                                            })
                                             .when(app.sources.scoop.is_some(), |this| {
                                                 this.child(
                                                     Button::new("detail-scoop")

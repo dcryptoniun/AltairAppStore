@@ -1106,22 +1106,30 @@ pub fn render_settings(
                                         ))
                                         .child(badge_pill(
                                             if is_elevated {
-                                                "Privileges: Administrator"
+                                                "Privileges: Administrator (UIPI active)"
                                             } else {
                                                 "Privileges: Standard User"
                                             },
                                             if is_elevated {
-                                                cx.theme().success
+                                                cx.theme().warning
                                             } else {
                                                 cx.theme().muted_foreground
                                             },
                                             if is_elevated {
-                                                cx.theme().success.opacity(0.14)
+                                                cx.theme().warning.opacity(0.16)
                                             } else {
                                                 cx.theme().popover
                                             },
                                         )),
                                 )
+                                .when(is_elevated, |this| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Windows UIPI may block non-admin screenshot or global hotkeys while an elevated window is focused. Standard mode is recommended; WinGet prompts UAC when needed."),
+                                    )
+                                })
                                 .child(
                                     h_flex()
                                         .gap_1p5()

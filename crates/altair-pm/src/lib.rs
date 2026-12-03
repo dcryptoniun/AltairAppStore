@@ -2,6 +2,7 @@
 
 pub mod choco;
 pub mod cleanup;
+pub mod elevated;
 pub mod github;
 pub mod guards;
 pub mod provider;
@@ -13,6 +14,7 @@ pub mod winget;
 
 pub use choco::ChocoProvider;
 pub use cleanup::{LeftoverEntry, scan_leftovers};
+pub use elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
 pub use github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release, pick_windows_asset};
 pub use guards::{
     GuardBlock, GuardStatus, evaluate_guards, evaluate_guards_with_signals, is_app_running,
@@ -32,13 +34,26 @@ pub use startup::{
     sync_launch_at_login,
 };
 pub use winget::{
-    WingetProvider, WingetSearchHit, extract_mb_downloaded, parse_winget_list_table,
-    parse_winget_search_table, parse_winget_upgrade_table, parse_winget_versions_table,
-    run_install_hook,
+    WingetProvider, WingetSearchHit, classify_winget_status, extract_mb_downloaded,
+    parse_winget_list_table, parse_winget_search_table, parse_winget_upgrade_table,
+    parse_winget_versions_table, read_msi_failure_detail, run_install_hook,
 };
 
-use altair_core::{CatalogApp, InstalledApp};
-use std::collections::HashMap;
+use altair_core::{CatalogApp, InstallScope, InstalledApp};
+use std::collections::{HashMap, HashSet};
+
+fn strip_trailing_version_norm(name: &str) -> String {
+    let mut tokens: Vec<&str> = name.split_whitespace().collect();
+    while let Some(last) = tokens.last() {
+        let trimmed = last.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | 'v' | 'V'));
+        if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            tokens.pop();
+        } else {
+            break;
+        }
+    }
+    normalize_app_name(&tokens.join(" "))
+}
 
 /// Merges Registry ARP entries with `winget list`, `winget upgrade`, and curated catalog adoption matching.
 pub fn merge_installed_inventory(
@@ -50,6 +65,18 @@ pub fn merge_installed_inventory(
     let mut updates_by_id: HashMap<String, &PackageUpdateInfo> = HashMap::new();
     for upd in &winget_updates {
         updates_by_id.insert(upd.package_id.to_ascii_lowercase(), upd);
+    }
+
+    let mut reg_by_norm_name: HashMap<String, &InstalledApp> = HashMap::new();
+    let mut reg_by_base_name: HashMap<String, &InstalledApp> = HashMap::new();
+    for reg in &registry_installed {
+        reg_by_norm_name
+            .entry(normalize_app_name(&reg.name))
+            .or_insert(reg);
+        let base = strip_trailing_version_norm(&reg.name);
+        if base.len() >= 4 {
+            reg_by_base_name.entry(base).or_insert(reg);
+        }
     }
 
     let mut catalog_by_winget: HashMap<String, &CatalogApp> = HashMap::new();
@@ -66,7 +93,45 @@ pub fn merge_installed_inventory(
 
     for mut app in winget_installed {
         let norm = normalize_app_name(&app.name);
+        let base_norm = strip_trailing_version_norm(&app.name);
         seen_norm_names.insert(norm.clone());
+
+        if let Some(reg) = reg_by_norm_name
+            .get(&norm)
+            .or_else(|| reg_by_base_name.get(&base_norm))
+        {
+            if app.install_location.is_none() {
+                app.install_location = reg.install_location.clone();
+            }
+            if app.uninstall_command.is_none() {
+                app.uninstall_command = reg.uninstall_command.clone();
+            }
+            if app.install_scope.is_none() {
+                app.install_scope = reg.install_scope;
+            }
+            if app.estimated_size_kb.is_none() {
+                app.estimated_size_kb = reg.estimated_size_kb;
+            }
+            if app.install_date.is_none() {
+                app.install_date = reg.install_date.clone();
+            }
+            if !reg.publisher.is_empty()
+                && (app.publisher.is_empty() || !reg.publisher.contains('.'))
+            {
+                app.publisher = reg.publisher.clone();
+            }
+        }
+
+        if app.install_scope.is_none()
+            && let Some(loc) = &app.install_location
+        {
+            let lower = loc.to_ascii_lowercase();
+            if lower.contains("\\program files") {
+                app.install_scope = Some(InstallScope::Machine);
+            } else if lower.contains("\\appdata\\local\\") {
+                app.install_scope = Some(InstallScope::User);
+            }
+        }
 
         if let Some(wg_id) = app.winget_id.as_ref().map(|s| s.to_ascii_lowercase()) {
             if let Some(upd) = updates_by_id.get(&wg_id) {
@@ -75,11 +140,17 @@ pub fn merge_installed_inventory(
             if let Some(cat) = catalog_by_winget.get(&wg_id) {
                 app.catalog_slug = Some(cat.slug.clone());
                 app.is_self_updating = cat.self_updating;
+                if app.publisher.is_empty() {
+                    app.publisher = cat.publisher.clone();
+                }
             }
         } else if let Some(cat) = catalog_by_norm_name.get(&norm) {
             app.catalog_slug = Some(cat.slug.clone());
             app.winget_id = cat.sources.winget.clone();
             app.is_self_updating = cat.self_updating;
+            if app.publisher.is_empty() {
+                app.publisher = cat.publisher.clone();
+            }
         }
         merged.push(app);
     }
@@ -101,8 +172,6 @@ pub fn merge_installed_inventory(
     merged.sort_by_key(|a| a.name.to_ascii_lowercase());
     merged
 }
-
-use std::collections::HashSet;
 
 #[cfg(test)]
 mod tests {
@@ -155,5 +224,141 @@ mod tests {
         assert!((dl - 18.5).abs() < 0.01);
         let kb = extract_mb_downloaded("  512 KB / 2048 KB").unwrap();
         assert!((kb - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn winget_status_classifier_prioritizes_uninstalling() {
+        assert_eq!(
+            classify_winget_status("Starting package uninstall..."),
+            Some("Uninstalling...")
+        );
+        assert_eq!(
+            classify_winget_status("Uninstalling VLC media player..."),
+            Some("Uninstalling...")
+        );
+        assert_eq!(
+            classify_winget_status("Starting package install..."),
+            Some("Installing...")
+        );
+        assert_eq!(
+            classify_winget_status("Downloading https://example.com/setup.exe"),
+            Some("Downloading...")
+        );
+    }
+
+    #[test]
+    fn merge_preserves_registry_location_and_publisher_for_winget_apps() {
+        let wg = vec![InstalledApp {
+            id: "VideoLAN.VLC".to_string(),
+            name: "VLC media player".to_string(),
+            publisher: "VideoLAN".to_string(),
+            installed_version: "3.0.21".to_string(),
+            available_version: None,
+            source: PackageSourceKind::Winget,
+            winget_id: Some("VideoLAN.VLC".to_string()),
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        }];
+        let reg = vec![InstalledApp {
+            id: "VLC media player".to_string(),
+            name: "VLC media player".to_string(),
+            publisher: "VideoLAN Team".to_string(),
+            installed_version: "3.0.21".to_string(),
+            available_version: None,
+            source: PackageSourceKind::Unknown,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: Some(r"C:\Program Files\VideoLAN\VLC".to_string()),
+            uninstall_command: Some(r"C:\Program Files\VideoLAN\VLC\uninstall.exe".to_string()),
+            install_scope: Some(InstallScope::Machine),
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: Some(120_000),
+            install_date: Some("20261202".to_string()),
+        }];
+
+        let merged = merge_installed_inventory(wg, Vec::new(), reg, &[]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merged[0].install_location.as_deref(),
+            Some(r"C:\Program Files\VideoLAN\VLC")
+        );
+        assert_eq!(merged[0].estimated_size_kb, Some(120_000));
+        assert_eq!(merged[0].publisher, "VideoLAN Team");
+        assert_eq!(merged[0].install_scope, Some(InstallScope::Machine));
+    }
+
+    #[tokio::test]
+    async fn dropping_progress_sender_allows_forwarder_to_complete() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ProgressEvent>();
+        let (prog_tx, mut prog_rx) = tokio::sync::mpsc::channel::<ProgressEvent>(8);
+        let fwd_tx = tx.clone();
+        let fwd = tokio::spawn(async move {
+            while let Some(ev) = prog_rx.recv().await {
+                let _ = fwd_tx.send(ev);
+            }
+        });
+        drop(tx);
+
+        let worker_tx = prog_tx.clone();
+        worker_tx
+            .send(ProgressEvent::Progress {
+                percent: 100.0,
+                speed_mbps: None,
+            })
+            .await
+            .unwrap();
+        drop(worker_tx);
+        drop(prog_tx);
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), fwd)
+            .await
+            .expect("forwarder deadlocked waiting on sender drop")
+            .unwrap();
+
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ProgressEvent::Progress { percent, .. }) if (percent - 100.0).abs() < 0.01
+        ));
+    }
+
+    #[test]
+    fn reads_msi_allusers_failure_detail_and_builds_upgrade_flags() {
+        let log_file =
+            std::env::temp_dir().join(format!("altair-msi-test-{}.log", std::process::id()));
+        std::fs::write(
+            &log_file,
+            "Action start 12:05:04: LaunchConditions.\r\nMSI (s) (34:28): Product: WordCraft -- This app is already installed for everyone. Choose Everyone to update it, or pass ALLUSERS=1 to msiexec.\r\n",
+        )
+        .unwrap();
+        let detail = read_msi_failure_detail(&log_file.to_string_lossy()).unwrap();
+        assert!(detail.contains("already installed for everyone"));
+        let _ = std::fs::remove_file(&log_file);
+
+        let args = WingetProvider::build_upgrade_args_with_options(
+            "ArtCraft.WordCraft",
+            Some(InstallScope::Machine),
+            true,
+            false,
+        );
+        assert!(args.windows(2).any(|w| w == ["--scope", "machine"]));
+        assert!(args.windows(2).any(|w| w == ["--custom", "ALLUSERS=1"]));
+
+        let tech_args = WingetProvider::build_upgrade_args_with_options(
+            "Audacity.Audacity",
+            Some(InstallScope::Machine),
+            false,
+            true,
+        );
+        assert!(tech_args.iter().any(|a| a == "--uninstall-previous"));
+        assert!(!tech_args.iter().any(|a| a == "ALLUSERS=1"));
     }
 }
