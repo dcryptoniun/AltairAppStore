@@ -3,7 +3,8 @@ use crate::components::{badge_pill, filter_chip_with_hint, sticky_page};
 use crate::state::{AltairState, StartupFilter};
 use altair_pm::StartupAppEntry;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -194,22 +195,26 @@ pub fn render_startup_section(
                                     ),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("st-toggle-{idx}")))
-                                    .when(entry.enabled, |b| b.outline())
-                                    .when(!entry.enabled, |b| b.primary())
-                                    .xsmall()
-                                    .label(if entry.enabled { "Disable" } else { "Enable" })
-                                    .tooltip(if entry.enabled {
-                                        "Disable auto-start at sign-in cleanly via StartupApproved"
-                                    } else {
-                                        "Re-enable auto-start at Windows sign-in"
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        let target = cloned.clone();
-                                        v_toggle.update(cx, |app, cx| {
-                                            app.toggle_startup_entry(target, next_enabled, cx);
-                                        });
-                                    }),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        Switch::new(SharedString::from(format!("st-toggle-{idx}")))
+                                            .checked(entry.enabled)
+                                            .tooltip(if entry.enabled {
+                                                "Disable auto-start at sign-in cleanly via StartupApproved"
+                                            } else {
+                                                "Re-enable auto-start at Windows sign-in"
+                                            })
+                                            .on_click(move |checked, _, cx| {
+                                                let target = cloned.clone();
+                                                let desired = *checked;
+                                                let _ = next_enabled;
+                                                v_toggle.update(cx, |app, cx| {
+                                                    app.toggle_startup_entry(target, desired, cx);
+                                                });
+                                            }),
+                                    ),
                             ),
                     )
             }))

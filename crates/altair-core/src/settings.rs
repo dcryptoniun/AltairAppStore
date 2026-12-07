@@ -120,6 +120,26 @@ pub enum CardDensity {
     Spacious,
 }
 
+/// Width preset for the centered top TitleBar search input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SearchBarWidth {
+    #[default]
+    Compact,
+    Comfortable,
+    FullWidth,
+}
+
+impl SearchBarWidth {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact (360px)",
+            Self::Comfortable => "Comfortable (520px)",
+            Self::FullWidth => "Full Width",
+        }
+    }
+}
+
 /// Screen corner or center-edge anchor for in-app toast notifications.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -416,6 +436,8 @@ pub struct AltairSettings {
     #[serde(default = "default_true")]
     pub respect_os_reduced_motion: bool,
     pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub search_bar_width: SearchBarWidth,
 
     // Package Managers
     pub enable_winget: bool,
@@ -513,6 +535,7 @@ impl Default for AltairSettings {
             reduced_motion: false,
             respect_os_reduced_motion: true,
             sidebar_collapsed: false,
+            search_bar_width: SearchBarWidth::Compact,
 
             enable_winget: true,
             enable_scoop: true,

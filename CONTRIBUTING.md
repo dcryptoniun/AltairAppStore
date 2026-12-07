@@ -57,10 +57,10 @@ python .github/scripts/release_helper.py notes --if-present
 To propose a new curated application (recommended 1-PR path via [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) so users get nightly updates without waiting for an app binary release, or directly in `assets/catalog/curated.toml` for bundled defaults):
 
 1. Verify the exact WinGet ID (`winget show <Id>`) and optional Scoop / Chocolatey / GitHub repository identifiers.
-2. Add an `[[apps]]` block in `assets/catalog/curated.toml` using one or more of the 12 core category slugs:
+2. Add a file under `catalog/apps/<slug>.toml` in `dcryptoniun/altair-catalog` (or an `[[apps]]` block in `assets/catalog/curated.toml`) using one or more of the 12 core category slugs:
    - `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `gaming`, `security`, `communication`, `ai`, `cloud`, `foss-gems`
 3. Only apply badges you have verified (`foss`, `portable`, `verified`, `no-telemetry`, `self-updating`, `no-admin`).
-4. Run `cargo test -p altair-catalog` to verify TOML schema and starter pack integrity.
+4. Run `python3 scripts/build_catalog.py --check` (in `dcryptoniun/altair-catalog`) or `cargo test --workspace` (in `AltairAppStore`) to verify TOML schema, URL/identifier rules, and starter pack integrity.
 
 ## Adding a Built-in Theme (`assets/themes/`)
 

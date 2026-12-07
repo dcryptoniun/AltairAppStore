@@ -1,13 +1,17 @@
-use crate::provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
+use crate::process::{
+    BoundedOutputTail, CREATE_NO_WINDOW, ChildJobGuard, MAX_CAPTURED_LOG_BYTES,
+    validate_package_identifier,
+};
+use crate::provider::{
+    InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError,
+};
 use altair_core::{InstalledApp, PackageSourceKind};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::AsyncBufReadExt;
+use tokio::io::BufReader;
 use tokio::process::Command;
 use tokio::sync::mpsc;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Chocolatey CLI package manager provider.
 #[derive(Debug, Default, Clone)]
@@ -35,44 +39,88 @@ impl ChocoProvider {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let mut child = cmd.spawn().context("Failed to spawn choco process")?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ProviderError::Unavailable("Chocolatey".into()).into());
+            }
+            Err(err) => {
+                return Err(err).context("Failed to spawn choco process");
+            }
+        };
+        let _job = ChildJobGuard::attach(&child);
+
         let stdout = child.stdout.take().context("Missing choco stdout")?;
         let stderr = child.stderr.take().context("Missing choco stderr")?;
         let tx_out = tx.clone();
         let out_task = tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let clean = line.trim();
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
+            while let Ok(n) = reader.read_until(b'\n', &mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let lossy = String::from_utf8_lossy(&buf);
+                let clean = lossy.trim();
                 if !clean.is_empty() {
+                    tail.push(clean.to_string());
                     let _ = tx_out.send(ProgressEvent::LogLine(clean.to_string())).await;
                 }
+                buf.clear();
             }
+            tail
         });
         let tx_err = tx.clone();
         let err_task = tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let clean = line.trim();
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
+            while let Ok(n) = reader.read_until(b'\n', &mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let lossy = String::from_utf8_lossy(&buf);
+                let clean = lossy.trim();
                 if !clean.is_empty() {
+                    tail.push(clean.to_string());
                     let _ = tx_err
                         .send(ProgressEvent::LogLine(format!("[stderr] {clean}")))
                         .await;
                 }
+                buf.clear();
             }
+            tail
         });
 
         let status = child.wait().await?;
-        let _ = out_task.await;
-        let _ = err_task.await;
+        let out_tail = out_task
+            .await
+            .unwrap_or_else(|_| BoundedOutputTail::new(1024));
+        let err_tail = err_task
+            .await
+            .unwrap_or_else(|_| BoundedOutputTail::new(1024));
         if !status.success() {
-            return Err(anyhow!("choco exited with status {status}"));
+            let reason = err_tail
+                .last_line()
+                .or_else(|| out_tail.last_line())
+                .unwrap_or("Chocolatey command failed")
+                .to_string();
+            return Err(ProviderError::CommandFailed {
+                program: "choco".into(),
+                code: status.code(),
+                summary: format!(
+                    "Chocolatey failed{}: {reason}",
+                    status
+                        .code()
+                        .map(|c| format!(" (exit {c})"))
+                        .unwrap_or_default()
+                ),
+                detail: format!("{}\n{}", out_tail.join(), err_tail.join()),
+            }
+            .into());
         }
-        let _ = tx
-            .send(ProgressEvent::Progress {
-                percent: 100.0,
-                speed_mbps: None,
-            })
-            .await;
+        let _ = tx.send(ProgressEvent::bounded_progress(100.0, None)).await;
         Ok(())
     }
 }
@@ -101,11 +149,21 @@ impl PackageProvider for ChocoProvider {
             .stderr(Stdio::null());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
-        let Ok(out) = cmd.output().await else {
-            return Ok(Vec::new());
+        let out = match cmd.output().await {
+            Ok(out) => out,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ProviderError::Unavailable("Chocolatey".into()).into());
+            }
+            Err(err) => return Err(err).context("Failed to invoke choco list"),
         };
         if !out.status.success() {
-            return Ok(Vec::new());
+            return Err(ProviderError::CommandFailed {
+                program: "choco".into(),
+                code: out.status.code(),
+                summary: "Chocolatey list failed".into(),
+                detail: String::from_utf8_lossy(&out.stdout).into_owned(),
+            }
+            .into());
         }
         let text = String::from_utf8_lossy(&out.stdout);
         let mut apps = Vec::new();
@@ -135,41 +193,34 @@ impl PackageProvider for ChocoProvider {
     }
 
     async fn list_updates(&self) -> Result<Vec<PackageUpdateInfo>> {
-        Ok(Vec::new())
+        Err(ProviderError::Unsupported(
+            "Chocolatey update discovery is not available inside Altair yet.".into(),
+        )
+        .into())
     }
 
     async fn install(&self, req: &InstallRequest, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let mut args = vec![
-            "install".into(),
-            req.package_id.clone(),
-            "-y".into(),
-            "--no-progress".into(),
-        ];
+        let id = validate_package_identifier(&req.package_id, "package ID")?;
+        let mut args = vec!["install".into(), id, "-y".into(), "--no-progress".into()];
         if let Some(ver) = &req.version {
+            let clean_ver = validate_package_identifier(ver, "version")?;
             args.push("--version".into());
-            args.push(ver.clone());
+            args.push(clean_ver);
         }
         Self::run_streaming(args, tx).await
     }
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
+        let id = validate_package_identifier(package_id, "package ID")?;
         Self::run_streaming(
-            vec![
-                "upgrade".into(),
-                package_id.to_string(),
-                "-y".into(),
-                "--no-progress".into(),
-            ],
+            vec!["upgrade".into(), id, "-y".into(), "--no-progress".into()],
             tx,
         )
         .await
     }
 
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        Self::run_streaming(
-            vec!["uninstall".into(), package_id.to_string(), "-y".into()],
-            tx,
-        )
-        .await
+        let id = validate_package_identifier(package_id, "package ID")?;
+        Self::run_streaming(vec!["uninstall".into(), id, "-y".into()], tx).await
     }
 }

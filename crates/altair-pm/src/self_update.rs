@@ -1,11 +1,25 @@
 use crate::github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release};
 use anyhow::{Context, Result, anyhow};
+use semver::Version;
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub const ALTAIR_GITHUB_REPO: &str = "dcryptoniun/AltairAppStore";
+const MAX_SELF_UPDATE_BYTES: u64 = 250 * 1024 * 1024;
+const SELF_UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
+const TRUSTED_RELEASE_HOSTS: &[&str] = &[
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+static SELF_UPDATE_LOCK: LazyLock<tokio::sync::Mutex<()>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 /// Metadata for an available newer release of Altair App Store itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,20 +34,43 @@ pub struct SelfUpdateRelease {
     pub expected_sha256: Option<String>,
 }
 
-/// Parses a tag/version like `"v0.3.1"` or `"0.3.1-beta.1"` into `(major, minor, patch)`.
-pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+fn is_valid_sha256_hex(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Validates that release/checksum URLs strictly use HTTPS on trusted GitHub release hosts.
+pub fn validate_release_asset_url(raw_url: &str) -> Result<reqwest::Url> {
+    let parsed = reqwest::Url::parse(raw_url.trim())
+        .with_context(|| format!("Invalid self-update URL: {raw_url}"))?;
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    match parsed.scheme() {
+        "https" if TRUSTED_RELEASE_HOSTS.iter().any(|allowed| host == *allowed) => Ok(parsed),
+        #[cfg(test)]
+        "http" if matches!(host.as_str(), "127.0.0.1" | "localhost") => Ok(parsed),
+        "https" => Err(anyhow!(
+            "Untrusted self-update host '{host}' (expected GitHub release host)"
+        )),
+        other => Err(anyhow!(
+            "Unsupported self-update URL scheme '{other}' (HTTPS required)"
+        )),
+    }
+}
+
+/// Parses a tag/version like `"v0.5.1"` or `"0.5.1-beta.1"` into a full SemVer `Version`.
+pub fn parse_semver(raw: &str) -> Option<Version> {
     let trimmed = raw.trim().trim_start_matches(['v', 'V']);
-    let core = trimmed.split(['-', '+']).next()?.trim();
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch = parts.next()?.parse::<u64>().ok()?;
-    Some((major, minor, patch))
+    Version::parse(trimmed).ok()
+}
+
+/// Parses a tag/version into `(major, minor, patch)` for callers requiring numeric tuples.
+pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+    parse_semver(raw).map(|v| (v.major, v.minor, v.patch))
 }
 
 /// Returns `true` if `candidate` represents a strictly higher SemVer release than `current`.
 pub fn is_newer_version(current: &str, candidate: &str) -> bool {
-    match (parse_semver_tuple(current), parse_semver_tuple(candidate)) {
+    match (parse_semver(current), parse_semver(candidate)) {
         (Some(cur), Some(cand)) => cand > cur,
         _ => false,
     }
@@ -52,7 +89,7 @@ pub fn parse_sha256sums_for(raw: &str, asset_name: &str) -> Option<String> {
             continue;
         };
         let clean_file = file.trim_start_matches('*').to_ascii_lowercase();
-        if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) && clean_file == target {
+        if is_valid_sha256_hex(hash) && clean_file == target {
             return Some(hash.to_ascii_lowercase());
         }
     }
@@ -89,7 +126,8 @@ pub fn pick_self_update_asset(
     }
 }
 
-/// Checks GitHub Releases for a newer Altair App Store version and fetches its expected SHA-256 sum.
+/// Checks GitHub Releases for a newer Altair App Store version and fetches its mandatory SHA-256 sum.
+/// Fails closed if `SHA256SUMS.txt` is unavailable, untrusted, or lacks a digest for the chosen asset.
 pub async fn check_for_altair_update(
     client: &reqwest::Client,
     current_version: &str,
@@ -103,18 +141,34 @@ pub async fn check_for_altair_update(
     let Some(asset) = pick_self_update_asset(&release, is_portable).cloned() else {
         return Ok(None);
     };
+    validate_release_asset_url(&asset.browser_download_url)?;
 
-    let mut expected_sha256 = None;
-    if let Some(sums_asset) = release
+    let sums_asset = release
         .assets
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
-        && let Ok(resp) = client.get(&sums_asset.browser_download_url).send().await
-        && resp.status().is_success()
-        && let Ok(sums_text) = resp.text().await
-    {
-        expected_sha256 = parse_sha256sums_for(&sums_text, &asset.name);
-    }
+        .ok_or_else(|| anyhow!("Release verification unavailable: SHA256SUMS.txt is missing"))?;
+    let sums_url = validate_release_asset_url(&sums_asset.browser_download_url)?;
+    let sums_resp = client
+        .get(sums_url)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .context("Failed to download SHA256SUMS.txt for release verification")?
+        .error_for_status()
+        .context("GitHub returned error fetching SHA256SUMS.txt")?;
+    validate_release_asset_url(sums_resp.url().as_str())?;
+    let sums_text = sums_resp
+        .text()
+        .await
+        .context("Failed to decode SHA256SUMS.txt")?;
+
+    let expected_sha256 = parse_sha256sums_for(&sums_text, &asset.name).ok_or_else(|| {
+        anyhow!(
+            "Release verification unavailable: SHA256SUMS.txt has no valid digest for {}",
+            asset.name
+        )
+    })?;
 
     let clean_ver = release
         .tag_name
@@ -130,77 +184,205 @@ pub async fn check_for_altair_update(
         asset_name: asset.name,
         download_url: asset.browser_download_url,
         asset_size: asset.size,
-        expected_sha256,
+        expected_sha256: Some(expected_sha256),
     }))
 }
 
-/// Computes SHA-256 digest of raw bytes and verifies against an expected hex hash.
+/// Computes SHA-256 digest of raw bytes and verifies against a required 64-character hex hash.
 pub fn verify_sha256_bytes(bytes: &[u8], expected_hex: &str) -> Result<String> {
+    let expected = expected_hex.trim();
+    if !is_valid_sha256_hex(expected) {
+        return Err(anyhow!("Invalid expected SHA-256 digest format"));
+    }
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     let actual = hex::encode(hasher.finalize());
-    if !actual.eq_ignore_ascii_case(expected_hex.trim()) {
+    if !actual.eq_ignore_ascii_case(expected) {
         return Err(anyhow!(
-            "SHA-256 verification failed: expected {}, got {actual}",
-            expected_hex.trim()
+            "SHA-256 verification failed: expected {expected}, got {actual}"
         ));
     }
     Ok(actual)
 }
 
-/// Streams a release asset into `dest_dir`, verifies SHA-256 if available, and emits percent `0.0..=100.0`.
+struct PartCleanupGuard(Option<PathBuf>);
+
+impl Drop for PartCleanupGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take()
+            && p.exists()
+        {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+/// Streams a verified release asset into `dest_dir`, requiring a valid SHA-256 checksum,
+/// trusted release host, byte-size match, and `.part` cleanup on every failure path.
 pub async fn download_and_verify_self_update(
     client: &reqwest::Client,
     release: &SelfUpdateRelease,
     dest_dir: &Path,
     progress_tx: mpsc::UnboundedSender<f32>,
 ) -> Result<PathBuf> {
+    let _flight = SELF_UPDATE_LOCK.lock().await;
+
+    let expected_sha = release
+        .expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| is_valid_sha256_hex(s))
+        .ok_or_else(|| {
+            anyhow!(
+                "Cannot apply update for {}: missing valid SHA-256 verification digest",
+                release.asset_name
+            )
+        })?;
+    let download_url = validate_release_asset_url(&release.download_url)?;
+
     fs::create_dir_all(dest_dir)?;
-    let final_path = dest_dir.join(&release.asset_name);
-    let part_path = dest_dir.join(format!("{}.part", release.asset_name));
+    let safe_asset_name = Path::new(&release.asset_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| anyhow!("Invalid release asset filename"))?;
+    let final_path = dest_dir.join(safe_asset_name);
+    let part_path = dest_dir.join(format!("{safe_asset_name}.part"));
+    let mut part_guard = PartCleanupGuard(Some(part_path.clone()));
 
     let mut resp = client
-        .get(&release.download_url)
+        .get(download_url)
+        .timeout(SELF_UPDATE_TIMEOUT)
         .send()
         .await
         .context("Failed to connect to GitHub release asset URL")?
         .error_for_status()
         .context("GitHub release asset returned error status")?;
+    validate_release_asset_url(resp.url().as_str())?;
 
-    let total = resp.content_length().unwrap_or(release.asset_size);
+    if let Some(len) = resp.content_length()
+        && len > MAX_SELF_UPDATE_BYTES
+    {
+        return Err(anyhow!(
+            "Release asset exceeds size cap ({len} > {MAX_SELF_UPDATE_BYTES} bytes)"
+        ));
+    }
+
+    let expected_size = resp
+        .content_length()
+        .or((release.asset_size > 0).then_some(release.asset_size));
+    let total = expected_size.unwrap_or(0);
     let mut hasher = Sha256::new();
     let mut file = fs::File::create(&part_path)?;
     let mut downloaded = 0u64;
 
     while let Some(chunk) = resp.chunk().await? {
-        use std::io::Write;
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        if downloaded > MAX_SELF_UPDATE_BYTES {
+            return Err(anyhow!(
+                "Release asset exceeded maximum size ({MAX_SELF_UPDATE_BYTES} bytes)"
+            ));
+        }
         file.write_all(&chunk)?;
         hasher.update(&chunk);
-        downloaded += chunk.len() as u64;
         if total > 0 {
             let pct = ((downloaded as f32 / total as f32) * 100.0).clamp(1.0, 99.0);
             let _ = progress_tx.send(pct);
         }
     }
+    file.sync_all()?;
     drop(file);
 
-    let actual_hex = hex::encode(hasher.finalize());
-    if let Some(expected) = &release.expected_sha256
-        && !actual_hex.eq_ignore_ascii_case(expected.trim())
+    if downloaded == 0 {
+        return Err(anyhow!("Downloaded release asset is empty"));
+    }
+    if let Some(expected_len) = expected_size
+        && downloaded != expected_len
     {
-        let _ = fs::remove_file(&part_path);
         return Err(anyhow!(
-            "Downloaded {} failed SHA-256 check (expected {expected}, got {actual_hex})",
+            "Downloaded {} size mismatch (expected {expected_len} bytes, received {downloaded})",
             release.asset_name
         ));
     }
 
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
+    let actual_hex = hex::encode(hasher.finalize());
+    if !actual_hex.eq_ignore_ascii_case(expected_sha) {
+        return Err(anyhow!(
+            "Downloaded {} failed SHA-256 check (expected {expected_sha}, got {actual_hex})",
+            release.asset_name
+        ));
     }
-    fs::rename(&part_path, &final_path)?;
+
+    let backup_existing = final_path
+        .exists()
+        .then(|| dest_dir.join(format!("{safe_asset_name}.bak")));
+    if let Some(bak) = &backup_existing {
+        if bak.exists() {
+            let _ = fs::remove_file(bak);
+        }
+        fs::rename(&final_path, bak)?;
+    }
+
+    if let Err(err) = fs::rename(&part_path, &final_path) {
+        if let Some(bak) = &backup_existing {
+            let _ = fs::rename(bak, &final_path);
+        }
+        return Err(err.into());
+    }
+    if let Some(bak) = backup_existing
+        && bak.exists()
+    {
+        let _ = fs::remove_file(bak);
+    }
+    part_guard.0 = None;
+
     let _ = progress_tx.send(100.0);
     Ok(final_path)
+}
+
+/// Safely extracts `altair.exe` from a ZIP archive guarding against Zip Slip (`enclosed_name`)
+/// and uncompressed size bombs (`<= MAX_SELF_UPDATE_BYTES`).
+pub fn extract_portable_exe_from_zip(zip_path: &Path, staged_new: &Path) -> Result<()> {
+    let zip_file = fs::File::open(zip_path)?;
+    let mut archive = zip::ZipArchive::new(zip_file)?;
+    let mut tmp_guard = PartCleanupGuard(Some(staged_new.to_path_buf()));
+
+    for idx in 0..archive.len() {
+        let entry = archive.by_index(idx)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(enclosed) = entry.enclosed_name() else {
+            continue;
+        };
+        let is_altair_exe = enclosed
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("altair.exe"));
+        if !is_altair_exe {
+            continue;
+        }
+        if entry.size() > MAX_SELF_UPDATE_BYTES {
+            return Err(anyhow!(
+                "Portable archive executable exceeds size limit ({} bytes)",
+                entry.size()
+            ));
+        }
+
+        let mut out = fs::File::create(staged_new)?;
+        let mut bounded = entry.take(MAX_SELF_UPDATE_BYTES + 1);
+        let copied = std::io::copy(&mut bounded, &mut out)?;
+        if copied > MAX_SELF_UPDATE_BYTES {
+            return Err(anyhow!("Extracted portable executable exceeded size cap"));
+        }
+        out.sync_all()?;
+        tmp_guard.0 = None;
+        return Ok(());
+    }
+
+    Err(anyhow!(
+        "Portable update archive did not contain a safe altair.exe entry"
+    ))
 }
 
 /// Applies a verified self-update download (`-setup.exe` or `-portable.zip`) and schedules relaunch.
@@ -226,37 +408,9 @@ pub fn install_downloaded_update_and_relaunch(
         .to_ascii_lowercase();
 
     if is_portable && name_lower.ends_with(".zip") {
-        let zip_file = fs::File::open(downloaded_path)?;
-        let mut archive = zip::ZipArchive::new(zip_file)?;
         let staged_new = exe_dir.join("altair.new.exe");
         let staged_old = exe_dir.join("altair.old.exe");
-        let mut found_exe = false;
-
-        for idx in 0..archive.len() {
-            let mut entry = archive.by_index(idx)?;
-            if entry.is_dir() {
-                continue;
-            }
-            let Ok(raw_name) = entry.name() else {
-                continue;
-            };
-            let entry_name = Path::new(raw_name.as_ref())
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if entry_name == "altair.exe" {
-                let mut out = fs::File::create(&staged_new)?;
-                std::io::copy(&mut entry, &mut out)?;
-                found_exe = true;
-                break;
-            }
-        }
-        if !found_exe {
-            return Err(anyhow!(
-                "Portable update archive did not contain altair.exe"
-            ));
-        }
+        extract_portable_exe_from_zip(downloaded_path, &staged_new)?;
 
         if staged_old.exists() {
             let _ = fs::remove_file(&staged_old);
@@ -274,7 +428,6 @@ pub fn install_downloaded_update_and_relaunch(
     }
 
     if !name_lower.ends_with("-setup.exe") && is_portable {
-        // Standalone non-ZIP portable EXE replacement
         let staged_old = exe_dir.join("altair.old.exe");
         if staged_old.exists() {
             let _ = fs::remove_file(&staged_old);
@@ -290,7 +443,6 @@ pub fn install_downloaded_update_and_relaunch(
         return Ok(());
     }
 
-    // Inno Setup installer: wait for current PID exit, run installer silently (elevate only when needed), then reopen Altair.
     let pid = std::process::id();
     let setup_escaped = downloaded_path.to_string_lossy().replace('\'', "''");
     let exe_escaped = current_exe.to_string_lossy().replace('\'', "''");
@@ -336,7 +488,7 @@ pub fn install_downloaded_update_and_relaunch(
     anyhow::bail!("Self-update installation is only supported on Windows")
 }
 
-/// Removes leftover `altair.old.exe` files from previous portable self-updates cleanly.
+/// Removes leftover `altair.old.exe` and `.part` files from previous self-updates cleanly.
 pub fn cleanup_self_update_leftovers(self_update_dir: &Path) {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -351,7 +503,7 @@ pub fn cleanup_self_update_leftovers(self_update_dir: &Path) {
     if let Ok(entries) = fs::read_dir(self_update_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) == Some("part") {
+            if matches!(p.extension().and_then(|e| e.to_str()), Some("part" | "bak")) {
                 let _ = fs::remove_file(p);
             }
         }
@@ -361,15 +513,20 @@ pub fn cleanup_self_update_leftovers(self_update_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zip::write::SimpleFileOptions;
 
     #[test]
     fn semver_comparison_handles_v_prefix_and_prerelease() {
-        assert_eq!(parse_semver_tuple("v0.3.0"), Some((0, 3, 0)));
-        assert_eq!(parse_semver_tuple("0.3.1-rc.1"), Some((0, 3, 1)));
-        assert!(is_newer_version("0.3.0", "v0.3.1"));
-        assert!(is_newer_version("0.3.0", "v1.0.0"));
-        assert!(!is_newer_version("0.3.0", "v0.3.0"));
-        assert!(!is_newer_version("0.3.1", "v0.3.0"));
+        assert_eq!(parse_semver_tuple("v0.5.0"), Some((0, 5, 0)));
+        assert_eq!(parse_semver_tuple("0.5.1-rc.1"), Some((0, 5, 1)));
+        assert!(is_newer_version("0.5.0", "v0.5.1"));
+        assert!(is_newer_version("0.5.0", "v1.0.0"));
+        assert!(!is_newer_version("0.5.0", "v0.5.0"));
+        assert!(!is_newer_version("0.5.1", "v0.5.0"));
+        // Prereleases must sort strictly below the stable release.
+        assert!(!is_newer_version("0.5.1", "0.5.1-rc.1"));
+        assert!(is_newer_version("0.5.1-rc.1", "0.5.1"));
+        assert!(is_newer_version("0.5.1-alpha.1", "0.5.1-beta.1"));
     }
 
     #[test]
@@ -380,14 +537,15 @@ mod tests {
         let digest = hex::encode(h.finalize());
 
         let sums = format!(
-            "{digest}  altair-v0.3.1-windows-x64-setup.exe\n\
-             aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa *altair-v0.3.1-windows-x64-portable.zip\n"
+            "{digest}  altair-v0.5.1-windows-x64-setup.exe\n\
+             aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa *altair-v0.5.1-windows-x64-portable.zip\n"
         );
         assert_eq!(
-            parse_sha256sums_for(&sums, "altair-v0.3.1-windows-x64-setup.exe").as_deref(),
+            parse_sha256sums_for(&sums, "altair-v0.5.1-windows-x64-setup.exe").as_deref(),
             Some(digest.as_str())
         );
         assert!(verify_sha256_bytes(payload, &digest).is_ok());
+        assert!(verify_sha256_bytes(payload, "").is_err());
         assert!(
             verify_sha256_bytes(
                 payload,
@@ -398,38 +556,92 @@ mod tests {
     }
 
     #[test]
+    fn rejects_untrusted_download_hosts_and_http() {
+        assert!(
+            validate_release_asset_url(
+                "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/altair-setup.exe"
+            )
+            .is_ok()
+        );
+        assert!(validate_release_asset_url("https://evil.example.com/altair-setup.exe").is_err());
+        assert!(validate_release_asset_url("http://github.com/evil.exe").is_err());
+    }
+
+    #[test]
+    fn rejects_zip_slip_entries_in_portable_update() {
+        let dir = std::env::temp_dir().join(format!("altair_zipslip_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("bad.zip");
+        let out_path = dir.join("altair.new.exe");
+
+        let file = fs::File::create(&zip_path).unwrap();
+        let mut zw = zip::ZipWriter::new(file);
+        zw.start_file("../altair.exe", SimpleFileOptions::default())
+            .unwrap();
+        zw.write_all(b"MZ_FAKE").unwrap();
+        zw.finish().unwrap();
+
+        assert!(extract_portable_exe_from_zip(&zip_path, &out_path).is_err());
+        assert!(!out_path.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn download_fails_closed_when_checksum_missing() {
+        let dir = std::env::temp_dir().join(format!("altair_noshacheck_{}", std::process::id()));
+        let release = SelfUpdateRelease {
+            version: "0.5.1".into(),
+            tag_name: "v0.5.1".into(),
+            notes: String::new(),
+            html_url: String::new(),
+            asset_name: "altair-v0.5.1-windows-x64-setup.exe".into(),
+            download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/altair-v0.5.1-windows-x64-setup.exe".into(),
+            asset_size: 100,
+            expected_sha256: None,
+        };
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let client = reqwest::Client::new();
+        assert!(
+            download_and_verify_self_update(&client, &release, &dir, tx)
+                .await
+                .is_err()
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn asset_picker_prefers_setup_or_portable() {
         let rel = GitHubReleaseInfo {
-            tag_name: "v0.3.1".into(),
+            tag_name: "v0.5.1".into(),
             name: None,
             body: None,
             html_url: String::new(),
             published_at: None,
             assets: vec![
                 GitHubReleaseAsset {
-                    name: "altair-v0.3.1-windows-x64.exe".into(),
+                    name: "altair-v0.5.1-windows-x64.exe".into(),
                     size: 100,
-                    browser_download_url: "https://example.com/raw.exe".into(),
+                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/raw.exe".into(),
                 },
                 GitHubReleaseAsset {
-                    name: "altair-v0.3.1-windows-x64-portable.zip".into(),
+                    name: "altair-v0.5.1-windows-x64-portable.zip".into(),
                     size: 100,
-                    browser_download_url: "https://example.com/portable.zip".into(),
+                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/portable.zip".into(),
                 },
                 GitHubReleaseAsset {
-                    name: "altair-v0.3.1-windows-x64-setup.exe".into(),
+                    name: "altair-v0.5.1-windows-x64-setup.exe".into(),
                     size: 100,
-                    browser_download_url: "https://example.com/setup.exe".into(),
+                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/setup.exe".into(),
                 },
             ],
         };
         assert_eq!(
             pick_self_update_asset(&rel, false).map(|a| a.name.as_str()),
-            Some("altair-v0.3.1-windows-x64-setup.exe")
+            Some("altair-v0.5.1-windows-x64-setup.exe")
         );
         assert_eq!(
             pick_self_update_asset(&rel, true).map(|a| a.name.as_str()),
-            Some("altair-v0.3.1-windows-x64-portable.zip")
+            Some("altair-v0.5.1-windows-x64-portable.zip")
         );
     }
 }

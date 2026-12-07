@@ -1,4 +1,5 @@
-use crate::provider::ProgressEvent;
+use crate::process::{CREATE_NO_WINDOW, ChildJobGuard};
+use crate::provider::{ProgressEvent, ProviderError};
 use crate::winget::{
     classify_winget_status, extract_installer_log_path, extract_mb_ratio, extract_percentage,
     format_winget_error_message, is_spinner_noise, is_winget_failure_line, read_msi_failure_detail,
@@ -163,8 +164,6 @@ pub async fn run_elevated_batch(
     use std::process::Stdio;
     use tokio::process::Command;
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     if specs.is_empty() {
         return;
     }
@@ -232,6 +231,7 @@ pub async fn run_elevated_batch(
             return;
         }
     };
+    let _job = ChildJobGuard::attach(&child);
 
     let mut offset: u64 = 0;
     let mut active_idx: Option<usize> = None;
@@ -352,14 +352,15 @@ pub async fn run_elevated_batch(
 
     for (idx, done) in completed.into_iter().enumerate() {
         if !done {
-            let reason = if exit_ok {
-                "Elevated runner exited before completing task."
+            let err = if exit_ok {
+                anyhow!("Elevated runner exited before completing task.")
             } else {
-                "Administrator elevation (UAC) was cancelled or failed."
+                ProviderError::Cancelled("Administrator elevation (UAC) was cancelled.".into())
+                    .into()
             };
             let _ = tx.send(ElevatedBatchEvent::Finished {
                 index: idx,
-                result: Err(anyhow!(reason)),
+                result: Err(err),
             });
         }
     }

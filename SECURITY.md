@@ -12,3 +12,10 @@ Please include:
 - Potential impact and any suggested remediation
 
 We will acknowledge receipt promptly and coordinate a fix before public disclosure.
+
+## Built-In Security Guarantees (v0.5.1+)
+
+- **Fail-Closed Self-Updater Verification:** Altair refuses to apply self-updates if `SHA256SUMS.txt` is unavailable, malformed, or lacks a matching 64-character SHA-256 digest for the selected asset. Downloads and redirects are restricted to trusted GitHub release hosts (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`), verified against expected byte sizes, and guarded against Zip Slip (`enclosed_name()`) during portable archive extraction.
+- **HTTPS + Verified Catalog Sync:** Remote `altair-catalog` sync strictly enforces `https://` URLs (outside unit tests), bounded streaming/decompression sizes, mandatory SHA-256 verification, read-only SQLite `PRAGMA integrity_check` + schema validation, stale WAL/SHM cleanup, and recoverable `.bak` rollback before committing changes.
+- **Command & Flag Injection Guards:** Package identifiers, versions, and buckets are validated before invoking `winget`, `scoop`, `choco`, or elevated PowerShell batches, rejecting leading `-`/`/` flag arguments and shell metacharacters. Scoop resolves `scoop.ps1` directly under `pwsh.exe` / `powershell.exe` when present instead of `cmd /C` shell interpolation.
+- **Standard-User UI & UAC Scope Isolation:** The GPUI desktop shell runs unprivileged by default and batches admin-required Machine-scope/Chocolatey operations via single-shot UAC elevation (`auto_elevate_admin_packages`) without elevating the main GUI process. Notification protocol handlers (`altair://` / `altair-dev://`) register only under `HKCU\Software\Classes` and execute only built-in window/screen focus routing.

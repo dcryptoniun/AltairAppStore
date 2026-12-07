@@ -2,6 +2,7 @@ use crate::components::{altair_logo, animate_enter, animate_fade, dev_build_badg
 use crate::media::{
     cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
 };
+use crate::notifications::NotificationTarget;
 use crate::state::{
     AltairState, MediaSource, Screen, SelfUpdateStatus, ShortcutAction, StatusBannerState,
     prune_expired_queue_tasks, winget_hit_to_catalog_app,
@@ -18,21 +19,22 @@ use altair_core::{
     AltairBundle, AltairThemeDef, AuditCategory, AuditLevel, AuditLogEntry, BackdropMode,
     BundleAppEntry, CatalogApp, InstallScope, InstalledApp, KeyboardShortcuts, MAX_AUDIT_ENTRIES,
     NotificationPlacement, PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus,
-    SelfUpdateMode, UpdateMode, WindowModeState, WindowPlacementState, append_audit_entry,
-    build_channel_label, clear_audit_log, delete_custom_pack, format_audit_export_text,
-    is_debug_build, load_custom_packs, normalize_hex_color, save_custom_pack,
+    SearchBarWidth, SelfUpdateMode, UpdateMode, WindowModeState, WindowPlacementState,
+    append_audit_entry, build_channel_label, clear_audit_log, delete_custom_pack,
+    format_audit_export_text, is_debug_build, load_custom_packs, normalize_hex_color,
+    save_custom_pack,
 };
 use altair_pm::{
     ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, InstallRequest, PackageManagerKind,
     PackageProvider, ProgressEvent, ScoopProvider, SelfUpdateRelease, StartupAppEntry,
-    WingetProvider,
+    WingetProvider, concise_error,
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::sidebar::{
-    Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
+    Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarItem, SidebarMenuItem,
     SidebarToggleButton,
 };
 use gpui_kit::component::spinner::Spinner;
@@ -81,8 +83,18 @@ pub struct AltairApp {
 }
 
 impl AltairApp {
-    pub fn new(window: &mut Window, start_minimized: bool, cx: &mut Context<Self>) -> Self {
-        let state = AltairState::bootstrap().expect("Failed to initialize Altair state");
+    pub fn new(
+        window: &mut Window,
+        start_minimized: bool,
+        initial_target: Option<NotificationTarget>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut state = AltairState::bootstrap().expect("Failed to initialize Altair state");
+        match initial_target {
+            Some(NotificationTarget::Updates) => state.screen = Screen::Updates,
+            Some(NotificationTarget::Queue) => state.screen = Screen::Queue,
+            Some(NotificationTarget::Home) | None => {}
+        }
 
         if start_minimized && let Some(wp) = state.settings.window_placement {
             match wp.mode {
@@ -294,6 +306,14 @@ impl AltairApp {
             while let Some(ev) = tray_rx.recv().await {
                 let _ = this.update(cx, |app, cx| match ev {
                     TrayEvent::ShowWindow => app.restore_from_tray(cx),
+                    TrayEvent::OpenUpdates => {
+                        app.restore_from_tray(cx);
+                        app.navigate(Screen::Updates, cx);
+                    }
+                    TrayEvent::OpenQueue => {
+                        app.restore_from_tray(cx);
+                        app.navigate(Screen::Queue, cx);
+                    }
                     TrayEvent::CheckUpdates => {
                         app.restore_from_tray(cx);
                         app.navigate(Screen::Updates, cx);
@@ -2380,15 +2400,18 @@ impl AltairApp {
             UpdateMode::Manual => {}
             UpdateMode::Notify => {
                 let count = pending.len();
-                self.notify_user(
+                self.notify_user_for(
                     "Updates Available",
                     &format!("{count} app update(s) ready in Updates."),
+                    NotificationTarget::Updates,
                     cx,
                 );
             }
             UpdateMode::SilentAuto => {
                 let is_elevated = altair_pm::is_running_elevated();
+                let auto_elevate = self.state.settings.auto_elevate_admin_packages;
                 let mut to_queue = Vec::new();
+                let mut elevated_batch: Vec<QueueTask> = Vec::new();
                 let mut skipped_running = 0usize;
                 let mut skipped_admin = 0usize;
                 for app in pending {
@@ -2412,12 +2435,34 @@ impl AltairApp {
                         skipped_running += 1;
                         continue;
                     }
-                    if !is_elevated && app.likely_requires_admin() {
-                        skipped_admin += 1;
-                        continue;
-                    }
                     let prev_ver =
                         (!app.installed_version.is_empty()).then(|| app.installed_version.clone());
+                    let needs_admin = !is_elevated
+                        && app.likely_requires_admin()
+                        && !matches!(app.source, PackageSourceKind::Scoop);
+                    if needs_admin {
+                        if auto_elevate {
+                            elevated_batch.push(QueueTask {
+                                id: 0,
+                                app_slug: app.catalog_slug.clone(),
+                                app_name: app.name.clone(),
+                                package_id: pkg_id,
+                                source: app.source,
+                                kind: QueueTaskKind::Update,
+                                status: QueueTaskStatus::Queued,
+                                progress: 0.0,
+                                speed_mbps: None,
+                                logs: Vec::new(),
+                                error: None,
+                                previous_version: prev_ver,
+                                created_at: Utc::now(),
+                                finished_at: None,
+                            });
+                        } else {
+                            skipped_admin += 1;
+                        }
+                        continue;
+                    }
                     to_queue.push((
                         app.catalog_slug.clone(),
                         app.name.clone(),
@@ -2427,7 +2472,8 @@ impl AltairApp {
                         app.install_scope,
                     ));
                 }
-                let queued = to_queue.len();
+                let queued = to_queue.len() + elevated_batch.len();
+                let admin_queued = elevated_batch.len();
                 for (slug, name, pkg_id, src, prev_ver, detected_scope) in to_queue {
                     self.enqueue_package_op_with_options(
                         slug,
@@ -2444,18 +2490,25 @@ impl AltairApp {
                         cx,
                     );
                 }
+                if !elevated_batch.is_empty() {
+                    self.enqueue_tasks_elevated_cx(elevated_batch, cx);
+                }
                 if queued > 0 || skipped_running > 0 || skipped_admin > 0 {
                     let mut parts = Vec::new();
                     if queued > 0 {
-                        parts.push(format!("queued {queued} app(s)"));
+                        if admin_queued > 0 {
+                            parts.push(format!(
+                                "queued {queued} app(s) ({admin_queued} via Admin UAC)"
+                            ));
+                        } else {
+                            parts.push(format!("queued {queued} app(s)"));
+                        }
                     }
                     if skipped_running > 0 {
                         parts.push(format!("skipped {skipped_running} running"));
                     }
                     if skipped_admin > 0 {
-                        parts.push(format!(
-                            "skipped {skipped_admin} All-Users MSI needing Admin UAC"
-                        ));
+                        parts.push(format!("skipped {skipped_admin} requiring Admin UAC"));
                     }
                     let msg = format!("Auto-update {}.", parts.join("; "));
                     self.set_status_banner(msg.clone(), cx);
@@ -2466,7 +2519,7 @@ impl AltairApp {
                         None,
                         &msg,
                     );
-                    self.notify_user("Auto-Update", &msg, cx);
+                    self.notify_user_for("Auto-Update", &msg, NotificationTarget::Updates, cx);
                 }
             }
         }
@@ -3159,8 +3212,19 @@ impl AltairApp {
         .detach();
     }
 
-    /// Shows an in-app toast when Altair is open in the foreground, or a Windows notification when in the background.
+    /// Shows an in-app toast when Altair is open in the foreground, or a clickable Windows notification when in the background.
     pub fn notify_user(&mut self, title: &str, message: &str, cx: &mut Context<Self>) {
+        self.notify_user_for(title, message, NotificationTarget::Home, cx);
+    }
+
+    /// Shows an in-app toast or a clickable Windows notification targeting a specific screen when activated.
+    pub fn notify_user_for(
+        &mut self,
+        title: &str,
+        message: &str,
+        target: NotificationTarget,
+        cx: &mut Context<Self>,
+    ) {
         if !self.state.settings.toast_notifications {
             return;
         }
@@ -3170,7 +3234,7 @@ impl AltairApp {
             .unwrap_or(false);
         if in_foreground {
             self.push_toast(Some(title), message, None, cx);
-        } else if !crate::notifications::show_windows_toast(title, message) {
+        } else if !crate::notifications::show_windows_toast_for(title, message, target) {
             self.tray.show_notification(title, message);
         }
     }
@@ -3187,7 +3251,11 @@ impl AltairApp {
             Some(ToastLevel::Success),
             cx,
         );
-        if !crate::notifications::show_windows_toast("Altair App Store", &msg) {
+        if !crate::notifications::show_windows_toast_for(
+            "Altair App Store",
+            &msg,
+            NotificationTarget::Home,
+        ) {
             self.tray.show_notification("Altair App Store", &msg);
         }
     }
@@ -3749,13 +3817,16 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_package_op(
-            Some(app.slug.clone()),
-            app.name.clone(),
-            package_id,
-            source,
-            QueueTaskKind::Install,
-            false,
+        self.enqueue_detected_installs(
+            vec![PendingInstallItem {
+                app_slug: Some(app.slug.clone()),
+                app_name: app.name.clone(),
+                package_id,
+                source,
+                no_admin_required: app.no_admin_required,
+                custom_args: None,
+                version: None,
+            }],
             window,
             cx,
         );
@@ -3785,6 +3856,23 @@ impl AltairApp {
             );
             return;
         };
+
+        if !interactive {
+            self.enqueue_detected_installs(
+                vec![PendingInstallItem {
+                    app_slug: Some(app.slug.clone()),
+                    app_name: app.name.clone(),
+                    package_id: pkg_id,
+                    source,
+                    no_admin_required: app.no_admin_required,
+                    custom_args: None,
+                    version: None,
+                }],
+                window,
+                cx,
+            );
+            return;
+        }
 
         self.enqueue_package_op(
             Some(app.slug.clone()),
@@ -3900,6 +3988,23 @@ impl AltairApp {
             (!v.is_empty()).then_some(v)
         };
         let version = self.state.selected_install_version.clone();
+
+        if !interactive && custom_loc.is_none() {
+            self.enqueue_detected_installs(
+                vec![PendingInstallItem {
+                    app_slug: Some(app.slug),
+                    app_name: app.name,
+                    package_id: pkg_id,
+                    source,
+                    no_admin_required: app.no_admin_required,
+                    custom_args,
+                    version,
+                }],
+                window,
+                cx,
+            );
+            return;
+        }
 
         self.enqueue_package_op_with_options(
             Some(app.slug),
@@ -4266,8 +4371,9 @@ impl AltairApp {
                                     Err(e) => {
                                         failed += 1;
                                         last_error = Some(format!(
-                                            "{} failed for {name}: {e}",
-                                            kind.label()
+                                            "{} failed for {name}: {}",
+                                            kind.label(),
+                                            concise_error(e)
                                         ));
                                     }
                                 }
@@ -4355,7 +4461,12 @@ impl AltairApp {
                 app.set_status_banner(summary.clone(), cx);
                 app.sync_tray_status();
                 app.refresh_installed_inventory(false, cx);
-                app.notify_user("Altair Admin Retry", &summary, cx);
+                app.notify_user_for(
+                    "Altair Admin Retry",
+                    &summary,
+                    NotificationTarget::Queue,
+                    cx,
+                );
                 cx.notify();
             });
         })
@@ -4755,8 +4866,9 @@ impl AltairApp {
                                             app.refresh_installed_inventory(false, cx);
                                         }
                                         Err(e) => {
+                                            let short = concise_error(e);
                                             let msg = format!(
-                                                "{} failed for {app_name}: {e}",
+                                                "{} failed for {app_name}: {short}",
                                                 kind.label()
                                             );
                                             app.log_audit(
@@ -4775,8 +4887,13 @@ impl AltairApp {
                                 app.sync_tray_status();
                             });
                             if let Some(msg) = toast_msg {
+                                let target = if kind == QueueTaskKind::Update {
+                                    NotificationTarget::Updates
+                                } else {
+                                    NotificationTarget::Queue
+                                };
                                 let _ = this.update(cx, |app, cx| {
-                                    app.notify_user("Altair App Store", &msg, cx);
+                                    app.notify_user_for("Altair App Store", &msg, target, cx);
                                 });
                             }
                             break;
@@ -4811,50 +4928,59 @@ impl AltairApp {
                 let active = self.state.screen == target;
                 let is_updates = target == Screen::Updates;
                 let v = view.clone();
-                let item = SidebarMenuItem::new(label)
+                let mut item = SidebarMenuItem::new(label)
                     .icon(icon)
                     .active(active)
                     .on_click(move |_, _, cx| {
                         let scr = target.clone();
                         v.update(cx, |app, cx| app.navigate(scr, cx));
                     });
+                let mut show_red_dot = false;
                 if let Some(count) = badge
                     && count > 0
                 {
-                    item.suffix(move |_, cx| {
-                        let text = if count > 99 {
-                            "99+".to_string()
-                        } else {
-                            count.to_string()
-                        };
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_center()
-                            .h(px(20.0))
-                            .min_w(px(20.0))
-                            .px_1p5()
-                            .mr_0p5()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgba(0xFF_FF_FF_2A))
-                            .bg(if is_updates {
-                                rgb(0xDC_26_26).into()
+                    if is_updates {
+                        show_red_dot = true;
+                    }
+                    if !collapsed {
+                        item = item.suffix(move |_, cx| {
+                            let text = if count > 99 {
+                                "99+".to_string()
                             } else {
-                                cx.theme().primary
-                            })
-                            .child(
-                                div()
-                                    .text_color(rgb(0xFF_FF_FF))
-                                    .text_xs()
-                                    .font_bold()
-                                    .line_height(relative(1.0))
-                                    .child(text),
-                            )
-                    })
-                } else {
-                    item
+                                count.to_string()
+                            };
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .h(px(20.0))
+                                .min_w(px(20.0))
+                                .px_1p5()
+                                .mr_0p5()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgba(0xFF_FF_FF_2A))
+                                .bg(if is_updates {
+                                    rgb(0xDC_26_26).into()
+                                } else {
+                                    cx.theme().primary
+                                })
+                                .child(
+                                    div()
+                                        .text_color(rgb(0xFF_FF_FF))
+                                        .text_xs()
+                                        .font_bold()
+                                        .line_height(relative(1.0))
+                                        .child(text),
+                                )
+                        });
+                    }
+                }
+                AltairSidebarItem {
+                    item,
+                    collapsed,
+                    show_red_dot,
                 }
             };
 
@@ -4906,7 +5032,7 @@ impl AltairApp {
             }))
             .child(
                 SidebarGroup::new("Storefront").child(
-                    SidebarMenu::new()
+                    AltairSidebarMenu::new()
                         .child(nav_item(
                             "Discover",
                             IconName::LayoutDashboard,
@@ -4924,7 +5050,7 @@ impl AltairApp {
             )
             .child(
                 SidebarGroup::new("System").child(
-                    SidebarMenu::new()
+                    AltairSidebarMenu::new()
                         .child(nav_item(
                             "Library",
                             IconName::FolderOpen,
@@ -4954,7 +5080,7 @@ impl AltairApp {
             )
             .child(
                 SidebarGroup::new("Altair").child(
-                    SidebarMenu::new()
+                    AltairSidebarMenu::new()
                         .child(nav_item(
                             "Changelog",
                             IconName::Sparkles,
@@ -5025,6 +5151,9 @@ impl AltairApp {
             )
         };
 
+        let search_width = self.state.settings.search_bar_width;
+        let full_search = search_width == SearchBarWidth::FullWidth;
+
         TitleBar::new()
             .h(px(44.0))
             .child(
@@ -5035,8 +5164,8 @@ impl AltairApp {
                     // Left wing: logo + app name + DEV indicator (in debug) + Sponsor button
                     .child(
                         h_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .when(!full_search, |this| this.flex_1().min_w_0())
+                            .when(full_search, |this| this.flex_shrink_0())
                             .gap_2p5()
                             .items_center()
                             .child(altair_logo(22.0))
@@ -5066,12 +5195,16 @@ impl AltairApp {
                                 ),
                             ),
                     )
-                    // Center: centered search input
+                    // Center: configurable search input width
                     .child(
                         div()
-                            .w(px(360.0))
-                            .max_w(px(440.0))
-                            .flex_shrink_0()
+                            .map(|d| match search_width {
+                                SearchBarWidth::Compact => d.w(px(360.0)).max_w(px(440.0)).flex_shrink(1.0),
+                                SearchBarWidth::Comfortable => {
+                                    d.w(px(520.0)).max_w(px(580.0)).flex_shrink(1.0)
+                                }
+                                SearchBarWidth::FullWidth => d.flex_1().min_w(px(220.0)),
+                            })
                             .occlude()
                             .child(
                                 Input::new(&self.search_input)
@@ -5082,8 +5215,8 @@ impl AltairApp {
                     // Right wing: Self-Update CTA (when available/ready) + Commands + Refresh
                     .child(
                         h_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .when(!full_search, |this| this.flex_1().min_w_0())
+                            .when(full_search, |this| this.flex_shrink_0())
                             .justify_end()
                             .gap_1p5()
                             .items_center()
@@ -5300,6 +5433,107 @@ impl AltairApp {
                         ),
                 )
                 .into_any_element(),
+        )
+    }
+}
+
+#[derive(Clone)]
+struct AltairSidebarItem {
+    item: SidebarMenuItem,
+    collapsed: bool,
+    show_red_dot: bool,
+}
+
+impl gpui_kit::base::component_traits::Collapsible for AltairSidebarItem {
+    fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
+        self.item = self.item.collapsed(collapsed);
+        self
+    }
+}
+
+impl SidebarItem for AltairSidebarItem {
+    fn render(
+        self,
+        id: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        let rendered = SidebarItem::render(self.item, id, window, cx).into_any_element();
+        if self.collapsed && self.show_red_dot {
+            div()
+                .relative()
+                .w_full()
+                .child(rendered)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(5.0))
+                        .right(px(6.0))
+                        .size(px(9.0))
+                        .rounded_full()
+                        .bg(rgb(0xDC_26_26))
+                        .border_1()
+                        .border_color(cx.theme().sidebar),
+                )
+                .into_any_element()
+        } else {
+            rendered
+        }
+    }
+}
+
+#[derive(Clone)]
+struct AltairSidebarMenu {
+    items: Vec<AltairSidebarItem>,
+    collapsed: bool,
+}
+
+impl AltairSidebarMenu {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            collapsed: false,
+        }
+    }
+
+    fn child(mut self, item: AltairSidebarItem) -> Self {
+        self.items.push(item);
+        self
+    }
+}
+
+impl gpui_kit::base::component_traits::Collapsible for AltairSidebarMenu {
+    fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
+        self
+    }
+}
+
+impl SidebarItem for AltairSidebarMenu {
+    fn render(
+        self,
+        id: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        use gpui_kit::base::component_traits::Collapsible as _;
+        let base_id = id.into();
+        v_flex().id(base_id.clone()).gap_2().w_full().children(
+            self.items.into_iter().enumerate().map(|(ix, item)| {
+                let item_id = SharedString::from(format!("{base_id}-{ix}"));
+                item.collapsed(self.collapsed)
+                    .render(item_id, window, cx)
+                    .into_any_element()
+            }),
         )
     }
 }

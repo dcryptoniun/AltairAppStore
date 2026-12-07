@@ -8,6 +8,7 @@ pub mod export;
 pub mod github;
 pub mod guards;
 pub mod powershell;
+pub mod process;
 pub mod provider;
 pub mod registry;
 pub mod scheduler;
@@ -31,14 +32,18 @@ pub use guards::{
     is_in_quiet_hours, running_process_names,
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
-pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
+pub use process::{validate_package_identifier, validate_scoop_target};
+pub use provider::{
+    InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError, concise_error,
+};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
 pub use scoop::ScoopProvider;
 pub use self_update::{
     SelfUpdateRelease, check_for_altair_update, cleanup_self_update_leftovers,
     download_and_verify_self_update, install_downloaded_update_and_relaunch, is_newer_version,
-    parse_semver_tuple, parse_sha256sums_for, pick_self_update_asset, verify_sha256_bytes,
+    parse_semver, parse_semver_tuple, parse_sha256sums_for, pick_self_update_asset,
+    validate_release_asset_url, verify_sha256_bytes,
 };
 pub use startup::{
     build_run_command, is_launch_at_login_registered, is_running_elevated,

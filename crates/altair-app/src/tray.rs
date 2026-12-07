@@ -9,6 +9,8 @@ use tokio::sync::mpsc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayEvent {
     ShowWindow,
+    OpenUpdates,
+    OpenQueue,
     CheckUpdates,
     UpdateAll,
     QuitApp,
@@ -215,8 +217,10 @@ pub fn hide_main_window(_hwnd_val: isize) {}
 #[cfg(windows)]
 pub fn restore_main_window(hwnd_val: isize, mode: WindowModeState) {
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsIconic, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SetForegroundWindow, ShowWindow,
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SW_RESTORE,
+        SW_SHOW, SW_SHOWMAXIMIZED, SetForegroundWindow, ShowWindow,
     };
 
     if hwnd_val != 0 {
@@ -230,7 +234,21 @@ pub fn restore_main_window(hwnd_val: isize, mode: WindowModeState) {
             } else {
                 let _ = ShowWindow(hwnd, SW_SHOW);
             }
+            let fg = GetForegroundWindow();
+            let cur_tid = GetCurrentThreadId();
+            let fg_tid = if !fg.is_invalid() {
+                GetWindowThreadProcessId(fg, None)
+            } else {
+                0
+            };
+            let attached = fg_tid != 0
+                && fg_tid != cur_tid
+                && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
+            let _ = BringWindowToTop(hwnd);
             let _ = SetForegroundWindow(hwnd);
+            if attached {
+                let _ = AttachThreadInput(fg_tid, cur_tid, false);
+            }
         }
     }
 }
@@ -583,7 +601,13 @@ mod win32 {
                 return Action::ReAdd(state.nid);
             }
             if state.show_window_msg != 0 && msg == state.show_window_msg {
-                let _ = state.tx.send(TrayEvent::ShowWindow);
+                use crate::notifications::NotificationTarget;
+                let ev = match NotificationTarget::from_wparam(wparam.0) {
+                    NotificationTarget::Updates => TrayEvent::OpenUpdates,
+                    NotificationTarget::Queue => TrayEvent::OpenQueue,
+                    NotificationTarget::Home => TrayEvent::ShowWindow,
+                };
+                let _ = state.tx.send(ev);
                 return Action::Handled;
             }
 
