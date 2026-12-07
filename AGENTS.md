@@ -46,4 +46,5 @@ cargo test --workspace
 cargo build -p altair-app
 python .github/scripts/release_helper.py test
 python .github/scripts/release_helper.py check
+python .github/scripts/release_helper.py notes --if-present
 ```
