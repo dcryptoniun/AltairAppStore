@@ -197,13 +197,14 @@ mod win32 {
         NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW, Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, GetCursorPos, GetMessageW, HICON, IDI_APPLICATION, IMAGE_ICON,
-        LR_DEFAULTCOLOR, LR_SHARED, LoadIconW, LoadImageW, MF_SEPARATOR, MF_STRING, MSG,
-        PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-        SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-        TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-        WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+        AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+        DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON,
+        IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadIconW, LoadImageW,
+        MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
+        RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
+        TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+        WS_OVERLAPPED,
     };
     use windows::core::PCWSTR;
 
@@ -220,6 +221,7 @@ mod win32 {
         tx: UnboundedSender<TrayEvent>,
         out_queue: Arc<Mutex<VecDeque<TrayOutMsg>>>,
         taskbar_created_msg: u32,
+        show_window_msg: u32,
     }
 
     thread_local! {
@@ -287,10 +289,12 @@ mod win32 {
         unsafe {
             let hmodule = GetModuleHandleW(None).unwrap_or_default();
             let hinst = HINSTANCE::from(hmodule);
-            let class_name = utf16_null("AltairTrayWindowClass");
-            let window_title = utf16_null("Altair Tray");
+            let class_name = utf16_null(crate::single_instance::TRAY_WINDOW_CLASS_NAME);
+            let window_title = utf16_null(crate::single_instance::TRAY_WINDOW_TITLE);
             let taskbar_msg_name = utf16_null("TaskbarCreated");
             let taskbar_created_msg = RegisterWindowMessageW(PCWSTR(taskbar_msg_name.as_ptr()));
+            let show_msg_name = utf16_null(crate::single_instance::SHOW_WINDOW_MSG_NAME);
+            let show_window_msg = RegisterWindowMessageW(PCWSTR(show_msg_name.as_ptr()));
 
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -319,6 +323,10 @@ mod win32 {
             };
 
             hwnd_out.store(hwnd.0 as isize, Ordering::Relaxed);
+            if show_window_msg != 0 {
+                // Allow a standard-user secondary launch to signal an elevated primary instance.
+                let _ = ChangeWindowMessageFilterEx(hwnd, show_window_msg, MSGFLT_ALLOW, None);
+            }
 
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -329,7 +337,14 @@ mod win32 {
                 hIcon: load_app_tray_icon(hinst),
                 ..Default::default()
             };
-            copy_utf16_into(&mut nid.szTip, "Altair App Store");
+            copy_utf16_into(
+                &mut nid.szTip,
+                if cfg!(debug_assertions) {
+                    "Altair App Store [DEV]"
+                } else {
+                    "Altair App Store"
+                },
+            );
 
             let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
@@ -340,6 +355,7 @@ mod win32 {
                     tx,
                     out_queue,
                     taskbar_created_msg,
+                    show_window_msg,
                 });
             });
 
@@ -386,6 +402,10 @@ mod win32 {
 
             if state.taskbar_created_msg != 0 && msg == state.taskbar_created_msg {
                 return Action::ReAdd(state.nid);
+            }
+            if state.show_window_msg != 0 && msg == state.show_window_msg {
+                let _ = state.tx.send(TrayEvent::ShowWindow);
+                return Action::Handled;
             }
 
             match msg {
@@ -487,9 +507,17 @@ mod win32 {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
             };
-            let lbl_show = utf16_null("Open Altair App Store");
+            let lbl_show = utf16_null(if cfg!(debug_assertions) {
+                "Open Altair App Store [DEV]"
+            } else {
+                "Open Altair App Store"
+            });
             let lbl_upd = utf16_null("Check for Updates");
-            let lbl_quit = utf16_null("Quit Altair");
+            let lbl_quit = utf16_null(if cfg!(debug_assertions) {
+                "Quit Altair [DEV]"
+            } else {
+                "Quit Altair"
+            });
 
             let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW, PCWSTR(lbl_show.as_ptr()));
             let _ = AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, PCWSTR(lbl_upd.as_ptr()));

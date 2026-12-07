@@ -267,7 +267,9 @@ pub fn install_downloaded_update_and_relaunch(
             let _ = fs::rename(&staged_old, &current_exe);
             return Err(err).context("Could not swap new portable altair.exe into place");
         }
-        Command::new(&current_exe).arg("--open-window").spawn()?;
+        Command::new(&current_exe)
+            .args(["--open-window", "--relaunch"])
+            .spawn()?;
         return Ok(());
     }
 
@@ -282,7 +284,9 @@ pub fn install_downloaded_update_and_relaunch(
             let _ = fs::rename(&staged_old, &current_exe);
             return Err(err.into());
         }
-        Command::new(&current_exe).arg("--open-window").spawn()?;
+        Command::new(&current_exe)
+            .args(["--open-window", "--relaunch"])
+            .spawn()?;
         return Ok(());
     }
 

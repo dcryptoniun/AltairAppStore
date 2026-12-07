@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-07
+
+### Added
+- **Ignored Updates & Skipped Versions Manager (`updates.rs`, `library.rs`, `detail.rs`, `settings.rs`, `app.rs`):** Added full visibility and one-click restore controls for ignored packages and skipped versions across **Updates** (`Ignored / Skipped` toggle panel + empty-state shortcut), **Settings → Updates & Guards** (`Ignored Updates & Skipped Versions` list including uninstalled package IDs and `Restore All`), **Library** (`Ignored` filter chip, `Ignored` badge, and `Unignore` button), and **App Detail** (`Pin`/`Unpin`, `Ignore Updates`/`Unignore Updates`, and `Clear Skip` controls with header badges), plus status banner feedback and audit log tracking.
+- **Auto-Dismissing Top Status Banner with Visual Countdown & Timer Setting (`altair-core`, `state.rs`, `app.rs`, `views/settings.rs`):** Added a timed, hover-pausable top status banner with a live bottom countdown progress strip and a **Top Banner Timer** setting (`4s`, `6s`, `8s`, `12s`, or `Manual Only`), while keeping failure banners with an actionable **Retry Failed as Admin** button pinned until dismissed or retried.
+- **Debug vs. Release Build Visual & Profile Isolation (`altair-core`, `altair-pm`, `altair-app`, `assets/icons/altair-dev.*`):** Separated Debug builds from installed Release builds with distinct `altair-dev.ico` / `altair-dev.png` amber `DEV` badge icons, TitleBar/Sidebar/Tray `DEV` indicators, isolated `%LocalAppData%\com.dc.AltairDev` (`./data-dev` in portable mode) paths, and scoped Windows AUMID (`com.dc.Altair.Dev`), startup (`AltairAppStoreDev`), and scheduler task names.
+- **Persistent Audit Logs Page & Sidebar Entry (`altair-core/src/audit.rs`, `views/logs.rs`, `app.rs`):** Added a dedicated **Logs** page (`Screen::Logs`, `Ctrl+8`) backed by `<data_dir>/logs/audit.jsonl` recording app lifecycle events, settings updates, package installs/updates/uninstalls, pins/ignores/skips, failures, and dependency checks with category filters, live search, and `.txt`/`.jsonl` export.
+- **Activity Queue Auto-Removal Interval (`altair-core`, `state.rs`, `views/settings.rs`):** Added independent `queue_auto_clear_minutes` (`Off`, `5m`, `15m`, `30m`, `1h`, `24h`) and `queue_auto_clear_scope` (`Completed Only` vs `All Finished`) settings to periodically prune finished Activity Queue items without touching persistent Audit Logs.
+- **System Package Manager Dependency Checker & Installer/Updater (`altair-pm/src/deps.rs`, `views/settings.rs`, `app.rs`):** Concurrently detects installed status, versions, and executable paths for **WinGet**, **Scoop**, **Chocolatey**, and **Git**, offering one-click **Install** / **Update** / **Check Dependencies** controls in Settings plus a global alert banner if WinGet is missing.
+- **Hover Tooltips Everywhere (`components.rs`, `app.rs`, `views/*.rs`):** Added descriptive hover tooltips across TitleBar actions, Sidebar controls, App Cards, category/filter chips, Library/Updates/Queue/Detail controls, and Settings tabs.
+
+### Changed
+- **Tabbed Settings & Sticky Page Headers (`views/settings.rs`, `components.rs`, `app.rs`, `views/*.rs`):** Reorganized Settings into 6 focused tabs (**General & Tray**, **Appearance**, **Updates & Guards**, **Packages & Dependencies**, **Logs & Queue**, **Shortcuts**) and refactored page layouts with a shared `sticky_page(...)` wrapper so top headers, category chips, filter bars, and bulk toolbars stay pinned while scrolling.
+
+### Fixed
+- **Single-Instance Launch Guard & Existing Window Activation (`single_instance.rs`, `main.rs`, `tray.rs`, `startup.rs`, `self_update.rs`):** Enforced one GUI instance per build profile (keeping Debug `[DEV]` and Release builds independent) using a named Win32 mutex; secondary launches signal the running tray HWND (`ChangeWindowMessageFilterEx` UIPI-safe) to restore and foreground the existing window instead of opening duplicate windows or tray icons, while intentional `--relaunch` flows (`Run as Admin`, self-update) hand off cleanly and `--background-check` skips duplicate work if the GUI is active.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
@@ -107,7 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.2.0...v0.3.0

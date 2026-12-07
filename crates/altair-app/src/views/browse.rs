@@ -1,5 +1,7 @@
 use crate::app::AltairApp;
-use crate::components::{CardAction, filter_chip, loading_banner, render_app_card};
+use crate::components::{
+    CardAction, filter_chip_with_hint, loading_banner, render_app_card, sticky_page,
+};
 use crate::state::AltairState;
 use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
@@ -25,8 +27,8 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
     let v_sync = view.clone();
     let v_refresh = view.clone();
 
-    v_flex()
-        .gap_4()
+    let header = v_flex()
+        .gap_3()
         .w_full()
         .when(state.syncing_index, |this| {
             this.child(loading_banner(
@@ -95,6 +97,7 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                                 } else {
                                     "Refresh"
                                 })
+                                .tooltip("Rescan installed Windows apps & update states")
                                 .on_click(move |_, _, cx| {
                                     v_refresh.update(cx, |app, cx| {
                                         app.refresh_installed_inventory(true, cx);
@@ -112,6 +115,7 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                                 } else {
                                     "Sync WinGet Index (source2)"
                                 })
+                                .tooltip("Download & index the full WinGet source2.msix SQLite repository")
                                 .on_click(move |_, window, cx| {
                                     v_sync.update(cx, |app, cx| {
                                         app.sync_winget_index(window, cx);
@@ -128,6 +132,7 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                                     CatalogSort::Alphabetical => "Sort: A–Z",
                                     CatalogSort::RecentlyUpdated => "Sort: Updated",
                                 })
+                                .tooltip("Cycle sort order: Popular → Alphabetical → Updated")
                                 .on_click(move |_, _, cx| {
                                     v_sort.update(cx, |app, cx| {
                                         app.state.browse_sort = match app.state.browse_sort {
@@ -149,11 +154,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
             h_flex()
                 .gap_1p5()
                 .flex_wrap()
-                .child(filter_chip(
+                .child(filter_chip_with_hint(
                     "cat-all",
                     "All",
                     state.browse_category.is_none(),
                     None,
+                    Some("Show apps from every category"),
                     cx,
                     {
                         let v = view.clone();
@@ -170,11 +176,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                     let count = state.category_counts.get(&cat).copied().unwrap_or(0);
                     let active = state.browse_category == Some(cat);
                     let v = view.clone();
-                    filter_chip(
+                    filter_chip_with_hint(
                         &format!("cat-{}", cat.slug()),
                         &format!("{} ({count})", cat.short_name()),
                         active,
                         None,
+                        Some(cat.display_name()),
                         cx,
                         move |_, cx| {
                             v.update(cx, |app, cx| {
@@ -197,11 +204,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                 .bg(cx.theme().popover)
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(filter_chip(
+                .child(filter_chip_with_hint(
                     "flt-foss",
                     "Open Source Only",
                     state.filter_foss,
                     Some(IconName::ShieldCheck),
+                    Some("Show only free & open-source packages"),
                     cx,
                     move |_, cx| {
                         v_foss.update(cx, |app, cx| {
@@ -211,11 +219,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                         });
                     },
                 ))
-                .child(filter_chip(
+                .child(filter_chip_with_hint(
                     "flt-portable",
                     "Portable Available",
                     state.filter_portable,
                     Some(IconName::Package),
+                    Some("Apps available as portable / Scoop builds without full installation"),
                     cx,
                     move |_, cx| {
                         v_port.update(cx, |app, cx| {
@@ -225,11 +234,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                         });
                     },
                 ))
-                .child(filter_chip(
+                .child(filter_chip_with_hint(
                     "flt-noadmin",
                     "No Admin Required",
                     state.filter_no_admin,
                     None,
+                    Some("Apps that install per-user cleanly without UAC prompts"),
                     cx,
                     move |_, cx| {
                         v_noadmin.update(cx, |app, cx| {
@@ -239,11 +249,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                         });
                     },
                 ))
-                .child(filter_chip(
+                .child(filter_chip_with_hint(
                     "flt-verified",
                     "Verified",
                     state.filter_verified,
                     Some(IconName::Check),
+                    Some("Filter to verified official publisher entries"),
                     cx,
                     move |_, cx| {
                         v_verified.update(cx, |app, cx| {
@@ -253,11 +264,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                         });
                     },
                 ))
-                .child(filter_chip(
+                .child(filter_chip_with_hint(
                     "flt-raw",
                     "Search All Sources (WinGet Index)",
                     state.browse_raw_sources,
                     Some(IconName::Globe),
+                    Some("Include raw source2.msix & live WinGet packages beyond the curated storefront"),
                     cx,
                     move |_, cx| {
                         v_raw.update(cx, |app, cx| {
@@ -272,12 +284,12 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                     view.clone(),
                     cx,
                 )),
-        )
-        // Responsive Grid
-        .child(if state.browse_results.is_empty() {
-            let live_q = state.search_text.trim().to_string();
-            let v_live = view.clone();
-            div()
+        );
+
+    let body = if state.browse_results.is_empty() {
+        let live_q = state.search_text.trim().to_string();
+        let v_live = view.clone();
+        div()
                 .p_10()
                 .rounded(px(12.0))
                 .bg(cx.theme().popover)
@@ -323,44 +335,46 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                     )
                 })
                 .into_any_element()
-        } else {
-            div()
-                .grid()
-                .grid_cols(3)
-                .gap_3()
-                .children(state.browse_results.iter().map(|app| {
-                    let installed = state.find_installed_for_app(app);
-                    let active_task = state.active_task_for_app(app);
-                    let slug_open = app.slug.clone();
-                    let slug_act = app.slug.clone();
-                    let v_open = view.clone();
-                    let v_act = view.clone();
-                    render_app_card(
-                        "browse",
-                        app,
-                        state.icon_paths.get(&app.slug).map(|p| p.as_path()),
-                        installed,
-                        active_task,
-                        compact,
-                        cx,
-                        move |_, cx| {
-                            let s = slug_open.clone();
-                            v_open.update(cx, |this, cx| this.open_app_detail(&s, cx));
-                        },
-                        move |action, window, cx| {
-                            let s = slug_act.clone();
-                            v_act.update(cx, |this, cx| match action {
-                                CardAction::OpenDetail => this.open_app_detail(&s, cx),
-                                CardAction::Install => {
-                                    this.enqueue_install_by_slug(&s, false, false, window, cx)
-                                }
-                                CardAction::Update => this.enqueue_upgrade_by_slug(&s, window, cx),
-                            });
-                        },
-                    )
-                }))
-                .into_any_element()
-        })
+    } else {
+        div()
+            .grid()
+            .grid_cols(3)
+            .gap_3()
+            .children(state.browse_results.iter().map(|app| {
+                let installed = state.find_installed_for_app(app);
+                let active_task = state.active_task_for_app(app);
+                let slug_open = app.slug.clone();
+                let slug_act = app.slug.clone();
+                let v_open = view.clone();
+                let v_act = view.clone();
+                render_app_card(
+                    "browse",
+                    app,
+                    state.icon_paths.get(&app.slug).map(|p| p.as_path()),
+                    installed,
+                    active_task,
+                    compact,
+                    cx,
+                    move |_, cx| {
+                        let s = slug_open.clone();
+                        v_open.update(cx, |this, cx| this.open_app_detail(&s, cx));
+                    },
+                    move |action, window, cx| {
+                        let s = slug_act.clone();
+                        v_act.update(cx, |this, cx| match action {
+                            CardAction::OpenDetail => this.open_app_detail(&s, cx),
+                            CardAction::Install => {
+                                this.enqueue_install_by_slug(&s, false, false, window, cx)
+                            }
+                            CardAction::Update => this.enqueue_upgrade_by_slug(&s, window, cx),
+                        });
+                    },
+                )
+            }))
+            .into_any_element()
+    };
+
+    sticky_page(header, body, cx)
 }
 
 fn render_source_cycle_chip(
@@ -376,11 +390,12 @@ fn render_source_cycle_chip(
         Some(PackageSourceKind::GitHub) => "Source: GitHub",
         Some(PackageSourceKind::Unknown) => "Source: All",
     };
-    filter_chip(
+    filter_chip_with_hint(
         "flt-src",
         label,
         current.is_some(),
         None,
+        Some("Cycle package source filter (WinGet, Scoop, GitHub, Chocolatey)"),
         cx,
         move |_, cx| {
             view.update(cx, |app, cx| {

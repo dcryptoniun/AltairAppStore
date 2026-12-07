@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{altair_logo, badge_pill};
+use crate::components::{altair_logo, badge_pill, sticky_page};
 use crate::state::{AltairState, SelfUpdateStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -95,135 +95,128 @@ pub fn render_changelog(state: &AltairState, view: Entity<AltairApp>, cx: &App) 
     let v_dl = view.clone();
     let v_inst = view.clone();
 
-    v_flex()
-        .gap_5()
-        .w_full()
-        // Self-Update Hero Card
+    let header = div()
+        .p_6()
+        .rounded(px(16.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().primary.opacity(0.4))
         .child(
-            div()
-                .p_6()
-                .rounded(px(16.0))
-                .bg(cx.theme().popover)
-                .border_1()
-                .border_color(cx.theme().primary.opacity(0.4))
+            v_flex()
+                .gap_3()
                 .child(
-                    v_flex()
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
                         .gap_3()
                         .child(
                             h_flex()
-                                .justify_between()
-                                .items_center()
-                                .flex_wrap()
                                 .gap_3()
+                                .items_center()
+                                .child(altair_logo(44.0))
                                 .child(
-                                    h_flex()
-                                        .gap_3()
-                                        .items_center()
-                                        .child(altair_logo(44.0))
+                                    v_flex()
+                                        .gap_0p5()
                                         .child(
-                                            v_flex()
-                                                .gap_0p5()
-                                                .child(
-                                                    div()
-                                                        .text_xl()
-                                                        .font_bold()
-                                                        .text_color(cx.theme().foreground)
-                                                        .child("Altair Self-Update & Changelog"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(cx.theme().muted_foreground)
-                                                        .child(format!(
-                                                            "Running Altair v{} ({})",
-                                                            env!("CARGO_PKG_VERSION"),
-                                                            if state.paths.is_portable {
-                                                                "Portable Mode"
-                                                            } else {
-                                                                "Setup Install"
-                                                            }
-                                                        )),
-                                                ),
-                                        ),
-                                )
-                                .child(render_self_update_actions(
-                                    &state.self_update,
-                                    v_check,
-                                    v_dl,
-                                    v_inst,
-                                    cx,
-                                )),
-                        )
-                        .when_some(
-                            match &state.self_update {
-                                SelfUpdateStatus::Downloading { percent, .. } => Some(*percent),
-                                _ => None,
-                            },
-                            |this, pct| {
-                                this.child(
-                                    Progress::new("self-update-prog")
-                                        .loading(pct <= 0.5)
-                                        .value(pct),
-                                )
-                            },
-                        )
-                        .when_some(
-                            match &state.self_update {
-                                SelfUpdateStatus::Available(rel)
-                                | SelfUpdateStatus::ReadyToInstall { release: rel, .. }
-                                    if !rel.notes.trim().is_empty() =>
-                                {
-                                    Some((rel.tag_name.clone(), rel.notes.clone()))
-                                }
-                                _ => None,
-                            },
-                            |this, (tag, notes)| {
-                                this.child(
-                                    div()
-                                        .p_4()
-                                        .rounded(px(10.0))
-                                        .bg(cx.theme().secondary)
+                                            div()
+                                                .text_xl()
+                                                .font_bold()
+                                                .text_color(cx.theme().foreground)
+                                                .child("Altair Self-Update & Changelog"),
+                                        )
                                         .child(
-                                            v_flex()
-                                                .gap_1p5()
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_semibold()
-                                                        .text_color(cx.theme().accent)
-                                                        .child(format!("Release Notes for {tag}")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(cx.theme().foreground)
-                                                        .child(notes),
-                                                ),
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(format!(
+                                                    "Running Altair v{} ({})",
+                                                    env!("CARGO_PKG_VERSION"),
+                                                    if state.paths.is_portable {
+                                                        "Portable Mode"
+                                                    } else {
+                                                        "Setup Install"
+                                                    }
+                                                )),
                                         ),
-                                )
-                            },
+                                ),
                         )
-                        .when_some(
-                            match &state.self_update {
-                                SelfUpdateStatus::Failed(err) => Some(err.clone()),
-                                _ => None,
-                            },
-                            |this, err| {
-                                this.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().danger)
-                                        .child(format!("Self-update error: {err}")),
-                                )
-                            },
-                        ),
+                        .child(render_self_update_actions(
+                            &state.self_update,
+                            v_check,
+                            v_dl,
+                            v_inst,
+                            cx,
+                        )),
+                )
+                .when_some(
+                    match &state.self_update {
+                        SelfUpdateStatus::Downloading { percent, .. } => Some(*percent),
+                        _ => None,
+                    },
+                    |this, pct| {
+                        this.child(
+                            Progress::new("self-update-prog")
+                                .loading(pct <= 0.5)
+                                .value(pct),
+                        )
+                    },
+                )
+                .when_some(
+                    match &state.self_update {
+                        SelfUpdateStatus::Available(rel)
+                        | SelfUpdateStatus::ReadyToInstall { release: rel, .. }
+                            if !rel.notes.trim().is_empty() =>
+                        {
+                            Some((rel.tag_name.clone(), rel.notes.clone()))
+                        }
+                        _ => None,
+                    },
+                    |this, (tag, notes)| {
+                        this.child(
+                            div()
+                                .p_4()
+                                .rounded(px(10.0))
+                                .bg(cx.theme().secondary)
+                                .child(
+                                    v_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().accent)
+                                                .child(format!("Release Notes for {tag}")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().foreground)
+                                                .child(notes),
+                                        ),
+                                ),
+                        )
+                    },
+                )
+                .when_some(
+                    match &state.self_update {
+                        SelfUpdateStatus::Failed(err) => Some(err.clone()),
+                        _ => None,
+                    },
+                    |this, err| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(format!("Self-update error: {err}")),
+                        )
+                    },
                 ),
-        )
-        // Changelog Release Cards
-        .child(
-            v_flex()
-                .gap_4()
-                .children(sections.into_iter().map(|sec| {
+        );
+
+    let body = v_flex()
+        .gap_4()
+        .children(sections.into_iter().map(|sec| {
                     let badge_text = sec
                         .date
                         .as_deref()
@@ -309,9 +302,9 @@ pub fn render_changelog(state: &AltairState, view: Entity<AltairApp>, cx: &App) 
                                         }))
                                 })),
                         )
-                })),
-        )
-        .into_any_element()
+                }));
+
+    sticky_page(header, body, cx).into_any_element()
 }
 
 fn render_self_update_actions(

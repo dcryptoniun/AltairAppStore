@@ -1,11 +1,16 @@
 //! Core domain models, settings, theme definitions, and bundle formats for Altair App Store.
 
+pub mod audit;
 pub mod bundle;
 pub mod error;
 pub mod models;
 pub mod settings;
 pub mod theme;
 
+pub use audit::{
+    AuditCategory, AuditLevel, AuditLogEntry, MAX_AUDIT_ENTRIES, append_audit_entry,
+    clear_audit_log, format_audit_export_text, load_audit_entries,
+};
 pub use bundle::{
     AltairBundle, BundleAppEntry, BundleMeta, delete_custom_pack, load_custom_packs,
     sanitize_pack_slug, save_custom_pack,
@@ -17,8 +22,8 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
-    NotificationPlacement, SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule, WindowModeState,
-    WindowPlacementState,
+    NotificationPlacement, QueueAutoClearScope, SelfUpdateMode, TargetArch, UpdateMode,
+    UpdateSchedule, WindowModeState, WindowPlacementState, build_channel_label, is_debug_build,
 };
 pub use theme::{
     AltairThemeColors, AltairThemeDef, ThemePolarity, contrast_foreground_hex, normalize_hex_color,
@@ -173,5 +178,63 @@ mod tests {
         assert_eq!(normalize_hex_color("not-hex"), None);
         assert_eq!(contrast_foreground_hex("#22D3EE"), "#090D16");
         assert_eq!(contrast_foreground_hex("#4F46E5"), "#FFFFFF");
+        assert_eq!(parsed.sanitized_status_banner_duration(), Some(6));
+        assert_eq!(parsed.queue_auto_clear_minutes, 0);
+        assert_eq!(
+            parsed.queue_auto_clear_scope,
+            QueueAutoClearScope::CompletedOnly
+        );
+
+        let mut manual_banner = parsed;
+        manual_banner.status_banner_duration_secs = 0;
+        assert_eq!(manual_banner.sanitized_status_banner_duration(), None);
+        manual_banner.status_banner_duration_secs = 99;
+        assert_eq!(manual_banner.sanitized_status_banner_duration(), Some(30));
+    }
+
+    #[test]
+    fn audit_log_roundtrip_and_debug_paths_differ_from_release() {
+        let root = std::env::temp_dir().join(format!(
+            "altair_audit_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let paths = AppPaths::from_root(&root).unwrap();
+        let log_path = paths.audit_log_path();
+
+        let entry1 = AuditLogEntry {
+            id: 1,
+            timestamp: chrono::Utc::now(),
+            category: AuditCategory::Settings,
+            level: AuditLevel::Info,
+            action: "Theme Changed".into(),
+            target: Some("Tokyo Night".into()),
+            details: "Switched active theme".into(),
+        };
+        let entry2 = AuditLogEntry {
+            id: 2,
+            timestamp: chrono::Utc::now(),
+            category: AuditCategory::Packages,
+            level: AuditLevel::Success,
+            action: "Installed App".into(),
+            target: Some("Git.Git".into()),
+            details: "Completed successfully".into(),
+        };
+
+        append_audit_entry(&log_path, &entry1, MAX_AUDIT_ENTRIES).unwrap();
+        append_audit_entry(&log_path, &entry2, MAX_AUDIT_ENTRIES).unwrap();
+        let loaded = load_audit_entries(&log_path);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].id, 2);
+        assert_eq!(loaded[1].id, 1);
+
+        clear_audit_log(&log_path).unwrap();
+        assert!(load_audit_entries(&log_path).is_empty());
+
+        let dbg_paths = AppPaths::resolve_for_profile(true).unwrap();
+        let rel_paths = AppPaths::resolve_for_profile(false).unwrap();
+        assert_ne!(dbg_paths.data_dir, rel_paths.data_dir);
+        assert_ne!(dbg_paths.cache_dir, rel_paths.cache_dir);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

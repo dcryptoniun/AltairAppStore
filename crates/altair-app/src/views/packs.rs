@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{app_squircle_icon_with_cache, badge_pill};
+use crate::components::{app_squircle_icon_with_cache, badge_pill, sticky_page};
 use altair_core::{AltairBundle, BundleAppEntry};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -19,8 +19,8 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
     let v_gist = view.clone();
     let v_gist_install = view.clone();
 
-    v_flex()
-        .gap_6()
+    let header = v_flex()
+        .gap_3()
         .w_full()
         .child(
             h_flex()
@@ -58,6 +58,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 } else {
                                     "Create Custom Pack"
                                 })
+                                .tooltip("Build and save your own curated .toml app stack")
                                 .on_click(move |_, window, cx| {
                                     v_new.update(cx, |this, cx| {
                                         if this.state.pack_builder_open {
@@ -74,6 +75,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .outline()
                                 .icon(IconName::Download)
                                 .label("Import & Install All")
+                                .tooltip("Choose a .toml bundle and install all missing apps")
                                 .on_click(move |_, window, cx| {
                                     v_import_install.update(cx, |this, cx| {
                                         this.import_pack_file(true, window, cx)
@@ -85,6 +87,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .outline()
                                 .icon(IconName::Upload)
                                 .label("Import Pack (.toml)")
+                                .tooltip("Preview & save a local .toml bundle into Custom Packs")
                                 .on_click(move |_, window, cx| {
                                     v_import.update(cx, |this, cx| {
                                         this.import_pack_file(false, window, cx)
@@ -96,6 +99,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .ghost()
                                 .icon(IconName::FolderOpen)
                                 .label("Export My PC")
+                                .tooltip("Snapshot your installed PC apps into a portable .toml file")
                                 .on_click(move |_, window, cx| {
                                     v_export.update(cx, |this, cx| {
                                         this.export_pc_bundle(false, window, cx)
@@ -132,6 +136,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .small()
                                 .loading(state.gist_loading)
                                 .label("Load Gist")
+                                .tooltip("Fetch and preview a pack from GitHub Gist or raw URL")
                                 .on_click(move |_, window, cx| {
                                     v_gist.update(cx, |this, cx| {
                                         this.import_gist_bundle(false, window, cx)
@@ -145,6 +150,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .loading(state.gist_loading)
                                 .icon(IconName::Download)
                                 .label("Restore & Install All")
+                                .tooltip("Download Gist bundle and install all missing apps")
                                 .on_click(move |_, window, cx| {
                                     v_gist_install.update(cx, |this, cx| {
                                         this.import_gist_bundle(true, window, cx)
@@ -152,36 +158,37 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 }),
                         ),
                 ),
-        )
-        // Imported Pack Preview Card
-        .when_some(state.imported_pack_preview.as_ref(), |this, imported| {
-            this.child(render_imported_preview(imported, state, view.clone(), cx))
-        })
-        // Custom Pack Builder
-        .when(state.pack_builder_open, |this| {
-            this.child(render_pack_builder(app, view.clone(), cx))
-        })
-        // User Custom Packs
-        .when(!state.custom_packs.is_empty(), |this| {
-            this.child(render_custom_packs_section(state, view.clone(), cx))
-        })
-        // Built-in Starter Packs
-        .child(
-            v_flex()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(cx.theme().foreground)
-                        .child("Built-in Curated Starter Packs"),
-                )
-                .child(
-                    div()
-                        .grid()
-                        .grid_cols(2)
-                        .gap_4()
-                        .children(state.starter_packs.iter().map(|pack| {
+        );
+
+    let body =
+        v_flex()
+            .gap_6()
+            .w_full()
+            // Imported Pack Preview Card
+            .when_some(state.imported_pack_preview.as_ref(), |this, imported| {
+                this.child(render_imported_preview(imported, state, view.clone(), cx))
+            })
+            // Custom Pack Builder
+            .when(state.pack_builder_open, |this| {
+                this.child(render_pack_builder(app, view.clone(), cx))
+            })
+            // User Custom Packs
+            .when(!state.custom_packs.is_empty(), |this| {
+                this.child(render_custom_packs_section(state, view.clone(), cx))
+            })
+            // Built-in Starter Packs
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child("Built-in Curated Starter Packs"),
+                    )
+                    .child(div().grid().grid_cols(2).gap_4().children(
+                        state.starter_packs.iter().map(|pack| {
                             let apps: Vec<_> = pack
                                 .app_slugs
                                 .iter()
@@ -242,52 +249,49 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                                 .text_color(cx.theme().muted_foreground)
                                                 .child(pack.description.clone()),
                                         )
-                                        .child(
-                                            h_flex()
-                                                .gap_2()
-                                                .flex_wrap()
-                                                .children(apps.iter().map(|app| {
-                                                    let slug = app.slug.clone();
-                                                    let v_det = view.clone();
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "pack-{}-{}",
-                                                            pack.slug, app.slug
-                                                        )))
-                                                        .px_2p5()
-                                                        .py_1p5()
-                                                        .rounded(px(10.0))
-                                                        .bg(cx.theme().secondary)
-                                                        .cursor_pointer()
-                                                        .on_click(move |_, _, cx| {
-                                                            let s = slug.clone();
-                                                            v_det.update(cx, |this, cx| {
-                                                                this.open_app_detail(&s, cx)
-                                                            });
-                                                        })
-                                                        .child(
-                                                            h_flex()
-                                                                .gap_2()
-                                                                .items_center()
-                                                                .child(app_squircle_icon_with_cache(
-                                                                    app,
-                                                                    state
-                                                                        .icon_paths
-                                                                        .get(&app.slug)
-                                                                        .map(|p| p.as_path()),
-                                                                    22.0,
-                                                                ))
-                                                                .child(
-                                                                    div()
-                                                                        .text_xs()
-                                                                        .text_color(
-                                                                            cx.theme().foreground,
-                                                                        )
-                                                                        .child(app.name.clone()),
-                                                                ),
-                                                        )
-                                                })),
-                                        )
+                                        .child(h_flex().gap_2().flex_wrap().children(
+                                            apps.iter().map(|app| {
+                                                let slug = app.slug.clone();
+                                                let v_det = view.clone();
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "pack-{}-{}",
+                                                        pack.slug, app.slug
+                                                    )))
+                                                    .px_2p5()
+                                                    .py_1p5()
+                                                    .rounded(px(10.0))
+                                                    .bg(cx.theme().secondary)
+                                                    .cursor_pointer()
+                                                    .on_click(move |_, _, cx| {
+                                                        let s = slug.clone();
+                                                        v_det.update(cx, |this, cx| {
+                                                            this.open_app_detail(&s, cx)
+                                                        });
+                                                    })
+                                                    .child(
+                                                        h_flex()
+                                                            .gap_2()
+                                                            .items_center()
+                                                            .child(app_squircle_icon_with_cache(
+                                                                app,
+                                                                state
+                                                                    .icon_paths
+                                                                    .get(&app.slug)
+                                                                    .map(|p| p.as_path()),
+                                                                22.0,
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        cx.theme().foreground,
+                                                                    )
+                                                                    .child(app.name.clone()),
+                                                            ),
+                                                    )
+                                            }),
+                                        ))
                                         .child(
                                             h_flex().justify_end().child(
                                                 Button::new(SharedString::from(format!(
@@ -306,9 +310,11 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                             ),
                                         ),
                                 )
-                        })),
-                ),
-        )
+                        }),
+                    )),
+            );
+
+    sticky_page(header, body, cx)
 }
 
 fn render_imported_preview(
