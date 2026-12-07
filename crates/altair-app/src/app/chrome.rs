@@ -1,0 +1,673 @@
+use super::*;
+
+impl AltairApp {
+    pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let collapsed = self.state.sidebar_collapsed;
+        let view = cx.entity();
+        let update_count = self.state.actionable_updates().len();
+        let active_queue = self
+            .state
+            .queue
+            .iter()
+            .filter(|t| t.status.is_active())
+            .count();
+
+        let nav_item =
+            |label: &'static str, icon: IconName, target: Screen, badge: Option<usize>| {
+                let active = self.state.screen == target;
+                let is_updates = target == Screen::Updates;
+                let v = view.clone();
+                let mut item = SidebarMenuItem::new(label)
+                    .icon(icon)
+                    .active(active)
+                    .on_click(move |_, _, cx| {
+                        let scr = target.clone();
+                        v.update(cx, |app, cx| app.navigate(scr, cx));
+                    });
+                let mut show_red_dot = false;
+                if let Some(count) = badge
+                    && count > 0
+                {
+                    if is_updates {
+                        show_red_dot = true;
+                    }
+                    if !collapsed {
+                        item = item.suffix(move |_, cx| {
+                            let text = if count > 99 {
+                                "99+".to_string()
+                            } else {
+                                count.to_string()
+                            };
+                            div()
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .justify_center()
+                                .h(px(20.0))
+                                .min_w(px(20.0))
+                                .px_1p5()
+                                .mr_0p5()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgba(0xFF_FF_FF_2A))
+                                .bg(if is_updates {
+                                    rgb(0xDC_26_26).into()
+                                } else {
+                                    cx.theme().primary
+                                })
+                                .child(
+                                    div()
+                                        .text_color(rgb(0xFF_FF_FF))
+                                        .text_xs()
+                                        .font_bold()
+                                        .line_height(relative(1.0))
+                                        .child(text),
+                                )
+                        });
+                    }
+                }
+                AltairSidebarItem {
+                    item,
+                    collapsed,
+                    show_red_dot,
+                }
+            };
+
+        Sidebar::new("altair-sidebar")
+            .w(px(220.0))
+            .collapsed(collapsed)
+            .collapsible(true)
+            .header(SidebarHeader::new().child(if collapsed {
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .items_center()
+                    .child(
+                        SidebarToggleButton::new()
+                            .collapsed(true)
+                            .accessibility_label("Expand sidebar")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_sidebar(cx);
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(altair_logo(22.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_bold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Altair"),
+                            ),
+                    )
+                    .child(
+                        SidebarToggleButton::new()
+                            .collapsed(false)
+                            .accessibility_label("Collapse sidebar")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_sidebar(cx);
+                            })),
+                    )
+                    .into_any_element()
+            }))
+            .child(
+                SidebarGroup::new("Storefront").child(
+                    AltairSidebarMenu::new()
+                        .child(nav_item(
+                            "Discover",
+                            IconName::LayoutDashboard,
+                            Screen::Discover,
+                            None,
+                        ))
+                        .child(nav_item("Browse", IconName::Folder, Screen::Browse, None))
+                        .child(nav_item(
+                            "Starter Packs",
+                            IconName::Star,
+                            Screen::Packs,
+                            None,
+                        )),
+                ),
+            )
+            .child(
+                SidebarGroup::new("System").child(
+                    AltairSidebarMenu::new()
+                        .child(nav_item(
+                            "Library",
+                            IconName::FolderOpen,
+                            Screen::Library,
+                            None,
+                        ))
+                        .child(nav_item(
+                            "Startup Apps",
+                            IconName::Rocket,
+                            Screen::Startup,
+                            None,
+                        ))
+                        .child(nav_item(
+                            "Updates",
+                            IconName::ArrowDown,
+                            Screen::Updates,
+                            Some(update_count),
+                        ))
+                        .child(nav_item(
+                            "Queue",
+                            IconName::Inbox,
+                            Screen::Queue,
+                            Some(active_queue),
+                        ))
+                        .child(nav_item("Logs", IconName::ScrollText, Screen::Logs, None)),
+                ),
+            )
+            .child(
+                SidebarGroup::new("Altair").child(
+                    AltairSidebarMenu::new()
+                        .child(nav_item(
+                            "Changelog",
+                            IconName::Sparkles,
+                            Screen::Changelog,
+                            self.state.has_ready_self_update_badge(),
+                        ))
+                        .child(nav_item(
+                            "Settings",
+                            IconName::Settings,
+                            Screen::Settings,
+                            None,
+                        ))
+                        .child(nav_item(
+                            "Support",
+                            IconName::HandHelping,
+                            Screen::Support,
+                            None,
+                        ))
+                        .child(nav_item("Sponsor", IconName::Heart, Screen::Sponsor, None)),
+                ),
+            )
+            .footer(
+                SidebarFooter::new().child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .child(h_flex().gap_1p5().items_center().when(!collapsed, |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(concat!("Altair v", env!("CARGO_PKG_VERSION"))),
+                            )
+                            .when(is_debug_build(), |b| {
+                                b.child(dev_build_badge("sb-dev-badge", cx))
+                            })
+                        }))
+                        .child(
+                            Button::new("sb-github-repo")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Github)
+                                .tooltip("Open Altair App Store repository on GitHub")
+                                .on_click(|_, _, cx| {
+                                    cx.open_url("https://github.com/dcryptoniun/AltairAppStore")
+                                }),
+                        ),
+                ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_titlebar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let v_pal = cx.entity();
+        let v_ref = cx.entity();
+        let v_sup = cx.entity();
+        let palette_label = format!(
+            "Commands ({})",
+            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette)
+        );
+        let refresh_label = if self.state.scanning_inventory {
+            "Refreshing...".to_string()
+        } else {
+            format!(
+                "Refresh ({})",
+                KeyboardShortcuts::format_display(&self.state.settings.shortcuts.refresh)
+            )
+        };
+
+        let search_width = self.state.settings.search_bar_width;
+        let full_search = search_width == SearchBarWidth::FullWidth;
+
+        TitleBar::new()
+            .h(px(44.0))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    // Left wing: logo + app name + DEV indicator (in debug) + Sponsor button
+                    .child(
+                        h_flex()
+                            .when(!full_search, |this| this.flex_1().min_w_0())
+                            .when(full_search, |this| this.flex_shrink_0())
+                            .gap_2p5()
+                            .items_center()
+                            .child(altair_logo(22.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Altair App Store"),
+                            )
+                            .when(is_debug_build(), |this| {
+                                this.child(dev_build_badge("tb-dev-badge", cx))
+                            })
+                            .child(
+                                div().occlude().child(
+                                    Button::new("tb-sponsor")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Heart)
+                                        .label("Sponsor")
+                                        .tooltip("Support open-source Altair App Store development")
+                                        .on_click(move |_, _, cx| {
+                                            v_sup.update(cx, |app, cx| {
+                                                app.navigate(Screen::Sponsor, cx);
+                                            });
+                                        }),
+                                ),
+                            ),
+                    )
+                    // Center: configurable search input width
+                    .child(
+                        div()
+                            .map(|d| match search_width {
+                                SearchBarWidth::Compact => d.w(px(360.0)).max_w(px(440.0)).flex_shrink(1.0),
+                                SearchBarWidth::Comfortable => {
+                                    d.w(px(520.0)).max_w(px(580.0)).flex_shrink(1.0)
+                                }
+                                SearchBarWidth::FullWidth => d.flex_1().min_w(px(220.0)),
+                            })
+                            .occlude()
+                            .child(
+                                Input::new(&self.search_input)
+                                    .cleanable(true)
+                                    .prefix(Icon::new(IconName::Search).small()),
+                            ),
+                    )
+                    // Right wing: Self-Update CTA (when available/ready) + Commands + Refresh
+                    .child(
+                        h_flex()
+                            .when(!full_search, |this| this.flex_1().min_w_0())
+                            .when(full_search, |this| this.flex_shrink_0())
+                            .justify_end()
+                            .gap_1p5()
+                            .items_center()
+                            .occlude()
+                            .when_some(
+                                match &self.state.self_update {
+                                    SelfUpdateStatus::ReadyToInstall { release, .. } => Some(
+                                        TitleBarUpdateAction::Restart {
+                                            tag: release.tag_name.clone(),
+                                        },
+                                    ),
+                                    SelfUpdateStatus::Downloading { release, percent } => Some(
+                                        TitleBarUpdateAction::Downloading {
+                                            tag: release.tag_name.clone(),
+                                            percent: *percent,
+                                        },
+                                    ),
+                                    SelfUpdateStatus::Available(release) => Some(
+                                        TitleBarUpdateAction::Download(Box::new(release.clone())),
+                                    ),
+                                    _ => None,
+                                },
+                                |this, action| {
+                                    let v_su = cx.entity();
+                                    let (icon, label, tooltip, loading) = match &action {
+                                        TitleBarUpdateAction::Restart { tag } => (
+                                            IconName::Rocket,
+                                            format!("Restart {tag}"),
+                                            "Install verified Altair update & restart immediately",
+                                            false,
+                                        ),
+                                        TitleBarUpdateAction::Downloading { tag, percent } => (
+                                            IconName::Download,
+                                            format!("Updating {tag} ({percent:.0}%)"),
+                                            "Downloading & SHA-256 verifying Altair update...",
+                                            true,
+                                        ),
+                                        TitleBarUpdateAction::Download(rel) => (
+                                            IconName::CircleArrowUp,
+                                            format!("Update {}", rel.tag_name),
+                                            "Download & SHA-256 verify Altair update directly",
+                                            false,
+                                        ),
+                                    };
+                                    this.child(
+                                        Button::new("tb-self-update")
+                                            .primary()
+                                            .xsmall()
+                                            .icon(icon)
+                                            .loading(loading)
+                                            .label(label)
+                                            .tooltip(tooltip)
+                                            .on_click(move |_, window, cx| match &action {
+                                                TitleBarUpdateAction::Restart { .. } => {
+                                                    v_su.update(cx, |app, cx| {
+                                                        app.apply_self_update_and_restart(
+                                                            window, cx,
+                                                        );
+                                                    });
+                                                }
+                                                TitleBarUpdateAction::Download(rel) => {
+                                                    let rel_owned = (**rel).clone();
+                                                    v_su.update(cx, |app, cx| {
+                                                        app.start_self_update_download(
+                                                            rel_owned, cx,
+                                                        );
+                                                    });
+                                                }
+                                                TitleBarUpdateAction::Downloading { .. } => {}
+                                            }),
+                                    )
+                                },
+                            )
+                            .child(
+                                Button::new("tb-palette")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Terminal)
+                                    .label(palette_label)
+                                    .tooltip("Open Command Palette to jump to apps, screens, or actions")
+                                    .on_click(move |_, window, cx| {
+                                        v_pal.update(cx, |app, cx| {
+                                            app.state.command_palette_open =
+                                                !app.state.command_palette_open;
+                                            if app.state.command_palette_open {
+                                                app.palette_input
+                                                    .focus_handle(cx)
+                                                    .focus(window, cx);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("tb-refresh")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::RefreshCw)
+                                    .loading(self.state.scanning_inventory)
+                                    .label(refresh_label)
+                                    .tooltip("Rescan Windows installed apps and check pending updates (F5)")
+                                    .on_click(move |_, _, cx| {
+                                        v_ref.update(cx, |app, cx| {
+                                            app.refresh_installed_inventory(true, cx)
+                                        });
+                                    }),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_self_update_banner(
+        &self,
+        view: &Entity<Self>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if self.state.screen == Screen::Changelog {
+            return None;
+        }
+        let SelfUpdateStatus::ReadyToInstall { release, .. } = &self.state.self_update else {
+            return None;
+        };
+        let v_inst = view.clone();
+        let v_chg = view.clone();
+        Some(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .px_4()
+                .py_2p5()
+                .rounded(px(10.0))
+                .bg(cx.theme().success.opacity(0.14))
+                .border_1()
+                .border_color(cx.theme().success.opacity(0.4))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(format!(
+                            "Altair {} is downloaded & SHA-256 verified. Restart now to apply the update.",
+                            release.tag_name
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("su-banner-notes")
+                                .outline()
+                                .xsmall()
+                                .label("Changelog")
+                                .on_click(move |_, _, cx| {
+                                    v_chg.update(cx, |app, cx| {
+                                        app.navigate(Screen::Changelog, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("su-banner-restart")
+                                .primary()
+                                .xsmall()
+                                .icon(IconName::Rocket)
+                                .label(format!("Install {} & Restart", release.tag_name))
+                                .on_click(move |_, window, cx| {
+                                    v_inst.update(cx, |app, cx| {
+                                        app.apply_self_update_and_restart(window, cx);
+                                    });
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn render_cleanup_banner(
+        &self,
+        view: &Entity<Self>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if self.state.screen == Screen::Library {
+            return None;
+        }
+        let (app_name, entries) = self.state.cleanup_preview.as_ref()?;
+        if entries.is_empty() {
+            return None;
+        }
+        let total_mb = entries.iter().map(|e| e.size_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
+        let v_del = view.clone();
+        let v_lib = view.clone();
+        let v_dis = view.clone();
+        Some(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .px_4()
+                .py_2p5()
+                .rounded(px(10.0))
+                .bg(cx.theme().warning.opacity(0.14))
+                .border_1()
+                .border_color(cx.theme().warning.opacity(0.45))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(format!(
+                            "Clean Uninstall: {} leftover folder(s) found for {app_name} ({total_mb:.2} MB).",
+                            entries.len()
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("gl-clean-dismiss")
+                                .ghost()
+                                .xsmall()
+                                .label("Dismiss")
+                                .on_click(move |_, _, cx| {
+                                    v_dis.update(cx, |app, cx| {
+                                        app.state.cleanup_preview = None;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("gl-clean-library")
+                                .outline()
+                                .xsmall()
+                                .label("Review in Library")
+                                .on_click(move |_, _, cx| {
+                                    v_lib.update(cx, |app, cx| {
+                                        app.navigate(Screen::Library, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("gl-clean-delete")
+                                .danger()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .label("Delete Leftovers")
+                                .on_click(move |_, window, cx| {
+                                    v_del.update(cx, |app, cx| {
+                                        app.delete_previewed_leftovers(window, cx);
+                                    });
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+#[derive(Clone)]
+struct AltairSidebarItem {
+    item: SidebarMenuItem,
+    collapsed: bool,
+    show_red_dot: bool,
+}
+
+impl gpui_kit::base::component_traits::Collapsible for AltairSidebarItem {
+    fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
+        self.item = self.item.collapsed(collapsed);
+        self
+    }
+}
+
+impl SidebarItem for AltairSidebarItem {
+    fn render(
+        self,
+        id: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        let rendered = SidebarItem::render(self.item, id, window, cx).into_any_element();
+        if self.collapsed && self.show_red_dot {
+            div()
+                .relative()
+                .w_full()
+                .child(rendered)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(5.0))
+                        .right(px(6.0))
+                        .size(px(9.0))
+                        .rounded_full()
+                        .bg(rgb(0xDC_26_26))
+                        .border_1()
+                        .border_color(cx.theme().sidebar),
+                )
+                .into_any_element()
+        } else {
+            rendered
+        }
+    }
+}
+
+#[derive(Clone)]
+struct AltairSidebarMenu {
+    items: Vec<AltairSidebarItem>,
+    collapsed: bool,
+}
+
+impl AltairSidebarMenu {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            collapsed: false,
+        }
+    }
+
+    fn child(mut self, item: AltairSidebarItem) -> Self {
+        self.items.push(item);
+        self
+    }
+}
+
+impl gpui_kit::base::component_traits::Collapsible for AltairSidebarMenu {
+    fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
+        self
+    }
+}
+
+impl SidebarItem for AltairSidebarMenu {
+    fn render(
+        self,
+        id: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        use gpui_kit::base::component_traits::Collapsible as _;
+        let base_id = id.into();
+        v_flex().id(base_id.clone()).gap_2().w_full().children(
+            self.items.into_iter().enumerate().map(|(ix, item)| {
+                let item_id = SharedString::from(format!("{base_id}-{ix}"));
+                item.collapsed(self.collapsed)
+                    .render(item_id, window, cx)
+                    .into_any_element()
+            }),
+        )
+    }
+}
+
+#[derive(Clone)]
+enum TitleBarUpdateAction {
+    Restart { tag: String },
+    Downloading { tag: String, percent: f32 },
+    Download(Box<SelfUpdateRelease>),
+}

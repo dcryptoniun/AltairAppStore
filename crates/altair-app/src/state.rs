@@ -323,6 +323,8 @@ pub struct AltairState {
     pub pm_dependencies: Vec<altair_pm::PackageManagerStatus>,
     pub checking_pm_deps: bool,
     pub installing_pm_dep: Option<altair_pm::PackageManagerKind>,
+    pub cli_on_windows_path: bool,
+    pub cli_install_dir: String,
 
     // Altair self-updater, catalog sync & smooth in-app toasts
     pub self_update: SelfUpdateStatus,
@@ -530,6 +532,8 @@ impl AltairState {
             pm_dependencies: Vec::new(),
             checking_pm_deps: false,
             installing_pm_dep: None,
+            cli_on_windows_path: false,
+            cli_install_dir: String::new(),
             self_update: SelfUpdateStatus::Idle,
             remote_changelog: None,
             syncing_remote_catalog: false,
@@ -861,13 +865,22 @@ impl AltairState {
     }
 
     /// Returns `(completed_or_active_index, total_active_batch, avg_progress_percent)` for the floating pill.
+    /// Tasks with indeterminate progress (`<= 0.5`) do not dilute measured percentage averages; returns `0.0` until at least one task reports real progress.
     pub fn floating_queue_summary(&self) -> Option<(usize, usize, f32)> {
         let active: Vec<&QueueTask> = self.queue.iter().filter(|t| t.status.is_active()).collect();
         if active.is_empty() {
             return None;
         }
         let total = active.len();
-        let sum_pct: f32 = active.iter().map(|t| t.progress).sum();
+        let measured: Vec<f32> = active
+            .iter()
+            .filter_map(|t| (t.progress >= 1.0).then_some(t.progress))
+            .collect();
+        let avg_pct = if measured.is_empty() {
+            0.0
+        } else {
+            (measured.iter().sum::<f32>() / measured.len() as f32).clamp(0.0, 100.0)
+        };
         let running = active
             .iter()
             .filter(|t| {
@@ -878,7 +891,7 @@ impl AltairState {
             })
             .count()
             .max(1);
-        Some((running, total, (sum_pct / total as f32).clamp(0.0, 100.0)))
+        Some((running, total, avg_pct))
     }
 
     /// Allocates and pushes a new queued task, clearing any superseded failed/cancelled

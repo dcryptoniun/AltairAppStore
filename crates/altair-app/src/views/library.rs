@@ -360,13 +360,15 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     ),
                             )
                             .children(entries.iter().map(|e| {
+                                let size_kb = e.size_bytes as f64 / 1024.0;
+                                let prefix = if e.size_incomplete { "at least " } else { "" };
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(format!(
-                                        "• {} ({:.1} KB)",
+                                        "• [{}] {} ({prefix}{size_kb:.1} KB)",
+                                        e.confidence.label(),
                                         e.path.display(),
-                                        e.size_bytes as f64 / 1024.0
                                     ))
                             })),
                     ),

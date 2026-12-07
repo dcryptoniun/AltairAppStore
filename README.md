@@ -43,7 +43,7 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 ## Key Features
 
 - **External Catalog & Nightly Feed (`dcryptoniun/altair-catalog`):** 139 curated apps across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), SQLite **FTS5** + spaceless search over full `source2.msix` indexes, HTTPS + SHA-256 verified remote `catalog.sqlite.zst` sync with SQLite `PRAGMA integrity_check` & atomic rollback, live `winget search` discovery, cached real app icons, and on-demand App Detail screenshots with a Lightbox viewer.
-- **True Native Performance & Headless CLI:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, sticky headers, configurable TitleBar search bar width (`Compact` / `Comfortable` / `Full Width`), collapsible sidebar with live red **Updates** indicator dot, configurable shortcuts (`Ctrl+1`–`Ctrl+9`, `Esc` back), persistent window placement, `Ctrl+K` Command Palette, and headless CLI subcommands (`altair.exe sync | check | update | export`).
+- **True Native Performance & Headless CLI:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, sticky headers, configurable TitleBar search bar width (`Compact` / `Comfortable` / `Full Width`), collapsible sidebar with live red **Updates** indicator dot, configurable shortcuts (`Ctrl+1`–`Ctrl+9`, `Esc` back), persistent window placement, `Ctrl+K` Command Palette, and unified synchronous Windows CLI (`altair ui | check | sync | update | export`).
 - **Starter Packs, Custom User Packs & Provisioning Exports:** Install 7 curated stacks with single-UAC batch elevation for admin installs, build/share `.toml` packs, restore from GitHub Gist, and export installed software as Altair `.toml` snapshots, native `winget import` `.json` manifests, or hardened standalone PowerShell (`.ps1`) bootstrap scripts with failure tracking.
 - **Unified Library, Startup Apps Manager, Updates & Audit Logs:** Fast startup detection via Windows Registry ARP merged with `winget` / `scoop` / `choco` (note: live update discovery inside Altair currently tracks WinGet, while Scoop/Chocolatey installs & upgrades invoke native CLIs safely), built-in **Package Manager & Tool Dependency Checker** (WinGet, **PowerShell 7 `pwsh`**, Scoop, Chocolatey, Git), **Windows Startup Apps Manager** (`Ctrl+9`) with Switch toggles for `HKCU/HKLM Run` & Startup folders, `InstallerTech` (`MSI`/`MSIX`/`Inno`/`NSIS`/`Portable`) & `Admin UAC` badges, live **CLI Command Preview + Copy**, automatic **Auto-Elevate Admin Packages** toggle across `SilentAuto`, `--background-check`, and single/batch installs/updates, per-row & bulk **Ignore** / **Unignore**, Ignored & Skipped manager, persistent **Audit Logs** (`Ctrl+8`), Activity Queue auto-removal, Smart Guards, and Clean Uninstall Leftovers preview.
 - **Fail-Closed Self-Updater & Changelog:** Automatically checks GitHub Releases (`Auto-Download & Prompt`, `Notify Only`, or `Manual`) with full SemVer prerelease comparison, mandatory `SHA256SUMS.txt` verification, trusted release host allowlists, Zip Slip protection, elevated Inno Setup or recoverable Portable `.exe` swap + `--open-window` relaunch, and a built-in **Changelog** screen.
@@ -52,23 +52,26 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 
 ## Headless CLI & Automation
 
-Run `altair.exe` directly from PowerShell or Windows Task Scheduler without opening the GUI window (see **Settings → Updates & Guards → Headless CLI & Automation Guide** in-app for one-click Copy commands):
+Run `altair` directly from PowerShell or Windows Task Scheduler via its dual-subsystem wrapper (`altair.com` + `altair.exe`) for synchronous terminal output and `$LASTEXITCODE` (the Windows Setup installer registers Altair in `PATH` by default, or click **Add to Windows PATH** inside **Settings → Shortcuts → Headless CLI & Automation Guide**):
 
 ```powershell
+# Launch or focus the Altair GUI desktop window
+altair ui
+
 # Sync remote SHA-256 verified community catalog from dcryptoniun/altair-catalog
-altair.exe sync
+altair sync
 
 # List pending WinGet updates (respecting pinned & ignored packages)
-altair.exe check
+altair check
 
 # Install pending updates headlessly (all actionable or one package ID)
-altair.exe update --all
-altair.exe update --id Git.Git
+altair update --all
+altair update --id Git.Git
 
 # Export installed applications (.toml bundle, winget import JSON, or .ps1 bootstrap)
-altair.exe export --format toml --out apps.toml
-altair.exe export --format winget-json --out apps.json
-altair.exe export --format ps1 --out setup.ps1
+altair export --format toml --out apps.toml
+altair export --format winget-json --out apps.json
+altair export --format ps1 --out setup.ps1
 ```
 
 **Deterministic CLI Exit Codes:** `0` = success / up to date, `1` = command failed, `2` = invalid arguments or package ID, `3` = provider unavailable or unsupported, `4` = partial batch update failure.
@@ -95,7 +98,7 @@ AltairAppStore/
 
 ### Prerequisites
 
-- **Rust** (`rustup` stable toolchain, Rust 1.89+)
+- **Rust** (`rustup` toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml), Rust 1.100.1)
 - **Windows 10 / 11** with Visual Studio Build Tools (C++ workload + Windows SDK)
 - **WinGet** (`App Installer`, pre-installed on Windows 11)
 
@@ -103,16 +106,16 @@ AltairAppStore/
 
 ```powershell
 # Run workspace tests
-cargo test --workspace
+cargo test --workspace --locked
 
 # Run Clippy checks
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets --locked -- -D warnings
 
 # Launch Altair in debug mode
-cargo run -p altair-app
+cargo run --locked -p altair-app
 
 # Build optimized release binary
-cargo build --release -p altair-app
+cargo build --release --locked -p altair-app
 
 # Package Setup Installer EXE (Inno Setup 6), Portable ZIP, Standalone EXE & SHA-256 checksums
 .\packaging\windows\build-installer.ps1

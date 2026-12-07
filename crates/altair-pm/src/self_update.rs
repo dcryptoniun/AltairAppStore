@@ -385,6 +385,51 @@ pub fn extract_portable_exe_from_zip(zip_path: &Path, staged_new: &Path) -> Resu
     ))
 }
 
+/// Extracts an optional `altair-cli.exe` companion binary from a portable update ZIP safely.
+fn extract_named_exe_from_zip(
+    zip_path: &Path,
+    target_name: &str,
+    staged_new: &Path,
+) -> Result<bool> {
+    let zip_file = fs::File::open(zip_path)?;
+    let mut archive = zip::ZipArchive::new(zip_file)?;
+    let mut tmp_guard = PartCleanupGuard(Some(staged_new.to_path_buf()));
+
+    for idx in 0..archive.len() {
+        let entry = archive.by_index(idx)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(enclosed) = entry.enclosed_name() else {
+            continue;
+        };
+        let matches = enclosed
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case(target_name));
+        if !matches {
+            continue;
+        }
+        if entry.size() > MAX_SELF_UPDATE_BYTES {
+            return Err(anyhow!(
+                "Portable archive executable exceeds size limit ({} bytes)",
+                entry.size()
+            ));
+        }
+        let mut out = fs::File::create(staged_new)?;
+        let mut bounded = entry.take(MAX_SELF_UPDATE_BYTES + 1);
+        let copied = std::io::copy(&mut bounded, &mut out)?;
+        if copied > MAX_SELF_UPDATE_BYTES {
+            return Err(anyhow!("Extracted portable executable exceeded size cap"));
+        }
+        out.sync_all()?;
+        tmp_guard.0 = None;
+        return Ok(true);
+    }
+
+    Ok(false)
+}
+
 /// Applies a verified self-update download (`-setup.exe` or `-portable.zip`) and schedules relaunch.
 /// Caller should immediately exit (`quit_app`) right after this returns `Ok(())`.
 #[cfg(windows)]
@@ -411,6 +456,16 @@ pub fn install_downloaded_update_and_relaunch(
         let staged_new = exe_dir.join("altair.new.exe");
         let staged_old = exe_dir.join("altair.old.exe");
         extract_portable_exe_from_zip(downloaded_path, &staged_new)?;
+
+        for companion in ["altair.com", "altair-cli.exe"] {
+            let target_path = exe_dir.join(companion);
+            let staged_companion = exe_dir.join(format!("{companion}.new"));
+            if extract_named_exe_from_zip(downloaded_path, companion, &staged_companion)
+                .unwrap_or(false)
+            {
+                let _ = fs::rename(&staged_companion, &target_path);
+            }
+        }
 
         if staged_old.exists() {
             let _ = fs::remove_file(&staged_old);

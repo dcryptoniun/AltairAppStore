@@ -5,13 +5,35 @@ use altair_pm::{
     export_winget_import_json, merge_installed_inventory, scan_registry_installed_apps,
     validate_package_identifier,
 };
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+fn is_altair_protocol_uri(raw: &str) -> bool {
+    let lower = raw.trim().trim_matches('"').to_ascii_lowercase();
+    lower.starts_with("altair://") || lower.starts_with("altair-dev://")
+}
+
+fn build_cli_http_client(proxy_url: Option<&str>) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder().user_agent("Altair-App-Store/0.3");
+    if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(proxy) = reqwest::Proxy::all(raw)
+    {
+        builder = builder.proxy(proxy);
+    }
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn flush_stdio() {
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+}
 
 /// Subcommands supported by Altair's headless terminal automation interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
     Help,
+    LaunchUi,
     Sync {
         manifest_url: Option<String>,
     },
@@ -48,9 +70,7 @@ where
     let Some(first) = raw.first() else {
         return Ok(None);
     };
-    if first.eq_ignore_ascii_case("--open-uri")
-        || crate::notifications::NotificationTarget::from_uri(first).is_some()
-    {
+    if first.eq_ignore_ascii_case("--open-uri") || is_altair_protocol_uri(first) {
         return Ok(None);
     }
     if first.starts_with("--") && !matches!(first.as_str(), "--help" | "-h") {
@@ -59,6 +79,12 @@ where
 
     match first.to_ascii_lowercase().as_str() {
         "--help" | "-h" | "help" => Ok(Some(CliCommand::Help)),
+        "ui" | "launch" => {
+            if raw.len() > 1 {
+                return Err(format!("Unexpected argument for `{first}`: {}", raw[1]));
+            }
+            Ok(Some(CliCommand::LaunchUi))
+        }
         "sync" => {
             let mut manifest_url = None;
             let mut idx = 1;
@@ -151,9 +177,10 @@ fn print_help() {
         "Altair App Store CLI v{}\n\
          \n\
          USAGE:\n\
-           altair.exe [COMMAND]\n\
+           altair [COMMAND]\n\
          \n\
          COMMANDS:\n\
+           ui, launch                               Launch or foreground the Altair GUI window\n\
            check                                    Check for pending WinGet updates\n\
            sync [--url <manifest_url>]              Sync remote altair-catalog database\n\
            update [--all | --id <package_id>]       Run pending updates headlessly\n\
@@ -174,6 +201,41 @@ fn print_help() {
     );
 }
 
+/// Spawns the sibling GUI binary (`altair.exe`) detached with `args` when invoked from `altair.com`.
+#[allow(dead_code)]
+pub fn spawn_sibling_gui(args: &[String]) -> i32 {
+    let Ok(curr) = std::env::current_exe() else {
+        eprintln!("Failed to resolve Altair executable directory.");
+        flush_stdio();
+        return 1;
+    };
+    let gui_exe = curr.with_file_name("altair.exe");
+    if !gui_exe.is_file() {
+        eprintln!(
+            "Could not find GUI executable alongside CLI wrapper: {}",
+            gui_exe.display()
+        );
+        flush_stdio();
+        return 3;
+    }
+    let effective: Vec<String> = if args.is_empty() {
+        vec!["--open-window".to_string()]
+    } else {
+        args.to_vec()
+    };
+    match std::process::Command::new(&gui_exe)
+        .args(&effective)
+        .spawn()
+    {
+        Ok(_) => 0,
+        Err(err) => {
+            eprintln!("Failed to launch {}: {err}", gui_exe.display());
+            flush_stdio();
+            1
+        }
+    }
+}
+
 fn exit_code_for_error(err: &anyhow::Error) -> i32 {
     if let Some(pe) = err.downcast_ref::<ProviderError>() {
         return match pe {
@@ -186,26 +248,44 @@ fn exit_code_for_error(err: &anyhow::Error) -> i32 {
     1
 }
 
-/// Runs headless CLI mode when invoked with a CLI command; returns `Some(exit_code)` if handled.
-pub fn maybe_run_cli() -> Option<i32> {
-    let parsed = match parse_cli_args(std::env::args()) {
+/// Runs headless CLI mode for an explicit argument iterator; when `attach_console` is true,
+/// attaches to a parent Windows terminal if launched from the GUI binary.
+pub fn run_cli_with_args<I, S>(args: I, attach_console: bool) -> Option<i32>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let parsed = match parse_cli_args(args) {
+        Ok(Some(CliCommand::LaunchUi)) => {
+            if !attach_console {
+                return Some(spawn_sibling_gui(&[]));
+            }
+            return None;
+        }
         Ok(Some(cmd)) => cmd,
         Ok(None) => return None,
         Err(err) => {
-            attach_parent_console_if_present();
+            if attach_console {
+                attach_parent_console_if_present();
+            }
             eprintln!("altair error: {err}");
+            flush_stdio();
             return Some(2);
         }
     };
 
-    attach_parent_console_if_present();
+    if attach_console {
+        attach_parent_console_if_present();
+    }
     if matches!(parsed, CliCommand::Help) {
         print_help();
+        flush_stdio();
         return Some(0);
     }
 
     let Ok(paths) = AppPaths::resolve() else {
         eprintln!("Failed to resolve Altair application paths.");
+        flush_stdio();
         return Some(1);
     };
     let settings = AltairSettings::load(&paths.config_path()).unwrap_or_default();
@@ -216,13 +296,14 @@ pub fn maybe_run_cli() -> Option<i32> {
         Ok(rt) => rt,
         Err(err) => {
             eprintln!("Failed to initialize async runtime: {err}");
+            flush_stdio();
             return Some(1);
         }
     };
 
     let code = rt.block_on(async move {
         match parsed {
-            CliCommand::Help => 0,
+            CliCommand::Help | CliCommand::LaunchUi => 0,
             CliCommand::Sync { manifest_url } => {
                 let db = match CatalogDb::open(&paths.catalog_db_path()) {
                     Ok(mut db) => {
@@ -237,7 +318,7 @@ pub fn maybe_run_cli() -> Option<i32> {
                 let url = manifest_url
                     .or_else(|| settings.catalog_manifest_url.clone())
                     .unwrap_or_else(|| DEFAULT_CATALOG_MANIFEST_URL.to_string());
-                let http = crate::state::build_http_client(settings.proxy_url.as_deref());
+                let http = build_cli_http_client(settings.proxy_url.as_deref());
                 match sync_catalog_into_db(
                     &http,
                     &url,
@@ -417,6 +498,7 @@ pub fn maybe_run_cli() -> Option<i32> {
         }
     });
 
+    flush_stdio();
     Some(code)
 }
 
@@ -443,6 +525,14 @@ mod tests {
         assert_eq!(
             parse_cli_args(["altair.exe", "check"]).unwrap(),
             Some(CliCommand::Check)
+        );
+        assert_eq!(
+            parse_cli_args(["altair.com", "ui"]).unwrap(),
+            Some(CliCommand::LaunchUi)
+        );
+        assert_eq!(
+            parse_cli_args(["altair.com", "launch"]).unwrap(),
+            Some(CliCommand::LaunchUi)
         );
         assert_eq!(
             parse_cli_args([
