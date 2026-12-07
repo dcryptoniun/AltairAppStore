@@ -8,6 +8,10 @@ license.workspace = true
 name = "altair"
 path = "src/main.rs"
 
+[[bin]]
+name = "altair-cli"
+path = "src/bin/altair_cli.rs"
+
 [dependencies]
 altair-core.workspace = true
 altair-catalog.workspace = true

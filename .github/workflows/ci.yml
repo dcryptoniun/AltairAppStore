@@ -90,10 +90,8 @@ jobs:
           python .github/scripts/release_helper.py notes --if-present --out dist_notes_ci.md
           Remove-Item dist_notes_ci.md -ErrorAction SilentlyContinue
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
 
       - name: Cache Cargo registry & build
         uses: Swatinem/rust-cache@v2
@@ -102,10 +100,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run workspace tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build Windows binary
-        run: cargo build --release -p altair-app
+        run: cargo build --release --locked -p altair-app

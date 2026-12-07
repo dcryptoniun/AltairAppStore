@@ -1,0 +1,250 @@
+use crate::app::AltairApp;
+use crate::components::{
+    animate_fade, badge_pill, dev_build_badge, filter_chip_with_hint, sticky_page,
+};
+use crate::state::{SettingsTab, ShortcutAction};
+use altair_core::{KeyboardShortcuts, is_debug_build};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+mod general_appearance;
+mod logs_shortcuts;
+mod updates_packages;
+
+use general_appearance::{render_appearance_tab, render_general_tab};
+use logs_shortcuts::{render_logs_queue_tab, render_shortcuts_tab};
+use updates_packages::{render_packages_hooks_tab, render_updates_guards_tab};
+
+/// Screen 8: Tabbed Settings, Dependencies, Notifications, Queue Cleanup, and Shortcuts.
+pub fn render_settings(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> impl IntoElement {
+    let state = &app_root.state;
+    let active_tab = state.settings_tab;
+    let reduced = state.effective_reduced_motion();
+
+    let header = v_flex()
+        .gap_3()
+        .w_full()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_bold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Settings & Customization"),
+                                )
+                                .when(is_debug_build(), |b| {
+                                    b.child(dev_build_badge("set-dev-badge", cx))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "Stored at {}{}",
+                                    state.paths.config_path().display(),
+                                    if state.paths.is_portable {
+                                        " (Portable Mode)"
+                                    } else {
+                                        ""
+                                    }
+                                )),
+                        ),
+                )
+                .child(badge_pill(
+                    if is_debug_build() {
+                        "Profile: Debug Isolated"
+                    } else {
+                        "Profile: Release"
+                    },
+                    if is_debug_build() {
+                        cx.theme().warning
+                    } else {
+                        cx.theme().accent
+                    },
+                    if is_debug_build() {
+                        cx.theme().warning.opacity(0.16)
+                    } else {
+                        cx.theme().accent.opacity(0.14)
+                    },
+                )),
+        )
+        .child(
+            h_flex()
+                .gap_1p5()
+                .flex_wrap()
+                .children(SettingsTab::all().into_iter().map(|tab| {
+                    let v = view.clone();
+                    let icon = match tab {
+                        SettingsTab::General => IconName::Bell,
+                        SettingsTab::Appearance => IconName::Sparkles,
+                        SettingsTab::UpdatesGuards => IconName::ShieldCheck,
+                        SettingsTab::PackagesHooks => IconName::Package,
+                        SettingsTab::LogsQueue => IconName::ScrollText,
+                        SettingsTab::Shortcuts => IconName::Terminal,
+                    };
+                    filter_chip_with_hint(
+                        &format!("set-tab-{tab:?}"),
+                        tab.label(),
+                        active_tab == tab,
+                        Some(icon),
+                        Some(tab.hint()),
+                        cx,
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings_tab = tab;
+                                cx.notify();
+                            });
+                        },
+                    )
+                })),
+        );
+
+    let tab_body = match active_tab {
+        SettingsTab::General => render_general_tab(app_root, view, cx),
+        SettingsTab::Appearance => render_appearance_tab(app_root, view, cx),
+        SettingsTab::UpdatesGuards => render_updates_guards_tab(app_root, view, cx),
+        SettingsTab::PackagesHooks => render_packages_hooks_tab(app_root, view, cx),
+        SettingsTab::LogsQueue => render_logs_queue_tab(app_root, view, cx),
+        SettingsTab::Shortcuts => render_shortcuts_tab(app_root, view, cx),
+    };
+
+    sticky_page(
+        header,
+        animate_fade(format!("set-pane-{active_tab:?}"), reduced, tab_body),
+        cx,
+    )
+}
+
+pub(super) fn field_label(label: &str, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .w(px(140.0))
+        .text_color(cx.theme().muted_foreground)
+        .child(label.to_string())
+}
+
+pub(super) fn shortcut_row(
+    label: &str,
+    action: ShortcutAction,
+    binding: &str,
+    capturing: Option<ShortcutAction>,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Div {
+    let is_capturing = capturing == Some(action);
+    h_flex()
+        .justify_between()
+        .items_center()
+        .py_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().foreground)
+                .child(label.to_string()),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(badge_pill(
+                    &if is_capturing {
+                        "Press keys... (Esc cancel)".to_string()
+                    } else {
+                        KeyboardShortcuts::format_display(binding)
+                    },
+                    if is_capturing {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().foreground
+                    },
+                    cx.theme().secondary,
+                ))
+                .child(
+                    Button::new(SharedString::from(format!("sc-rebind-{action:?}")))
+                        .outline()
+                        .xsmall()
+                        .label(if is_capturing { "Cancel" } else { "Rebind" })
+                        .tooltip("Click and press a new key combination")
+                        .on_click(move |_, _, cx| {
+                            view.update(cx, |app, cx| {
+                                app.state.capturing_shortcut =
+                                    if is_capturing { None } else { Some(action) };
+                                cx.notify();
+                            });
+                        }),
+                ),
+        )
+}
+
+pub(super) fn settings_section(title: &str, body: impl IntoElement, cx: &App) -> Div {
+    div()
+        .p_5()
+        .rounded(px(12.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_base()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(title.to_string()),
+                )
+                .child(body),
+        )
+}
+
+pub(super) fn toggle_row(
+    id: &str,
+    label: &str,
+    checked: bool,
+    hint: Option<&str>,
+    cx: &App,
+    on_change: impl Fn(bool, &mut App) + 'static,
+) -> Stateful<Div> {
+    let hint_owned = hint.map(SharedString::from);
+    h_flex()
+        .id(SharedString::from(format!("row-{id}")))
+        .justify_between()
+        .items_center()
+        .py_1()
+        .when_some(hint_owned, |this, text| {
+            this.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        })
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().foreground)
+                .child(label.to_string()),
+        )
+        .child(
+            Switch::new(SharedString::from(id.to_string()))
+                .checked(checked)
+                .on_change(move |val, _, cx| on_change(*val, cx)),
+        )
+}

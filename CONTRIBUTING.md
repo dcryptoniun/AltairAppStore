@@ -4,14 +4,14 @@ Thank you for helping build Altair! Every contribution—from curating a great W
 
 ## Development Setup
 
-1. Install **Rust** via [rustup](https://rustup.rs/) (edition 2024, Rust 1.89+).
+1. Install **Rust** via [rustup](https://rustup.rs/) (edition 2024; the workspace pins the exact toolchain in `rust-toolchain.toml`).
 2. Ensure **MSVC Build Tools** and the **Windows 10/11 SDK** are installed.
-3. Clone the repository and verify everything builds and passes tests:
+3. Clone the repository and verify everything builds and passes tests with `Cargo.lock`:
 
 ```powershell
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo run -p altair-app
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo run --locked -p altair-app
 ```
 
 ## Code Guidelines
@@ -22,7 +22,7 @@ cargo run -p altair-app
   - `altair-catalog`: SQLite + FTS5 queries, `source2.msix` parsing, and catalog sync.
   - `altair-pm`: Package manager backends (`WinGet`, `Scoop`, `Chocolatey`, `GitHub Releases`), Windows Registry ARP detection, and leftover cleanup scanning.
   - `altair-app`: GPUI + `gpui-kit` UI, state wiring, and theming.
-- **Formatting & Lints:** Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` before opening a pull request.
+- **Formatting & Lints:** Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` before opening a pull request. Commit `Cargo.lock` only when updating dependencies intentionally.
 
 ## Versioning & Changelog Rules
 

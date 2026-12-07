@@ -2,6 +2,7 @@
 
 pub mod choco;
 pub mod cleanup;
+pub mod cli_path;
 pub mod deps;
 pub mod elevated;
 pub mod export;
@@ -19,7 +20,14 @@ pub mod windows_startup;
 pub mod winget;
 
 pub use choco::ChocoProvider;
-pub use cleanup::{LeftoverEntry, scan_leftovers};
+pub use cleanup::{
+    LeftoverConfidence, LeftoverEntry, normalize_verbatim_path, revalidate_and_remove_leftover,
+    scan_leftovers, scan_leftovers_in_roots, validate_candidate_within_roots,
+};
+pub use cli_path::{
+    append_dir_to_path, current_exe_dir, is_cli_in_user_path, path_contains_dir,
+    register_cli_in_user_path, remove_dir_from_path, unregister_cli_from_user_path,
+};
 pub use deps::{
     PackageManagerKind, PackageManagerStatus, check_package_manager_dependencies,
     install_or_update_package_manager, parse_pm_version_output,

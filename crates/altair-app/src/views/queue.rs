@@ -249,9 +249,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                         Some(spd) if task.status.is_active() => {
                                                             format!("{status_text} • {spd:.1} MB/s")
                                                         }
-                                                        _ if !task.status.is_active() => status_text,
-                                                        _ if task.progress >= 1.0 => status_text,
-                                                        _ => format!("{status_text} ({:.0}%)", task.progress),
+                                                        _ => status_text,
                                                     },
                                                     status_color,
                                                     status_color.opacity(0.16),
@@ -441,14 +439,16 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                         }),
                                         ),
                                 )
-                                .child(
-                                    Progress::new(SharedString::from(format!(
-                                        "q-prog-{}",
-                                        task.id
-                                    )))
-                                    .loading(task.status.is_active() && task.progress <= 0.5)
-                                    .value(task.progress),
-                                )
+                                .when(task.status.is_active() || task.progress > 0.5, |this| {
+                                    this.child(
+                                        Progress::new(SharedString::from(format!(
+                                            "q-prog-{}",
+                                            task.id
+                                        )))
+                                        .loading(task.status.is_active() && task.progress <= 0.5)
+                                        .value(task.progress),
+                                    )
+                                })
                                 .when_some(task.error.as_ref(), |this, err| {
                                     let is_tech_mismatch =
                                         is_tech_mismatch_error(Some(err.as_str()));

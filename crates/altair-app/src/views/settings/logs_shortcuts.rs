@@ -1,0 +1,495 @@
+use crate::app::AltairApp;
+use crate::components::{badge_pill, filter_chip_with_hint};
+use crate::state::{Screen, ShortcutAction};
+use crate::toasts::ToastLevel;
+use altair_core::{KeyboardShortcuts, QueueAutoClearScope};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::*;
+
+use super::{field_label, settings_section, shortcut_row};
+
+pub(super) fn render_logs_queue_tab(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Div {
+    let state = &app_root.state;
+    let s = &state.settings;
+    let v_open_logs = view.clone();
+    let v_exp_logs = view.clone();
+    let v_clr_logs = view.clone();
+    let v_clr_q = view.clone();
+
+    v_flex()
+        .gap_4()
+        .w_full()
+        .child(settings_section(
+            "Activity Queue Auto-Removal",
+            v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Automatically removes aged task cards & terminal stream output from the Activity Queue screen after the selected interval. Persistent Audit Logs remain preserved."),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(field_label("Auto-Remove After", cx))
+                        .children(
+                            [
+                                (0u32, "Off (Manual)"),
+                                (5, "5 min"),
+                                (15, "15 min"),
+                                (30, "30 min"),
+                                (60, "1 hour"),
+                                (1440, "24 hours"),
+                            ]
+                            .into_iter()
+                            .map(|(mins, lbl)| {
+                                let v = view.clone();
+                                filter_chip_with_hint(
+                                    &format!("q-autoclr-{mins}"),
+                                    lbl,
+                                    s.queue_auto_clear_minutes == mins,
+                                    None,
+                                    Some("Prune finished Activity Queue entries once older than this duration"),
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.queue_auto_clear_minutes = mins;
+                                            app.state.save_settings();
+                                            app.audit_setting_change("Queue Auto-Remove Interval", lbl);
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(field_label("Removal Scope", cx))
+                        .children(
+                            [
+                                QueueAutoClearScope::CompletedOnly,
+                                QueueAutoClearScope::AllFinished,
+                            ]
+                            .into_iter()
+                            .map(|scope| {
+                                let v = view.clone();
+                                filter_chip_with_hint(
+                                    &format!("q-clrscope-{scope:?}"),
+                                    scope.display_label(),
+                                    s.queue_auto_clear_scope == scope,
+                                    None,
+                                    Some("Choose whether failed/cancelled queue entries are also auto-pruned"),
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.queue_auto_clear_scope = scope;
+                                            app.state.save_settings();
+                                            app.audit_setting_change(
+                                                "Queue Auto-Remove Scope",
+                                                scope.display_label(),
+                                            );
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        )
+                        .child(
+                            Button::new("set-q-clear-now")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .label("Clear Completed Queue Now")
+                                .tooltip("Immediately remove all finished entries from Activity Queue")
+                                .on_click(move |_, _, cx| {
+                                    v_clr_q.update(cx, |app, cx| {
+                                        app.state.queue.retain(|t| t.status.is_active());
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+            cx,
+        ))
+        .child(settings_section(
+            "Persistent Audit Logs",
+            v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!(
+                            "Currently storing {} event(s) at {} (tracks settings changes, installs, updates, uninstalls, ignores, pins, and errors).",
+                            state.audit_logs.len(),
+                            state.paths.audit_log_path().display()
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            Button::new("set-open-logs")
+                                .primary()
+                                .small()
+                                .icon(IconName::ScrollText)
+                                .label("Open Audit Logs Page")
+                                .tooltip("Browse, filter, and search recorded application & package history")
+                                .on_click(move |_, _, cx| {
+                                    v_open_logs.update(cx, |app, cx| {
+                                        app.navigate(Screen::Logs, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("set-export-logs")
+                                .outline()
+                                .small()
+                                .icon(IconName::Download)
+                                .label("Export Audit Log")
+                                .tooltip("Save audit log history to a .txt or .jsonl file")
+                                .on_click(move |_, window, cx| {
+                                    v_exp_logs.update(cx, |app, cx| app.export_audit_logs(window, cx));
+                                }),
+                        )
+                        .child(
+                            Button::new("set-clear-logs")
+                                .danger()
+                                .ghost()
+                                .small()
+                                .icon(IconName::Trash)
+                                .label("Clear Audit History")
+                                .tooltip("Erase stored audit history from disk")
+                                .on_click(move |_, _, cx| {
+                                    v_clr_logs.update(cx, |app, cx| app.clear_audit_logs(cx));
+                                }),
+                        ),
+                ),
+            cx,
+        ))
+}
+
+pub(super) fn render_shortcuts_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {
+    let state = &app_root.state;
+    let s = &state.settings;
+
+    v_flex()
+        .gap_4()
+        .w_full()
+        .child(settings_section(
+            "Keyboard Shortcuts",
+            v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Click 'Rebind' and press any key combination (e.g., Ctrl+B). Built-in navigation: Ctrl+1–Ctrl+9 switch screens (Ctrl+9: Startup Apps), Esc goes back from App Detail, F5 refreshes."),
+                )
+                .child(shortcut_row(
+                    "Toggle Sidebar (Collapse / Expand)",
+                    ShortcutAction::ToggleSidebar,
+                    &s.shortcuts.toggle_sidebar,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child(shortcut_row(
+                    "Manual Inventory & Update Refresh",
+                    ShortcutAction::Refresh,
+                    &s.shortcuts.refresh,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child(shortcut_row(
+                    "Open Command Palette",
+                    ShortcutAction::CommandPalette,
+                    &s.shortcuts.command_palette,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child(shortcut_row(
+                    "Focus Global Search Bar",
+                    ShortcutAction::FocusSearch,
+                    &s.shortcuts.focus_search,
+                    state.capturing_shortcut,
+                    view.clone(),
+                    cx,
+                ))
+                .child({
+                    let v_reset = view.clone();
+                    h_flex().justify_end().child(
+                        Button::new("sc-reset")
+                            .outline()
+                            .xsmall()
+                            .label("Reset Shortcuts to Defaults")
+                            .tooltip("Restore default Ctrl+K, Ctrl+B, Ctrl+R, and Ctrl+F bindings")
+                            .on_click(move |_, _, cx| {
+                                v_reset.update(cx, |app, cx| {
+                                    app.state.settings.shortcuts = KeyboardShortcuts::default();
+                                    app.state.capturing_shortcut = None;
+                                    app.state.save_settings();
+                                    app.audit_setting_change("Keyboard Shortcuts", "Reset to Defaults");
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                }),
+            cx,
+        ))
+        .child(settings_section(
+            "Headless CLI & Automation Guide",
+            render_headless_cli_card(app_root, view, cx),
+            cx,
+        ))
+}
+
+fn render_headless_cli_card(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {
+    let state = &app_root.state;
+    let on_path = state.cli_on_windows_path;
+    let dir_label = if state.cli_install_dir.is_empty() {
+        "Resolving executable directory...".to_string()
+    } else {
+        state.cli_install_dir.clone()
+    };
+    let v_path = view.clone();
+    let v_recheck = view.clone();
+
+    let examples = [
+        (
+            "cli-ui",
+            "Launch GUI Window",
+            "altair ui",
+            "Open or focus the Altair App Store desktop window from terminal (alias: altair launch)",
+        ),
+        (
+            "cli-check",
+            "Check Updates",
+            "altair check",
+            "List pending WinGet updates synchronously respecting pinned & ignored lists",
+        ),
+        (
+            "cli-sync",
+            "Sync Remote Catalog",
+            "altair sync",
+            "Fetch latest SHA-256 verified catalog.sqlite.zst from dcryptoniun/altair-catalog",
+        ),
+        (
+            "cli-update",
+            "Update All",
+            "altair update --all",
+            "Install pending WinGet updates headlessly from PowerShell or scripts",
+        ),
+        (
+            "cli-export-json",
+            "Export WinGet JSON",
+            "altair export --format winget-json --out apps.json",
+            "Generate native winget import JSON snapshot of installed packages",
+        ),
+        (
+            "cli-export-ps1",
+            "Export .ps1 Script",
+            "altair export --format ps1 --out setup.ps1",
+            "Generate a standalone PowerShell bootstrap installer script",
+        ),
+    ];
+
+    v_flex()
+        .gap_3()
+        .w_full()
+        .child(
+            div()
+                .p_3()
+                .rounded(px(8.0))
+                .bg(cx.theme().secondary)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child("Windows Terminal PATH Registration"),
+                                        )
+                                        .child(if on_path {
+                                            badge_pill(
+                                                "Registered on PATH",
+                                                cx.theme().primary_foreground,
+                                                cx.theme().success,
+                                            )
+                                        } else {
+                                            badge_pill(
+                                                "Not on PATH",
+                                                cx.theme().primary_foreground,
+                                                cx.theme().warning,
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "Folder: {dir_label} — Open a new PowerShell or CMD window after adding to PATH."
+                                        )),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("cli-path-recheck")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .tooltip("Re-check Windows PATH registry")
+                                        .on_click(move |_, _, cx| {
+                                            v_recheck.update(cx, |app, cx| {
+                                                app.refresh_cli_path_status(cx);
+                                            });
+                                        }),
+                                )
+                                .child(if on_path {
+                                    Button::new("cli-path-toggle")
+                                        .outline()
+                                        .xsmall()
+                                        .label("Remove from PATH")
+                                        .tooltip("Remove Altair's folder from HKCU\\Environment\\Path")
+                                        .on_click(move |_, _, cx| {
+                                            v_path.update(cx, |app, cx| {
+                                                app.toggle_cli_windows_path(cx);
+                                            });
+                                        })
+                                } else {
+                                    Button::new("cli-path-toggle")
+                                        .primary()
+                                        .xsmall()
+                                        .label("Add to Windows PATH")
+                                        .tooltip("Register Altair's folder in HKCU\\Environment\\Path so `altair check`, `altair ui`, etc. work from any terminal")
+                                        .on_click(move |_, _, cx| {
+                                            v_path.update(cx, |app, cx| {
+                                                app.toggle_cli_windows_path(cx);
+                                            });
+                                        })
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child("Run `altair <command>` in PowerShell / CMD via `altair.com` for synchronous output and reliable `$LASTEXITCODE` (`0` Ok, `1` Failed, `2` Invalid Args, `3` Unavailable/Unsupported, `4` Partial Failure)."),
+        )
+        .children(examples.into_iter().map(|(id, title, cmd, desc)| {
+            let v_copy = view.clone();
+            let cmd_str = cmd.to_string();
+            div()
+                .px_3()
+                .py_2()
+                .rounded(px(8.0))
+                .bg(cx.theme().secondary)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded(px(5.0))
+                                                .bg(cx.theme().popover)
+                                                .text_xs()
+                                                .text_color(cx.theme().primary)
+                                                .child(cmd),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(desc),
+                                ),
+                        )
+                        .child(
+                            Button::new(id)
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::Copy)
+                                .label("Copy")
+                                .tooltip("Copy CLI command to clipboard")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        cmd_str.clone(),
+                                    ));
+                                    let copied_cmd = cmd_str.clone();
+                                    v_copy.update(cx, |app, cx| {
+                                        app.push_toast(
+                                            None,
+                                            format!("Copied `{copied_cmd}` to clipboard"),
+                                            Some(ToastLevel::Success),
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        }))
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child("GUI & scheduler flags (`altair.exe`): `--background-check` (Task Scheduler pass), `--minimized` (tray boot), `--open-window`, `--open-uri altair://updates`."),
+        )
+}
