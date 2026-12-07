@@ -5,6 +5,7 @@ mod app;
 mod components;
 mod media;
 mod notifications;
+mod single_instance;
 mod state;
 mod theme_loader;
 mod toasts;
@@ -21,6 +22,7 @@ use gpui_kit::*;
 use std::borrow::Cow;
 
 const ALTAIR_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/altair.png");
+const ALTAIR_DEV_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/altair-dev.png");
 const ALTAIR_ICON_SVG: &[u8] = include_bytes!("../../../assets/icons/altair.svg");
 
 /// Asset source combining `gpui_kit::assets::AllAssets` with Altair's brand assets.
@@ -31,6 +33,9 @@ impl AssetSource for AltairAssets {
         if path == "icons/altair.png" {
             return Ok(Some(Cow::Borrowed(ALTAIR_ICON_PNG)));
         }
+        if path == "icons/altair-dev.png" {
+            return Ok(Some(Cow::Borrowed(ALTAIR_DEV_ICON_PNG)));
+        }
         if path == "icons/altair.svg" {
             return Ok(Some(Cow::Borrowed(ALTAIR_ICON_SVG)));
         }
@@ -39,7 +44,11 @@ impl AssetSource for AltairAssets {
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut items = AllAssets.list(path).unwrap_or_default();
-        for custom in ["icons/altair.png", "icons/altair.svg"] {
+        for custom in [
+            "icons/altair.png",
+            "icons/altair-dev.png",
+            "icons/altair.svg",
+        ] {
             if custom.starts_with(path) {
                 items.push(custom.into());
             }
@@ -218,6 +227,25 @@ fn main() {
         a.eq_ignore_ascii_case("--open-window") || a.eq_ignore_ascii_case("--show-window")
     });
     let force_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
+    let is_relaunch = std::env::args().any(|a| a.eq_ignore_ascii_case("--relaunch"));
+
+    if background_check && single_instance::is_gui_instance_running() {
+        return;
+    }
+
+    let _instance_guard = if !background_check {
+        match single_instance::acquire_single_instance(is_relaunch) {
+            single_instance::AcquireOutcome::Primary(guard) => Some(guard),
+            single_instance::AcquireOutcome::DuplicateRunning => {
+                if !force_minimized {
+                    let _ = single_instance::signal_existing_instance_to_show();
+                }
+                return;
+            }
+        }
+    } else {
+        None
+    };
 
     // When launched at Windows sign-in or Task Scheduler, Explorer may set cwd to System32.
     if let Ok(exe) = std::env::current_exe()
@@ -229,7 +257,12 @@ fn main() {
     let resolved_paths = AppPaths::resolve().ok();
     if let Some(paths) = &resolved_paths {
         altair_pm::cleanup_self_update_leftovers(&paths.self_update_dir());
-        notifications::init_windows_notifications(&paths.cache_dir, ALTAIR_ICON_PNG);
+        let toast_icon = if altair_core::is_debug_build() {
+            ALTAIR_DEV_ICON_PNG
+        } else {
+            ALTAIR_ICON_PNG
+        };
+        notifications::init_windows_notifications(&paths.cache_dir, toast_icon);
     }
 
     let loaded_settings = resolved_paths
@@ -271,7 +304,7 @@ fn main() {
                 titlebar: Some(TitleBar::title_bar_options()),
                 window_background: WindowBackgroundAppearance::Blurred,
                 show: !start_minimized,
-                app_id: Some("com.dc.Altair".to_string()),
+                app_id: Some(notifications::ALTAIR_AUMID.to_string()),
                 ..Default::default()
             };
 

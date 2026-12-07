@@ -1,4 +1,4 @@
-use crate::components::{altair_logo, badge_pill};
+use crate::components::{altair_logo, badge_pill, sticky_page};
 use crate::state::AltairState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,50 +18,49 @@ pub fn render_support(state: &AltairState, cx: &App) -> impl IntoElement {
     let logs_dir = state.paths.logs_dir();
     let data_dir = state.paths.data_dir.clone();
 
-    v_flex()
+    let header = div()
+        .p_6()
+        .rounded(px(16.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().accent.opacity(0.35))
+        .child(
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_4()
+                        .items_center()
+                        .child(altair_logo(52.0))
+                        .child(
+                            v_flex()
+                                .gap_1p5()
+                                .child(badge_pill(
+                                    "GITHUB ISSUES • COMMUNITY SUPPORT",
+                                    cx.theme().accent,
+                                    cx.theme().accent.opacity(0.16),
+                                ))
+                                .child(
+                                    div()
+                                        .text_2xl()
+                                        .font_bold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Help, Issues & Feature Requests"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .max_w(px(720.0))
+                        .child("Found a bug, installer hiccup, or have an idea to make Altair better? Open a structured ticket directly on GitHub—every report is read and tracked."),
+                ),
+        );
+
+    let body = v_flex()
         .gap_5()
         .w_full()
-        .child(
-            div()
-                .p_6()
-                .rounded(px(16.0))
-                .bg(cx.theme().popover)
-                .border_1()
-                .border_color(cx.theme().accent.opacity(0.35))
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .child(
-                            h_flex()
-                                .gap_4()
-                                .items_center()
-                                .child(altair_logo(52.0))
-                                .child(
-                                    v_flex()
-                                        .gap_1p5()
-                                        .child(badge_pill(
-                                            "GITHUB ISSUES • COMMUNITY SUPPORT",
-                                            cx.theme().accent,
-                                            cx.theme().accent.opacity(0.16),
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_2xl()
-                                                .font_bold()
-                                                .text_color(cx.theme().foreground)
-                                                .child("Help, Issues & Feature Requests"),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .max_w(px(720.0))
-                                .child("Found a bug, installer hiccup, or have an idea to make Altair better? Open a structured ticket directly on GitHub—every report is read and tracked."),
-                        ),
-                ),
-        )
         .child(
             div()
                 .grid()
@@ -151,6 +150,7 @@ pub fn render_support(state: &AltairState, cx: &App) -> impl IntoElement {
                                         .outline()
                                         .icon(IconName::FolderOpen)
                                         .label("Open Logs Folder")
+                                        .tooltip("Open local Altair logs directory in File Explorer")
                                         .on_click(move |_, _, cx| {
                                             cx.open_with_system(&logs_dir);
                                         }),
@@ -160,13 +160,16 @@ pub fn render_support(state: &AltairState, cx: &App) -> impl IntoElement {
                                         .outline()
                                         .icon(IconName::Globe)
                                         .label("Website & Docs (altair.gerstudio.com)")
+                                        .tooltip("Open online documentation in your browser")
                                         .on_click(|_, _, cx| {
                                             cx.open_url("https://altair.gerstudio.com/docs");
                                         }),
                                 ),
                         ),
                 ),
-        )
+        );
+
+    sticky_page(header, body, cx)
 }
 
 #[allow(clippy::too_many_arguments)]

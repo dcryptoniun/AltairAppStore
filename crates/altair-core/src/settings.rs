@@ -178,7 +178,21 @@ pub struct WindowPlacementState {
     pub height: f32,
 }
 
-/// Resolved filesystem paths for Altair (`%LocalAppData%\com.dc.Altair` or portable side-by-side).
+/// Returns `true` when compiled with Rust debug assertions (development build).
+pub const fn is_debug_build() -> bool {
+    cfg!(debug_assertions)
+}
+
+/// Short human-readable build channel tag (`"DEV"` or `"RELEASE"`).
+pub const fn build_channel_label() -> &'static str {
+    if cfg!(debug_assertions) {
+        "DEV"
+    } else {
+        "RELEASE"
+    }
+}
+
+/// Resolved filesystem paths for Altair (`%LocalAppData%\com.dc.Altair` or `AltairDev` in debug builds).
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     pub data_dir: PathBuf,
@@ -187,18 +201,24 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    /// Resolves Altair directories, honoring portable mode if `altair.portable` exists next to the executable.
+    /// Resolves Altair directories, isolating Debug vs Release builds and honoring `altair.portable`.
     pub fn resolve() -> Result<Self> {
+        Self::resolve_for_profile(is_debug_build())
+    }
+
+    /// Resolves directories explicitly for either Debug (`true`) or Release (`false`) profile.
+    pub fn resolve_for_profile(debug_profile: bool) -> Result<Self> {
         if let Ok(exe_path) = std::env::current_exe()
             && let Some(exe_dir) = exe_path.parent()
             && exe_dir.join("altair.portable").exists()
         {
-            let data_dir = exe_dir.join("data");
-            let cache_dir = exe_dir.join("cache");
+            let data_dir = exe_dir.join(if debug_profile { "data-dev" } else { "data" });
+            let cache_dir = exe_dir.join(if debug_profile { "cache-dev" } else { "cache" });
             return Self::ensure_dirs(data_dir, cache_dir, true);
         }
 
-        let dirs = ProjectDirs::from("com", "dc", "Altair").ok_or_else(|| {
+        let qualifier_app = if debug_profile { "AltairDev" } else { "Altair" };
+        let dirs = ProjectDirs::from("com", "dc", qualifier_app).ok_or_else(|| {
             crate::error::AltairError::Config(
                 "Could not resolve Windows LocalAppData directory".into(),
             )
@@ -259,6 +279,10 @@ impl AppPaths {
 
     pub fn logs_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
+    }
+
+    pub fn audit_log_path(&self) -> PathBuf {
+        self.logs_dir().join("audit.jsonl")
     }
 
     pub fn self_update_dir(&self) -> PathBuf {
@@ -355,6 +379,28 @@ const fn default_notification_duration() -> u8 {
     5
 }
 
+const fn default_status_banner_duration() -> u8 {
+    6
+}
+
+/// Which finished Activity Queue entries are eligible for automatic interval removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum QueueAutoClearScope {
+    #[default]
+    CompletedOnly,
+    AllFinished,
+}
+
+impl QueueAutoClearScope {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::CompletedOnly => "Completed Only",
+            Self::AllFinished => "All Finished (Incl. Failed/Cancelled)",
+        }
+    }
+}
+
 /// Complete user configuration persisted in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -427,6 +473,12 @@ pub struct AltairSettings {
     pub notification_placement: NotificationPlacement,
     #[serde(default = "default_notification_duration")]
     pub notification_duration_secs: u8,
+    #[serde(default = "default_status_banner_duration")]
+    pub status_banner_duration_secs: u8,
+    #[serde(default)]
+    pub queue_auto_clear_minutes: u32,
+    #[serde(default)]
+    pub queue_auto_clear_scope: QueueAutoClearScope,
     #[serde(default)]
     pub self_update_mode: SelfUpdateMode,
     #[serde(default)]
@@ -500,6 +552,9 @@ impl Default for AltairSettings {
             toast_notifications: true,
             notification_placement: NotificationPlacement::TopRight,
             notification_duration_secs: 5,
+            status_banner_duration_secs: 6,
+            queue_auto_clear_minutes: 0,
+            queue_auto_clear_scope: QueueAutoClearScope::CompletedOnly,
             self_update_mode: SelfUpdateMode::AutoDownloadPrompt,
             skipped_self_version: None,
             window_placement: None,
@@ -525,6 +580,15 @@ impl AltairSettings {
     /// Returns toast auto-hide duration in seconds (`2..=15`).
     pub fn sanitized_notification_duration(&self) -> u64 {
         u64::from(self.notification_duration_secs.clamp(2, 15))
+    }
+
+    /// Returns top status banner auto-dismiss duration (`None` = stay until dismissed manually).
+    pub fn sanitized_status_banner_duration(&self) -> Option<u64> {
+        if self.status_banner_duration_secs == 0 {
+            None
+        } else {
+            Some(u64::from(self.status_banner_duration_secs.clamp(2, 30)))
+        }
     }
 
     /// Loads settings from `path`, returning defaults if the file does not exist yet.

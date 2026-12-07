@@ -1,7 +1,15 @@
 use std::path::Path;
 
-pub const ALTAIR_AUMID: &str = "com.dc.Altair";
-pub const ALTAIR_DISPLAY_NAME: &str = "Altair App Store";
+pub const ALTAIR_AUMID: &str = if cfg!(debug_assertions) {
+    "com.dc.Altair.Dev"
+} else {
+    "com.dc.Altair"
+};
+pub const ALTAIR_DISPLAY_NAME: &str = if cfg!(debug_assertions) {
+    "Altair App Store [DEV]"
+} else {
+    "Altair App Store"
+};
 
 /// Escapes special XML characters for Windows WinRT Toast XML templates.
 pub fn escape_xml(input: &str) -> String {

@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, app_squircle_icon_with_cache, badge_pill, filter_chip, loading_banner,
-    render_app_card, section_header,
+    CardAction, app_squircle_icon_with_cache, badge_pill, filter_chip_with_hint, loading_banner,
+    render_app_card, section_header, sticky_page,
 };
 use crate::state::{AltairState, Screen};
 use altair_core::{CardDensity, CatalogApp, Category};
@@ -58,9 +58,15 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
     let v_go_upd = view.clone();
     let v_disc_ref = view.clone();
 
-    v_flex()
-        .gap_6()
+    let header = v_flex()
+        .gap_3()
         .w_full()
+        .when(state.scanning_inventory, |this| {
+            this.child(loading_banner(
+                "Scanning installed Windows apps and checking for updates...",
+                cx,
+            ))
+        })
         .child(
             h_flex()
                 .justify_between()
@@ -88,6 +94,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                     .xsmall()
                                     .icon(IconName::ArrowUp)
                                     .label(format!("{pending_updates} update(s) ready"))
+                                    .tooltip("Jump to Updates & Auto-Update Center")
                                     .on_click(move |_, _, cx| {
                                         v_go_upd.update(cx, |app, cx| {
                                             app.navigate(Screen::Updates, cx);
@@ -107,6 +114,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         } else {
                             "Refresh"
                         })
+                        .tooltip("Rescan installed Windows apps & check updates (F5)")
                         .on_click(move |_, _, cx| {
                             v_disc_ref.update(cx, |app, cx| {
                                 app.refresh_installed_inventory(true, cx);
@@ -114,12 +122,52 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         }),
                 ),
         )
-        .when(state.scanning_inventory, |this| {
-            this.child(loading_banner(
-                "Scanning installed Windows apps and checking for updates...",
-                cx,
-            ))
-        })
+        // Sticky Category Quick-Chips Row
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(filter_chip_with_hint(
+                    "disc-chip-all",
+                    "All Categories",
+                    true,
+                    Some(IconName::LayoutGrid),
+                    Some("Browse full catalog across all 12 categories"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = None;
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        }
+                    },
+                ))
+                .children(QUICK_CATEGORIES.iter().map(|&cat| {
+                    let v = view.clone();
+                    filter_chip_with_hint(
+                        &format!("disc-chip-{}", cat.slug()),
+                        cat.short_name(),
+                        false,
+                        None,
+                        Some(cat.display_name()),
+                        cx,
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = Some(cat);
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        },
+                    )
+                })),
+        );
+
+    let body = v_flex()
+        .gap_6()
+        .w_full()
         // Hero Spotlight Banner (240px rounded card)
         .when_some(spotlight_pack, |this, pack| {
             let v_prev = view.clone();
@@ -270,46 +318,6 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                     ),
             )
         })
-        // Category Quick-Chips Row
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .child(filter_chip(
-                    "disc-chip-all",
-                    "All Categories",
-                    true,
-                    Some(IconName::LayoutGrid),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |_, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.browse_category = None;
-                                app.state.refresh_browse_results();
-                                app.navigate(Screen::Browse, cx);
-                            });
-                        }
-                    },
-                ))
-                .children(QUICK_CATEGORIES.iter().map(|&cat| {
-                    let v = view.clone();
-                    filter_chip(
-                        &format!("disc-chip-{}", cat.slug()),
-                        cat.short_name(),
-                        false,
-                        None,
-                        cx,
-                        move |_, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.browse_category = Some(cat);
-                                app.state.refresh_browse_results();
-                                app.navigate(Screen::Browse, cx);
-                            });
-                        },
-                    )
-                })),
-        )
         // Rail 1: Essential Windows Upgrades
         .child(render_rail(
             "disc-upgrades",
@@ -342,7 +350,9 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             view,
             compact,
             cx,
-        ))
+        ));
+
+    sticky_page(header, body, cx)
 }
 
 #[allow(clippy::too_many_arguments)]

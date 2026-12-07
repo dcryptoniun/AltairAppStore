@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
     active_task_pill, app_squircle_icon_with_cache, badge_pill, filter_chip, loading_banner,
+    sticky_page,
 };
 use crate::state::{AltairState, AppDetailTab, MediaSource, Screen};
 use crate::toasts::ToastLevel;
@@ -30,6 +31,11 @@ pub fn render_app_detail(
     };
 
     let installed = state.find_installed_for_app(&app);
+    let installed_key = installed.map(|i| i.winget_id.clone().unwrap_or_else(|| i.id.clone()));
+    let skipped_versions = installed_key
+        .as_deref()
+        .map(|k| state.skipped_versions_for_key(k))
+        .unwrap_or_default();
     let active_task = state.active_task_for_app(&app);
     let failed_task_id = state
         .latest_failed_task_for_app(&app)
@@ -57,66 +63,65 @@ pub fn render_app_detail(
     let homepage = app.homepage.clone();
     let github_repo = app.sources.github_repo.clone();
 
-    v_flex()
-        .gap_5()
-        .w_full()
-        // Breadcrumb
+    let header = h_flex()
+        .justify_between()
+        .items_center()
+        .child(
+            Button::new("detail-back")
+                .ghost()
+                .small()
+                .icon(IconName::ArrowLeft)
+                .label(format!("Back ({primary_cat})"))
+                .tooltip("Return to previous screen (Esc)")
+                .on_click(move |_, _, cx| {
+                    v_back.update(cx, |this, cx| this.go_back(cx));
+                }),
+        )
         .child(
             h_flex()
-                .justify_between()
-                .items_center()
-                .child(
-                    Button::new("detail-back")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ArrowLeft)
-                        .label(format!("Back ({primary_cat})"))
-                        .on_click(move |_, _, cx| {
-                            v_back.update(cx, |this, cx| this.go_back(cx));
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .when_some(winget_id.clone(), |this, wg| {
-                            let v_copy = view.clone();
-                            this.child(
-                                Button::new("detail-copy-wg")
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::Copy)
-                                    .label(format!("Copy {wg}"))
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            wg.clone(),
-                                        ));
-                                        let wg_copy = wg.clone();
-                                        v_copy.update(cx, |app, cx| {
-                                            app.push_toast(
-                                                None,
-                                                format!("Copied {wg_copy} to clipboard"),
-                                                Some(ToastLevel::Success),
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                            )
-                        })
-                        .when(!homepage.is_empty(), |this| {
-                            let url = homepage.clone();
-                            this.child(
-                                Button::new("detail-homepage")
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::ExternalLink)
-                                    .label("Homepage")
-                                    .on_click(move |_, _, cx| {
-                                        cx.open_url(&url);
-                                    }),
-                            )
-                        }),
-                ),
-        )
+                .gap_2()
+                .when_some(winget_id.clone(), |this, wg| {
+                    let v_copy = view.clone();
+                    this.child(
+                        Button::new("detail-copy-wg")
+                            .outline()
+                            .small()
+                            .icon(IconName::Copy)
+                            .label(format!("Copy {wg}"))
+                            .tooltip("Copy WinGet package ID to clipboard")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(wg.clone()));
+                                let wg_copy = wg.clone();
+                                v_copy.update(cx, |app, cx| {
+                                    app.push_toast(
+                                        None,
+                                        format!("Copied {wg_copy} to clipboard"),
+                                        Some(ToastLevel::Success),
+                                        cx,
+                                    );
+                                });
+                            }),
+                    )
+                })
+                .when(!homepage.is_empty(), |this| {
+                    let url = homepage.clone();
+                    this.child(
+                        Button::new("detail-homepage")
+                            .outline()
+                            .small()
+                            .icon(IconName::ExternalLink)
+                            .label("Homepage")
+                            .tooltip("Open official publisher website in browser")
+                            .on_click(move |_, _, cx| {
+                                cx.open_url(&url);
+                            }),
+                    )
+                }),
+        );
+
+    let body = v_flex()
+        .gap_5()
+        .w_full()
         // Hero Header Card
         .child(
             div()
@@ -157,7 +162,28 @@ pub fn render_app_detail(
                                                 cx.theme().primary,
                                                 cx.theme().primary.opacity(0.16),
                                             ))
-                                        }),
+                                        })
+                                        .when(installed.is_some_and(|i| i.is_pinned), |this| {
+                                            this.child(badge_pill(
+                                                "Pinned",
+                                                cx.theme().accent,
+                                                cx.theme().accent.opacity(0.16),
+                                            ))
+                                        })
+                                        .when(installed.is_some_and(|i| i.is_ignored), |this| {
+                                            this.child(badge_pill(
+                                                "Ignored Updates",
+                                                cx.theme().warning,
+                                                cx.theme().warning.opacity(0.16),
+                                            ))
+                                        })
+                                        .children(skipped_versions.iter().map(|ver| {
+                                            badge_pill(
+                                                &format!("Skipped v{ver}"),
+                                                cx.theme().muted_foreground,
+                                                cx.theme().secondary,
+                                            )
+                                        })),
                                 )
                                 .child(
                                     div()
@@ -260,6 +286,7 @@ pub fn render_app_detail(
                                                 .outline()
                                                 .icon(IconName::ExternalLink)
                                                 .label("Launch")
+                                                .tooltip("Launch installed application")
                                                 .on_click(move |_, window, cx| {
                                                     let loc = loc_for_launch.clone();
                                                     let nm = name_for_launch.clone();
@@ -276,6 +303,7 @@ pub fn render_app_detail(
                                                 .outline()
                                                 .icon(IconName::Trash)
                                                 .label("Uninstall")
+                                                .tooltip("Uninstall package and optionally scan leftovers")
                                                 .on_click(move |_, window, cx| {
                                                     let id = id_for_uninst.clone();
                                                     let nm = name_for_uninst.clone();
@@ -302,6 +330,7 @@ pub fn render_app_detail(
                                                 .map(|v| format!("Install v{v}"))
                                                 .unwrap_or_else(|| "Install Silent".to_string()),
                                         )
+                                        .tooltip("Queue silent unattended installation")
                                         .on_click(move |_, window, cx| {
                                             let slug = app_slug.clone();
                                             v_install.update(cx, |this, cx| {
@@ -319,6 +348,85 @@ pub fn render_app_detail(
                                         h_flex()
                                             .gap_2()
                                             .flex_wrap()
+                                            .when_some(installed.zip(installed_key.clone()), |this, (inst, pkg_key)| {
+                                                let v_pin = view.clone();
+                                                let v_ign = view.clone();
+                                                let key_pin = pkg_key.clone();
+                                                let key_ign = pkg_key.clone();
+                                                let is_pinned = inst.is_pinned;
+                                                let is_ignored = inst.is_ignored;
+                                                let skipped_pairs: Vec<(String, String)> =
+                                                    skipped_versions
+                                                        .iter()
+                                                        .cloned()
+                                                        .map(|ver| (pkg_key.clone(), ver))
+                                                        .collect();
+                                                this.child(
+                                                    Button::new("detail-pin-toggle")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .icon(IconName::Bookmark)
+                                                        .label(if is_pinned { "Unpin" } else { "Pin Version" })
+                                                        .tooltip(if is_pinned {
+                                                            "Allow future updates for this app"
+                                                        } else {
+                                                            "Pin installed version so automatic updates are skipped"
+                                                        })
+                                                        .on_click(move |_, _, cx| {
+                                                            let k = key_pin.clone();
+                                                            v_pin.update(cx, |this, cx| {
+                                                                this.toggle_pin(&k, cx)
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("detail-ignore-toggle")
+                                                        .outline()
+                                                        .xsmall()
+                                                        .icon(if is_ignored {
+                                                            IconName::RotateCcw
+                                                        } else {
+                                                            IconName::EyeOff
+                                                        })
+                                                        .label(if is_ignored {
+                                                            "Unignore Updates"
+                                                        } else {
+                                                            "Ignore Updates"
+                                                        })
+                                                        .tooltip(if is_ignored {
+                                                            "Restore update notifications and Updates visibility"
+                                                        } else {
+                                                            "Hide future updates for this package"
+                                                        })
+                                                        .on_click(move |_, _, cx| {
+                                                            let k = key_ign.clone();
+                                                            v_ign.update(cx, |this, cx| {
+                                                                this.toggle_ignore_package(&k, cx)
+                                                            });
+                                                        }),
+                                                )
+                                                .children(skipped_pairs.into_iter().enumerate().map(
+                                                    |(idx, (pk, ver))| {
+                                                        let v_unskip = view.clone();
+                                                        let ver_lbl = ver.clone();
+                                                        Button::new(SharedString::from(format!(
+                                                            "detail-unskip-{idx}"
+                                                        )))
+                                                        .outline()
+                                                        .xsmall()
+                                                        .icon(IconName::RotateCcw)
+                                                        .label(format!("Clear Skip v{ver_lbl}"))
+                                                        .tooltip("Restore this skipped version to the Updates list")
+                                                        .on_click(move |_, _, cx| {
+                                                            let p = pk.clone();
+                                                            let v = ver.clone();
+                                                            v_unskip.update(cx, |this, cx| {
+                                                                this.unskip_version(&p, &v, cx);
+                                                            });
+                                                        })
+                                                    },
+                                                ))
+                                            })
                                             .when_some(failed_task_id, |this, ftid| {
                                                 this.child(
                                                     Button::new("detail-retry-admin")
@@ -527,8 +635,9 @@ pub fn render_app_detail(
                 .child(Tab::new().label("Package Sources"))
                 .child(Tab::new().label("Technical Specs")),
         )
-        .child(render_detail_tab_body(state, &app, view, cx))
-        .into_any_element()
+        .child(render_detail_tab_body(state, &app, view, cx));
+
+    sticky_page(header, body, cx).into_any_element()
 }
 
 fn render_detail_tab_body(
