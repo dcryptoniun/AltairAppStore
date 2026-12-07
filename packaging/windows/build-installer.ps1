@@ -30,6 +30,10 @@ try {
     if (-not (Test-Path $ExePath)) {
         throw "Release binary not found at $ExePath"
     }
+    $CliExePath = Join-Path $RepoRoot "target\release\altair-cli.exe"
+    if (-not (Test-Path $CliExePath)) {
+        throw "Release CLI binary not found at $CliExePath"
+    }
 
     $DistAbs = Join-Path $RepoRoot $OutputDir
     $StageDir = Join-Path $DistAbs "altair-portable-win64"
@@ -42,6 +46,7 @@ try {
     $SetupName = "$SetupBaseName.exe"
 
     Copy-Item $ExePath (Join-Path $StageDir "altair.exe") -Force
+    Copy-Item $CliExePath (Join-Path $StageDir "altair.com") -Force
     Copy-Item $ExePath (Join-Path $DistAbs $StandaloneName) -Force
     New-Item -ItemType File -Force -Path (Join-Path $StageDir "altair.portable") | Out-Null
     Copy-Item "LICENSE-MIT" (Join-Path $StageDir "LICENSE-MIT") -Force
@@ -70,6 +75,7 @@ try {
         "/DAppVersion=$Version" `
         "/DNumericVersion=$NumericVersion" `
         "/DSourceExe=$ExePath" `
+        "/DCliSourceExe=$CliExePath" `
         "/DOutputDir=$DistAbs" `
         "/DOutputBaseFilename=$SetupBaseName" `
         $IssPath

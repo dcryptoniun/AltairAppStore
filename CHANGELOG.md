@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-07
+
+### Added
+- **Unified Console CLI (`altair.com`) & Windows `PATH` Registration (`altair-pm/src/cli_path.rs`, `packaging/windows/altair-setup.iss`, `build-installer.ps1`, `self_update.rs`):** Shipped a synchronous console-subsystem `altair.com` launcher alongside `altair.exe` (via `altair-cli.exe` packaged as `altair.com`) so `altair check | sync | update | export | ui` works directly in PowerShell 7 / CMD with live output, pipes, and `$LASTEXITCODE` (using `altair ui` / `altair launch` or bare `altair` to open the GUI), registered `{app}` on Windows `PATH` (`HKCU`/`HKLM`) + `App Paths` during Setup (`addtopath`, checked by default, cleanly removed on uninstall), and added an in-app **Add to Windows PATH / Remove from PATH** toggle + status badge (`WM_SETTINGCHANGE` broadcast) inside **Settings → Shortcuts**.
+- **Reproducible Toolchain & Release Verification (`rust-toolchain.toml`, `Cargo.lock`, `.github/workflows/{ci,release}.yml`):** Committed workspace `Cargo.lock`, pinned Rust `1.100.1` (with `rustfmt` and `clippy`), enforced `--locked` across CI checks and release builds, and added automated verification of the Setup EXE, Portable ZIP (`altair.exe`, `altair.com`, `altair.portable`), and `SHA256SUMS.txt` layout in `.github/workflows/release.yml`.
+- **Clean-Uninstall Safety Guards (`altair-pm/src/cleanup.rs`, `views/library.rs`, `app/`):** Separated `LeftoverConfidence::Exact` vs. `Candidate` directory matches, tracked bounded directory-sizing completeness (`size_incomplete`, prefixing `"at least "` when capped), stripped Windows `\\?\` / `\\?\UNC\` verbatim prefixes before containment checks, skipped symlinks and NTFS junction/reparse points (`FILE_ATTRIBUTE_REPARSE_POINT`), and re-validated candidate paths immediately before deletion.
+
+### Changed
+- **Headless CLI Guide Moved to Settings → Shortcuts (`views/settings/logs_shortcuts.rs`, `updates_packages.rs`):** Relocated the interactive **Headless CLI & Automation Guide** card from **Settings → Updates & Guards** into **Settings → Shortcuts**, updated examples to `altair ui` / `altair check` / `altair sync` / `altair update` / `altair export`, and surfaced live Windows `PATH` registration status.
+- **Direct TitleBar Self-Update Action (`app/chrome.rs`):** Clicking the TitleBar **Update vX.Y.Z** / **Restart vX.Y.Z** button now directly starts the verified in-app download or installs and restarts Altair (showing live `Updating {tag} ({percent:.0}%)` progress directly in the TitleBar) instead of redirecting to the **Changelog** screen.
+- **Modular UI Architecture (`app/`, `views/settings/`, `views/detail/`):** Split `app.rs`, `views/settings.rs`, and `views/detail.rs` into focused submodules (`app/chrome.rs`, `views/settings/{general_appearance,updates_packages,logs_shortcuts}.rs`, `views/detail/tabs.rs`) while maintaining zero synchronous UI-thread disk/process I/O across view modules.
+
+### Fixed
+- **Clean Progress Display Without Misleading `0%` (`views/queue.rs`, `state.rs`):** Fixed an inverted progress formatting condition in Activity Queue cards that appended `(0%)` before WinGet reported real progress (`>= 1%`), kept indeterminate sliding bars until actual percentages arrive, hid empty `0%` bars on failed/cancelled rows, and averaged only tasks with real progress in the floating Queue pill—while keeping real percentage progress on Altair's own self-update flows in TitleBar and **Changelog**.
+
 ## [0.5.1] - 2026-12-07
 
 ### Added
@@ -161,7 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.0...v0.4.1

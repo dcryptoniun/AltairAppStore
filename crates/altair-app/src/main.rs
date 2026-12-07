@@ -287,7 +287,7 @@ fn parse_open_uri_target() -> Option<notifications::NotificationTarget> {
 }
 
 fn main() {
-    if let Some(exit_code) = cli::maybe_run_cli() {
+    if let Some(exit_code) = cli::run_cli_with_args(std::env::args(), true) {
         std::process::exit(exit_code);
     }
 
