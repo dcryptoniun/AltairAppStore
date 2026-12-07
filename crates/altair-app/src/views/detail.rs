@@ -222,6 +222,32 @@ pub fn render_app_detail(
                                                 cx.theme().success,
                                                 cx.theme().success.opacity(0.15),
                                             ))
+                                        })
+                                        .when_some(installed, |this, inst| {
+                                            let tech = inst.installer_tech();
+                                            let needs_adm = inst.likely_requires_admin();
+                                            this.child(badge_pill(
+                                                tech.display_label(),
+                                                cx.theme().muted_foreground,
+                                                cx.theme().secondary,
+                                            ))
+                                            .child(badge_pill(
+                                                if needs_adm {
+                                                    "Admin UAC"
+                                                } else {
+                                                    "No Admin Required"
+                                                },
+                                                if needs_adm {
+                                                    cx.theme().warning
+                                                } else {
+                                                    cx.theme().success
+                                                },
+                                                if needs_adm {
+                                                    cx.theme().warning.opacity(0.15)
+                                                } else {
+                                                    cx.theme().success.opacity(0.15)
+                                                },
+                                            ))
                                         }),
                                 ),
                         )
@@ -664,7 +690,7 @@ fn render_detail_tab_body(
                         app.description.clone()
                     },
                 ))
-                .when(!app.tags.is_empty(), |this| {
+                                .when(!app.tags.is_empty(), |this| {
                     this.child(
                         h_flex()
                             .gap_1p5()
@@ -678,6 +704,89 @@ fn render_detail_tab_body(
                             })),
                     )
                 })
+                .when_some(
+                    app.sources.preferred(&state.settings.source_priority),
+                    |this, (src, id)| {
+                        let is_installed = state.find_installed_for_app(app).is_some();
+                        let action = if is_installed {
+                            match src {
+                                PackageSourceKind::Winget => format!(
+                                    "winget upgrade --id {id} --exact --silent --scope {}",
+                                    state.settings.install_scope.as_winget_arg()
+                                ),
+                                PackageSourceKind::Scoop => format!("scoop update {id}"),
+                                PackageSourceKind::Chocolatey => format!("choco upgrade {id} -y"),
+                                _ => format!("{src}: {id}"),
+                            }
+                        } else {
+                            match src {
+                                PackageSourceKind::Winget => format!(
+                                    "winget install --id {id} --exact --silent --scope {}",
+                                    state.settings.install_scope.as_winget_arg()
+                                ),
+                                PackageSourceKind::Scoop => format!("scoop install {id}"),
+                                PackageSourceKind::Chocolatey => format!("choco install {id} -y"),
+                                _ => format!("{src}: {id}"),
+                            }
+                        };
+                        let cmd_copy = action.clone();
+                        let v_cli = view.clone();
+                        this.child(
+                            div()
+                                .p_3()
+                                .rounded(px(8.0))
+                                .bg(cx.theme().secondary)
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child("CLI Command Preview"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .truncate()
+                                                        .child(action),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("detail-copy-cli")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::Copy)
+                                                .label("Copy CLI")
+                                                .tooltip("Copy exact package manager CLI command to clipboard")
+                                                .on_click(move |_, _, cx| {
+                                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                                        cmd_copy.clone(),
+                                                    ));
+                                                    v_cli.update(cx, |app, cx| {
+                                                        app.push_toast(
+                                                            None,
+                                                            "Copied CLI command to clipboard",
+                                                            Some(ToastLevel::Success),
+                                                            cx,
+                                                        );
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )
+                    },
+                )
                 .when(
                     state.loading_screenshots.as_deref() == Some(&app.slug),
                     |this| this.child(loading_banner("Fetching app screenshots...", cx)),

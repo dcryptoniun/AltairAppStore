@@ -358,6 +358,11 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                         cx.theme().accent,
                                                         cx.theme().accent.opacity(0.16),
                                                     ))
+                                                    .child(badge_pill(
+                                                        app.installer_tech().display_label(),
+                                                        cx.theme().muted_foreground,
+                                                        cx.theme().secondary,
+                                                    ))
                                                     .when_some(app.install_scope, |this, sc| {
                                                         let label = match sc {
                                                             InstallScope::Machine => "All Users",
@@ -370,8 +375,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                         ))
                                                     })
                                                     .when(
-                                                        can_elevate
-                                                            && app.requires_admin_msi_upgrade(),
+                                                        can_elevate && app.likely_requires_admin(),
                                                         |this| {
                                                             this.child(badge_pill(
                                                                 "Needs Admin",

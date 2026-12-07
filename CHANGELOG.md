@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07
+
+### Added
+- **External `dcryptoniun/altair-catalog` Repository & Nightly SHA-256 Catalog Sync (`altair-catalog/src/sync.rs`, `app.rs`, `views/settings.rs`):** Pointed `DEFAULT_CATALOG_MANIFEST_URL` to `dcryptoniun/altair-catalog` nightly releases (`catalog.sqlite.zst` + `manifest.json`), added Windows-safe locked SQLite swap handling (`sync_catalog_into_db`), and added `auto_sync_remote_catalog` startup sync (enabled by default).
+- **PowerShell 7 (`pwsh.exe`) Preference & Dependency Support (`altair-pm/src/powershell.rs`, `elevated.rs`, `deps.rs`, `winget.rs`, `self_update.rs`):** Added `resolve_powershell_exe(prefer_pwsh7)` preferring installed PowerShell 7.x (`pwsh.exe`) with seamless built-in Windows PowerShell 5.1 fallback across elevated UAC batches, install hooks, dependency setup, and self-updater helpers, plus **PowerShell 7** probing & one-click install/update in Settings.
+- **Configurable Auto-Elevation Policy for Admin Packages (`altair-core`, `app.rs`, `views/settings.rs`):** Added `auto_elevate_admin_packages` (ON by default, toggleable in **Settings → Updates & Guards**) and generalized `likely_requires_admin()` so single and batch Machine-scope/Chocolatey operations batch under a single upfront UAC prompt when enabled, or run standard-user with manual **Retry as Admin** when turned off.
+- **System Tray Dynamic Color Status Indicator Dots & Quick Update All (`tray.rs`, `app.rs`, `views/settings.rs`):** Composited UniGetUI-inspired colored badge circles directly onto the Win32 System Tray `HICON` (`Updates Available` sky blue, `Updating` indigo, `Paused` amber, `Error` red, toggleable via `show_tray_status_badges`) alongside live tooltips and a tray right-click **Update All (N)** menu action.
+- **Library Ignore Controls (`views/library.rs`, `app.rs`):** Added per-row **Ignore** / **Unignore** buttons and a bulk **Ignore Selected** action in Library multi-select.
+- **Windows Startup Apps Manager (`altair-pm/src/windows_startup.rs`, `views/startup.rs`, `Ctrl+9`):** Inspects `HKCU/HKLM Run` and Startup folders alongside `StartupApproved` flags with filter chips and safe non-destructive Enable / Disable toggles.
+- **WinGet JSON & PowerShell Bootstrap Export + Headless CLI (`altair-pm/src/export.rs`, `cli.rs`, `main.rs`, `views/library.rs`):** Export installed software as native `winget import` JSON manifests or `.ps1` provisioning scripts, and run `altair.exe sync | check | update | export` headlessly from PowerShell/cmd.
+- **Installer Technology & CLI Command Preview (`altair-core`, `views/detail.rs`, `views/updates.rs`):** Displays `MSI` / `MSIX` / `Inno Setup` / `NSIS` / `Portable` / `EXE` and `Admin UAC` vs `No Admin Required` badges plus a live **CLI Command Preview** with one-click **Copy CLI** in App Detail.
+
+### Changed
+- **Documentation & Governance Alignment (`AGENTS.md`, `CONTRIBUTING.md`, `README.md`, `Docs/roadmap.md`):** Updated stack documentation (`gpui-kit 0.12.x`), contributor/maintainer/admin rules, external catalog submission workflow, and mandatory multi-doc sync checks.
+
 ## [0.4.1] - 2026-12-07
 
 ### Added
@@ -124,7 +139,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.0...v0.3.1

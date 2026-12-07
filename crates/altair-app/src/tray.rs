@@ -10,13 +10,111 @@ use tokio::sync::mpsc;
 pub enum TrayEvent {
     ShowWindow,
     CheckUpdates,
+    UpdateAll,
     QuitApp,
+}
+
+/// Visual status indicator rendered as a colored dot badge on the System Tray icon (UniGetUI-style).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrayBadgeStatus {
+    #[default]
+    Idle,
+    UpdatesAvailable(usize),
+    Updating {
+        active: usize,
+    },
+    Paused,
+    Error(usize),
+}
+
+impl TrayBadgeStatus {
+    /// Returns the RGB badge circle color `(r, g, b)` for active statuses, or `None` when idle.
+    pub const fn badge_rgb(self) -> Option<(u8, u8, u8)> {
+        match self {
+            Self::Idle => None,
+            Self::UpdatesAvailable(_) => Some((14, 165, 233)), // Sky blue
+            Self::Updating { .. } => Some((99, 102, 241)),     // Indigo
+            Self::Paused => Some((245, 158, 11)),              // Amber
+            Self::Error(_) => Some((239, 68, 68)),             // Crimson red
+        }
+    }
+
+    pub fn tooltip_text(self, is_debug: bool) -> String {
+        let base = if is_debug {
+            "Altair App Store [DEV]"
+        } else {
+            "Altair App Store"
+        };
+        match self {
+            Self::Idle => format!("{base} — Up to date"),
+            Self::UpdatesAvailable(n) => format!("{base} — {n} update(s) available"),
+            Self::Updating { active } => format!("{base} — Processing {active} task(s)..."),
+            Self::Paused => format!("{base} — Auto-updates paused"),
+            Self::Error(n) => format!("{base} — {n} failed task(s)"),
+        }
+    }
+
+    pub const fn available_updates(self) -> usize {
+        match self {
+            Self::UpdatesAvailable(n) => n,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 enum TrayOutMsg {
-    Balloon { title: String, message: String },
-    Tooltip(String),
+    Balloon {
+        title: String,
+        message: String,
+    },
+    Status {
+        status: TrayBadgeStatus,
+        show_badge: bool,
+    },
+}
+
+/// Renders a 32x32 RGBA tray icon buffer, optionally compositing a crisp anti-aliased status dot.
+pub fn composite_tray_icon_rgba(
+    base_rgba: &[u8; 32 * 32 * 4],
+    badge_rgb: Option<(u8, u8, u8)>,
+) -> [u8; 32 * 32 * 4] {
+    let mut out = *base_rgba;
+    let Some((br, bg, bb)) = badge_rgb else {
+        return out;
+    };
+
+    let cx = 23.5_f32;
+    let cy = 23.5_f32;
+    let inner_r = 6.0_f32;
+    let rim_r = 8.0_f32;
+
+    for y in 14..32 {
+        for x in 14..32 {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > rim_r + 0.7 {
+                continue;
+            }
+            let idx = (y * 32 + x) * 4;
+            let (sr, sg, sb, sa) = if dist <= inner_r {
+                (br, bg, bb, 255.0_f32)
+            } else if dist <= rim_r {
+                (14_u8, 16_u8, 24_u8, 245.0_f32)
+            } else {
+                let fade = (1.0 - (dist - rim_r) / 0.7).clamp(0.0, 1.0);
+                (14_u8, 16_u8, 24_u8, 245.0_f32 * fade)
+            };
+            let alpha = sa / 255.0;
+            let inv = 1.0 - alpha;
+            out[idx] = (sr as f32 * alpha + out[idx] as f32 * inv).round() as u8;
+            out[idx + 1] = (sg as f32 * alpha + out[idx + 1] as f32 * inv).round() as u8;
+            out[idx + 2] = (sb as f32 * alpha + out[idx + 2] as f32 * inv).round() as u8;
+            out[idx + 3] = (sa + out[idx + 3] as f32 * inv).clamp(0.0, 255.0).round() as u8;
+        }
+    }
+    out
 }
 
 /// Thread-safe handle to the background Windows System Tray helper thread.
@@ -69,10 +167,10 @@ impl TrayController {
         win32::post_flush(self.tray_hwnd.load(Ordering::Relaxed));
     }
 
-    /// Updates the tray hover tooltip text.
-    pub fn set_tooltip(&self, tooltip: &str) {
+    /// Updates the dynamic tray color status dot and hover tooltip cleanly.
+    pub fn set_status(&self, status: TrayBadgeStatus, show_badge: bool) {
         if let Ok(mut q) = self.out_queue.lock() {
-            q.push_back(TrayOutMsg::Tooltip(tooltip.to_string()));
+            q.push_back(TrayOutMsg::Status { status, show_badge });
         }
         #[cfg(windows)]
         win32::post_flush(self.tray_hwnd.load(Ordering::Relaxed));
@@ -184,27 +282,31 @@ pub fn is_window_open_and_foreground(_hwnd_val: isize) -> bool {
 
 #[cfg(windows)]
 mod win32 {
-    use super::{TrayEvent, TrayOutMsg};
+    use super::{TrayBadgeStatus, TrayEvent, TrayOutMsg, composite_tray_icon_rgba};
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::{Arc, Mutex};
     use tokio::sync::mpsc::UnboundedSender;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteObject, HGDIOBJ,
+    };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::{
         NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY,
         NIN_BALLOONUSERCLICK, NIN_SELECT, NOTIFYICONDATAW, Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-        DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON,
-        IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadIconW, LoadImageW,
-        MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
-        RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD,
-        TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-        WS_OVERLAPPED,
+        AppendMenuW, ChangeWindowMessageFilterEx, CreateIconIndirect, CreatePopupMenu,
+        CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
+        GetCursorPos, GetMessageW, HICON, ICONINFO, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR,
+        LR_SHARED, LoadIconW, LoadImageW, MF_SEPARATOR, MF_STRING, MSG, MSGFLT_ALLOW, PostMessageW,
+        PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+        TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
+        WM_CLOSE, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+        WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
     use windows::core::PCWSTR;
 
@@ -213,11 +315,17 @@ mod win32 {
 
     const CMD_SHOW: usize = 1001;
     const CMD_CHECK_UPDATES: usize = 1002;
+    const CMD_UPDATE_ALL: usize = 1004;
     const CMD_QUIT: usize = 1003;
 
     struct TrayWinState {
         hwnd: HWND,
         nid: NOTIFYICONDATAW,
+        base_hicon: HICON,
+        custom_hicon: Option<HICON>,
+        base_rgba: Option<[u8; 32 * 32 * 4]>,
+        last_status: TrayBadgeStatus,
+        last_show_badge: bool,
         tx: UnboundedSender<TrayEvent>,
         out_queue: Arc<Mutex<VecDeque<TrayOutMsg>>>,
         taskbar_created_msg: u32,
@@ -260,6 +368,71 @@ mod win32 {
         let max_len = dst.len() - 1;
         for (i, ch) in text.encode_utf16().take(max_len).enumerate() {
             dst[i] = ch;
+        }
+    }
+
+    fn decode_base_rgba_32() -> Option<[u8; 32 * 32 * 4]> {
+        let png_bytes = if cfg!(debug_assertions) {
+            crate::ALTAIR_DEV_ICON_PNG
+        } else {
+            crate::ALTAIR_ICON_PNG
+        };
+        let dyn_img = image::load_from_memory(png_bytes).ok()?;
+        let resized = dyn_img.resize_exact(32, 32, image::imageops::FilterType::Triangle);
+        let raw = resized.to_rgba8().into_raw();
+        let buf: [u8; 32 * 32 * 4] = raw.try_into().ok()?;
+        Some(buf)
+    }
+
+    fn create_hicon_from_rgba(rgba: &[u8; 32 * 32 * 4]) -> Option<HICON> {
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: 32,
+                biHeight: -32,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: Valid BITMAPINFOHEADER for a 32x32 top-down 32bpp DIB section.
+        unsafe {
+            let Ok(hbm_color) =
+                CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0)
+            else {
+                return None;
+            };
+            if !bits_ptr.is_null() {
+                let dst = std::slice::from_raw_parts_mut(bits_ptr.cast::<u8>(), 32 * 32 * 4);
+                for (chunk_src, chunk_dst) in rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    chunk_dst[0] = chunk_src[2];
+                    chunk_dst[1] = chunk_src[1];
+                    chunk_dst[2] = chunk_src[0];
+                    chunk_dst[3] = chunk_src[3];
+                }
+            }
+            let hbm_mask = CreateBitmap(32, 32, 1, 1, None);
+            let info = ICONINFO {
+                fIcon: true.into(),
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: hbm_mask,
+                hbmColor: hbm_color,
+            };
+            let icon = CreateIconIndirect(&info).ok();
+            let _ = DeleteObject(HGDIOBJ(hbm_color.0));
+            if !hbm_mask.is_invalid() {
+                let _ = DeleteObject(HGDIOBJ(hbm_mask.0));
+            }
+            icon
         }
     }
 
@@ -328,13 +501,14 @@ mod win32 {
                 let _ = ChangeWindowMessageFilterEx(hwnd, show_window_msg, MSGFLT_ALLOW, None);
             }
 
+            let base_hicon = load_app_tray_icon(hinst);
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
                 uID: 1,
                 uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
                 uCallbackMessage: WM_TRAY_CALLBACK,
-                hIcon: load_app_tray_icon(hinst),
+                hIcon: base_hicon,
                 ..Default::default()
             };
             copy_utf16_into(
@@ -352,6 +526,11 @@ mod win32 {
                 *slot.borrow_mut() = Some(TrayWinState {
                     hwnd,
                     nid,
+                    base_hicon,
+                    custom_hicon: None,
+                    base_rgba: decode_base_rgba_32(),
+                    last_status: TrayBadgeStatus::Idle,
+                    last_show_badge: true,
                     tx,
                     out_queue,
                     taskbar_created_msg,
@@ -384,10 +563,10 @@ mod win32 {
         enum Action {
             Unhandled,
             Handled,
-            ShowMenu(HWND, UnboundedSender<TrayEvent>),
-            Flush(NOTIFYICONDATAW, Arc<Mutex<VecDeque<TrayOutMsg>>>),
+            ShowMenu(HWND, UnboundedSender<TrayEvent>, usize),
+            Flush,
             ReAdd(NOTIFYICONDATAW),
-            Close(NOTIFYICONDATAW),
+            Close(NOTIFYICONDATAW, Option<HICON>),
         }
 
         // Never hold a `RefCell` borrow across Win32 calls that can re-enter `tray_wnd_proc`
@@ -416,14 +595,16 @@ mod win32 {
                             let _ = state.tx.send(TrayEvent::ShowWindow);
                             Action::Handled
                         }
-                        WM_RBUTTONUP | WM_CONTEXTMENU => {
-                            Action::ShowMenu(state.hwnd, state.tx.clone())
-                        }
+                        WM_RBUTTONUP | WM_CONTEXTMENU => Action::ShowMenu(
+                            state.hwnd,
+                            state.tx.clone(),
+                            state.last_status.available_updates(),
+                        ),
                         _ => Action::Handled,
                     }
                 }
-                WM_TRAY_FLUSH => Action::Flush(state.nid, state.out_queue.clone()),
-                WM_CLOSE => Action::Close(state.nid),
+                WM_TRAY_FLUSH => Action::Flush,
+                WM_CLOSE => Action::Close(state.nid, state.custom_hicon),
                 _ => Action::Unhandled,
             }
         });
@@ -434,8 +615,8 @@ mod win32 {
                 // SAFETY: Default Win32 message dispatch for unhandled window messages.
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
-            Action::ShowMenu(menu_hwnd, tx) => {
-                show_tray_menu(menu_hwnd, &tx);
+            Action::ShowMenu(menu_hwnd, tx, avail_updates) => {
+                show_tray_menu(menu_hwnd, &tx, avail_updates);
                 LRESULT(0)
             }
             Action::ReAdd(mut nid) => {
@@ -446,21 +627,23 @@ mod win32 {
                 }
                 LRESULT(0)
             }
-            Action::Flush(mut nid, out_queue) => {
-                flush_outgoing(&mut nid, &out_queue);
+            Action::Flush => {
                 TRAY_STATE.with(|slot| {
                     if let Ok(mut guard) = slot.try_borrow_mut()
                         && let Some(state) = guard.as_mut()
                     {
-                        state.nid = nid;
+                        flush_outgoing(state);
                     }
                 });
                 LRESULT(0)
             }
-            Action::Close(nid) => {
+            Action::Close(nid, custom_icon) => {
                 // SAFETY: Cleanly removes icon and closes the tray message loop outside RefCell borrow.
                 unsafe {
                     let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+                    if let Some(h) = custom_icon {
+                        let _ = DestroyIcon(h);
+                    }
                     let _ = DestroyWindow(hwnd);
                     PostQuitMessage(0);
                 }
@@ -469,9 +652,9 @@ mod win32 {
         }
     }
 
-    fn flush_outgoing(nid: &mut NOTIFYICONDATAW, out_queue: &Arc<Mutex<VecDeque<TrayOutMsg>>>) {
+    fn flush_outgoing(state: &mut TrayWinState) {
         let pending: Vec<TrayOutMsg> = {
-            let Ok(mut q) = out_queue.lock() else {
+            let Ok(mut q) = state.out_queue.lock() else {
                 return;
             };
             q.drain(..).collect()
@@ -479,29 +662,63 @@ mod win32 {
 
         for item in pending {
             match item {
-                TrayOutMsg::Tooltip(tip) => {
-                    nid.uFlags = NIF_TIP;
-                    copy_utf16_into(&mut nid.szTip, &tip);
-                    // SAFETY: Updates tooltip on valid thread-owned NOTIFYICONDATAW.
-                    unsafe {
-                        let _ = Shell_NotifyIconW(NIM_MODIFY, nid);
-                    }
-                }
                 TrayOutMsg::Balloon { title, message } => {
-                    nid.uFlags = NIF_INFO;
-                    nid.dwInfoFlags = NIIF_INFO;
-                    copy_utf16_into(&mut nid.szInfoTitle, &title);
-                    copy_utf16_into(&mut nid.szInfo, &message);
+                    state.nid.uFlags = NIF_INFO;
+                    state.nid.dwInfoFlags = NIIF_INFO;
+                    copy_utf16_into(&mut state.nid.szInfoTitle, &title);
+                    copy_utf16_into(&mut state.nid.szInfo, &message);
                     // SAFETY: Displays native Windows notification from the tray icon.
                     unsafe {
-                        let _ = Shell_NotifyIconW(NIM_MODIFY, nid);
+                        let _ = Shell_NotifyIconW(NIM_MODIFY, &state.nid);
+                    }
+                }
+                TrayOutMsg::Status { status, show_badge } => {
+                    if status == state.last_status && show_badge == state.last_show_badge {
+                        continue;
+                    }
+                    state.last_status = status;
+                    state.last_show_badge = show_badge;
+
+                    let tip = status.tooltip_text(cfg!(debug_assertions));
+                    copy_utf16_into(&mut state.nid.szTip, &tip);
+
+                    let badge_rgb = if show_badge { status.badge_rgb() } else { None };
+                    let mut flags = NIF_TIP;
+                    if let Some(rgb) = badge_rgb
+                        && let Some(base_rgba) = &state.base_rgba
+                        && let Some(new_icon) =
+                            create_hicon_from_rgba(&composite_tray_icon_rgba(base_rgba, Some(rgb)))
+                    {
+                        if let Some(old) = state.custom_hicon.replace(new_icon) {
+                            // SAFETY: Old dynamically allocated HICON is no longer selected.
+                            unsafe {
+                                let _ = DestroyIcon(old);
+                            }
+                        }
+                        state.nid.hIcon = new_icon;
+                        flags |= NIF_ICON;
+                    } else if state.custom_hicon.is_some() {
+                        if let Some(old) = state.custom_hicon.take() {
+                            // SAFETY: Reverting to base HICON cleanly destroys dynamic icon.
+                            unsafe {
+                                let _ = DestroyIcon(old);
+                            }
+                        }
+                        state.nid.hIcon = state.base_hicon;
+                        flags |= NIF_ICON;
+                    }
+
+                    state.nid.uFlags = flags;
+                    // SAFETY: Updates icon and tooltip on valid thread-owned NOTIFYICONDATAW.
+                    unsafe {
+                        let _ = Shell_NotifyIconW(NIM_MODIFY, &state.nid);
                     }
                 }
             }
         }
     }
 
-    fn show_tray_menu(hwnd: HWND, tx: &UnboundedSender<TrayEvent>) {
+    fn show_tray_menu(hwnd: HWND, tx: &UnboundedSender<TrayEvent>, avail_updates: usize) {
         // SAFETY: Standard Win32 context menu at cursor coordinates with KB135788 focus handling.
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
@@ -513,6 +730,7 @@ mod win32 {
                 "Open Altair App Store"
             });
             let lbl_upd = utf16_null("Check for Updates");
+            let lbl_upd_all = utf16_null(&format!("Update All ({avail_updates})"));
             let lbl_quit = utf16_null(if cfg!(debug_assertions) {
                 "Quit Altair [DEV]"
             } else {
@@ -521,6 +739,14 @@ mod win32 {
 
             let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW, PCWSTR(lbl_show.as_ptr()));
             let _ = AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, PCWSTR(lbl_upd.as_ptr()));
+            if avail_updates > 0 {
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    CMD_UPDATE_ALL,
+                    PCWSTR(lbl_upd_all.as_ptr()),
+                );
+            }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, PCWSTR(lbl_quit.as_ptr()));
 
@@ -547,11 +773,34 @@ mod win32 {
                 CMD_CHECK_UPDATES => {
                     let _ = tx.send(TrayEvent::CheckUpdates);
                 }
+                CMD_UPDATE_ALL => {
+                    let _ = tx.send(TrayEvent::UpdateAll);
+                }
                 CMD_QUIT => {
                     let _ = tx.send(TrayEvent::QuitApp);
                 }
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TrayBadgeStatus, composite_tray_icon_rgba};
+
+    #[test]
+    fn tray_badge_compositor_draws_distinct_status_pixels() {
+        let base = [0u8; 32 * 32 * 4];
+        let idle = composite_tray_icon_rgba(&base, TrayBadgeStatus::Idle.badge_rgb());
+        let updates =
+            composite_tray_icon_rgba(&base, TrayBadgeStatus::UpdatesAvailable(3).badge_rgb());
+        let error = composite_tray_icon_rgba(&base, TrayBadgeStatus::Error(1).badge_rgb());
+
+        // Bottom-right badge center pixel (24, 24)
+        let p = (24 * 32 + 24) * 4;
+        assert_eq!(&idle[p..p + 4], &[0, 0, 0, 0]);
+        assert_eq!(&updates[p..p + 4], &[14, 165, 233, 255]);
+        assert_eq!(&error[p..p + 4], &[239, 68, 68, 255]);
     }
 }

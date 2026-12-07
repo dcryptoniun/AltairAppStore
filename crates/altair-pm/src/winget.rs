@@ -825,6 +825,7 @@ pub async fn run_install_hook(
     app_name: &str,
     package_id: &str,
     phase: &str,
+    prefer_pwsh7: bool,
     tx: &mpsc::Sender<ProgressEvent>,
 ) -> Result<()> {
     let trimmed = script.trim();
@@ -837,7 +838,8 @@ pub async fn run_install_hook(
         )))
         .await;
 
-    let mut cmd = Command::new("powershell");
+    let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
+    let mut cmd = Command::new(ps_exe);
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", trimmed])
         .env("ALTAIR_APP_NAME", app_name)
         .env("ALTAIR_PACKAGE_ID", package_id)

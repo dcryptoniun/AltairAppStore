@@ -13,19 +13,27 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PackageManagerKind {
     Winget,
+    PowerShell7,
     Scoop,
     Chocolatey,
     Git,
 }
 
 impl PackageManagerKind {
-    pub const fn all() -> [Self; 4] {
-        [Self::Winget, Self::Scoop, Self::Chocolatey, Self::Git]
+    pub const fn all() -> [Self; 5] {
+        [
+            Self::Winget,
+            Self::PowerShell7,
+            Self::Scoop,
+            Self::Chocolatey,
+            Self::Git,
+        ]
     }
 
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Winget => "WinGet (App Installer)",
+            Self::PowerShell7 => "PowerShell 7 (pwsh)",
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::Git => "Git for Windows",
@@ -35,6 +43,7 @@ impl PackageManagerKind {
     pub const fn short_name(self) -> &'static str {
         match self {
             Self::Winget => "WinGet",
+            Self::PowerShell7 => "PowerShell 7",
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::Git => "Git",
@@ -49,6 +58,9 @@ impl PackageManagerKind {
         match self {
             Self::Winget => {
                 "Primary Windows package manager required for Altair's store installs & updates."
+            }
+            Self::PowerShell7 => {
+                "Modern cross-platform PowerShell 7.x used preferentially for faster elevated batches and UTF-8 hooks (falls back to built-in 5.1)."
             }
             Self::Scoop => "User-space portable CLI/app manager (zero UAC prompts).",
             Self::Chocolatey => {
@@ -121,6 +133,17 @@ pub fn parse_pm_version_output(kind: PackageManagerKind, raw: &str) -> Option<St
                 let cleaned = clean.strip_prefix("git version ").unwrap_or(clean).trim();
                 if !cleaned.is_empty() {
                     return Some(cleaned.to_string());
+                }
+            }
+            PackageManagerKind::PowerShell7 => {
+                // e.g. "PowerShell 7.5.0"
+                for tok in clean.split_whitespace().rev() {
+                    let trimmed = tok.trim_start_matches(['v', 'V']);
+                    if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
+                        && trimmed.contains('.')
+                    {
+                        return Some(trimmed.to_string());
+                    }
                 }
             }
         }
@@ -286,8 +309,32 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
         }
     };
 
-    let (w, s, c, g) = tokio::join!(winget_fut, scoop_fut, choco_fut, git_fut);
-    vec![w, s, c, g]
+    let pwsh_fut = async {
+        let target = crate::powershell::find_pwsh7_path()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "pwsh".to_string());
+        if let Some((out, path)) = probe_command_version(&target, &["--version"], false).await {
+            let version = parse_pm_version_output(PackageManagerKind::PowerShell7, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::PowerShell7,
+                installed: true,
+                version,
+                exe_path: path.or_else(crate::powershell::find_pwsh7_path),
+                note: "Installed (preferred over legacy Windows PowerShell 5.1).".to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::PowerShell7,
+                installed: false,
+                version: None,
+                exe_path: None,
+                note: "Optional — using built-in Windows PowerShell 5.1 fallback.".to_string(),
+            }
+        }
+    };
+
+    let (w, pw, s, c, g) = tokio::join!(winget_fut, pwsh_fut, scoop_fut, choco_fut, git_fut);
+    vec![w, pw, s, c, g]
 }
 
 async fn run_quiet_command(program: &str, args: &[&str]) -> Result<String> {
@@ -329,8 +376,9 @@ async fn install_winget_msixbundle(http: &reqwest::Client) -> Result<String> {
 
     let escaped = tmp.to_string_lossy().replace('\'', "''");
     let script = format!("Add-AppxPackage -Path '{escaped}' -ForceApplicationShutdown");
+    let ps_exe = crate::powershell::resolve_powershell_exe(true);
     let res = run_quiet_command(
-        "powershell",
+        &ps_exe,
         &[
             "-NoProfile",
             "-ExecutionPolicy",
@@ -391,8 +439,9 @@ pub async fn install_or_update_package_manager(
                 run_quiet_command("cmd", &["/C", &exe, "update"]).await?;
                 Ok("Updated Scoop and default buckets.".to_string())
             } else {
+                let ps_exe = crate::powershell::resolve_powershell_exe(true);
                 run_quiet_command(
-                    "powershell",
+                    &ps_exe,
                     &[
                         "-NoProfile",
                         "-ExecutionPolicy",
@@ -405,7 +454,38 @@ pub async fn install_or_update_package_manager(
                 Ok("Installed Scoop successfully.".to_string())
             }
         }
+        PackageManagerKind::PowerShell7 => {
+            let verb = if is_update { "upgrade" } else { "install" };
+            if run_quiet_command(
+                "winget",
+                &[
+                    verb,
+                    "--id",
+                    "Microsoft.PowerShell",
+                    "--exact",
+                    "--silent",
+                    "--accept-package-agreements",
+                    "--accept-source-agreements",
+                    "--disable-interactivity",
+                ],
+            )
+            .await
+            .is_ok()
+            {
+                return Ok(format!(
+                    "{} PowerShell 7 via WinGet.",
+                    if is_update { "Updated" } else { "Installed" }
+                ));
+            }
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_quiet_command("cmd", &["/C", "scoop", scoop_verb, "pwsh"]).await?;
+            Ok(format!(
+                "{} PowerShell 7 via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
+            ))
+        }
         PackageManagerKind::Chocolatey => {
+            let ps_exe = crate::powershell::resolve_powershell_exe(true);
             let ps_script = if is_update {
                 "choco upgrade chocolatey -y".to_string()
             } else {
@@ -413,7 +493,7 @@ pub async fn install_or_update_package_manager(
             };
             if is_running_elevated() {
                 run_quiet_command(
-                    "powershell",
+                    &ps_exe,
                     &[
                         "-NoProfile",
                         "-ExecutionPolicy",
@@ -436,7 +516,7 @@ pub async fn install_or_update_package_manager(
                 } else {
                     "Install Chocolatey (community.chocolatey.org/install.ps1)".to_string()
                 },
-                program: "powershell".to_string(),
+                program: ps_exe,
                 args: vec![
                     "-NoProfile".to_string(),
                     "-ExecutionPolicy".to_string(),
@@ -449,7 +529,7 @@ pub async fn install_or_update_package_manager(
                 note: None,
             };
             let (tx, mut rx) = mpsc::unbounded_channel();
-            run_elevated_batch(vec![spec], tx).await;
+            run_elevated_batch(vec![spec], true, tx).await;
             while let Some(ev) = rx.recv().await {
                 if let ElevatedBatchEvent::Finished { result, .. } = ev {
                     result?;

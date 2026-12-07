@@ -219,6 +219,28 @@ fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                     },
                 ))
                 .child(toggle_row(
+                    "sys-tray-badges",
+                    "Show Status Indicator Dots on System Tray Icon",
+                    s.show_tray_status_badges,
+                    Some("Draw colored circle indicators on the tray icon for updates, active installs, pauses, or errors"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.show_tray_status_badges = c;
+                                app.state.save_settings();
+                                app.sync_tray_status();
+                                app.audit_setting_change(
+                                    "Tray Status Indicator Dots",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
                     "sys-toasts",
                     "Enable Desktop & In-App Notifications",
                     s.toast_notifications,
@@ -1130,6 +1152,27 @@ fn render_updates_guards_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: 
                     ),
             )
             .child(toggle_row(
+                "gd-auto-elev",
+                "Auto-Elevate Admin-Required Packages (Single & Batch UAC)",
+                s.auto_elevate_admin_packages,
+                Some("Prompt once up front for Machine-scope / Chocolatey updates & installs instead of failing and retrying manually"),
+                cx,
+                {
+                    let v = view.clone();
+                    move |c, cx| {
+                        v.update(cx, |app, cx| {
+                            app.state.settings.auto_elevate_admin_packages = c;
+                            app.state.save_settings();
+                            app.audit_setting_change(
+                                "Auto-Elevate Admin Packages",
+                                if c { "Enabled" } else { "Disabled" },
+                            );
+                            cx.notify();
+                        })
+                    }
+                },
+            ))
+            .child(toggle_row(
                 "gd-self",
                 "Auto-ignore known self-updating apps (Discord, VS Code)",
                 s.auto_ignore_self_updaters,
@@ -1395,6 +1438,12 @@ fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: 
                                                 }
                                                 (PackageManagerKind::Winget, true) => {
                                                     "Check for WinGet / Microsoft.AppInstaller updates"
+                                                }
+                                                (PackageManagerKind::PowerShell7, false) => {
+                                                    "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop"
+                                                }
+                                                (PackageManagerKind::PowerShell7, true) => {
+                                                    "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop"
                                                 }
                                                 (PackageManagerKind::Scoop, false) => {
                                                     "Install Scoop via official get.scoop.sh PowerShell script"
@@ -1743,6 +1792,48 @@ fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: 
                         )
                 })
                 .child(toggle_row(
+                    "inst-pwsh7",
+                    "Prefer PowerShell 7 (pwsh.exe) for Elevated Runners & Hooks",
+                    s.prefer_pwsh7,
+                    Some("Use installed PowerShell 7.x automatically for faster UAC execution and UTF-8 logging, with automatic 5.1 fallback"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.prefer_pwsh7 = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Prefer PowerShell 7",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "cat-auto-sync",
+                    "Auto-Sync External Remote Catalog (altair-catalog) on Startup",
+                    s.auto_sync_remote_catalog,
+                    Some("Automatically check dcryptoniun/altair-catalog for nightly SHA-256 verified catalog updates"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.auto_sync_remote_catalog = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Auto-Sync Remote Catalog",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
                     "inst-hooks-enable",
                     "Enable Pre/Post-Install PowerShell Hooks (runs on Install & Update)",
                     s.enable_install_hooks,
@@ -1977,7 +2068,7 @@ fn render_shortcuts_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App)
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Click 'Rebind' and press any key combination (e.g., Ctrl+B). Built-in navigation: Ctrl+1–Ctrl+8 switch screens, Esc goes back from App Detail, F5 refreshes."),
+                    .child("Click 'Rebind' and press any key combination (e.g., Ctrl+B). Built-in navigation: Ctrl+1–Ctrl+9 switch screens (Ctrl+9: Startup Apps), Esc goes back from App Detail, F5 refreshes."),
             )
             .child(shortcut_row(
                 "Toggle Sidebar (Collapse / Expand)",
