@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -116,7 +118,18 @@ def write_github_output(values: dict[str, str]) -> None:
                 fh.write(f"{key}={val}\n")
 
 
+def configure_utf8_streams() -> None:
+    """Reconfigures stdout/stderr to UTF-8 so Unicode release notes never crash on Windows cp1252."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
+
+
 def main() -> int:
+    configure_utf8_streams()
     parser = argparse.ArgumentParser(description="Altair release & changelog helper")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -130,6 +143,11 @@ def main() -> int:
     p_notes.add_argument("--cargo", default="Cargo.toml")
     p_notes.add_argument("--changelog", default="CHANGELOG.md")
     p_notes.add_argument("--out", default=None)
+    p_notes.add_argument(
+        "--if-present",
+        action="store_true",
+        help="Exit 0 cleanly if the current Cargo.toml version has no CHANGELOG.md section yet",
+    )
 
     p_changed = sub.add_parser("version-changed", help="Compare old vs new Cargo.toml versions")
     p_changed.add_argument("--old-cargo", required=True)
@@ -164,7 +182,13 @@ def main() -> int:
     if args.cmd == "notes":
         version = extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8"))
         changelog_text = Path(args.changelog).read_text(encoding="utf-8")
-        notes = extract_release_notes(changelog_text, version)
+        try:
+            notes = extract_release_notes(changelog_text, version)
+        except ValueError:
+            if args.if_present:
+                print(f"INFO: No CHANGELOG.md section found for version {version}; skipping notes extraction.")
+                return 0
+            raise
         if args.out:
             Path(args.out).write_text(notes + "\n", encoding="utf-8")
         write_github_output({"version": version, "tag": f"v{version}", "notes": notes})
@@ -222,6 +246,78 @@ class ReleaseHelperTests(unittest.TestCase):
         )
         self.assertEqual(validate_installer_script(sample), [])
         self.assertTrue(validate_installer_script("AppVersion"))
+
+    def test_notes_handles_unicode_under_cp1252_stdout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            cargo_path = tmp_dir / "Cargo.toml"
+            changelog_path = tmp_dir / "CHANGELOG.md"
+            out_path = tmp_dir / "dist_notes.md"
+            cargo_path.write_text(
+                '[workspace.package]\nversion = "0.4.1"\nedition = "2024"\n',
+                encoding="utf-8",
+            )
+            changelog_path.write_text(
+                "# Changelog\n\n## [Unreleased]\n\n## [0.4.1] - 2026-12-07\n\n"
+                "### Added\n- Settings → Updates & Guards — v1 • 🚀\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["PYTHONIOENCODING"] = "cp1252"
+            env["PYTHONUTF8"] = "0"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "notes",
+                    "--cargo",
+                    str(cargo_path),
+                    "--changelog",
+                    str(changelog_path),
+                    "--out",
+                    str(out_path),
+                ],
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                msg=f"notes failed under cp1252 stdout: {proc.stderr.decode('utf-8', errors='replace')}",
+            )
+            written = out_path.read_text(encoding="utf-8")
+            self.assertIn("Settings → Updates & Guards", written)
+
+    def test_workspace_notes_under_cp1252_if_present(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        cargo_path = repo_root / "Cargo.toml"
+        changelog_path = repo_root / "CHANGELOG.md"
+        if not cargo_path.exists() or not changelog_path.exists():
+            return
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "cp1252"
+        env["PYTHONUTF8"] = "0"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "notes",
+                "--if-present",
+                "--cargo",
+                str(cargo_path),
+                "--changelog",
+                str(changelog_path),
+            ],
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"workspace notes failed under cp1252 stdout: {proc.stderr.decode('utf-8', errors='replace')}",
+        )
 
 
 if __name__ == "__main__":
