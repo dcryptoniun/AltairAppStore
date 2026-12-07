@@ -82,6 +82,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Verify release helper & note extraction on Windows
+        shell: pwsh
+        run: |
+          python .github/scripts/release_helper.py test
+          python .github/scripts/release_helper.py check
+          python .github/scripts/release_helper.py notes --if-present --out dist_notes_ci.md
+          Remove-Item dist_notes_ci.md -ErrorAction SilentlyContinue
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
