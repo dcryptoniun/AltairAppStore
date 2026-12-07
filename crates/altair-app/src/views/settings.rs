@@ -3,10 +3,11 @@ use crate::components::{
     animate_fade, badge_pill, dev_build_badge, filter_chip_with_hint, sticky_page,
 };
 use crate::state::{Screen, SettingsTab, ShortcutAction};
+use crate::toasts::ToastLevel;
 use altair_core::{
     BackdropMode, CardDensity, InstallScope, KeyboardShortcuts, NotificationPlacement,
-    QueueAutoClearScope, SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule, is_debug_build,
-    normalize_hex_color, parse_hex_u32_rgba,
+    QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch, UpdateMode, UpdateSchedule,
+    is_debug_build, normalize_hex_color, parse_hex_u32_rgba,
 };
 use altair_pm::PackageManagerKind;
 use gpui_kit::assets::IconName;
@@ -589,6 +590,43 @@ fn render_appearance_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                                         app.state.settings.card_density = d;
                                         app.state.save_settings();
                                         app.audit_setting_change("Card Density", lbl);
+                                        cx.notify();
+                                    });
+                                },
+                            )
+                        }),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .child(field_label("Top Search Bar", cx))
+                    .children(
+                        [
+                            SearchBarWidth::Compact,
+                            SearchBarWidth::Comfortable,
+                            SearchBarWidth::FullWidth,
+                        ]
+                        .into_iter()
+                        .map(|width| {
+                            let v = view.clone();
+                            filter_chip_with_hint(
+                                &format!("sbw-{width:?}"),
+                                width.display_label(),
+                                s.search_bar_width == width,
+                                None,
+                                Some("Choose Compact, Comfortable, or Full Width top search bar sizing"),
+                                cx,
+                                move |_, cx| {
+                                    v.update(cx, |app, cx| {
+                                        app.state.settings.search_bar_width = width;
+                                        app.state.save_settings();
+                                        app.audit_setting_change(
+                                            "Top Search Bar Width",
+                                            width.display_label(),
+                                        );
                                         cx.notify();
                                     });
                                 },
@@ -1261,10 +1299,140 @@ fn render_updates_guards_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: 
         cx,
     ))
     .child(settings_section(
+        "Headless CLI & Automation Guide",
+        render_headless_cli_card(view.clone(), cx),
+        cx,
+    ))
+    .child(settings_section(
         "Ignored Updates & Skipped Versions",
         super::updates::render_suppressed_updates_card(state, "set", view.clone(), cx),
         cx,
     ))
+}
+
+fn render_headless_cli_card(view: Entity<AltairApp>, cx: &App) -> Div {
+    let examples = [
+        (
+            "cli-sync",
+            "Sync Remote Catalog",
+            "altair.exe sync",
+            "Fetch latest SHA-256 verified catalog.sqlite.zst from dcryptoniun/altair-catalog",
+        ),
+        (
+            "cli-check",
+            "Check Updates",
+            "altair.exe check",
+            "List pending WinGet updates respecting pinned & ignored lists",
+        ),
+        (
+            "cli-update",
+            "Update All",
+            "altair.exe update --all",
+            "Install pending WinGet updates headlessly from PowerShell or scripts",
+        ),
+        (
+            "cli-export-json",
+            "Export WinGet JSON",
+            "altair.exe export --format winget-json --out apps.json",
+            "Generate native winget import JSON snapshot of installed packages",
+        ),
+        (
+            "cli-export-ps1",
+            "Export .ps1 Script",
+            "altair.exe export --format ps1 --out setup.ps1",
+            "Generate a standalone PowerShell bootstrap installer script",
+        ),
+    ];
+
+    v_flex()
+        .gap_2p5()
+        .w_full()
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child("Run Altair directly from PowerShell or Windows Task Scheduler without opening the GUI window. Exit codes: 0 Ok, 1 Failed, 2 Invalid Args, 3 Provider Unavailable/Unsupported, 4 Partial Failure."),
+        )
+        .children(examples.into_iter().map(|(id, title, cmd, desc)| {
+            let v_copy = view.clone();
+            let cmd_str = cmd.to_string();
+            div()
+                .px_3()
+                .py_2()
+                .rounded(px(8.0))
+                .bg(cx.theme().secondary)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded(px(5.0))
+                                                .bg(cx.theme().popover)
+                                                .text_xs()
+                                                .text_color(cx.theme().primary)
+                                                .child(cmd),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(desc),
+                                ),
+                        )
+                        .child(
+                            Button::new(id)
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::Copy)
+                                .label("Copy")
+                                .tooltip("Copy CLI command to clipboard")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        cmd_str.clone(),
+                                    ));
+                                    let copied_cmd = cmd_str.clone();
+                                    v_copy.update(cx, |app, cx| {
+                                        app.push_toast(
+                                            None,
+                                            format!("Copied `{copied_cmd}` to clipboard"),
+                                            Some(ToastLevel::Success),
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+        }))
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child("Scheduler & URI flags: `--background-check` (Task Scheduler pass), `--minimized` (tray boot), `--open-window`, `--open-uri altair://updates`."),
+        )
 }
 
 fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {

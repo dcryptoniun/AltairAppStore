@@ -1,14 +1,25 @@
-use crate::provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
+use crate::powershell::resolve_powershell_exe;
+use crate::process::{
+    BoundedOutputTail, CREATE_NO_WINDOW, ChildJobGuard, MAX_CAPTURED_LOG_BYTES,
+    validate_scoop_target,
+};
+use crate::provider::{
+    InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError,
+};
 use altair_core::{InstalledApp, PackageSourceKind};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Scoop invocation mechanism separating direct PowerShell script execution from legacy shim fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ScoopCommand {
+    PowerShellScript { ps_exe: String, script: PathBuf },
+    ShimCmd(PathBuf),
+}
 
 /// Scoop portable package manager provider.
 #[derive(Debug, Default, Clone)]
@@ -19,21 +30,59 @@ impl ScoopProvider {
         Self
     }
 
-    fn scoop_executable() -> PathBuf {
+    fn resolve_command(prefer_pwsh7: bool) -> ScoopCommand {
         if let Ok(profile) = std::env::var("USERPROFILE") {
-            let shim = PathBuf::from(profile)
+            let base = PathBuf::from(profile).join("scoop");
+            let script = base
+                .join("apps")
                 .join("scoop")
-                .join("shims")
-                .join("scoop.cmd");
-            if shim.exists() {
-                return shim;
+                .join("current")
+                .join("bin")
+                .join("scoop.ps1");
+            if script.is_file() {
+                return ScoopCommand::PowerShellScript {
+                    ps_exe: resolve_powershell_exe(prefer_pwsh7),
+                    script,
+                };
+            }
+            let shim = base.join("shims").join("scoop.cmd");
+            if shim.is_file() {
+                return ScoopCommand::ShimCmd(shim);
             }
         }
-        PathBuf::from("scoop")
+        ScoopCommand::ShimCmd(PathBuf::from("scoop"))
+    }
+
+    fn build_tokio_command(cmd_kind: &ScoopCommand, args: &[String]) -> Command {
+        match cmd_kind {
+            ScoopCommand::PowerShellScript { ps_exe, script } => {
+                let mut cmd = Command::new(ps_exe);
+                cmd.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(script)
+                .args(args);
+                cmd
+            }
+            ScoopCommand::ShimCmd(exe) => {
+                let mut cmd = Command::new("cmd");
+                cmd.arg("/C").arg(exe).args(args);
+                cmd
+            }
+        }
+    }
+
+    fn is_already_added_bucket_output(tail: &str) -> bool {
+        let lower = tail.to_ascii_lowercase();
+        lower.contains("already exists") || lower.contains("already added")
     }
 
     async fn run_streaming(args: Vec<String>, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let exe = Self::scoop_executable();
+        let cmd_kind = Self::resolve_command(true);
         let _ = tx
             .send(ProgressEvent::LogLine(format!(
                 "> scoop {}",
@@ -41,8 +90,7 @@ impl ScoopProvider {
             )))
             .await;
 
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg(&exe).args(&args);
+        let mut cmd = Self::build_tokio_command(&cmd_kind, &args);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -50,44 +98,91 @@ impl ScoopProvider {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let mut child = cmd.spawn().context("Failed to spawn scoop")?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ProviderError::Unavailable("Scoop".into()).into());
+            }
+            Err(err) => {
+                return Err(err).context("Failed to launch Scoop");
+            }
+        };
+        let _job = ChildJobGuard::attach(&child);
+
         let stdout = child.stdout.take().context("Missing scoop stdout")?;
         let stderr = child.stderr.take().context("Missing scoop stderr")?;
         let tx_out = tx.clone();
         let out_task = tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let clean = line.trim();
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
+            while let Ok(n) = reader.read_until(b'\n', &mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let lossy = String::from_utf8_lossy(&buf);
+                let clean = lossy.trim();
                 if !clean.is_empty() {
+                    tail.push(clean.to_string());
                     let _ = tx_out.send(ProgressEvent::LogLine(clean.to_string())).await;
                 }
+                buf.clear();
             }
+            tail
         });
+
         let tx_err = tx.clone();
         let err_task = tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let clean = line.trim();
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
+            while let Ok(n) = reader.read_until(b'\n', &mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let lossy = String::from_utf8_lossy(&buf);
+                let clean = lossy.trim();
                 if !clean.is_empty() {
+                    tail.push(clean.to_string());
                     let _ = tx_err
                         .send(ProgressEvent::LogLine(format!("[stderr] {clean}")))
                         .await;
                 }
+                buf.clear();
             }
+            tail
         });
 
         let status = child.wait().await?;
-        let _ = out_task.await;
-        let _ = err_task.await;
+        let out_tail = out_task
+            .await
+            .unwrap_or_else(|_| BoundedOutputTail::new(1024));
+        let err_tail = err_task
+            .await
+            .unwrap_or_else(|_| BoundedOutputTail::new(1024));
+
         if !status.success() {
-            return Err(anyhow!("scoop exited with status {status}"));
+            let reason = err_tail
+                .last_line()
+                .or_else(|| out_tail.last_line())
+                .unwrap_or("Scoop command failed")
+                .to_string();
+            return Err(ProviderError::CommandFailed {
+                program: "scoop".into(),
+                code: status.code(),
+                summary: format!(
+                    "Scoop failed{}: {reason}",
+                    status
+                        .code()
+                        .map(|c| format!(" (exit {c})"))
+                        .unwrap_or_default()
+                ),
+                detail: format!("{}\n{}", out_tail.join(), err_tail.join()),
+            }
+            .into());
         }
-        let _ = tx
-            .send(ProgressEvent::Progress {
-                percent: 100.0,
-                speed_mbps: None,
-            })
-            .await;
+
+        let _ = tx.send(ProgressEvent::bounded_progress(100.0, None)).await;
         Ok(())
     }
 }
@@ -98,9 +193,8 @@ impl PackageProvider for ScoopProvider {
     }
 
     async fn is_available(&self) -> bool {
-        let exe = Self::scoop_executable();
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg(&exe).arg("--version");
+        let cmd_kind = Self::resolve_command(true);
+        let mut cmd = Self::build_tokio_command(&cmd_kind, &["--version".to_string()]);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -162,29 +256,76 @@ impl PackageProvider for ScoopProvider {
     }
 
     async fn list_updates(&self) -> Result<Vec<PackageUpdateInfo>> {
-        Ok(Vec::new())
+        Err(ProviderError::Unsupported(
+            "Scoop update discovery is not available inside Altair yet.".into(),
+        )
+        .into())
     }
 
     async fn install(&self, req: &InstallRequest, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        if let Some((bucket, _)) = req.package_id.split_once('/')
-            && bucket != "main"
-        {
-            let _ = Self::run_streaming(
-                vec!["bucket".into(), "add".into(), bucket.into()],
-                tx.clone(),
-            )
-            .await;
-        }
-        Self::run_streaming(vec!["install".into(), req.package_id.clone()], tx).await
+        let (bucket, pkg) = validate_scoop_target(&req.package_id)?;
+        let target = if let Some(b) = bucket {
+            if !b.eq_ignore_ascii_case("main")
+                && let Err(err) =
+                    Self::run_streaming(vec!["bucket".into(), "add".into(), b.into()], tx.clone())
+                        .await
+            {
+                let detail = err.to_string();
+                if !Self::is_already_added_bucket_output(&detail) {
+                    return Err(anyhow::anyhow!(
+                        "Failed to add Scoop bucket '{b}': {}",
+                        crate::provider::concise_error(&err)
+                    ));
+                }
+            }
+            format!("{b}/{pkg}")
+        } else {
+            pkg.to_string()
+        };
+        Self::run_streaming(vec!["install".into(), target], tx).await
     }
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let short_id = package_id.split('/').next_back().unwrap_or(package_id);
+        let (_, short_id) = validate_scoop_target(package_id)?;
         Self::run_streaming(vec!["update".into(), short_id.to_string()], tx).await
     }
 
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let short_id = package_id.split('/').next_back().unwrap_or(package_id);
+        let (_, short_id) = validate_scoop_target(package_id)?;
         Self::run_streaming(vec!["uninstall".into(), short_id.to_string()], tx).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scoop_list_updates_reports_explicit_unsupported() {
+        let err = ScoopProvider::new().list_updates().await.unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<ProviderError>(),
+            Some(ProviderError::Unsupported(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn scoop_install_rejects_flag_and_shell_injection() {
+        let (tx, _rx) = mpsc::channel(4);
+        let req = InstallRequest {
+            package_id: "extras/app & calc.exe".into(),
+            source: PackageSourceKind::Scoop,
+            scope: altair_core::InstallScope::User,
+            arch: altair_core::TargetArch::Auto,
+            interactive: false,
+            custom_location: None,
+            custom_args: None,
+            version: None,
+        };
+        let err = ScoopProvider::new().install(&req, tx).await.unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<ProviderError>(),
+            Some(ProviderError::InvalidInput(_))
+        ));
     }
 }

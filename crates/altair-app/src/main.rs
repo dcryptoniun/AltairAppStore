@@ -14,8 +14,12 @@ mod tray;
 mod views;
 
 use altair_catalog::CatalogDb;
-use altair_core::{AltairSettings, AppPaths, UpdateMode, WindowModeState, WindowPlacementState};
-use altair_pm::{PackageProvider, WingetProvider};
+use altair_core::{
+    AltairSettings, AppPaths, PackageSourceKind, UpdateMode, WindowModeState, WindowPlacementState,
+};
+use altair_pm::{
+    ElevatedBatchEvent, ElevatedCommandSpec, PackageProvider, WingetProvider, run_elevated_batch,
+};
 use app::AltairApp;
 use gpui_kit::assets::AllAssets;
 use gpui_kit::component::TitleBar;
@@ -175,29 +179,54 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
 
         if settings.update_mode == UpdateMode::Notify {
             if settings.toast_notifications {
-                let _ = notifications::show_windows_toast(
+                let _ = notifications::show_windows_toast_for(
                     "Altair Updates Available",
                     &format!(
                         "{} app update(s) ready in Altair App Store.",
                         actionable.len()
                     ),
+                    notifications::NotificationTarget::Updates,
                 );
             }
             return;
         }
 
-        // `UpdateMode::SilentAuto`: run safe user-scope / non-running upgrades only.
+        // `UpdateMode::SilentAuto`: run non-running upgrades, batching admin packages via UAC when enabled.
         let running = altair_pm::running_process_names();
         let elevated = altair_pm::is_running_elevated();
         let mut updated = 0usize;
+        let mut skipped_admin = 0usize;
+        let mut elevated_specs: Vec<ElevatedCommandSpec> = Vec::new();
+
         for app in actionable {
-            if !elevated && app.requires_admin_msi_upgrade() {
-                continue;
-            }
             if altair_pm::is_app_running(app, &running) {
                 continue;
             }
             let pkg_id = app.winget_id.as_deref().unwrap_or(&app.id);
+            let needs_admin = !elevated
+                && app.likely_requires_admin()
+                && !matches!(app.source, PackageSourceKind::Scoop);
+            if needs_admin {
+                if settings.auto_elevate_admin_packages {
+                    let args = WingetProvider::build_upgrade_args_with_options(
+                        pkg_id,
+                        app.install_scope,
+                        false,
+                        false,
+                    );
+                    elevated_specs.push(ElevatedCommandSpec {
+                        display_cmd: format!("winget {}", args.join(" ")),
+                        program: "winget".to_string(),
+                        args,
+                        machine_fallback_args: None,
+                        follow_up_args: None,
+                        note: Some(format!("[background-auto-update] Updating {}", app.name)),
+                    });
+                } else {
+                    skipped_admin += 1;
+                }
+                continue;
+            }
             let (tx, _rx) = tokio::sync::mpsc::channel(16);
             if winget
                 .upgrade_with_options(pkg_id, app.install_scope, false, false, tx)
@@ -207,13 +236,54 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 updated += 1;
             }
         }
-        if updated > 0 && settings.toast_notifications {
-            let _ = notifications::show_windows_toast(
+
+        if !elevated_specs.is_empty() {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let runner = tokio::spawn(run_elevated_batch(
+                elevated_specs,
+                settings.prefer_pwsh7,
+                tx,
+            ));
+            while let Some(ev) = rx.recv().await {
+                if let ElevatedBatchEvent::Finished { result: Ok(()), .. } = ev {
+                    updated += 1;
+                }
+            }
+            let _ = runner.await;
+        }
+
+        if (updated > 0 || skipped_admin > 0) && settings.toast_notifications {
+            let msg = if updated > 0 && skipped_admin > 0 {
+                format!(
+                    "Updated {updated} app(s); {skipped_admin} admin update(s) ready in Updates."
+                )
+            } else if updated > 0 {
+                format!("Updated {updated} app(s) silently in the background.")
+            } else {
+                format!("{skipped_admin} admin app update(s) waiting in Altair Updates.")
+            };
+            let _ = notifications::show_windows_toast_for(
                 "Altair Auto-Update",
-                &format!("Updated {updated} app(s) silently in the background."),
+                &msg,
+                notifications::NotificationTarget::Updates,
             );
         }
     });
+}
+
+fn parse_open_uri_target() -> Option<notifications::NotificationTarget> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    for (idx, arg) in args.iter().enumerate() {
+        if arg.eq_ignore_ascii_case("--open-uri")
+            && let Some(uri) = args.get(idx + 1)
+        {
+            return notifications::NotificationTarget::from_uri(uri);
+        }
+        if let Some(target) = notifications::NotificationTarget::from_uri(arg) {
+            return Some(target);
+        }
+    }
+    None
 }
 
 fn main() {
@@ -229,9 +299,11 @@ fn main() {
         .init();
 
     let background_check = std::env::args().any(|a| a.eq_ignore_ascii_case("--background-check"));
-    let force_open = std::env::args().any(|a| {
-        a.eq_ignore_ascii_case("--open-window") || a.eq_ignore_ascii_case("--show-window")
-    });
+    let open_uri_target = parse_open_uri_target();
+    let force_open = open_uri_target.is_some()
+        || std::env::args().any(|a| {
+            a.eq_ignore_ascii_case("--open-window") || a.eq_ignore_ascii_case("--show-window")
+        });
     let force_minimized = std::env::args().any(|a| a.eq_ignore_ascii_case("--minimized"));
     let is_relaunch = std::env::args().any(|a| a.eq_ignore_ascii_case("--relaunch"));
 
@@ -244,7 +316,8 @@ fn main() {
             single_instance::AcquireOutcome::Primary(guard) => Some(guard),
             single_instance::AcquireOutcome::DuplicateRunning => {
                 if !force_minimized {
-                    let _ = single_instance::signal_existing_instance_to_show();
+                    let target_code = open_uri_target.map_or(0, |t| t.to_wparam());
+                    let _ = single_instance::signal_existing_instance_with_target(target_code);
                 }
                 return;
             }
@@ -315,7 +388,7 @@ fn main() {
             };
 
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| AltairApp::new(window, start_minimized, cx))
+                cx.new(|cx| AltairApp::new(window, start_minimized, open_uri_target, cx))
             })
             .expect("Failed to open Altair App Store window");
         });

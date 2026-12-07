@@ -142,9 +142,9 @@ pub fn is_gui_instance_running() -> bool {
     false
 }
 
-/// Signals the already-running Altair GUI instance to restore from System Tray and focus.
+/// Signals the already-running Altair GUI instance to restore and optionally navigate to a screen target (`0=current`, `1=Updates`, `2=Queue`).
 #[cfg(windows)]
-pub fn signal_existing_instance_to_show() -> bool {
+pub fn signal_existing_instance_with_target(target_code: usize) -> bool {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW,
@@ -175,7 +175,7 @@ pub fn signal_existing_instance_to_show() -> bool {
                 if pid != 0 {
                     let _ = AllowSetForegroundWindow(pid);
                 }
-                if PostMessageW(Some(hwnd), show_msg, WPARAM(0), LPARAM(0)).is_ok() {
+                if PostMessageW(Some(hwnd), show_msg, WPARAM(target_code), LPARAM(0)).is_ok() {
                     return true;
                 }
             }
@@ -186,7 +186,7 @@ pub fn signal_existing_instance_to_show() -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn signal_existing_instance_to_show() -> bool {
+pub fn signal_existing_instance_with_target(_target_code: usize) -> bool {
     false
 }
 

@@ -1,0 +1,221 @@
+use crate::provider::ProviderError;
+use anyhow::Result;
+use std::collections::VecDeque;
+use tokio::process::Child;
+
+/// Windows process creation flag suppressing transient console windows.
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Maximum total captured stdout/stderr tail retained per provider command (`192 KiB`).
+pub const MAX_CAPTURED_LOG_BYTES: usize = 192 * 1024;
+
+/// Bounded FIFO line buffer that preserves the most recent output lines within `max_bytes`.
+#[derive(Debug, Default)]
+pub struct BoundedOutputTail {
+    lines: VecDeque<String>,
+    total_bytes: usize,
+    max_bytes: usize,
+}
+
+impl BoundedOutputTail {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            lines: VecDeque::new(),
+            total_bytes: 0,
+            max_bytes: max_bytes.max(1024),
+        }
+    }
+
+    pub fn push(&mut self, line: String) {
+        let len = line.len().saturating_add(1);
+        while self.total_bytes.saturating_add(len) > self.max_bytes {
+            let Some(oldest) = self.lines.pop_front() else {
+                break;
+            };
+            self.total_bytes = self.total_bytes.saturating_sub(oldest.len() + 1);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(len);
+        self.lines.push_back(line);
+    }
+
+    pub fn last_line(&self) -> Option<&str> {
+        self.lines.back().map(String::as_str)
+    }
+
+    pub fn join(&self) -> String {
+        self.lines.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// Validates package identifiers, versions, and buckets against flag injection (`-`, `/`)
+/// and shell metacharacters across WinGet, Scoop, Chocolatey, and GitHub providers.
+pub fn validate_package_identifier(raw: &str, field_name: &str) -> Result<String, ProviderError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ProviderError::InvalidInput(format!(
+            "{field_name} cannot be empty"
+        )));
+    }
+    if trimmed.starts_with('-') || trimmed.starts_with('/') {
+        return Err(ProviderError::InvalidInput(format!(
+            "{field_name} cannot start with '-' or '/'"
+        )));
+    }
+    if trimmed.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(
+                c,
+                '&' | '|' | ';' | '<' | '>' | '`' | '$' | '(' | ')' | '%' | '"' | '\'' | '\\'
+            )
+    }) {
+        return Err(ProviderError::InvalidInput(format!(
+            "{field_name} contains disallowed characters"
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Strict allowlist check for Scoop bucket/package targets (`package` or `bucket/package`).
+pub fn validate_scoop_target(raw: &str) -> Result<(Option<&str>, &str), ProviderError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('/') {
+        return Err(ProviderError::InvalidInput(
+            "Scoop package identifier is invalid".into(),
+        ));
+    }
+    let valid_segment = |seg: &str| -> bool {
+        let mut chars = seg.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        first.is_ascii_alphanumeric()
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+
+    if let Some((bucket, pkg)) = trimmed.split_once('/') {
+        if pkg.contains('/') || !valid_segment(bucket) || !valid_segment(pkg) {
+            return Err(ProviderError::InvalidInput(format!(
+                "Invalid Scoop bucket/package '{trimmed}'"
+            )));
+        }
+        Ok((Some(bucket), pkg))
+    } else if valid_segment(trimmed) {
+        Ok((None, trimmed))
+    } else {
+        Err(ProviderError::InvalidInput(format!(
+            "Invalid Scoop package '{trimmed}'"
+        )))
+    }
+}
+
+/// Windows Job Object handle configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+/// Dropping this guard terminates the attached child process tree automatically.
+#[cfg(windows)]
+pub struct ChildJobGuard {
+    handle: windows::Win32::Foundation::HANDLE,
+}
+
+#[cfg(not(windows))]
+pub struct ChildJobGuard;
+
+#[cfg(windows)]
+// SAFETY: Win32 Job Object handle can be sent across async boundaries and closed once on drop.
+unsafe impl Send for ChildJobGuard {}
+
+#[cfg(windows)]
+impl ChildJobGuard {
+    pub fn attach(child: &Child) -> Option<Self> {
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        use windows::core::PCWSTR;
+
+        let raw_proc = child.raw_handle()?;
+        // SAFETY: Creating an unnamed local Win32 Job Object and assigning child PID on Windows.
+        unsafe {
+            let Ok(job) = CreateJobObjectW(None, PCWSTR::null()) else {
+                return None;
+            };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set_res = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&info).cast::<c_void>(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if set_res.is_err() {
+                let _ = CloseHandle(job);
+                return None;
+            }
+            let proc_handle = HANDLE(raw_proc);
+            let _ = AssignProcessToJobObject(job, proc_handle);
+            Some(Self { handle: job })
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl ChildJobGuard {
+    pub fn attach(_child: &Child) -> Option<Self> {
+        None
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ChildJobGuard {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::CloseHandle;
+        if !self.handle.is_invalid() {
+            // SAFETY: Valid Win32 Job Object handle owned exclusively by this guard.
+            unsafe {
+                let _ = CloseHandle(self.handle);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_flag_injection_and_shell_metachars() {
+        assert!(validate_package_identifier("--force", "package ID").is_err());
+        assert!(validate_package_identifier("/quiet", "package ID").is_err());
+        assert!(validate_package_identifier("Git.Git & calc.exe", "package ID").is_err());
+        assert!(validate_package_identifier("Git.Git|echo", "package ID").is_err());
+        assert!(validate_package_identifier("Git.Git;whoami", "package ID").is_err());
+        assert!(validate_package_identifier("Git.Git", "package ID").is_ok());
+        assert!(validate_package_identifier("extras/pwsh", "package ID").is_ok());
+    }
+
+    #[test]
+    fn validates_scoop_targets_strictly() {
+        assert_eq!(validate_scoop_target("ripgrep").unwrap(), (None, "ripgrep"));
+        assert_eq!(
+            validate_scoop_target("extras/obs-studio").unwrap(),
+            (Some("extras"), "obs-studio")
+        );
+        assert!(validate_scoop_target("--global").is_err());
+        assert!(validate_scoop_target("extras/a/b").is_err());
+        assert!(validate_scoop_target("extras/obs & calc").is_err());
+        assert!(validate_scoop_target("main/7zip%PATH%").is_err());
+    }
+
+    #[test]
+    fn bounded_output_tail_evicts_oldest_lines() {
+        let mut tail = BoundedOutputTail::new(1024);
+        for i in 0..100 {
+            tail.push(format!("line-{i:04}-payload-0123456789abcdef"));
+        }
+        assert!(tail.total_bytes <= 1024);
+        assert!(tail.last_line().unwrap().starts_with("line-0099"));
+    }
+}

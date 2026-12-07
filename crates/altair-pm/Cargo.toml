@@ -11,6 +11,7 @@ chrono.workspace = true
 directories.workspace = true
 hex.workspace = true
 reqwest.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -24,8 +25,11 @@ zip.workspace = true
 windows = { version = "0.101", features = [
     "Networking_Connectivity",
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
     "Win32_System_Power",
+    "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

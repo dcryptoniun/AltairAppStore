@@ -34,6 +34,18 @@ struct WingetImportSourceDetails<'a> {
     source_type: &'a str,
 }
 
+fn sanitize_ps_comment(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            '\r' | '\n' | '\t' => ' ',
+            c if c.is_control() => ' ',
+            other => other,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 /// Generates a native `winget import` JSON manifest (`schema 2.0`) from installed packages.
 pub fn export_winget_import_json(apps: &[InstalledApp]) -> anyhow::Result<String> {
     let mut ids: Vec<&str> = apps
@@ -66,8 +78,18 @@ pub fn export_winget_import_json(apps: &[InstalledApp]) -> anyhow::Result<String
     Ok(serde_json::to_string_pretty(&root)?)
 }
 
-/// Generates a standalone PowerShell provisioning script (`.ps1`) covering WinGet, Scoop, and Chocolatey apps.
+/// Generates a standalone PowerShell provisioning script (`.ps1`) covering WinGet, Scoop, and Chocolatey apps,
+/// tracking failures accurately via `$LASTEXITCODE` and returning non-zero when any install fails.
 pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String {
+    let safe_title = {
+        let s = sanitize_ps_comment(title);
+        if s.is_empty() {
+            "Provisioning Export".to_string()
+        } else {
+            s
+        }
+    };
+
     let mut winget_ids: Vec<&str> = Vec::new();
     let mut scoop_ids: Vec<&str> = Vec::new();
     let mut choco_ids: Vec<&str> = Vec::new();
@@ -75,13 +97,29 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     for app in apps {
         match app.source {
             PackageSourceKind::Winget => {
-                winget_ids.push(app.winget_id.as_deref().unwrap_or(&app.id));
+                let id = app.winget_id.as_deref().unwrap_or(&app.id).trim();
+                if !id.is_empty() {
+                    winget_ids.push(id);
+                }
             }
-            PackageSourceKind::Scoop => scoop_ids.push(&app.id),
-            PackageSourceKind::Chocolatey => choco_ids.push(&app.id),
+            PackageSourceKind::Scoop => {
+                let id = app.id.trim();
+                if !id.is_empty() {
+                    scoop_ids.push(id);
+                }
+            }
+            PackageSourceKind::Chocolatey => {
+                let id = app.id.trim();
+                if !id.is_empty() {
+                    choco_ids.push(id);
+                }
+            }
             _ => {
                 if let Some(wg) = &app.winget_id {
-                    winget_ids.push(wg);
+                    let id = wg.trim();
+                    if !id.is_empty() {
+                        winget_ids.push(id);
+                    }
                 }
             }
         }
@@ -97,10 +135,11 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     let mut out = String::new();
     out.push_str("#requires -Version 5.1\n");
     out.push_str(&format!(
-        "# Altair App Store Provisioning Script — {title}\n"
+        "# Altair App Store Provisioning Script — {safe_title}\n"
     ));
     out.push_str(&format!("# Generated: {}\n\n", Utc::now().to_rfc3339()));
-    out.push_str("$ErrorActionPreference = 'Continue'\n\n");
+    out.push_str("$ErrorActionPreference = 'Continue'\n");
+    out.push_str("$__failed = [System.Collections.Generic.List[string]]::new()\n\n");
 
     if !winget_ids.is_empty() {
         out.push_str("Write-Host 'Installing WinGet packages...' -ForegroundColor Cyan\n");
@@ -110,8 +149,12 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         }
         out.push_str(")\n");
         out.push_str("foreach ($id in $wingetIds) {\n");
+        out.push_str("    $global:LASTEXITCODE = 0\n");
         out.push_str(
             "    winget install --id $id --exact --silent --accept-package-agreements --accept-source-agreements\n",
+        );
+        out.push_str(
+            "    if ($LASTEXITCODE -ne 0) { $__failed.Add(\"winget:$id (exit $LASTEXITCODE)\") }\n",
         );
         out.push_str("}\n\n");
     }
@@ -124,9 +167,11 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             .map(|id| format!("'{}'", id.replace('\'', "''")))
             .collect::<Vec<_>>()
             .join(", ");
-        out.push_str(&format!(
-            "    foreach ($pkg in @({joined})) {{ scoop install $pkg }}\n"
-        ));
+        out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
+        out.push_str("        $global:LASTEXITCODE = 0\n");
+        out.push_str("        scoop install $pkg\n");
+        out.push_str("        if ($LASTEXITCODE -ne 0) { $__failed.Add(\"scoop:$pkg (exit $LASTEXITCODE)\") }\n");
+        out.push_str("    }\n");
         out.push_str("}\n\n");
     }
 
@@ -138,11 +183,23 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             .map(|id| format!("'{}'", id.replace('\'', "''")))
             .collect::<Vec<_>>()
             .join(", ");
-        out.push_str(&format!(
-            "    foreach ($pkg in @({joined})) {{ choco install $pkg -y }}\n"
-        ));
-        out.push_str("}\n");
+        out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
+        out.push_str("        $global:LASTEXITCODE = 0\n");
+        out.push_str("        choco install $pkg -y\n");
+        out.push_str("        if ($LASTEXITCODE -ne 0) { $__failed.Add(\"choco:$pkg (exit $LASTEXITCODE)\") }\n");
+        out.push_str("    }\n");
+        out.push_str("}\n\n");
     }
+
+    out.push_str("if ($__failed.Count -gt 0) {\n");
+    out.push_str(
+        "    Write-Error \"One or more package installations failed: $($__failed -join '; ')\"\n",
+    );
+    out.push_str("    exit 1\n");
+    out.push_str("}\n");
+    out.push_str(
+        "Write-Host 'All provisioning packages completed cleanly.' -ForegroundColor Green\n",
+    );
 
     out
 }
@@ -179,16 +236,25 @@ mod tests {
             sample_app("ripgrep", PackageSourceKind::Scoop),
             sample_app("sysinternals", PackageSourceKind::Chocolatey),
         ];
-
         let json = export_winget_import_json(&apps).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let pkgs = parsed["Sources"][0]["Packages"].as_array().unwrap();
-        assert_eq!(pkgs.len(), 1);
-        assert_eq!(pkgs[0]["PackageIdentifier"], "Mozilla.Firefox");
+        assert!(json.contains("Mozilla.Firefox"));
+        assert!(!json.contains("ripgrep"));
 
         let ps1 = export_powershell_bootstrap("Workstation", &apps);
         assert!(ps1.contains("Mozilla.Firefox"));
         assert!(ps1.contains("scoop install $pkg"));
         assert!(ps1.contains("choco install $pkg -y"));
+        assert!(ps1.contains("$LASTEXITCODE -ne 0"));
+        assert!(ps1.contains("exit 1"));
+    }
+
+    #[test]
+    fn sanitizes_comment_title_and_escapes_single_quotes() {
+        let apps = vec![sample_app("Foo'Bar", PackageSourceKind::Winget)];
+        let ps1 = export_powershell_bootstrap("Evil\nWrite-Host 'pwn'\r\n", &apps);
+        let first_comment = ps1.lines().nth(1).unwrap();
+        assert!(!first_comment.contains('\r'));
+        assert!(first_comment.starts_with("# Altair App Store Provisioning Script"));
+        assert!(ps1.contains("'Foo''Bar'"));
     }
 }

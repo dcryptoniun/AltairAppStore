@@ -23,8 +23,9 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
-    NotificationPlacement, QueueAutoClearScope, SelfUpdateMode, TargetArch, UpdateMode,
-    UpdateSchedule, WindowModeState, WindowPlacementState, build_channel_label, is_debug_build,
+    NotificationPlacement, QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch,
+    UpdateMode, UpdateSchedule, WindowModeState, WindowPlacementState, build_channel_label,
+    is_debug_build,
 };
 pub use theme::{
     AltairThemeColors, AltairThemeDef, ThemePolarity, contrast_foreground_hex, normalize_hex_color,

@@ -1,13 +1,16 @@
-use crate::provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
+use crate::process::{
+    BoundedOutputTail, CREATE_NO_WINDOW, ChildJobGuard, MAX_CAPTURED_LOG_BYTES,
+    validate_package_identifier,
+};
+use crate::provider::{
+    InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError,
+};
 use altair_core::{InstallScope, InstalledApp, PackageSourceKind, TargetArch};
 use anyhow::{Context, Result, anyhow};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A live search hit returned by `winget search`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,13 +140,9 @@ impl WingetProvider {
         uninstall_previous: bool,
         tx: mpsc::Sender<ProgressEvent>,
     ) -> Result<()> {
+        let id = validate_package_identifier(package_id, "package ID")?;
         Self::run_streaming(
-            Self::build_upgrade_args_with_options(
-                package_id,
-                scope,
-                force_allusers,
-                uninstall_previous,
-            ),
+            Self::build_upgrade_args_with_options(&id, scope, force_allusers, uninstall_previous),
             tx,
         )
         .await
@@ -156,19 +155,20 @@ impl WingetProvider {
         scope: InstallScope,
         tx: mpsc::Sender<ProgressEvent>,
     ) -> Result<()> {
+        let id = validate_package_identifier(package_id, "package ID")?;
         let _ = tx
             .send(ProgressEvent::LogLine(
                 "[altair] Clean Upgrade (step 1/2): Removing older installer while preserving your %AppData% settings...".to_string(),
             ))
             .await;
-        Self::run_streaming(Self::build_uninstall_args(package_id), tx.clone()).await?;
+        Self::run_streaming(Self::build_uninstall_args(&id), tx.clone()).await?;
         let _ = tx
             .send(ProgressEvent::LogLine(
                 "[altair] Clean Upgrade (step 2/2): Installing latest release...".to_string(),
             ))
             .await;
         let req = InstallRequest {
-            package_id: package_id.to_string(),
+            package_id: id,
             source: PackageSourceKind::Winget,
             scope,
             arch: TargetArch::Auto,
@@ -225,10 +225,11 @@ impl WingetProvider {
 
     /// Queries available versions for a WinGet package via `winget show --id <id> --versions`.
     pub async fn list_versions(&self, package_id: &str) -> Result<Vec<String>> {
+        let id = validate_package_identifier(package_id, "package ID")?;
         let output = Self::run_capture(&[
             "show",
             "--id",
-            package_id,
+            &id,
             "--exact",
             "--versions",
             "--accept-source-agreements",
@@ -240,10 +241,11 @@ impl WingetProvider {
 
     /// Fetches package metadata / release notes summary via `winget show --id <id>`.
     pub async fn fetch_show_info(&self, package_id: &str) -> Result<String> {
+        let id = validate_package_identifier(package_id, "package ID")?;
         Self::run_capture(&[
             "show",
             "--id",
-            package_id,
+            &id,
             "--exact",
             "--accept-source-agreements",
             "--disable-interactivity",
@@ -260,11 +262,30 @@ impl WingetProvider {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let output = cmd.output().await.context("Failed to execute winget")?;
+        let output = match cmd.output().await {
+            Ok(out) => out,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ProviderError::Unavailable("WinGet".into()).into());
+            }
+            Err(err) => return Err(err).context("Failed to execute winget"),
+        };
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         if !output.status.success() && stdout.trim().is_empty() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(anyhow!("winget exited with {}: {}", output.status, stderr));
+            return Err(ProviderError::CommandFailed {
+                program: "winget".into(),
+                code: output.status.code(),
+                summary: format!(
+                    "WinGet failed{}",
+                    output
+                        .status
+                        .code()
+                        .map(|c| format!(" (exit {c})"))
+                        .unwrap_or_default()
+                ),
+                detail: stderr.into_owned(),
+            }
+            .into());
         }
         Ok(stdout)
     }
@@ -286,22 +307,36 @@ impl WingetProvider {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let mut child = cmd.spawn().context("Failed to spawn winget process")?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ProviderError::Unavailable("WinGet".into()).into());
+            }
+            Err(err) => return Err(err).context("Failed to spawn winget process"),
+        };
+        let _job = ChildJobGuard::attach(&child);
         let stdout = child.stdout.take().context("Missing stdout")?;
         let stderr = child.stderr.take().context("Missing stderr")?;
 
         let tx_out = tx.clone();
         let out_task = tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout).lines();
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::new();
             let mut prev_sample: Option<(f32, std::time::Instant)> = None;
             let mut failure_hint: Option<String> = None;
             let mut installer_log: Option<String> = None;
-            while let Ok(Some(line)) = reader.next_line().await {
-                for segment in line.split('\r') {
+            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
+            while let Ok(n) = reader.read_until(b'\n', &mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let lossy = String::from_utf8_lossy(&buf);
+                for segment in lossy.split('\r') {
                     let clean = segment.trim();
                     if clean.is_empty() || is_spinner_noise(clean) {
                         continue;
                     }
+                    tail.push(clean.to_string());
                     if let Some(path) = extract_installer_log_path(clean) {
                         installer_log = Some(path.to_string());
                     }
@@ -335,53 +370,60 @@ impl WingetProvider {
                     if let Some(pct) = extract_percentage(clean).or_else(|| extract_mb_ratio(clean))
                     {
                         let _ = tx_out
-                            .send(ProgressEvent::Progress {
-                                percent: pct,
-                                speed_mbps,
-                            })
+                            .send(ProgressEvent::bounded_progress(pct, speed_mbps))
                             .await;
                     }
                     let _ = tx_out.send(ProgressEvent::LogLine(clean.to_string())).await;
                 }
+                buf.clear();
             }
-            (failure_hint, installer_log)
+            (failure_hint, installer_log, tail)
         });
 
         let tx_err = tx.clone();
         let err_task = tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
             let mut last_err: Option<String> = None;
-            while let Ok(Some(line)) = reader.next_line().await {
-                let clean = line.trim();
+            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
+            while let Ok(n) = reader.read_until(b'\n', &mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let lossy = String::from_utf8_lossy(&buf);
+                let clean = lossy.trim();
                 if !clean.is_empty() {
                     last_err = Some(clean.to_string());
+                    tail.push(clean.to_string());
                     let _ = tx_err
                         .send(ProgressEvent::LogLine(format!("[stderr] {clean}")))
                         .await;
                 }
+                buf.clear();
             }
-            last_err
+            (last_err, tail)
         });
 
         let status = child.wait().await?;
-        let (out_hint, installer_log) = out_task.await.ok().unwrap_or((None, None));
-        let err_hint = err_task.await.ok().flatten();
+        let (out_hint, installer_log, out_tail) = out_task
+            .await
+            .unwrap_or_else(|_| (None, None, BoundedOutputTail::new(1024)));
+        let (err_hint, err_tail) = err_task
+            .await
+            .unwrap_or_else(|_| (None, BoundedOutputTail::new(1024)));
 
         if !status.success() {
             let msi_detail = installer_log.as_deref().and_then(read_msi_failure_detail);
-            return Err(anyhow!(format_winget_error(
-                status,
-                out_hint,
-                err_hint,
-                msi_detail.as_deref()
-            )));
+            let summary = format_winget_error(status, out_hint, err_hint, msi_detail.as_deref());
+            return Err(ProviderError::CommandFailed {
+                program: "winget".into(),
+                code: status.code(),
+                summary,
+                detail: format!("{}\n{}", out_tail.join(), err_tail.join()),
+            }
+            .into());
         }
-        let _ = tx
-            .send(ProgressEvent::Progress {
-                percent: 100.0,
-                speed_mbps: None,
-            })
-            .await;
+        let _ = tx.send(ProgressEvent::bounded_progress(100.0, None)).await;
         Ok(())
     }
 }
@@ -416,15 +458,22 @@ impl PackageProvider for WingetProvider {
     }
 
     async fn install(&self, req: &InstallRequest, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        Self::run_streaming(Self::build_install_args(req), tx).await
+        let mut clean_req = req.clone();
+        clean_req.package_id = validate_package_identifier(&req.package_id, "package ID")?;
+        if let Some(ver) = &req.version {
+            clean_req.version = Some(validate_package_identifier(ver, "version")?);
+        }
+        Self::run_streaming(Self::build_install_args(&clean_req), tx).await
     }
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        Self::run_streaming(Self::build_upgrade_args(package_id), tx).await
+        let id = validate_package_identifier(package_id, "package ID")?;
+        Self::run_streaming(Self::build_upgrade_args(&id), tx).await
     }
 
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        Self::run_streaming(Self::build_uninstall_args(package_id), tx).await
+        let id = validate_package_identifier(package_id, "package ID")?;
+        Self::run_streaming(Self::build_uninstall_args(&id), tx).await
     }
 }
 
@@ -883,5 +932,42 @@ fn parse_size_mb(segment: &str) -> Option<f32> {
         "mb" | "mib" => Some(val),
         "gb" | "gib" => Some(val * 1024.0),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn winget_install_and_upgrade_reject_flag_injection() {
+        let (tx, _rx) = mpsc::channel(4);
+        let req = InstallRequest {
+            package_id: "--force".into(),
+            source: PackageSourceKind::Winget,
+            scope: InstallScope::User,
+            arch: TargetArch::Auto,
+            interactive: false,
+            custom_location: None,
+            custom_args: None,
+            version: None,
+        };
+        let err = WingetProvider::new()
+            .install(&req, tx.clone())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<ProviderError>(),
+            Some(ProviderError::InvalidInput(_))
+        ));
+
+        let err2 = WingetProvider::new()
+            .upgrade("/silent", tx)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err2.downcast_ref::<ProviderError>(),
+            Some(ProviderError::InvalidInput(_))
+        ));
     }
 }

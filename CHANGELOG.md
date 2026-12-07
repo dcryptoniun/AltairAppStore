@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-07
+
+### Added
+- **TitleBar Top Search Bar Width Setting (`altair-core`, `app.rs`, `views/settings.rs`):** Added `SearchBarWidth` (`Compact (360px)`, `Comfortable (520px)`, `Full Width`) under **Settings → Appearance** so users can keep the centered search box compact or let it fill available TitleBar width dynamically.
+- **Collapsed Sidebar Updates Dot (`app.rs`):** Renders a crisp crimson circular indicator dot (`#DC2626`) on the top-right corner of the collapsed **Updates** sidebar icon strictly when pending updates are available (`update_count > 0`).
+- **Startup Apps Toggle Switch (`views/startup.rs`):** Replaced the per-row `Enable` / `Disable` button with a cleaner `Switch` toggle in **Startup Apps** (`Ctrl+9`).
+- **In-App Headless CLI & Automation Guide (`views/settings.rs`):** Added an interactive **Headless CLI & Automation Guide** card inside **Settings → Updates & Guards** with one-click **Copy** buttons and deterministic CLI exit code documentation (`0`–`4`).
+- **Typed `ProviderError`, Concise UI Error Summaries & CLI Exit Parity (`altair-pm/src/provider.rs`, `process.rs`, `cli.rs`, `app.rs`):** Added `ProviderError` (`Unavailable`, `Unsupported`, `InvalidInput`, `NotFound`, `Cancelled`, `PartialFailure`, `CommandFailed`) and `concise_error()` producing crisp 1-line UI banners/toasts while preserving verbose diagnostics in Queue Terminal and Audit Logs.
+
+### Changed
+- **Documentation Sync Across Repositories (`README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `dcryptoniun/altair-catalog`, `dcryptoniun/altair-website`):** Added full Headless CLI & Automation documentation, CLI exit codes, updated `SECURITY.md` fail-closed verification & injection guarantees, documented Scoop/Chocolatey update-discovery limitations accurately, and synchronized docs on `altair-catalog` and `altair-website`.
+
+### Fixed
+- **Automatic Admin Elevation Consistency (`app.rs`, `main.rs`):** Fixed `UpdateMode::SilentAuto` in-app policy runs, `--background-check` Windows Task Scheduler passes, and single-app installs (`Browse` / `App Detail`) so `auto_elevate_admin_packages = true` automatically batches Machine-scope MSIs, Chocolatey, and `likely_requires_admin()` packages via UAC instead of skipping All-Users MSIs.
+- **Windows Notification Click Activation & Window Raising (`notifications.rs`, `single_instance.rs`, `tray.rs`, `main.rs`):** Wired both live WinRT `ToastNotification::Activated` handlers and per-profile HKCU URL protocols (`altair://open` / `altair://updates` / `altair://queue`, isolated as `altair-dev://` in Debug), plus `AttachThreadInput` + `BringWindowToTop` in `restore_main_window`, so clicking any notification reliably opens and foregrounds Altair—even after `--background-check` exits.
+- **Scoop Provider Safety & Accurate Status (`altair-pm/src/scoop.rs`, `choco.rs`, `winget.rs`, `process.rs`):** Replaced Scoop `cmd /C` shell execution with direct PowerShell `scoop.ps1` invocation when available, enforced strict package/bucket identifier & `-`/`/` flag-injection validation across all providers, stopped ignoring `bucket add` errors, returned explicit `ProviderError::Unsupported` from Scoop/Choco `list_updates()`, attached Windows Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with `CREATE_NO_WINDOW`, and bounded lossy stdout/stderr ring buffers.
+- **PowerShell Provisioning Export Reliability (`altair-pm/src/export.rs`):** Tracked `$LASTEXITCODE` on every package command in exported `.ps1` scripts, exited non-zero when any install fails, and sanitized title strings against CR/LF comment injection.
+
+### Security
+- **Fail-Closed Catalog Sync & Recoverable Windows Swap (`altair-catalog/src/sync.rs`):** Enforced HTTPS-only URLs, bounded streaming downloads/zstd decompression, mandatory 64-char SHA-256 digests, single-flight sync locking, read-only SQLite `PRAGMA integrity_check` + schema validation, stale WAL/SHM sidecar cleanup, and checked `CatalogDb::reopen` with automatic `.bak` rollback on swap or reopen failure.
+- **Fail-Closed Self-Updater (`altair-pm/src/self_update.rs`):** Required valid `SHA256SUMS.txt` checksums before downloading/installing, restricted release/checksum URLs to trusted GitHub release hosts, switched version comparison to `semver` for accurate prerelease ordering, enforced byte-count matching + `.part` cleanup on errors, and added Zip Slip `enclosed_name()` + size-cap validation during portable extraction.
+
 ## [0.5.0] - 2026-12-07
 
 ### Added
@@ -139,7 +161,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.3.1...v0.4.0

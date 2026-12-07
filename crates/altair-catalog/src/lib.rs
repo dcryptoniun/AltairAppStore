@@ -9,7 +9,7 @@ pub use db::{CatalogDb, CatalogStats};
 pub use seed::{load_bundled_curated_apps, load_bundled_starter_packs};
 pub use sync::{
     CatalogManifest, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db,
-    sync_from_manifest, verify_and_install_zst,
+    sync_from_manifest, validate_sync_url, verify_and_install_zst,
 };
 pub use winget_index::{
     WINGET_SOURCE2_URL, WingetIndexPackage, download_and_import_source2,

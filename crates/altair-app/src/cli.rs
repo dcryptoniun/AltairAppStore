@@ -1,8 +1,9 @@
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
 use altair_core::{AltairBundle, AltairSettings, AppPaths};
 use altair_pm::{
-    PackageProvider, WingetProvider, export_powershell_bootstrap, export_winget_import_json,
-    merge_installed_inventory, scan_registry_installed_apps,
+    PackageProvider, ProviderError, WingetProvider, concise_error, export_powershell_bootstrap,
+    export_winget_import_json, merge_installed_inventory, scan_registry_installed_apps,
+    validate_package_identifier,
 };
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -47,6 +48,11 @@ where
     let Some(first) = raw.first() else {
         return Ok(None);
     };
+    if first.eq_ignore_ascii_case("--open-uri")
+        || crate::notifications::NotificationTarget::from_uri(first).is_some()
+    {
+        return Ok(None);
+    }
     if first.starts_with("--") && !matches!(first.as_str(), "--help" | "-h") {
         return Ok(None);
     }
@@ -155,10 +161,29 @@ fn print_help() {
                                                     Export installed applications\n\
            help, --help                             Show this help output\n\
          \n\
+         EXIT CODES:\n\
+           0  Success / up to date\n\
+           1  Operation failed\n\
+           2  Invalid CLI arguments or package identifier\n\
+           3  Provider unavailable or unsupported operation\n\
+           4  Partial batch update failure\n\
+         \n\
          GUI FLAGS:\n\
-           --open-window / --minimized / --background-check",
+           --open-window / --minimized / --background-check / --open-uri <altair://...>",
         env!("CARGO_PKG_VERSION")
     );
+}
+
+fn exit_code_for_error(err: &anyhow::Error) -> i32 {
+    if let Some(pe) = err.downcast_ref::<ProviderError>() {
+        return match pe {
+            ProviderError::Unavailable(_) | ProviderError::Unsupported(_) => 3,
+            ProviderError::PartialFailure { .. } => 4,
+            ProviderError::InvalidInput(_) => 2,
+            _ => 1,
+        };
+    }
+    1
 }
 
 /// Runs headless CLI mode when invoked with a CLI command; returns `Some(exit_code)` if handled.
@@ -238,8 +263,8 @@ pub fn maybe_run_cli() -> Option<i32> {
                         0
                     }
                     Err(err) => {
-                        eprintln!("Catalog sync failed: {err}");
-                        1
+                        eprintln!("Catalog sync failed: {}", concise_error(&err));
+                        exit_code_for_error(&err)
                     }
                 }
             }
@@ -274,15 +299,21 @@ pub fn maybe_run_cli() -> Option<i32> {
                         0
                     }
                     Err(err) => {
-                        eprintln!("Update check failed: {err}");
-                        1
+                        eprintln!("Update check failed: {}", concise_error(&err));
+                        exit_code_for_error(&err)
                     }
                 }
             }
             CliCommand::Update { package_id, all } => {
                 let wg = WingetProvider;
                 let targets: Vec<String> = if let Some(id) = package_id {
-                    vec![id]
+                    match validate_package_identifier(&id, "package ID") {
+                        Ok(clean) => vec![clean],
+                        Err(err) => {
+                            eprintln!("altair error: {err}");
+                            return 2;
+                        }
+                    }
                 } else if all {
                     match wg.list_updates().await {
                         Ok(list) => list
@@ -300,8 +331,8 @@ pub fn maybe_run_cli() -> Option<i32> {
                             .map(|u| u.package_id)
                             .collect(),
                         Err(err) => {
-                            eprintln!("Failed to query updates: {err}");
-                            return 1;
+                            eprintln!("Failed to query updates: {}", concise_error(&err));
+                            return exit_code_for_error(&err);
                         }
                     }
                 } else {
@@ -313,7 +344,10 @@ pub fn maybe_run_cli() -> Option<i32> {
                     return 0;
                 }
 
+                let total_targets = targets.len();
+                let mut succeeded = 0usize;
                 let mut failed = 0usize;
+                let mut last_err_code = 1;
                 for id in targets {
                     println!("Updating {id}...");
                     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
@@ -324,12 +358,22 @@ pub fn maybe_run_cli() -> Option<i32> {
                             }
                         }
                     });
-                    if let Err(err) = wg.upgrade(&id, tx).await {
-                        eprintln!("Failed to update {id}: {err}");
-                        failed += 1;
+                    match wg.upgrade(&id, tx).await {
+                        Ok(()) => succeeded += 1,
+                        Err(err) => {
+                            eprintln!("Failed to update {id}: {}", concise_error(&err));
+                            last_err_code = exit_code_for_error(&err);
+                            failed += 1;
+                        }
                     }
                 }
-                if failed == 0 { 0 } else { 1 }
+                if failed == 0 {
+                    0
+                } else if succeeded > 0 || total_targets > 1 && failed < total_targets {
+                    4
+                } else {
+                    last_err_code
+                }
             }
             CliCommand::Export { format, out_path } => {
                 let reg = tokio::task::spawn_blocking(scan_registry_installed_apps)
@@ -384,6 +428,14 @@ mod tests {
     fn parses_cli_subcommands_and_ignores_gui_flags() {
         assert_eq!(parse_cli_args(["altair.exe"]).unwrap(), None);
         assert_eq!(parse_cli_args(["altair.exe", "--minimized"]).unwrap(), None);
+        assert_eq!(
+            parse_cli_args(["altair.exe", "--open-uri", "altair://updates"]).unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_cli_args(["altair.exe", "altair://open"]).unwrap(),
+            None
+        );
         assert_eq!(
             parse_cli_args(["altair.exe", "--background-check"]).unwrap(),
             None
