@@ -35,7 +35,14 @@ cargo run -p altair-app
 ```powershell
 python .github/scripts/release_helper.py test
 python .github/scripts/release_helper.py check
+python .github/scripts/release_helper.py notes --if-present
 ```
+
+## Roles & Permissions
+
+- **Contributors:** May open PRs for features, bug fixes, docs, themes, or catalog entries (keeping `Cargo.toml` version unchanged and adding notes under `## [Unreleased]` in `CHANGELOG.md`, or requesting `skip-changelog` for internal refactors).
+- **Maintainers (`maintain` / `admin`):** May review PRs, apply labels (`skip-changelog`, `catalog`, `release`, etc.), and run maintainer release checks.
+- **Repository Admin (`@dcryptoniun`, `.github/CODEOWNERS`):** Solely authorized to approve and trigger `[workspace.package].version` bumps and automated Windows GitHub Releases.
 
 ### Maintainer Release Checklist
 
@@ -45,9 +52,9 @@ python .github/scripts/release_helper.py check
 4. Update `[workspace.package].version = "X.Y.Z"` in `Cargo.toml` and verify `python .github/scripts/release_helper.py check --require-version-section`.
 5. Push/merge to `main`—`.github/workflows/release.yml` will verify everything, tag `vX.Y.Z`, build release binaries + checksums, and publish the GitHub Release automatically.
 
-## Curating Apps (`assets/catalog/curated.toml`)
+## Curating Apps (`dcryptoniun/altair-catalog` & `assets/catalog/curated.toml`)
 
-To propose a new curated application:
+To propose a new curated application (recommended 1-PR path via [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) so users get nightly updates without waiting for an app binary release, or directly in `assets/catalog/curated.toml` for bundled defaults):
 
 1. Verify the exact WinGet ID (`winget show <Id>`) and optional Scoop / Chocolatey / GitHub repository identifiers.
 2. Add an `[[apps]]` block in `assets/catalog/curated.toml` using one or more of the 12 core category slugs:

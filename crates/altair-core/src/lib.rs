@@ -18,7 +18,8 @@ pub use bundle::{
 pub use error::{AltairError, Result};
 pub use models::{
     AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, Category, InstalledApp,
-    PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack,
+    InstallerTech, PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus,
+    StarterPack,
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,

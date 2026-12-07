@@ -9,5 +9,6 @@ pub mod palette;
 pub mod queue;
 pub mod settings;
 pub mod sponsor;
+pub mod startup;
 pub mod support;
 pub mod updates;

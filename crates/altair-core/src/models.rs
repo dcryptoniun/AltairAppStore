@@ -343,6 +343,30 @@ pub struct InstalledApp {
     pub install_date: Option<String>,
 }
 
+/// Detected Windows installer packaging technology from Registry uninstall metadata or package source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InstallerTech {
+    Msix,
+    Msi,
+    InnoSetup,
+    Nsis,
+    Portable,
+    StandardExe,
+}
+
+impl InstallerTech {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Msix => "MSIX",
+            Self::Msi => "MSI",
+            Self::InnoSetup => "Inno Setup",
+            Self::Nsis => "NSIS",
+            Self::Portable => "Portable",
+            Self::StandardExe => "EXE",
+        }
+    }
+}
+
 impl InstalledApp {
     /// Returns true if an update is available and the app is neither pinned nor ignored.
     pub fn has_pending_update(&self) -> bool {
@@ -362,9 +386,58 @@ impl InstalledApp {
             .is_some_and(|cmd| cmd.to_ascii_lowercase().contains("msiexec"))
     }
 
+    /// Classifies the underlying Windows installer technology for trust & scope diagnostics.
+    pub fn installer_tech(&self) -> InstallerTech {
+        if self.source == PackageSourceKind::Scoop {
+            return InstallerTech::Portable;
+        }
+        let cmd = self
+            .uninstall_command
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let loc = self
+            .install_location
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if cmd.contains("msiexec") {
+            InstallerTech::Msi
+        } else if cmd.contains("unins0") {
+            InstallerTech::InnoSetup
+        } else if loc.contains("windowsapps") || cmd.contains("msix") {
+            InstallerTech::Msix
+        } else if cmd.contains("uninstall.exe") || cmd.contains("nsis") {
+            InstallerTech::Nsis
+        } else if loc.contains("portable") || loc.contains("\\scoop\\") {
+            InstallerTech::Portable
+        } else {
+            InstallerTech::StandardExe
+        }
+    }
+
     /// Returns `true` when upgrading silently in per-machine mode requires Administrator privileges.
     pub fn requires_admin_msi_upgrade(&self) -> bool {
         self.install_scope == Some(crate::settings::InstallScope::Machine) && self.is_msi()
+    }
+
+    /// Returns `true` when installing/updating this app is expected to require UAC Administrator elevation.
+    pub fn likely_requires_admin(&self) -> bool {
+        if self.source == PackageSourceKind::Scoop {
+            return false;
+        }
+        if self.source == PackageSourceKind::Chocolatey
+            || self.install_scope == Some(crate::settings::InstallScope::Machine)
+        {
+            return true;
+        }
+        if let Some(loc) = self.install_location.as_deref() {
+            let lower = loc.to_ascii_lowercase();
+            if lower.contains("\\program files\\") || lower.contains("\\program files (x86)\\") {
+                return true;
+            }
+        }
+        false
     }
 }
 

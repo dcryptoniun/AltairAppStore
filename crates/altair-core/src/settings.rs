@@ -444,6 +444,10 @@ pub struct AltairSettings {
     pub custom_install_dir: Option<String>,
     pub prefer_portable_scoop: bool,
     pub clean_uninstall_scan: bool,
+    #[serde(default = "default_true")]
+    pub auto_elevate_admin_packages: bool,
+    #[serde(default = "default_true")]
+    pub prefer_pwsh7: bool,
     #[serde(default)]
     pub enable_install_hooks: bool,
     #[serde(default)]
@@ -459,6 +463,8 @@ pub struct AltairSettings {
     pub auto_fetch_icons: bool,
     #[serde(default = "default_true")]
     pub auto_fetch_screenshots: bool,
+    #[serde(default = "default_true")]
+    pub auto_sync_remote_catalog: bool,
     #[serde(default)]
     pub catalog_manifest_url: Option<String>,
     #[serde(default)]
@@ -467,6 +473,8 @@ pub struct AltairSettings {
     // System Integration & Window State
     pub start_minimized_to_tray: bool,
     pub minimize_to_tray_on_close: bool,
+    #[serde(default = "default_true")]
+    pub show_tray_status_badges: bool,
     pub launch_at_login: bool,
     pub toast_notifications: bool,
     #[serde(default)]
@@ -534,6 +542,8 @@ impl Default for AltairSettings {
             custom_install_dir: None,
             prefer_portable_scoop: false,
             clean_uninstall_scan: true,
+            auto_elevate_admin_packages: true,
+            prefer_pwsh7: true,
             enable_install_hooks: false,
             pre_install_hook: None,
             post_install_hook: None,
@@ -543,11 +553,13 @@ impl Default for AltairSettings {
             cache_limit_mb: 512,
             auto_fetch_icons: true,
             auto_fetch_screenshots: true,
+            auto_sync_remote_catalog: true,
             catalog_manifest_url: None,
             synced_catalog_version: None,
 
             start_minimized_to_tray: false,
             minimize_to_tray_on_close: true,
+            show_tray_status_badges: true,
             launch_at_login: true,
             toast_notifications: true,
             notification_placement: NotificationPlacement::TopRight,

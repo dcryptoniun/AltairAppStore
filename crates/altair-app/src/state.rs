@@ -23,6 +23,7 @@ pub enum Screen {
     Packs,
     AppDetail(String),
     Library,
+    Startup,
     Updates,
     Queue,
     Logs,
@@ -204,6 +205,16 @@ pub enum LibraryFilter {
     SelfUpdating,
 }
 
+/// Filter chips on the Windows Startup Apps Manager screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartupFilter {
+    #[default]
+    All,
+    Enabled,
+    Disabled,
+    Admin,
+}
+
 /// Sub-tabs on the App Detail page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppDetailTab {
@@ -284,6 +295,8 @@ pub struct AltairState {
     pub updates: Vec<PackageUpdateInfo>,
     pub guard_status: GuardStatus,
     pub running_processes: HashSet<String>,
+    pub startup_apps: Vec<altair_pm::StartupAppEntry>,
+    pub startup_filter: StartupFilter,
     pub auto_update_startup_done: bool,
     pub last_auto_check_at: Option<DateTime<Utc>>,
     pub library_filter: LibraryFilter,
@@ -491,6 +504,8 @@ impl AltairState {
             updates: Vec::new(),
             guard_status,
             running_processes,
+            startup_apps: altair_pm::list_startup_apps(),
+            startup_filter: StartupFilter::All,
             auto_update_startup_done: false,
             last_auto_check_at: None,
             library_filter: LibraryFilter::All,

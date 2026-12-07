@@ -11,7 +11,7 @@ use crate::toasts::{
     ToastLevel, dismiss_toast_item, infer_toast_level, prune_expired_toasts, push_toast_item,
     render_toast_overlay,
 };
-use crate::tray::{TrayController, TrayEvent};
+use crate::tray::{TrayBadgeStatus, TrayController, TrayEvent};
 use crate::views;
 use altair_catalog::SyncOutcome;
 use altair_core::{
@@ -24,7 +24,8 @@ use altair_core::{
 };
 use altair_pm::{
     ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, InstallRequest, PackageManagerKind,
-    PackageProvider, ProgressEvent, ScoopProvider, SelfUpdateRelease, WingetProvider,
+    PackageProvider, ProgressEvent, ScoopProvider, SelfUpdateRelease, StartupAppEntry,
+    WingetProvider,
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
@@ -298,6 +299,11 @@ impl AltairApp {
                         app.navigate(Screen::Updates, cx);
                         app.refresh_installed_inventory(true, cx);
                     }
+                    TrayEvent::UpdateAll => {
+                        app.restore_from_tray(cx);
+                        app.navigate(Screen::Updates, cx);
+                        app.enqueue_update_all_cx(cx);
+                    }
                     TrayEvent::QuitApp => app.quit_app(cx),
                 });
             }
@@ -351,8 +357,12 @@ impl AltairApp {
             ),
         );
         // Kick off background WinGet inventory, icon caching, dependency probe & schedulers
+        app.sync_tray_status();
         app.refresh_installed_inventory_with_options(false, true, cx);
         app.refresh_pm_dependencies(cx);
+        if app.state.settings.auto_sync_remote_catalog {
+            app.sync_remote_catalog_with_mode(true, cx);
+        }
         if app.state.settings.auto_fetch_icons {
             app.prefetch_catalog_icons(cx);
         }
@@ -591,13 +601,19 @@ impl AltairApp {
     }
 
     pub fn check_remote_catalog_update(&mut self, cx: &mut Context<Self>) {
+        self.sync_remote_catalog_with_mode(false, cx);
+    }
+
+    pub fn sync_remote_catalog_with_mode(&mut self, quiet: bool, cx: &mut Context<Self>) {
         if self.state.syncing_remote_catalog {
             return;
         }
         let custom_url = self.catalog_url_input.read(cx).value().trim().to_string();
         self.state.settings.catalog_manifest_url =
             (!custom_url.is_empty()).then_some(custom_url.clone());
-        self.state.save_settings();
+        if !quiet {
+            self.state.save_settings();
+        }
 
         let feed_url = if custom_url.is_empty() {
             altair_catalog::DEFAULT_CATALOG_MANIFEST_URL.to_string()
@@ -615,45 +631,50 @@ impl AltairApp {
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         rt.spawn(async move {
-            let outcome = altair_catalog::sync_from_manifest(
+            let outcome = altair_catalog::sync_catalog_into_db(
                 &http,
                 &feed_url,
                 current_ver.as_deref(),
+                &db_arc,
                 &db_path,
             )
             .await;
             let _ = tx.send(outcome);
         });
 
+        let db_reload = self.state.db.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(res) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.syncing_remote_catalog = false;
                     match res {
                         Ok(SyncOutcome::UpToDate(v)) => {
-                            app.push_toast(
-                                Some("Catalog Sync"),
-                                format!("Catalog is already up to date (v{v})."),
-                                Some(ToastLevel::Success),
-                                cx,
-                            );
+                            if !quiet {
+                                app.push_toast(
+                                    Some("Catalog Sync"),
+                                    format!("Catalog is already up to date (v{v})."),
+                                    Some(ToastLevel::Success),
+                                    cx,
+                                );
+                            }
                         }
                         Ok(SyncOutcome::NoRemoteFeed(_)) => {
-                            app.push_toast(
-                                Some("Catalog Sync"),
-                                format!(
-                                    "Using built-in curated catalog ({} apps) — no remote feed published at URL yet.",
-                                    app.state.curated_apps.len()
-                                ),
-                                Some(ToastLevel::Info),
-                                cx,
-                            );
+                            if !quiet {
+                                app.push_toast(
+                                    Some("Catalog Sync"),
+                                    format!(
+                                        "Using built-in curated catalog ({} apps) — no remote feed published at URL yet.",
+                                        app.state.curated_apps.len()
+                                    ),
+                                    Some(ToastLevel::Info),
+                                    cx,
+                                );
+                            }
                         }
                         Ok(SyncOutcome::Updated { version, .. }) => {
                             app.state.settings.synced_catalog_version = Some(version.clone());
                             app.state.save_settings();
-                            if let Ok(mut db) = db_arc.lock() {
-                                let _ = db.reopen(&app.state.paths.catalog_db_path());
+                            if let Ok(db) = db_reload.lock() {
                                 if let Ok(apps) = db.query(&altair_core::CatalogQuery {
                                     limit: 500,
                                     ..Default::default()
@@ -671,6 +692,13 @@ impl AltairApp {
                                 }
                             }
                             app.state.refresh_browse_results();
+                            app.log_audit(
+                                AuditCategory::System,
+                                AuditLevel::Success,
+                                "Remote Catalog Synced",
+                                Some(&version),
+                                &format!("Synced external catalog feed v{version}"),
+                            );
                             app.push_toast(
                                 Some("Catalog Updated"),
                                 format!("Synced remote catalog v{version} cleanly."),
@@ -679,12 +707,14 @@ impl AltairApp {
                             );
                         }
                         Err(err) => {
-                            app.push_toast(
-                                Some("Catalog Sync Failed"),
-                                err.to_string(),
-                                Some(ToastLevel::Error),
-                                cx,
-                            );
+                            if !quiet {
+                                app.push_toast(
+                                    Some("Catalog Sync Failed"),
+                                    err.to_string(),
+                                    Some(ToastLevel::Error),
+                                    cx,
+                                );
+                            }
                         }
                     }
                     cx.notify();
@@ -1443,6 +1473,227 @@ impl AltairApp {
         .detach();
     }
 
+    fn selected_or_all_installed_apps(&self, only_selected: bool) -> Vec<InstalledApp> {
+        if only_selected && !self.state.selected_library_ids.is_empty() {
+            self.state
+                .installed
+                .iter()
+                .filter(|a| {
+                    let key = a.winget_id.as_deref().unwrap_or(&a.id);
+                    self.state.selected_library_ids.contains(key)
+                })
+                .cloned()
+                .collect()
+        } else {
+            self.state.installed.clone()
+        }
+    }
+
+    pub fn export_winget_json(
+        &mut self,
+        only_selected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let apps = self.selected_or_all_installed_apps(only_selected);
+        match altair_pm::export_winget_import_json(&apps) {
+            Ok(content) => self.prompt_and_write_text_export(
+                "altair-winget-packages.json",
+                "json",
+                content,
+                "WinGet JSON",
+                window,
+                cx,
+            ),
+            Err(err) => self.push_toast(
+                None,
+                format!("WinGet JSON export failed: {err}"),
+                Some(ToastLevel::Error),
+                cx,
+            ),
+        }
+    }
+
+    pub fn export_powershell_script(
+        &mut self,
+        only_selected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let apps = self.selected_or_all_installed_apps(only_selected);
+        let content = altair_pm::export_powershell_bootstrap("Altair Provisioning", &apps);
+        self.prompt_and_write_text_export(
+            "altair-bootstrap.ps1",
+            "ps1",
+            content,
+            "PowerShell Script",
+            window,
+            cx,
+        );
+    }
+
+    fn prompt_and_write_text_export(
+        &self,
+        default_name: &str,
+        ext: &'static str,
+        content: String,
+        label: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial_dir = self.default_pack_dialog_dir();
+        let rx = cx.prompt_for_new_path(&initial_dir, Some(default_name));
+        cx.spawn_in(window, async move |this, window| {
+            let mut path = rx.await.ok()?.ok()??;
+            if path.extension().is_none() {
+                path.set_extension(ext);
+            }
+            match std::fs::write(&path, &content) {
+                Ok(()) => {
+                    let path_str = path.display().to_string();
+                    let _ = this.update_in(window, |app, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
+                        app.push_toast(
+                            None,
+                            format!("Exported {label} to {path_str}"),
+                            Some(ToastLevel::Success),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("{label} export failed: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn ignore_selected_library(&mut self, cx: &mut Context<Self>) {
+        let selected_keys: Vec<String> = self.state.selected_library_ids.iter().cloned().collect();
+        if selected_keys.is_empty() {
+            return;
+        }
+        let mut added = 0usize;
+        for key in &selected_keys {
+            if !self
+                .state
+                .settings
+                .ignored_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(key))
+            {
+                self.state.settings.ignored_packages.push(key.clone());
+                added += 1;
+            }
+        }
+        self.state.selected_library_ids.clear();
+        self.state.sync_installed_flags();
+        self.state.save_settings();
+        self.sync_tray_status();
+        self.set_status_banner(
+            format!("Ignored updates for {added} selected package(s). Restore anytime in Library → Ignored or Updates."),
+            cx,
+        );
+        self.log_audit(
+            AuditCategory::Packages,
+            AuditLevel::Warning,
+            "Bulk Ignored Packages",
+            None,
+            &format!("Ignored {added} package(s) from Library"),
+        );
+        cx.notify();
+    }
+
+    pub fn refresh_startup_apps(&mut self, cx: &mut Context<Self>) {
+        self.state.startup_apps = altair_pm::list_startup_apps();
+        self.set_status_banner(
+            format!(
+                "Found {} Windows startup entry(s).",
+                self.state.startup_apps.len()
+            ),
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn toggle_startup_entry(
+        &mut self,
+        entry: StartupAppEntry,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let name = entry.name.clone();
+        match altair_pm::set_startup_app_enabled(&entry, enabled) {
+            Ok(()) => {
+                if let Some(item) = self
+                    .state
+                    .startup_apps
+                    .iter_mut()
+                    .find(|e| e.id == entry.id)
+                {
+                    item.enabled = enabled;
+                }
+                let state_lbl = if enabled { "Enabled" } else { "Disabled" };
+                self.set_status_banner(format!("{state_lbl} startup entry '{name}'."), cx);
+                self.log_audit(
+                    AuditCategory::System,
+                    AuditLevel::Info,
+                    &format!("Startup Entry {state_lbl}"),
+                    Some(&name),
+                    entry.location.display_label(),
+                );
+            }
+            Err(err) => {
+                self.set_status_banner(format!("Could not update startup '{name}': {err}"), cx);
+                self.log_audit(
+                    AuditCategory::Errors,
+                    AuditLevel::Error,
+                    "Startup Toggle Failed",
+                    Some(&name),
+                    &err.to_string(),
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    /// Recomputes and publishes the dynamic colored badge dot + tooltip onto the System Tray icon.
+    pub fn sync_tray_status(&self) {
+        let active_queue = self
+            .state
+            .queue
+            .iter()
+            .filter(|t| t.status.is_active())
+            .count();
+        let failed_count = self.state.failed_tasks().len();
+        let upd_count = self.state.actionable_updates().len();
+
+        let status = if active_queue > 0 {
+            TrayBadgeStatus::Updating {
+                active: active_queue,
+            }
+        } else if self.state.queue_paused || !self.state.guard_status.is_clear() {
+            TrayBadgeStatus::Paused
+        } else if failed_count > 0 {
+            TrayBadgeStatus::Error(failed_count)
+        } else if upd_count > 0 {
+            TrayBadgeStatus::UpdatesAvailable(upd_count)
+        } else {
+            TrayBadgeStatus::Idle
+        };
+        self.tray
+            .set_status(status, self.state.settings.show_tray_status_badges);
+    }
+
     pub fn relaunch_elevated(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         match altair_pm::relaunch_as_admin() {
             Ok(()) => self.quit_app(cx),
@@ -1550,6 +1801,7 @@ impl AltairApp {
     pub fn set_queue_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.state.queue_paused = paused;
         self.queue_paused_flag.store(paused, Ordering::Relaxed);
+        self.sync_tray_status();
         cx.notify();
     }
 
@@ -2160,7 +2412,7 @@ impl AltairApp {
                         skipped_running += 1;
                         continue;
                     }
-                    if !is_elevated && app.requires_admin_msi_upgrade() {
+                    if !is_elevated && app.likely_requires_admin() {
                         skipped_admin += 1;
                         continue;
                     }
@@ -3166,17 +3418,7 @@ impl AltairApp {
                     app.state.last_refresh_at = Some(Local::now().format("%H:%M:%S").to_string());
                     app.state.last_auto_check_at = Some(Utc::now());
                     let upd_count = app.state.actionable_updates().len();
-                    let brand = if is_debug_build() {
-                        "Altair [DEV]"
-                    } else {
-                        "Altair App Store"
-                    };
-                    let tip = if upd_count > 0 {
-                        format!("{brand} — {upd_count} update(s) ready")
-                    } else {
-                        format!("{brand} — Up to date")
-                    };
-                    app.tray.set_tooltip(&tip);
+                    app.sync_tray_status();
                     if manual {
                         app.set_status_banner(
                             format!(
@@ -3370,17 +3612,19 @@ impl AltairApp {
     fn enqueue_detected_installs(
         &mut self,
         items: Vec<PendingInstallItem>,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let is_elevated = altair_pm::is_running_elevated();
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
         let is_machine = self.state.settings.install_scope == InstallScope::Machine;
         let mut elevated_batch: Vec<QueueTask> = Vec::new();
 
         for item in items {
-            let needs_single_uac = !is_elevated
-                && is_machine
+            let needs_single_uac = auto_elevate
+                && !is_elevated
                 && !item.no_admin_required
+                && (is_machine || matches!(item.source, PackageSourceKind::Chocolatey))
                 && !matches!(item.source, PackageSourceKind::Scoop);
             if needs_single_uac {
                 elevated_batch.push(QueueTask {
@@ -3417,8 +3661,9 @@ impl AltairApp {
             }
         }
         if !elevated_batch.is_empty() {
-            self.enqueue_tasks_elevated(elevated_batch, window, cx);
+            self.enqueue_tasks_elevated_cx(elevated_batch, cx);
         }
+        self.sync_tray_status();
     }
 
     /// Queries the live `winget` CLI catalog asynchronously with debouncing for arbitrary apps.
@@ -3673,7 +3918,11 @@ impl AltairApp {
         );
     }
 
-    pub fn enqueue_update_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn enqueue_update_all(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.enqueue_update_all_cx(cx);
+    }
+
+    pub fn enqueue_update_all_cx(&mut self, cx: &mut Context<Self>) {
         let pending: Vec<_> = self
             .state
             .actionable_updates()
@@ -3687,26 +3936,37 @@ impl AltairApp {
                     .then(|| a.installed_version.clone()),
             })
             .collect();
-        self.enqueue_detected_upgrades(pending, window, cx);
+        self.enqueue_detected_upgrades_cx(pending, cx);
     }
 
     /// Enqueues updates using auto-detected install scope (`All Users` vs `Per-User`).
-    /// All-Users MSI updates batch automatically into a single UAC prompt when not elevated
-    /// instead of hitting predictable MSI exit code `1603`.
+    /// When `auto_elevate_admin_packages` is enabled, admin-required packages batch automatically
+    /// into a single UAC prompt instead of hitting predictable permission / `1603` failures.
     fn enqueue_detected_upgrades(
         &mut self,
         items: Vec<PendingUpgradeItem>,
-        window: &mut Window,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_detected_upgrades_cx(items, cx);
+    }
+
+    fn enqueue_detected_upgrades_cx(
+        &mut self,
+        items: Vec<PendingUpgradeItem>,
         cx: &mut Context<Self>,
     ) {
         let is_elevated = altair_pm::is_running_elevated();
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
         let mut elevated_batch: Vec<QueueTask> = Vec::new();
         for item in items {
             let inst = self.state.find_installed_by_package_id(&item.package_id);
             let detected_scope = inst.and_then(|a| a.install_scope);
-            let needs_admin_msi =
-                !is_elevated && inst.is_some_and(|a| a.requires_admin_msi_upgrade());
-            if needs_admin_msi && !matches!(item.source, PackageSourceKind::Scoop) {
+            let needs_admin = auto_elevate
+                && !is_elevated
+                && inst.is_some_and(|a| a.likely_requires_admin())
+                && !matches!(item.source, PackageSourceKind::Scoop);
+            if needs_admin {
                 elevated_batch.push(QueueTask {
                     id: 0,
                     app_slug: item.app_slug,
@@ -3741,8 +4001,9 @@ impl AltairApp {
             }
         }
         if !elevated_batch.is_empty() {
-            self.enqueue_tasks_elevated(elevated_batch, window, cx);
+            self.enqueue_tasks_elevated_cx(elevated_batch, cx);
         }
+        self.sync_tray_status();
     }
 
     pub fn enqueue_uninstall(
@@ -3856,7 +4117,8 @@ impl AltairApp {
         let detected_scope = inst.and_then(|a| a.install_scope);
         let is_elevated = altair_pm::is_running_elevated();
         let needs_admin = !is_elevated
-            && (inst.is_some_and(|a| a.requires_admin_msi_upgrade())
+            && self.state.settings.auto_elevate_admin_packages
+            && (inst.is_some_and(|a| a.likely_requires_admin())
                 || (is_tech_mismatch
                     && detected_scope == Some(altair_core::InstallScope::Machine)));
         if needs_admin {
@@ -3911,9 +4173,13 @@ impl AltairApp {
     fn enqueue_tasks_elevated(
         &mut self,
         source_tasks: Vec<QueueTask>,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.enqueue_tasks_elevated_cx(source_tasks, cx);
+    }
+
+    fn enqueue_tasks_elevated_cx(&mut self, source_tasks: Vec<QueueTask>, cx: &mut Context<Self>) {
         let scope = self.state.settings.install_scope;
         let arch = self.state.settings.target_arch;
         let custom_dir = self.state.settings.custom_install_dir.clone();
@@ -3963,7 +4229,6 @@ impl AltairApp {
             );
             return;
         }
-        let _ = window;
         cx.notify();
 
         let specs: Vec<ElevatedCommandSpec> =
@@ -3974,9 +4239,10 @@ impl AltairApp {
             .collect();
 
         let rt = self.state.runtime.clone();
+        let prefer_pwsh7 = self.state.settings.prefer_pwsh7;
         let (tx, mut rx) = mpsc::unbounded_channel::<ElevatedBatchEvent>();
         rt.spawn(async move {
-            altair_pm::run_elevated_batch(specs, tx).await;
+            altair_pm::run_elevated_batch(specs, prefer_pwsh7, tx).await;
         });
 
         cx.spawn(async move |this, cx| {
@@ -4087,6 +4353,7 @@ impl AltairApp {
                     &summary,
                 );
                 app.set_status_banner(summary.clone(), cx);
+                app.sync_tray_status();
                 app.refresh_installed_inventory(false, cx);
                 app.notify_user("Altair Admin Retry", &summary, cx);
                 cx.notify();
@@ -4234,6 +4501,7 @@ impl AltairApp {
         let paused_flag = self.queue_paused_flag.clone();
         let scope = self.state.settings.install_scope;
         let arch = self.state.settings.target_arch;
+        let prefer_pwsh7 = self.state.settings.prefer_pwsh7;
         let clean_scan = self.state.settings.clean_uninstall_scan;
         let custom_location =
             override_location.or_else(|| self.state.settings.custom_install_dir.clone());
@@ -4297,6 +4565,7 @@ impl AltairApp {
                                 &app_name_bg,
                                 &package_id,
                                 "pre",
+                                prefer_pwsh7,
                                 &prog_tx,
                             )
                             .await?;
@@ -4367,6 +4636,7 @@ impl AltairApp {
                                 &app_name_bg,
                                 &package_id,
                                 "post",
+                                prefer_pwsh7,
                                 &prog_tx,
                             )
                             .await?;
@@ -4502,6 +4772,7 @@ impl AltairApp {
                                     }
                                 }
                                 cx.notify();
+                                app.sync_tray_status();
                             });
                             if let Some(msg) = toast_msg {
                                 let _ = this.update(cx, |app, cx| {
@@ -4658,6 +4929,12 @@ impl AltairApp {
                             "Library",
                             IconName::FolderOpen,
                             Screen::Library,
+                            None,
+                        ))
+                        .child(nav_item(
+                            "Startup Apps",
+                            IconName::Rocket,
+                            Screen::Startup,
                             None,
                         ))
                         .child(nav_item(
@@ -5378,6 +5655,7 @@ impl Render for AltairApp {
                         "6" => this.navigate(Screen::Queue, cx),
                         "7" => this.navigate(Screen::Settings, cx),
                         "8" => this.navigate(Screen::Logs, cx),
+                        "9" => this.navigate(Screen::Startup, cx),
                         _ => {}
                     }
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {
@@ -5643,6 +5921,15 @@ impl Render for AltairApp {
                                                 )
                                                 .into_any_element(),
                                             ),
+                                            Screen::Startup => (
+                                                format!("scr-startup-{anim_gen}"),
+                                                views::startup::render_startup_section(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
                                             Screen::Updates => (
                                                 format!("scr-updates-{anim_gen}"),
                                                 views::updates::render_updates(
@@ -5813,6 +6100,7 @@ impl Render for AltairApp {
                             v_close.update(cx, |app, cx| {
                                 app.state.lightbox_media = None;
                                 cx.notify();
+                                app.sync_tray_status();
                             });
                         })
                         .child(

@@ -4,14 +4,17 @@ pub mod choco;
 pub mod cleanup;
 pub mod deps;
 pub mod elevated;
+pub mod export;
 pub mod github;
 pub mod guards;
+pub mod powershell;
 pub mod provider;
 pub mod registry;
 pub mod scheduler;
 pub mod scoop;
 pub mod self_update;
 pub mod startup;
+pub mod windows_startup;
 pub mod winget;
 
 pub use choco::ChocoProvider;
@@ -21,11 +24,13 @@ pub use deps::{
     install_or_update_package_manager, parse_pm_version_output,
 };
 pub use elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
+pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release, pick_windows_asset};
 pub use guards::{
     GuardBlock, GuardStatus, evaluate_guards, evaluate_guards_with_signals, is_app_running,
     is_in_quiet_hours, running_process_names,
 };
+pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use provider::{InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent};
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
@@ -39,6 +44,10 @@ pub use startup::{
     build_run_command, is_launch_at_login_registered, is_running_elevated,
     is_startup_approved_bytes_enabled, launch_installed_app, relaunch_as_admin,
     sync_launch_at_login,
+};
+pub use windows_startup::{
+    StartupAppEntry, StartupLocation, encode_startup_approved_bytes, list_startup_apps,
+    set_startup_app_enabled,
 };
 pub use winget::{
     WingetProvider, WingetSearchHit, classify_winget_status, extract_mb_downloaded,

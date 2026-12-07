@@ -156,6 +156,7 @@ pub(crate) fn build_elevated_script(specs: &[ElevatedCommandSpec], log_path: &Pa
 #[cfg(windows)]
 pub async fn run_elevated_batch(
     specs: Vec<ElevatedCommandSpec>,
+    prefer_pwsh7: bool,
     tx: mpsc::UnboundedSender<ElevatedBatchEvent>,
 ) {
     use std::io::{BufRead, BufReader, Seek, SeekFrom};
@@ -199,11 +200,13 @@ pub async fn run_elevated_batch(
     let _ = std::fs::File::create(&log_path);
 
     let script_esc = escape_ps_single(&script_path.to_string_lossy());
+    let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
+    let ps_esc = escape_ps_single(&ps_exe);
     let launcher_cmd = format!(
-        "$p = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{script_esc}' -Verb RunAs -Wait -PassThru; if ($p) {{ exit $p.ExitCode }} else {{ exit 1 }}"
+        "$p = Start-Process -FilePath '{ps_esc}' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{script_esc}' -Verb RunAs -Wait -PassThru; if ($p) {{ exit $p.ExitCode }} else {{ exit 1 }}"
     );
 
-    let mut cmd = Command::new("powershell");
+    let mut cmd = Command::new(&ps_exe);
     cmd.args([
         "-NoProfile",
         "-WindowStyle",
@@ -367,6 +370,7 @@ pub async fn run_elevated_batch(
 #[cfg(not(windows))]
 pub async fn run_elevated_batch(
     specs: Vec<ElevatedCommandSpec>,
+    _prefer_pwsh7: bool,
     tx: mpsc::UnboundedSender<ElevatedBatchEvent>,
 ) {
     for index in 0..specs.len() {

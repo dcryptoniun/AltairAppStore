@@ -54,6 +54,14 @@ impl CatalogDb {
         Ok(())
     }
 
+    /// Releases the active disk SQLite handle (replaced with an in-memory DB) so Windows
+    /// can atomically overwrite `catalog.sqlite` during remote catalog sync.
+    pub fn release_for_swap(&mut self) -> Result<()> {
+        self.conn = Connection::open_in_memory()?;
+        self.init_schema()?;
+        Ok(())
+    }
+
     /// Opens an isolated in-memory catalog database (for unit tests).
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;

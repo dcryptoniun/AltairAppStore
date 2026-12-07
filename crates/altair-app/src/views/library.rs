@@ -20,6 +20,8 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     let filtered = filtered_installed(state);
     let v_rescan = view.clone();
     let v_export = view.clone();
+    let v_export_wg = view.clone();
+    let v_export_ps1 = view.clone();
 
     let header = v_flex()
         .gap_3()
@@ -65,6 +67,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 .child(
                     h_flex()
                         .gap_2()
+                        .flex_wrap()
                         .child(
                             Button::new("lib-export")
                                 .outline()
@@ -75,6 +78,32 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .on_click(move |_, window, cx| {
                                     v_export.update(cx, |app, cx| {
                                         app.export_pc_bundle(false, window, cx)
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("lib-export-wg")
+                                .outline()
+                                .small()
+                                .icon(IconName::FileCode)
+                                .label("WinGet JSON")
+                                .tooltip("Export detected WinGet apps as a native winget import JSON file")
+                                .on_click(move |_, window, cx| {
+                                    v_export_wg.update(cx, |app, cx| {
+                                        app.export_winget_json(false, window, cx)
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("lib-export-ps1")
+                                .outline()
+                                .small()
+                                .icon(IconName::Terminal)
+                                .label(".ps1 Script")
+                                .tooltip("Export a standalone PowerShell bootstrap install script")
+                                .on_click(move |_, window, cx| {
+                                    v_export_ps1.update(cx, |app, cx| {
+                                        app.export_powershell_script(false, window, cx)
                                     });
                                 }),
                         )
@@ -165,6 +194,9 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let v_clr = view.clone();
                     let v_bupd = view.clone();
                     let v_bexp = view.clone();
+                    let v_bexp_wg = view.clone();
+                    let v_bexp_ps1 = view.clone();
+                    let v_bign = view.clone();
                     let v_buninst = view.clone();
                     this.child(
                         h_flex()
@@ -197,6 +229,42 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .on_click(move |_, window, cx| {
                                         v_bexp.update(cx, |app, cx| {
                                             app.export_pc_bundle(true, window, cx)
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("lib-sel-wg")
+                                    .outline()
+                                    .xsmall()
+                                    .label("WinGet JSON")
+                                    .tooltip("Export selected WinGet apps as a native winget import JSON")
+                                    .on_click(move |_, window, cx| {
+                                        v_bexp_wg.update(cx, |app, cx| {
+                                            app.export_winget_json(true, window, cx)
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("lib-sel-ps1")
+                                    .outline()
+                                    .xsmall()
+                                    .label(".ps1 Script")
+                                    .tooltip("Export selected apps as a PowerShell bootstrap script")
+                                    .on_click(move |_, window, cx| {
+                                        v_bexp_ps1.update(cx, |app, cx| {
+                                            app.export_powershell_script(true, window, cx)
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("lib-sel-ign")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Ignore Selected")
+                                    .tooltip("Add selected apps to the Updates ignore list")
+                                    .on_click(move |_, _window, cx| {
+                                        v_bign.update(cx, |app, cx| {
+                                            app.ignore_selected_library(cx)
                                         });
                                     }),
                             )
@@ -652,24 +720,23 @@ fn render_library_row(
                                     v_pin.update(cx, |this, cx| this.toggle_pin(&k, cx));
                                 }),
                         )
-                        .when(app.is_ignored, |this| {
-                            let k = key_unign.clone();
-                            this.child(
-                                Button::new(SharedString::from(format!("lib-unign-{key}")))
-                                    .outline()
-                                    .xsmall()
-                                    .icon(IconName::RotateCcw)
-                                    .label("Unignore")
-                                    .tooltip(
-                                        "Restore update notifications and Updates list visibility",
-                                    )
-                                    .on_click(move |_, _, cx| {
-                                        let id = k.clone();
-                                        v_unign
-                                            .update(cx, |this, cx| this.unignore_package(&id, cx));
-                                    }),
-                            )
-                        })
+                        .child(
+                            Button::new(SharedString::from(format!("lib-ign-{key}")))
+                                .when(app.is_ignored, |b| b.outline().icon(IconName::RotateCcw))
+                                .when(!app.is_ignored, |b| b.ghost())
+                                .xsmall()
+                                .label(if app.is_ignored { "Unignore" } else { "Ignore" })
+                                .tooltip(if app.is_ignored {
+                                    "Restore update notifications and Updates list visibility"
+                                } else {
+                                    "Hide future update notifications for this app"
+                                })
+                                .on_click(move |_, _, cx| {
+                                    let id = key_unign.clone();
+                                    v_unign
+                                        .update(cx, |this, cx| this.toggle_ignore_package(&id, cx));
+                                }),
+                        )
                         .child(
                             Button::new(SharedString::from(format!("lib-clean-{key}")))
                                 .ghost()

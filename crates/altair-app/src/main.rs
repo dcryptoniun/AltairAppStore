@@ -2,6 +2,7 @@
 #![recursion_limit = "256"]
 
 mod app;
+mod cli;
 mod components;
 mod media;
 mod notifications;
@@ -21,8 +22,9 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use std::borrow::Cow;
 
-const ALTAIR_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/altair.png");
-const ALTAIR_DEV_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/altair-dev.png");
+pub(crate) const ALTAIR_ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/altair.png");
+pub(crate) const ALTAIR_DEV_ICON_PNG: &[u8] =
+    include_bytes!("../../../assets/icons/altair-dev.png");
 const ALTAIR_ICON_SVG: &[u8] = include_bytes!("../../../assets/icons/altair.svg");
 
 /// Asset source combining `gpui_kit::assets::AllAssets` with Altair's brand assets.
@@ -215,6 +217,10 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
 }
 
 fn main() {
+    if let Some(exit_code) = cli::maybe_run_cli() {
+        std::process::exit(exit_code);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

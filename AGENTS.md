@@ -5,7 +5,7 @@ Follow these rules whenever modifying or extending this repository:
 ## Project Stack & Architecture
 
 - **Language:** Pure Rust (Edition 2024), strictly statically typed.
-- **UI Framework:** `gpui-kit` (`0.11.x` — GPUI + `gpui-component` + `gpui-base` + `gpui-kit-assets`). Zero WebView/Electron.
+- **UI Framework:** `gpui-kit` (`0.12.x` — GPUI + `gpui-component` + `gpui-base` + `gpui-kit-assets`). Zero WebView/Electron.
 - **Async Runtime Bridge:** `altair-app` runs GPUI's UI executor alongside a shared `tokio::runtime::Runtime` (`state.runtime`). Never call `tokio::process` or `reqwest` directly inside `cx.spawn` without running inside `state.runtime.spawn(...)` and bridging back via `tokio::sync::oneshot` or `mpsc::unbounded_channel`.
 - **Workspace Layout:**
   - `crates/altair-core`: Domain models, settings, `.toml` themes, `.toml` bundles. Keep free of GUI/process/SQLite dependencies.
@@ -34,6 +34,15 @@ Follow these rules whenever modifying or extending this repository:
      2. Move all changes since the previous release into a new dated heading `## [X.Y.Z] - YYYY-MM-DD`, leave an empty `## [Unreleased]` heading above it, and update the comparison links at the bottom of `CHANGELOG.md`.
      3. Validate metadata with `python .github/scripts/release_helper.py check --require-version-section`.
      4. Merging/pushing the authorized `Cargo.toml` version bump to `main` automatically triggers `.github/workflows/release.yml`, which builds Windows x64 binaries, tags `vX.Y.Z`, and creates the GitHub Release using the extracted `CHANGELOG.md` notes.
+
+## Documentation & Governance Sync
+
+Always review and keep **all** repository documentation synchronized whenever user-facing features, dependencies, CLI flags, permissions, or workflows change:
+- `README.md`: Update features, architecture layout, CLI commands, keyboard shortcuts, and build prerequisites.
+- `CONTRIBUTING.md`: Keep contributor setup, external `dcryptoniun/altair-catalog` & bundled catalog curation rules, PR/changelog checks, and **Contributor vs. Maintainer vs. Admin (`@dcryptoniun`)** rules accurate.
+- `SECURITY.md`: Keep elevation policy, SHA-256 catalog/self-update verification notes, and reporting channels accurate.
+- `CHANGELOG.md` & `Docs/roadmap.md`: Reconcile completed items, version history, and Milestone roadmaps (keep `Docs/` ignored and never committed).
+- `.github/` (`CODEOWNERS`, `dependabot.yml`, `ISSUE_TEMPLATE/*`, `PULL_REQUEST_TEMPLATE.md`, `workflows/*`): Verify labels, permission gates (`admin`/`maintain` vs contributor), and Windows CI checks match current workflows.
 
 ## Verification Checklist
 

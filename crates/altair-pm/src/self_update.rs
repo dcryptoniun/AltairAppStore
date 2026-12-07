@@ -303,7 +303,8 @@ pub fn install_downloaded_update_and_relaunch(
          if (Test-Path '{exe_escaped}') {{ Start-Process -FilePath '{exe_escaped}' -ArgumentList '--open-window' }}"
     );
 
-    Command::new("powershell")
+    let ps_exe = crate::powershell::resolve_powershell_exe(true);
+    Command::new(ps_exe)
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
