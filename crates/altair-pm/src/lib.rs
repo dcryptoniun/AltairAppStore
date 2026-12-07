@@ -2,6 +2,7 @@
 
 pub mod choco;
 pub mod cleanup;
+pub mod deps;
 pub mod elevated;
 pub mod github;
 pub mod guards;
@@ -15,6 +16,10 @@ pub mod winget;
 
 pub use choco::ChocoProvider;
 pub use cleanup::{LeftoverEntry, scan_leftovers};
+pub use deps::{
+    PackageManagerKind, PackageManagerStatus, check_package_manager_dependencies,
+    install_or_update_package_manager, parse_pm_version_output,
+};
 pub use elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
 pub use github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release, pick_windows_asset};
 pub use guards::{

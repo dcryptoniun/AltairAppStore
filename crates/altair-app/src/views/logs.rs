@@ -1,0 +1,277 @@
+use crate::app::AltairApp;
+use crate::components::{badge_pill, filter_chip_with_hint, sticky_page};
+use crate::state::AuditLogFilter;
+use altair_core::{AuditCategory, AuditLevel};
+use chrono::Local;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+/// Screen: Persistent Audit Logs recording installs, settings edits, ignores, and errors.
+pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let state = &app_root.state;
+    let query = state.audit_search.trim().to_ascii_lowercase();
+    let filtered: Vec<_> = state
+        .audit_logs
+        .iter()
+        .filter(|e| state.audit_filter.matches(e.category, e.level))
+        .filter(|e| {
+            query.is_empty()
+                || e.action.to_ascii_lowercase().contains(&query)
+                || e.details.to_ascii_lowercase().contains(&query)
+                || e.target
+                    .as_deref()
+                    .is_some_and(|t| t.to_ascii_lowercase().contains(&query))
+        })
+        .take(300)
+        .collect();
+
+    let v_export = view.clone();
+    let v_clear = view.clone();
+
+    let header = v_flex()
+        .gap_3()
+        .w_full()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_bold()
+                                .text_color(cx.theme().foreground)
+                                .child("Audit Logs & History"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} recorded event(s) stored at {} (separate from Activity Queue terminal logs)",
+                                    state.audit_logs.len(),
+                                    state.paths.audit_log_path().display()
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("logs-export")
+                                .outline()
+                                .small()
+                                .icon(IconName::Download)
+                                .label("Export Log")
+                                .tooltip("Save audit log history to a .txt or .jsonl file")
+                                .on_click(move |_, window, cx| {
+                                    v_export.update(cx, |app, cx| app.export_audit_logs(window, cx));
+                                }),
+                        )
+                        .child(
+                            Button::new("logs-clear")
+                                .danger()
+                                .ghost()
+                                .small()
+                                .icon(IconName::Trash)
+                                .label("Clear History")
+                                .tooltip("Clear persistent audit history on disk")
+                                .on_click(move |_, _, cx| {
+                                    v_clear.update(cx, |app, cx| app.clear_audit_logs(cx));
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .flex_wrap()
+                        .child(audit_filter_chip(
+                            "All",
+                            "Show all recorded events",
+                            AuditLogFilter::All,
+                            state.audit_filter,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(audit_filter_chip(
+                            "Packages",
+                            "Show installs, updates, uninstalls, pins, and ignores",
+                            AuditLogFilter::Packages,
+                            state.audit_filter,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(audit_filter_chip(
+                            "Settings",
+                            "Show theme, notification, scheduler, and policy changes",
+                            AuditLogFilter::Settings,
+                            state.audit_filter,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(audit_filter_chip(
+                            "Errors",
+                            "Show failures and error events",
+                            AuditLogFilter::Errors,
+                            state.audit_filter,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(audit_filter_chip(
+                            "System",
+                            "Show startup, sync, cleanup, and dependency setup events",
+                            AuditLogFilter::System,
+                            state.audit_filter,
+                            view,
+                            cx,
+                        )),
+                )
+                .child(
+                    div()
+                        .w(px(280.0))
+                        .max_w_full()
+                        .child(Input::new(&app_root.audit_search_input).cleanable(true)),
+                ),
+        );
+
+    let body = if filtered.is_empty() {
+        div()
+            .p_8()
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child("No audit log events match the selected filter.")
+            .into_any_element()
+    } else {
+        v_flex()
+            .gap_1p5()
+            .w_full()
+            .children(filtered.into_iter().map(|entry| {
+                let lvl_color = match entry.level {
+                    AuditLevel::Info => cx.theme().primary,
+                    AuditLevel::Success => cx.theme().success,
+                    AuditLevel::Warning => cx.theme().warning,
+                    AuditLevel::Error => cx.theme().danger,
+                };
+                let cat_label = match entry.category {
+                    AuditCategory::Packages => "Packages",
+                    AuditCategory::Settings => "Settings",
+                    AuditCategory::Errors => "Errors",
+                    AuditCategory::System => "System",
+                };
+                let ts_local = entry
+                    .timestamp
+                    .with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string();
+
+                div()
+                    .px_4()
+                    .py_2p5()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        h_flex()
+                                            .gap_1p5()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .child(badge_pill(
+                                                cat_label,
+                                                cx.theme().foreground,
+                                                cx.theme().secondary,
+                                            ))
+                                            .child(badge_pill(
+                                                entry.level.label(),
+                                                lvl_color,
+                                                lvl_color.opacity(0.16),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(entry.action.clone()),
+                                            )
+                                            .when_some(entry.target.as_ref(), |this, tgt| {
+                                                this.child(badge_pill(
+                                                    tgt,
+                                                    cx.theme().accent,
+                                                    cx.theme().accent.opacity(0.14),
+                                                ))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(entry.details.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(ts_local),
+                            ),
+                    )
+            }))
+            .into_any_element()
+    };
+
+    sticky_page(header, body, cx)
+}
+
+fn audit_filter_chip(
+    label: &str,
+    hint: &str,
+    filter: AuditLogFilter,
+    active_filter: AuditLogFilter,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Stateful<Div> {
+    filter_chip_with_hint(
+        &format!("log-flt-{filter:?}"),
+        label,
+        active_filter == filter,
+        None,
+        Some(hint),
+        cx,
+        move |_, cx| {
+            view.update(cx, |app, cx| {
+                app.state.audit_filter = filter;
+                cx.notify();
+            });
+        },
+    )
+}

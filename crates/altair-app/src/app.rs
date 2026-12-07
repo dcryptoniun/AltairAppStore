@@ -1,9 +1,10 @@
-use crate::components::{altair_logo, animate_enter, animate_fade};
+use crate::components::{altair_logo, animate_enter, animate_fade, dev_build_badge};
 use crate::media::{
     cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
 };
 use crate::state::{
-    AltairState, MediaSource, Screen, SelfUpdateStatus, ShortcutAction, winget_hit_to_catalog_app,
+    AltairState, MediaSource, Screen, SelfUpdateStatus, ShortcutAction, StatusBannerState,
+    prune_expired_queue_tasks, winget_hit_to_catalog_app,
 };
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::toasts::{
@@ -14,26 +15,27 @@ use crate::tray::{TrayController, TrayEvent};
 use crate::views;
 use altair_catalog::SyncOutcome;
 use altair_core::{
-    AltairBundle, AltairThemeDef, BackdropMode, BundleAppEntry, CatalogApp, InstallScope,
-    InstalledApp, KeyboardShortcuts, NotificationPlacement, PackageSourceKind, QueueTask,
-    QueueTaskKind, QueueTaskStatus, SelfUpdateMode, UpdateMode, WindowModeState,
-    WindowPlacementState, delete_custom_pack, load_custom_packs, normalize_hex_color,
-    save_custom_pack,
+    AltairBundle, AltairThemeDef, AuditCategory, AuditLevel, AuditLogEntry, BackdropMode,
+    BundleAppEntry, CatalogApp, InstallScope, InstalledApp, KeyboardShortcuts, MAX_AUDIT_ENTRIES,
+    NotificationPlacement, PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus,
+    SelfUpdateMode, UpdateMode, WindowModeState, WindowPlacementState, append_audit_entry,
+    build_channel_label, clear_audit_log, delete_custom_pack, format_audit_export_text,
+    is_debug_build, load_custom_packs, normalize_hex_color, save_custom_pack,
 };
 use altair_pm::{
-    ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, InstallRequest, PackageProvider,
-    ProgressEvent, ScoopProvider, SelfUpdateRelease, WingetProvider,
+    ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, InstallRequest, PackageManagerKind,
+    PackageProvider, ProgressEvent, ScoopProvider, SelfUpdateRelease, WingetProvider,
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
     SidebarToggleButton,
 };
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex, v_flex,
 };
@@ -62,6 +64,7 @@ pub struct AltairApp {
     pub post_hook_input: Entity<InputState>,
     pub accent_hex_input: Entity<InputState>,
     pub catalog_url_input: Entity<InputState>,
+    pub audit_search_input: Entity<InputState>,
     queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
@@ -69,6 +72,8 @@ pub struct AltairApp {
     tray: TrayController,
     quitting: bool,
     toast_timer_running: bool,
+    banner_timer_running: bool,
+    queue_cleanup_timer_running: bool,
     bounds_save_seq: u64,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -164,8 +169,21 @@ impl AltairApp {
             }
             st
         });
+        let audit_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Filter logs by app, action, or detail...")
+        });
 
         let mut subscriptions = Vec::new();
+        subscriptions.push(cx.subscribe_in(
+            &audit_search_input,
+            window,
+            |this, state_entity, event, _, cx| {
+                if let InputEvent::Change = event {
+                    this.state.audit_search = state_entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
         subscriptions.push(cx.subscribe_in(
             &search_input,
             window,
@@ -302,6 +320,7 @@ impl AltairApp {
             post_hook_input,
             accent_hex_input,
             catalog_url_input,
+            audit_search_input,
             queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
@@ -309,14 +328,31 @@ impl AltairApp {
             tray,
             quitting: false,
             toast_timer_running: false,
+            banner_timer_running: false,
+            queue_cleanup_timer_running: false,
             bounds_save_seq: 0,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
 
-        // Kick off background WinGet inventory, icon caching & auto-update scheduler
-        // (screenshots are fetched lazily on-demand when opening App Detail)
+        app.log_audit(
+            AuditCategory::System,
+            AuditLevel::Info,
+            "Session Started",
+            Some(build_channel_label()),
+            &format!(
+                "Altair v{} launched ({})",
+                env!("CARGO_PKG_VERSION"),
+                if app.state.paths.is_portable {
+                    "Portable"
+                } else {
+                    "Standard"
+                }
+            ),
+        );
+        // Kick off background WinGet inventory, icon caching, dependency probe & schedulers
         app.refresh_installed_inventory_with_options(false, true, cx);
+        app.refresh_pm_dependencies(cx);
         if app.state.settings.auto_fetch_icons {
             app.prefetch_catalog_icons(cx);
         }
@@ -324,6 +360,7 @@ impl AltairApp {
             app.check_for_self_update(false, cx);
         }
         app.start_auto_update_scheduler(cx);
+        app.start_queue_auto_clear_loop(cx);
         app
     }
 
@@ -389,6 +426,7 @@ impl AltairApp {
         self.state.settings.theme_name = def.name.clone();
         apply_theme(&def, &self.state.settings, Some(window), cx);
         self.state.save_settings();
+        self.audit_setting_change("Theme", &def.name);
         cx.notify();
     }
 
@@ -401,6 +439,7 @@ impl AltairApp {
         self.state.settings.backdrop = mode;
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
+        self.audit_setting_change("Window Backdrop", &format!("{mode:?}"));
         cx.notify();
     }
 
@@ -416,6 +455,10 @@ impl AltairApp {
         }
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
+        self.audit_setting_change(
+            "Sync Windows Accent",
+            if enabled { "Enabled" } else { "Disabled" },
+        );
         cx.notify();
     }
 
@@ -452,6 +495,13 @@ impl AltairApp {
         }
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
+        let accent_lbl = self
+            .state
+            .settings
+            .custom_accent_hex
+            .clone()
+            .unwrap_or_else(|| "Theme Default".to_string());
+        self.audit_setting_change("Accent Color", &accent_lbl);
         cx.notify();
     }
 
@@ -468,6 +518,10 @@ impl AltairApp {
         self.state.settings.font_scale = scale.clamp(0.90, 1.15);
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
+        self.audit_setting_change(
+            "UI Scale",
+            &format!("{:.0}%", self.state.settings.font_scale * 100.0),
+        );
         cx.notify();
     }
 
@@ -480,6 +534,7 @@ impl AltairApp {
         self.state.settings.notification_placement = placement;
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
+        self.audit_setting_change("Toast Placement", placement.display_label());
         self.push_toast(
             Some("Notification Placement"),
             format!("In-app toasts moved to {}.", placement.display_label()),
@@ -493,6 +548,10 @@ impl AltairApp {
         self.state.settings.respect_os_reduced_motion = enabled;
         self.state.os_reduced_motion = altair_pm::os_animations_disabled();
         self.state.save_settings();
+        self.audit_setting_change(
+            "Sync Windows Reduced Motion",
+            if enabled { "Enabled" } else { "Disabled" },
+        );
         cx.notify();
     }
 
@@ -509,9 +568,17 @@ impl AltairApp {
                 } else {
                     "Disabled Windows Task Scheduler background checks.".to_string()
                 };
+                self.audit_setting_change("Background Task Scheduler", &msg);
                 self.push_toast(None, msg, Some(ToastLevel::Success), cx);
             }
             Err(err) => {
+                self.log_audit(
+                    AuditCategory::Errors,
+                    AuditLevel::Error,
+                    "Background Scheduler Failed",
+                    Some("schtasks"),
+                    &err.to_string(),
+                );
                 self.push_toast(
                     Some("Scheduler Error"),
                     format!("Could not update Windows Task Scheduler: {err}"),
@@ -695,7 +762,7 @@ impl AltairApp {
     }
 
     pub fn toggle_pin(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(pos) = self
+        let now_pinned = if let Some(pos) = self
             .state
             .settings
             .pinned_packages
@@ -703,11 +770,28 @@ impl AltairApp {
             .position(|p| p.eq_ignore_ascii_case(key))
         {
             self.state.settings.pinned_packages.remove(pos);
+            false
         } else {
             self.state.settings.pinned_packages.push(key.to_string());
-        }
+            true
+        };
         self.state.sync_installed_flags();
         self.state.save_settings();
+        self.log_audit(
+            AuditCategory::Packages,
+            AuditLevel::Info,
+            if now_pinned {
+                "Pinned Package"
+            } else {
+                "Unpinned Package"
+            },
+            Some(key),
+            if now_pinned {
+                "Excluded package from automatic version updates"
+            } else {
+                "Re-enabled automatic updates for package"
+            },
+        );
         cx.notify();
     }
 
@@ -719,11 +803,54 @@ impl AltairApp {
             .iter()
             .any(|(p, v)| p.eq_ignore_ascii_case(pkg_id) && v == version)
         {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
             self.state
                 .settings
                 .skipped_versions
                 .push((pkg_id.to_string(), version.to_string()));
             self.state.save_settings();
+            self.set_status_banner(
+                format!(
+                    "Skipped {label} v{version}. Restore anytime from Ignored / Skipped in Updates or Settings."
+                ),
+                cx,
+            );
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Info,
+                "Skipped Version",
+                Some(pkg_id),
+                &format!("Skipped update version {version}"),
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn unskip_version(&mut self, pkg_id: &str, version: &str, cx: &mut Context<Self>) {
+        let before = self.state.settings.skipped_versions.len();
+        self.state
+            .settings
+            .skipped_versions
+            .retain(|(p, v)| !(p.eq_ignore_ascii_case(pkg_id) && v == version));
+        if self.state.settings.skipped_versions.len() < before {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
+            self.state.save_settings();
+            self.set_status_banner(format!("Restored v{version} updates for {label}."), cx);
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Info,
+                "Cleared Skipped Version",
+                Some(pkg_id),
+                &format!("Cleared skipped update version {version}"),
+            );
         }
         cx.notify();
     }
@@ -736,13 +863,94 @@ impl AltairApp {
             .iter()
             .any(|p| p.eq_ignore_ascii_case(pkg_id))
         {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
             self.state
                 .settings
                 .ignored_packages
                 .push(pkg_id.to_string());
             self.state.sync_installed_flags();
             self.state.save_settings();
+            self.set_status_banner(
+                format!(
+                    "Ignored updates for {label}. Restore anytime from Updates, Library → Ignored, or Settings."
+                ),
+                cx,
+            );
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Warning,
+                "Ignored Package Updates",
+                Some(pkg_id),
+                "Hidden future updates for this package",
+            );
         }
+        cx.notify();
+    }
+
+    pub fn unignore_package(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        let before = self.state.settings.ignored_packages.len();
+        self.state
+            .settings
+            .ignored_packages
+            .retain(|p| !p.eq_ignore_ascii_case(pkg_id));
+        if self.state.settings.ignored_packages.len() < before {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
+            self.state.sync_installed_flags();
+            self.state.save_settings();
+            self.set_status_banner(format!("Restored updates for {label}."), cx);
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Info,
+                "Unignored Package Updates",
+                Some(pkg_id),
+                "Re-enabled update visibility for this package",
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_ignore_package(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        if self
+            .state
+            .settings
+            .ignored_packages
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(pkg_id))
+        {
+            self.unignore_package(pkg_id, cx);
+        } else {
+            self.ignore_package(pkg_id, cx);
+        }
+    }
+
+    pub fn clear_all_ignored_and_skipped(&mut self, cx: &mut Context<Self>) {
+        let count = self.state.suppressed_updates_count();
+        if count == 0 {
+            return;
+        }
+        self.state.settings.ignored_packages.clear();
+        self.state.settings.skipped_versions.clear();
+        self.state.sync_installed_flags();
+        self.state.save_settings();
+        self.set_status_banner(
+            format!("Restored updates for {count} ignored/skipped item(s)."),
+            cx,
+        );
+        self.log_audit(
+            AuditCategory::Packages,
+            AuditLevel::Info,
+            "Cleared Ignored & Skipped Updates",
+            None,
+            &format!("Restored {count} ignored package(s) and skipped version(s)"),
+        );
         cx.notify();
     }
 
@@ -816,7 +1024,18 @@ impl AltairApp {
                             errors.join("; ")
                         )
                     };
-                    app.state.status_banner = Some(msg.clone());
+                    app.log_audit(
+                        AuditCategory::Packages,
+                        if errors.is_empty() {
+                            AuditLevel::Success
+                        } else {
+                            AuditLevel::Warning
+                        },
+                        "Clean Uninstall Cleanup",
+                        Some(&app_name),
+                        &msg,
+                    );
+                    app.set_status_banner(msg.clone(), cx);
                     app.push_toast(
                         None,
                         msg,
@@ -1893,10 +2112,15 @@ impl AltairApp {
         }
 
         if !self.state.guard_status.is_clear() {
-            self.state.status_banner = Some(format!(
-                "Auto-updates paused by Smart Guard: {}",
-                self.state.guard_status.summary_reasons()
-            ));
+            let reason = self.state.guard_status.summary_reasons();
+            self.set_status_banner(format!("Auto-updates paused by Smart Guard: {reason}"), cx);
+            self.log_audit(
+                AuditCategory::System,
+                AuditLevel::Warning,
+                "Auto-Update Paused",
+                Some("Smart Guard"),
+                &reason,
+            );
             return;
         }
 
@@ -1982,7 +2206,14 @@ impl AltairApp {
                         ));
                     }
                     let msg = format!("Auto-update {}.", parts.join("; "));
-                    self.state.status_banner = Some(msg.clone());
+                    self.set_status_banner(msg.clone(), cx);
+                    self.log_audit(
+                        AuditCategory::Packages,
+                        AuditLevel::Info,
+                        "Auto-Update Policy Run",
+                        None,
+                        &msg,
+                    );
                     self.notify_user("Auto-Update", &msg, cx);
                 }
             }
@@ -2045,10 +2276,10 @@ impl AltairApp {
                     Ok(None) => {
                         app.state.self_update = SelfUpdateStatus::UpToDate;
                         if manual {
-                            app.state.status_banner = Some(format!(
-                                "Altair v{} is up to date.",
-                                env!("CARGO_PKG_VERSION")
-                            ));
+                            app.set_status_banner(
+                                format!("Altair v{} is up to date.", env!("CARGO_PKG_VERSION")),
+                                cx,
+                            );
                         }
                     }
                     Err(err) => {
@@ -2058,8 +2289,14 @@ impl AltairApp {
                             SelfUpdateStatus::Idle
                         };
                         if manual {
-                            app.state.status_banner =
-                                Some(format!("Self-update check failed: {err}"));
+                            app.set_status_banner(format!("Self-update check failed: {err}"), cx);
+                            app.log_audit(
+                                AuditCategory::Errors,
+                                AuditLevel::Error,
+                                "Self-Update Check Failed",
+                                None,
+                                &err,
+                            );
                         }
                     }
                 }
@@ -2138,8 +2375,14 @@ impl AltairApp {
                     }
                     Ok(Err(err)) => {
                         app.state.self_update = SelfUpdateStatus::Failed(err.clone());
-                        app.state.status_banner =
-                            Some(format!("Self-update download failed: {err}"));
+                        app.set_status_banner(format!("Self-update download failed: {err}"), cx);
+                        app.log_audit(
+                            AuditCategory::Errors,
+                            AuditLevel::Error,
+                            "Self-Update Download Failed",
+                            None,
+                            &err,
+                        );
                         cx.notify();
                     }
                 });
@@ -2260,6 +2503,349 @@ impl AltairApp {
                     app.state.save_settings();
                 }
             });
+        })
+        .detach();
+    }
+
+    /// Appends a structured event to `<data_dir>/logs/audit.jsonl` and prepends it to live UI state.
+    pub fn log_audit(
+        &mut self,
+        category: AuditCategory,
+        level: AuditLevel,
+        action: &str,
+        target: Option<&str>,
+        details: &str,
+    ) {
+        let id = self.state.next_audit_id;
+        self.state.next_audit_id += 1;
+        let entry = AuditLogEntry {
+            id,
+            timestamp: Utc::now(),
+            category,
+            level,
+            action: action.to_string(),
+            target: target.map(str::to_string),
+            details: details.to_string(),
+        };
+        self.state.audit_logs.insert(0, entry.clone());
+        if self.state.audit_logs.len() > MAX_AUDIT_ENTRIES {
+            self.state.audit_logs.truncate(MAX_AUDIT_ENTRIES);
+        }
+        let _ = append_audit_entry(
+            &self.state.paths.audit_log_path(),
+            &entry,
+            MAX_AUDIT_ENTRIES,
+        );
+    }
+
+    /// Convenience logger for Settings toggles/selectors.
+    pub fn audit_setting_change(&mut self, setting_name: &str, new_value: &str) {
+        self.log_audit(
+            AuditCategory::Settings,
+            AuditLevel::Info,
+            "Setting Updated",
+            Some(setting_name),
+            &format!("Set to {new_value}"),
+        );
+    }
+
+    /// Clears persisted audit history from disk and memory.
+    pub fn clear_audit_logs(&mut self, cx: &mut Context<Self>) {
+        self.state.audit_logs.clear();
+        let _ = clear_audit_log(&self.state.paths.audit_log_path());
+        self.log_audit(
+            AuditCategory::System,
+            AuditLevel::Info,
+            "Audit Logs Cleared",
+            None,
+            "User cleared prior audit log entries",
+        );
+        self.push_toast(
+            None,
+            "Audit log history cleared.",
+            Some(ToastLevel::Info),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Exports visible audit log entries to a user-selected `.txt` or `.jsonl` file.
+    pub fn export_audit_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let export_entries = self.state.audit_logs.clone();
+        let logs_dir = self.state.paths.logs_dir();
+        let rx = cx.prompt_for_new_path(&logs_dir, Some("altair-audit-log.txt"));
+        cx.spawn_in(window, async move |this, window| {
+            let mut path = rx.await.ok()?.ok()??;
+            if path.extension().is_none() {
+                path.set_extension("txt");
+            }
+            let content = if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"))
+            {
+                export_entries
+                    .iter()
+                    .filter_map(|e| serde_json::to_string(e).ok())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                format_audit_export_text(&export_entries)
+            };
+            match std::fs::write(&path, content) {
+                Ok(()) => {
+                    let path_str = path.display().to_string();
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!(
+                                "Exported {} audit entries to {path_str}",
+                                export_entries.len()
+                            ),
+                            Some(ToastLevel::Success),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Audit log export failed: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    /// Sets the top workspace status banner with optional auto-dismiss timer (`duration_secs`),
+    /// automatically keeping banners with an actionable Admin retry button pinned until resolved.
+    pub fn set_status_banner(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        let msg = message.into();
+        let keep_pinned_for_retry = !self.state.failed_tasks().is_empty()
+            && !altair_pm::is_running_elevated()
+            && (msg.contains("failed") || msg.contains("1603") || msg.contains("Admin"));
+        let duration = if keep_pinned_for_retry {
+            None
+        } else {
+            self.state.settings.sanitized_status_banner_duration()
+        };
+        let id = self.state.next_banner_id;
+        self.state.next_banner_id += 1;
+        self.state.status_banner = Some(StatusBannerState::new(
+            id,
+            msg,
+            duration,
+            std::time::Instant::now(),
+        ));
+        if duration.is_some() {
+            self.ensure_banner_timer(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn dismiss_status_banner(&mut self, cx: &mut Context<Self>) {
+        self.state.status_banner = None;
+        cx.notify();
+    }
+
+    pub fn set_status_banner_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        if let Some(banner) = self.state.status_banner.as_mut() {
+            banner.set_hovered(hovered, std::time::Instant::now());
+            cx.notify();
+        }
+    }
+
+    fn ensure_banner_timer(&mut self, cx: &mut Context<Self>) {
+        if self.banner_timer_running
+            || self
+                .state
+                .status_banner
+                .as_ref()
+                .and_then(|b| b.duration_secs)
+                .is_none()
+        {
+            return;
+        }
+        self.banner_timer_running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let keep_going = this
+                    .update(cx, |app, cx| {
+                        let now = std::time::Instant::now();
+                        let Some(banner) = app.state.status_banner.as_ref() else {
+                            app.banner_timer_running = false;
+                            return false;
+                        };
+                        if banner.duration_secs.is_none() {
+                            app.banner_timer_running = false;
+                            return false;
+                        }
+                        if banner.is_expired(now) {
+                            app.state.status_banner = None;
+                            app.banner_timer_running = false;
+                            cx.notify();
+                            return false;
+                        }
+                        if !banner.hovered {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Starts the background interval loop that removes finished Activity Queue entries once
+    /// they age past `settings.queue_auto_clear_minutes`.
+    pub fn start_queue_auto_clear_loop(&mut self, cx: &mut Context<Self>) {
+        if self.queue_cleanup_timer_running {
+            return;
+        }
+        self.queue_cleanup_timer_running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(20))
+                    .await;
+                let alive = this
+                    .update(cx, |app, cx| {
+                        let mins = app.state.settings.queue_auto_clear_minutes;
+                        if mins > 0 {
+                            let removed = prune_expired_queue_tasks(
+                                &mut app.state.queue,
+                                mins,
+                                app.state.settings.queue_auto_clear_scope,
+                                Utc::now(),
+                            );
+                            if removed > 0 {
+                                cx.notify();
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Probes system availability of WinGet, Scoop, Chocolatey, and Git concurrently.
+    pub fn refresh_pm_dependencies(&mut self, cx: &mut Context<Self>) {
+        if self.state.checking_pm_deps {
+            return;
+        }
+        self.state.checking_pm_deps = true;
+        cx.notify();
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let statuses = altair_pm::check_package_manager_dependencies().await;
+            let _ = tx.send(statuses);
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(statuses) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.checking_pm_deps = false;
+                    app.state.pm_dependencies = statuses;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Installs or updates a system package manager dependency (`WinGet`, `Scoop`, `Chocolatey`, `Git`).
+    pub fn install_or_update_pm_dependency(
+        &mut self,
+        kind: PackageManagerKind,
+        is_update: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.installing_pm_dep.is_some() {
+            return;
+        }
+        self.state.installing_pm_dep = Some(kind);
+        let verb = if is_update { "Updating" } else { "Installing" };
+        self.set_status_banner(format!("{verb} {}...", kind.display_name()), cx);
+
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let res = altair_pm::install_or_update_package_manager(kind, is_update, &http)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.installing_pm_dep = None;
+                    match res {
+                        Ok(msg) => {
+                            app.log_audit(
+                                AuditCategory::System,
+                                AuditLevel::Success,
+                                if is_update {
+                                    "Updated Dependency"
+                                } else {
+                                    "Installed Dependency"
+                                },
+                                Some(kind.short_name()),
+                                &msg,
+                            );
+                            app.set_status_banner(msg.clone(), cx);
+                            app.push_toast(
+                                Some("Package Manager"),
+                                msg,
+                                Some(ToastLevel::Success),
+                                cx,
+                            );
+                            app.refresh_pm_dependencies(cx);
+                            app.refresh_installed_inventory(false, cx);
+                        }
+                        Err(err) => {
+                            let msg = format!(
+                                "Failed to {} {}: {err}",
+                                if is_update { "update" } else { "install" },
+                                kind.display_name()
+                            );
+                            app.log_audit(
+                                AuditCategory::Errors,
+                                AuditLevel::Error,
+                                "Dependency Setup Failed",
+                                Some(kind.short_name()),
+                                &err,
+                            );
+                            app.set_status_banner(msg.clone(), cx);
+                            app.push_toast(
+                                Some("Package Manager Error"),
+                                msg,
+                                Some(ToastLevel::Error),
+                                cx,
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -2396,14 +2982,25 @@ impl AltairApp {
         if let Err(err) =
             altair_pm::sync_launch_at_login(enabled, self.state.settings.start_minimized_to_tray)
         {
-            self.state.status_banner =
-                Some(format!("Failed to update Windows startup entry: {err}"));
+            self.set_status_banner(format!("Failed to update Windows startup entry: {err}"), cx);
+            self.log_audit(
+                AuditCategory::Errors,
+                AuditLevel::Error,
+                "Startup Registration Failed",
+                Some("Launch at Login"),
+                &err.to_string(),
+            );
         } else {
-            self.state.status_banner = Some(if enabled {
+            let msg = if enabled {
                 "Enabled auto-start when signing in to Windows.".to_string()
             } else {
                 "Disabled auto-start at Windows sign-in.".to_string()
-            });
+            };
+            self.set_status_banner(msg, cx);
+            self.audit_setting_change(
+                "Launch at Login",
+                if enabled { "Enabled" } else { "Disabled" },
+            );
         }
         cx.notify();
     }
@@ -2569,18 +3166,26 @@ impl AltairApp {
                     app.state.last_refresh_at = Some(Local::now().format("%H:%M:%S").to_string());
                     app.state.last_auto_check_at = Some(Utc::now());
                     let upd_count = app.state.actionable_updates().len();
-                    let tip = if upd_count > 0 {
-                        format!("Altair App Store — {upd_count} update(s) ready")
+                    let brand = if is_debug_build() {
+                        "Altair [DEV]"
                     } else {
-                        "Altair App Store — Up to date".to_string()
+                        "Altair App Store"
+                    };
+                    let tip = if upd_count > 0 {
+                        format!("{brand} — {upd_count} update(s) ready")
+                    } else {
+                        format!("{brand} — Up to date")
                     };
                     app.tray.set_tooltip(&tip);
                     if manual {
-                        app.state.status_banner = Some(format!(
-                            "Refreshed inventory: {} installed apps, {} pending update(s).",
-                            app.state.installed.len(),
-                            upd_count
-                        ));
+                        app.set_status_banner(
+                            format!(
+                                "Refreshed inventory: {} installed apps, {} pending update(s).",
+                                app.state.installed.len(),
+                                upd_count
+                            ),
+                            cx,
+                        );
                     } else if allow_auto_policy {
                         app.state.auto_update_startup_done = true;
                         app.maybe_apply_auto_update_policy(cx);
@@ -2644,13 +3249,26 @@ impl AltairApp {
                             }
                             app.state.browse_raw_sources = true;
                             app.state.refresh_browse_results();
-                            app.state.status_banner = Some(format!(
-                                "Imported {count} packages from WinGet source2.msix"
-                            ));
+                            let msg = format!("Imported {count} packages from WinGet source2.msix");
+                            app.log_audit(
+                                AuditCategory::System,
+                                AuditLevel::Success,
+                                "WinGet Index Synced",
+                                Some("source2.msix"),
+                                &msg,
+                            );
+                            app.set_status_banner(msg, cx);
                         }
                         Err(err) => {
-                            app.state.status_banner =
-                                Some(format!("WinGet index sync failed: {err}"));
+                            let msg = format!("WinGet index sync failed: {err}");
+                            app.log_audit(
+                                AuditCategory::Errors,
+                                AuditLevel::Error,
+                                "WinGet Index Sync Failed",
+                                Some("source2.msix"),
+                                &err.to_string(),
+                            );
+                            app.set_status_banner(msg, cx);
                         }
                     }
                     cx.notify();
@@ -3457,7 +4075,18 @@ impl AltairApp {
             };
 
             let _ = this.update(cx, |app, cx| {
-                app.state.status_banner = Some(summary.clone());
+                app.log_audit(
+                    AuditCategory::Packages,
+                    if failed == 0 {
+                        AuditLevel::Success
+                    } else {
+                        AuditLevel::Error
+                    },
+                    "Admin Retry Batch",
+                    None,
+                    &summary,
+                );
+                app.set_status_banner(summary.clone(), cx);
                 app.refresh_installed_inventory(false, cx);
                 app.notify_user("Altair Admin Retry", &summary, cx);
                 cx.notify();
@@ -3538,10 +4167,13 @@ impl AltairApp {
         if self.state.queue.iter().any(|q| {
             q.status.is_active() && q.kind == kind && q.package_id.eq_ignore_ascii_case(&package_id)
         }) {
-            self.state.status_banner = Some(format!(
-                "{} is already queued or running for {app_name}.",
-                kind.label()
-            ));
+            self.set_status_banner(
+                format!(
+                    "{} is already queued or running for {app_name}.",
+                    kind.label()
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -3621,6 +4253,7 @@ impl AltairApp {
             None
         };
         let app_name_bg = app_name.clone();
+        let pkg_id_ui = package_id.clone();
         let cancel_bg = cancel_flag.clone();
 
         rt.spawn(async move {
@@ -3840,7 +4473,14 @@ impl AltairApp {
                                                 app.state.cleanup_preview =
                                                     Some((app_name.clone(), leftovers));
                                             }
-                                            app.state.status_banner = Some(msg.clone());
+                                            app.log_audit(
+                                                AuditCategory::Packages,
+                                                AuditLevel::Success,
+                                                &format!("{verb} Package"),
+                                                Some(&pkg_id_ui),
+                                                &msg,
+                                            );
+                                            app.set_status_banner(msg.clone(), cx);
                                             toast_msg = Some(msg);
                                             app.refresh_installed_inventory(false, cx);
                                         }
@@ -3849,7 +4489,14 @@ impl AltairApp {
                                                 "{} failed for {app_name}: {e}",
                                                 kind.label()
                                             );
-                                            app.state.status_banner = Some(msg.clone());
+                                            app.log_audit(
+                                                AuditCategory::Errors,
+                                                AuditLevel::Error,
+                                                &format!("{} Failed", kind.label()),
+                                                Some(&pkg_id_ui),
+                                                &e.to_string(),
+                                            );
+                                            app.set_status_banner(msg.clone(), cx);
                                             toast_msg = Some(msg);
                                         }
                                     }
@@ -4024,7 +4671,8 @@ impl AltairApp {
                             IconName::Inbox,
                             Screen::Queue,
                             Some(active_queue),
-                        )),
+                        ))
+                        .child(nav_item("Logs", IconName::ScrollText, Screen::Logs, None)),
                 ),
             )
             .child(
@@ -4032,7 +4680,7 @@ impl AltairApp {
                     SidebarMenu::new()
                         .child(nav_item(
                             "Changelog",
-                            IconName::ScrollText,
+                            IconName::Sparkles,
                             Screen::Changelog,
                             self.state.has_ready_self_update_badge(),
                         ))
@@ -4057,19 +4705,23 @@ impl AltairApp {
                         .w_full()
                         .justify_between()
                         .items_center()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .when(!collapsed, |this| {
-                                    this.child(concat!("Altair v", env!("CARGO_PKG_VERSION")))
-                                }),
-                        )
+                        .child(h_flex().gap_1p5().items_center().when(!collapsed, |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(concat!("Altair v", env!("CARGO_PKG_VERSION"))),
+                            )
+                            .when(is_debug_build(), |b| {
+                                b.child(dev_build_badge("sb-dev-badge", cx))
+                            })
+                        }))
                         .child(
                             Button::new("sb-github-repo")
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Github)
+                                .tooltip("Open Altair App Store repository on GitHub")
                                 .on_click(|_, _, cx| {
                                     cx.open_url("https://github.com/dcryptoniun/AltairAppStore")
                                 }),
@@ -4103,7 +4755,7 @@ impl AltairApp {
                     .w_full()
                     .items_center()
                     .gap_3()
-                    // Left wing: logo + app name + Sponsor button (left of centered search)
+                    // Left wing: logo + app name + DEV indicator (in debug) + Sponsor button
                     .child(
                         h_flex()
                             .flex_1()
@@ -4118,6 +4770,9 @@ impl AltairApp {
                                     .text_color(cx.theme().foreground)
                                     .child("Altair App Store"),
                             )
+                            .when(is_debug_build(), |this| {
+                                this.child(dev_build_badge("tb-dev-badge", cx))
+                            })
                             .child(
                                 div().occlude().child(
                                     Button::new("tb-sponsor")
@@ -4125,6 +4780,7 @@ impl AltairApp {
                                         .xsmall()
                                         .icon(IconName::Heart)
                                         .label("Sponsor")
+                                        .tooltip("Support open-source Altair App Store development")
                                         .on_click(move |_, _, cx| {
                                             v_sup.update(cx, |app, cx| {
                                                 app.navigate(Screen::Sponsor, cx);
@@ -4181,6 +4837,11 @@ impl AltairApp {
                                             } else {
                                                 format!("Update {tag}")
                                             })
+                                            .tooltip(if ready {
+                                                "Altair update verified — open Changelog to install and restart"
+                                            } else {
+                                                "New Altair App Store release available"
+                                            })
                                             .on_click(move |_, _, cx| {
                                                 v_su.update(cx, |app, cx| {
                                                     app.navigate(Screen::Changelog, cx);
@@ -4195,6 +4856,7 @@ impl AltairApp {
                                     .xsmall()
                                     .icon(IconName::Terminal)
                                     .label(palette_label)
+                                    .tooltip("Open Command Palette to jump to apps, screens, or actions")
                                     .on_click(move |_, window, cx| {
                                         v_pal.update(cx, |app, cx| {
                                             app.state.command_palette_open =
@@ -4215,6 +4877,7 @@ impl AltairApp {
                                     .icon(IconName::RefreshCw)
                                     .loading(self.state.scanning_inventory)
                                     .label(refresh_label)
+                                    .tooltip("Rescan Windows installed apps and check pending updates (F5)")
                                     .on_click(move |_, _, cx| {
                                         v_ref.update(cx, |app, cx| {
                                             app.refresh_installed_inventory(true, cx)
@@ -4557,6 +5220,12 @@ impl Render for AltairApp {
         let view = cx.entity();
         let floating = self.state.floating_queue_summary();
         let banner = self.state.status_banner.clone();
+        let missing_winget = self
+            .state
+            .pm_dependencies
+            .iter()
+            .find(|d| d.kind == PackageManagerKind::Winget && !d.installed)
+            .map(|_| self.state.installing_pm_dep == Some(PackageManagerKind::Winget));
         let self_update_banner = self.render_self_update_banner(&view, cx);
         let cleanup_banner = self.render_cleanup_banner(&view, cx);
 
@@ -4708,6 +5377,7 @@ impl Render for AltairApp {
                         "5" => this.navigate(Screen::Updates, cx),
                         "6" => this.navigate(Screen::Queue, cx),
                         "7" => this.navigate(Screen::Settings, cx),
+                        "8" => this.navigate(Screen::Logs, cx),
                         _ => {}
                     }
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {
@@ -4735,22 +5405,21 @@ impl Render for AltairApp {
                             .child(
                                 v_flex()
                                     .size_full()
-                                    .overflow_y_scrollbar()
+                                    .min_h_0()
                                     .p_6()
                                     .gap_4()
-                                    .when_some(self_update_banner, |this, el| this.child(el))
-                                    .when_some(cleanup_banner, |this, el| this.child(el))
-                                    .when_some(banner, |this, msg| {
-                                        let v_dismiss = view.clone();
-                                        let v_admin = view.clone();
-                                        let failed_n = self.state.failed_tasks().len();
-                                        let show_admin_retry = failed_n > 0
-                                            && !altair_pm::is_running_elevated()
-                                            && (msg.contains("failed")
-                                                || msg.contains("1603")
-                                                || msg.contains("Admin"));
+                                    .when_some(self_update_banner, |this, el| {
+                                        this.child(div().flex_shrink_0().child(el))
+                                    })
+                                    .when_some(cleanup_banner, |this, el| {
+                                        this.child(div().flex_shrink_0().child(el))
+                                    })
+                                    .when_some(missing_winget, |this, installing| {
+                                        let v_inst_wg = view.clone();
+                                        let v_open_deps = view.clone();
                                         this.child(
                                             h_flex()
+                                                .flex_shrink_0()
                                                 .justify_between()
                                                 .items_center()
                                                 .flex_wrap()
@@ -4758,57 +5427,174 @@ impl Render for AltairApp {
                                                 .px_4()
                                                 .py_2p5()
                                                 .rounded(px(10.0))
-                                                .bg(cx.theme().primary.opacity(0.14))
+                                                .bg(cx.theme().danger.opacity(0.14))
                                                 .border_1()
-                                                .border_color(cx.theme().primary.opacity(0.35))
+                                                .border_color(cx.theme().danger.opacity(0.45))
                                                 .child(
                                                     div()
                                                         .text_xs()
+                                                        .font_semibold()
                                                         .text_color(cx.theme().foreground)
-                                                        .child(msg),
+                                                        .child("WinGet (Microsoft App Installer) was not found on this system — installs and updates require WinGet."),
                                                 )
                                                 .child(
                                                     h_flex()
                                                         .gap_2()
-                                                        .items_center()
-                                                        .when(show_admin_retry, |b| {
-                                                            b.child(
-                                                                Button::new("banner-retry-admin")
-                                                                    .outline()
-                                                                    .xsmall()
-                                                                    .icon(IconName::ShieldCheck)
-                                                                    .label(format!(
-                                                                        "Retry Failed as Admin ({failed_n})"
-                                                                    ))
-                                                                    .on_click(move |_, window, cx| {
-                                                                        v_admin.update(
-                                                                            cx,
-                                                                            |app, cx| {
-                                                                                app.retry_all_failed_as_admin(
-                                                                                    window, cx,
-                                                                                );
-                                                                            },
-                                                                        );
-                                                                    }),
-                                                            )
-                                                        })
                                                         .child(
-                                                            Button::new("dismiss-banner")
-                                                                .ghost()
+                                                            Button::new("dep-open-settings")
+                                                                .outline()
                                                                 .xsmall()
-                                                                .icon(IconName::X)
+                                                                .label("View Dependencies")
+                                                                .tooltip("Open Settings → Packages & Dependencies")
                                                                 .on_click(move |_, _, cx| {
-                                                                    v_dismiss.update(
-                                                                        cx,
-                                                                        |app, cx| {
-                                                                            app.state.status_banner =
-                                                                                None;
-                                                                            cx.notify();
-                                                                        },
-                                                                    );
+                                                                    v_open_deps.update(cx, |app, cx| {
+                                                                        app.state.settings_tab = crate::state::SettingsTab::PackagesHooks;
+                                                                        app.navigate(Screen::Settings, cx);
+                                                                    });
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            Button::new("dep-install-winget")
+                                                                .primary()
+                                                                .xsmall()
+                                                                .loading(installing)
+                                                                .icon(IconName::Download)
+                                                                .label(if installing {
+                                                                    "Installing WinGet..."
+                                                                } else {
+                                                                    "Install WinGet"
+                                                                })
+                                                                .tooltip("Download and install Microsoft App Installer (WinGet)")
+                                                                .on_click(move |_, _, cx| {
+                                                                    v_inst_wg.update(cx, |app, cx| {
+                                                                        app.install_or_update_pm_dependency(
+                                                                            PackageManagerKind::Winget,
+                                                                            false,
+                                                                            cx,
+                                                                        );
+                                                                    });
                                                                 }),
                                                         ),
                                                 ),
+                                        )
+                                    })
+                                    .when_some(banner, |this, banner_state| {
+                                        let v_dismiss = view.clone();
+                                        let v_hover = view.clone();
+                                        let v_admin = view.clone();
+                                        let failed_n = self.state.failed_tasks().len();
+                                        let msg = banner_state.message.clone();
+                                        let show_admin_retry = failed_n > 0
+                                            && !altair_pm::is_running_elevated()
+                                            && (msg.contains("failed")
+                                                || msg.contains("1603")
+                                                || msg.contains("Admin"));
+                                        let remaining_frac = banner_state
+                                            .remaining_fraction(std::time::Instant::now());
+                                        this.child(
+                                            v_flex()
+                                                .id(SharedString::from(format!(
+                                                    "status-banner-{}",
+                                                    banner_state.id
+                                                )))
+                                                .flex_shrink_0()
+                                                .overflow_hidden()
+                                                .rounded(px(10.0))
+                                                .bg(cx.theme().primary.opacity(0.14))
+                                                .border_1()
+                                                .border_color(cx.theme().primary.opacity(0.35))
+                                                .tooltip(|window, cx| {
+                                                    Tooltip::new(
+                                                        "Hover to pause auto-dismiss • Click × to close",
+                                                    )
+                                                    .build(window, cx)
+                                                })
+                                                .on_hover(move |hovered, _, cx| {
+                                                    let h = *hovered;
+                                                    v_hover.update(cx, |app, cx| {
+                                                        app.set_status_banner_hovered(h, cx);
+                                                    });
+                                                })
+                                                .child(
+                                                    h_flex()
+                                                        .justify_between()
+                                                        .items_center()
+                                                        .flex_wrap()
+                                                        .gap_2()
+                                                        .px_4()
+                                                        .py_2p5()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(msg),
+                                                        )
+                                                        .child(
+                                                            h_flex()
+                                                                .gap_2()
+                                                                .items_center()
+                                                                .when(show_admin_retry, |b| {
+                                                                    b.child(
+                                                                        Button::new(
+                                                                            "banner-retry-admin",
+                                                                        )
+                                                                        .outline()
+                                                                        .xsmall()
+                                                                        .icon(IconName::ShieldCheck)
+                                                                        .label(format!(
+                                                                            "Retry Failed as Admin ({failed_n})"
+                                                                        ))
+                                                                        .tooltip("Run all failed queue tasks sequentially under one UAC prompt")
+                                                                        .on_click(
+                                                                            move |_, window, cx| {
+                                                                                v_admin.update(
+                                                                                    cx,
+                                                                                    |app, cx| {
+                                                                                        app.retry_all_failed_as_admin(
+                                                                                            window,
+                                                                                            cx,
+                                                                                        );
+                                                                                    },
+                                                                                );
+                                                                            },
+                                                                        ),
+                                                                    )
+                                                                })
+                                                                .child(
+                                                                    Button::new("dismiss-banner")
+                                                                        .ghost()
+                                                                        .xsmall()
+                                                                        .icon(IconName::X)
+                                                                        .tooltip("Dismiss banner")
+                                                                        .on_click(move |_, _, cx| {
+                                                                            v_dismiss.update(
+                                                                                cx,
+                                                                                |app, cx| {
+                                                                                    app.dismiss_status_banner(cx);
+                                                                                },
+                                                                            );
+                                                                        }),
+                                                                ),
+                                                        ),
+                                                )
+                                                .when_some(remaining_frac, |bar, frac| {
+                                                    bar.child(
+                                                        div()
+                                                            .w_full()
+                                                            .h(px(3.0))
+                                                            .bg(cx.theme().primary.opacity(0.12))
+                                                            .child(
+                                                                div()
+                                                                    .h_full()
+                                                                    .w(relative(frac))
+                                                                    .bg(if banner_state.hovered {
+                                                                        cx.theme().warning
+                                                                    } else {
+                                                                        cx.theme().primary
+                                                                    }),
+                                                            ),
+                                                    )
+                                                }),
                                         )
                                     })
                                     .child({
@@ -4875,6 +5661,11 @@ impl Render for AltairApp {
                                                 )
                                                 .into_any_element(),
                                             ),
+                                            Screen::Logs => (
+                                                format!("scr-logs-{anim_gen}"),
+                                                views::logs::render_logs(self, view.clone(), cx)
+                                                    .into_any_element(),
+                                            ),
                                             Screen::Changelog => (
                                                 format!("scr-changelog-{anim_gen}"),
                                                 views::changelog::render_changelog(
@@ -4904,11 +5695,11 @@ impl Render for AltairApp {
                                                     .into_any_element(),
                                             ),
                                         };
-                                        animate_enter(
+                                        div().flex_1().min_h_0().w_full().child(animate_enter(
                                             anim_id,
                                             reduced,
-                                            div().w_full().child(content),
-                                        )
+                                            div().size_full().min_h_0().child(content),
+                                        ))
                                     }),
                             )
                             // Floating Queue Pill

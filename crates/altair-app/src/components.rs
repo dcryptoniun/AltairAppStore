@@ -3,7 +3,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::animation::{EffectTransition, ease_out_cubic};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -21,12 +23,65 @@ const SQUIRCLE_PALETTE: &[(u32, u32)] = &[
     (0xDC26_26FF, 0xFEE2_E2FF), // Rose
 ];
 
-/// Renders Altair's official brand application icon from embedded PNG assets.
+/// Renders Altair's official brand application icon from embedded PNG assets (`DEV` badge in debug builds).
 pub fn altair_logo(size_px: f32) -> Img {
-    img("icons/altair.png")
+    let src = if altair_core::is_debug_build() {
+        "icons/altair-dev.png"
+    } else {
+        "icons/altair.png"
+    };
+    img(src)
         .size(px(size_px))
         .flex_shrink_0()
         .rounded(px((size_px * 0.22).max(4.0)))
+}
+
+/// Renders an unmistakable amber `DEV` build pill with explanatory hover tooltip in debug builds.
+pub fn dev_build_badge(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    let warning = cx.theme().warning;
+    div()
+        .id(id.into())
+        .px_2()
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .bg(warning.opacity(0.2))
+        .border_1()
+        .border_color(warning.opacity(0.55))
+        .text_color(warning)
+        .text_xs()
+        .font_bold()
+        .tooltip(|window, cx| {
+            Tooltip::new("Debug Development Build — isolated settings, cache, icon, and logs")
+                .build(window, cx)
+        })
+        .child("DEV")
+}
+
+/// Layouts any screen with a pinned non-scrolling header/filter bar above an independently scrollable body.
+pub fn sticky_page(header: impl IntoElement, body: impl IntoElement, cx: &App) -> Div {
+    v_flex()
+        .size_full()
+        .min_h_0()
+        .gap_0()
+        .child(
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .pb_3()
+                .border_b_1()
+                .border_color(cx.theme().border.opacity(0.65))
+                .child(header),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scrollbar()
+                .pt_4()
+                .gap_4()
+                .child(body),
+        )
 }
 
 /// Computes a crisp 1–2 uppercase character monogram and deterministic palette bucket for any app name.
@@ -323,7 +378,15 @@ pub fn render_app_card(
         .border_1()
         .border_color(border)
         .cursor_pointer()
-        .hover(move |s| s.bg(elevated).border_color(primary.opacity(0.45)))
+        .hover(move |s| {
+            s.bg(elevated)
+                .border_color(primary.opacity(0.45))
+                .shadow_sm()
+        })
+        .tooltip({
+            let nm = app.name.clone();
+            move |window, cx| Tooltip::new(format!("Open {nm} details")).build(window, cx)
+        })
         .on_click(move |_, window, cx| on_open_detail(window, cx))
         .child(
             v_flex()
@@ -366,7 +429,12 @@ pub fn render_app_card(
                                 app.slug
                             )))
                             .small()
-                            .label(btn_label);
+                            .label(btn_label)
+                            .tooltip(match action_kind {
+                                CardAction::Update => "Queue update for this installed app",
+                                CardAction::Install => "Queue silent install for this app",
+                                CardAction::OpenDetail => "View details, launch, or manage options",
+                            });
                             let btn = if is_primary {
                                 btn.primary()
                             } else if is_success {
@@ -422,7 +490,7 @@ pub fn render_app_card(
         )
 }
 
-/// Renders a simple Lucide icon + label filter chip button.
+/// Renders a simple Lucide icon + label filter chip button with subtle hover accent feedback.
 pub fn filter_chip(
     id: &str,
     label: &str,
@@ -431,11 +499,25 @@ pub fn filter_chip(
     cx: &App,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    filter_chip_with_hint(id, label, active, icon, None, cx, on_click)
+}
+
+/// Renders a filter chip with an optional hover tooltip explaining what it filters or triggers.
+pub fn filter_chip_with_hint(
+    id: &str,
+    label: &str,
+    active: bool,
+    icon: Option<IconName>,
+    hint: Option<&str>,
+    cx: &App,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let primary = cx.theme().primary;
     let primary_fg = cx.theme().primary_foreground;
     let elevated = cx.theme().secondary;
     let fg = cx.theme().foreground;
     let border = cx.theme().border;
+    let hint_owned = hint.map(SharedString::from);
 
     div()
         .id(SharedString::from(id.to_string()))
@@ -449,7 +531,17 @@ pub fn filter_chip(
         .text_color(if active { primary_fg } else { fg })
         .text_xs()
         .font_medium()
-        .hover(move |s| s.opacity(0.9))
+        .hover(move |s| {
+            s.border_color(if active {
+                primary
+            } else {
+                primary.opacity(0.6)
+            })
+            .opacity(0.94)
+        })
+        .when_some(hint_owned, |this, text| {
+            this.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        })
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(
             h_flex()

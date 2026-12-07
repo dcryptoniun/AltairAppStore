@@ -3,7 +3,11 @@ use anyhow::{Context, Result};
 use std::path::Path;
 
 /// Scheduled task name registered under the current user in Windows Task Scheduler.
-pub const BACKGROUND_TASK_NAME: &str = "AltairAppStoreBackgroundCheck";
+pub const BACKGROUND_TASK_NAME: &str = if cfg!(debug_assertions) {
+    "AltairAppStoreDevBackgroundCheck"
+} else {
+    "AltairAppStoreBackgroundCheck"
+};
 
 /// Builds `schtasks.exe` CLI arguments to create or update the periodic background check task.
 pub fn build_schtasks_create_args(exe_path: &Path, schedule: UpdateSchedule) -> Vec<String> {

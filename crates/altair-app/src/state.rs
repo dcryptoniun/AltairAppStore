@@ -1,9 +1,10 @@
 use crate::toasts::ToastItem;
 use altair_catalog::{CatalogDb, CatalogStats};
 use altair_core::{
-    AltairBundle, AltairSettings, AltairThemeDef, AppMedia, AppPaths, BadgeKind, BundleAppEntry,
-    CatalogApp, CatalogSort, Category, InstallScope, InstalledApp, PackageSourceKind,
-    PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack, load_custom_packs,
+    AltairBundle, AltairSettings, AltairThemeDef, AppMedia, AppPaths, AuditCategory, AuditLevel,
+    AuditLogEntry, BadgeKind, BundleAppEntry, CatalogApp, CatalogSort, Category, InstallScope,
+    InstalledApp, PackageSourceKind, PackageSources, QueueAutoClearScope, QueueTask, QueueTaskKind,
+    QueueTaskStatus, StarterPack, load_audit_entries, load_custom_packs,
 };
 use altair_pm::{
     GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, SelfUpdateRelease,
@@ -12,6 +13,7 @@ use altair_pm::{
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Top-level navigation destinations in the Altair window shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,10 +25,152 @@ pub enum Screen {
     Library,
     Updates,
     Queue,
+    Logs,
     Changelog,
     Settings,
     Support,
     Sponsor,
+}
+
+/// Organizes Settings into focused tabs to prevent excessive vertical scrolling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Appearance,
+    UpdatesGuards,
+    PackagesHooks,
+    LogsQueue,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    pub const fn all() -> [Self; 6] {
+        [
+            Self::General,
+            Self::Appearance,
+            Self::UpdatesGuards,
+            Self::PackagesHooks,
+            Self::LogsQueue,
+            Self::Shortcuts,
+        ]
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::General => "General & Tray",
+            Self::Appearance => "Appearance",
+            Self::UpdatesGuards => "Updates & Guards",
+            Self::PackagesHooks => "Packages & Dependencies",
+            Self::LogsQueue => "Logs & Queue",
+            Self::Shortcuts => "Shortcuts",
+        }
+    }
+
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::General => "Startup, tray behavior, notifications, banner timer, and privileges",
+            Self::Appearance => "Themes, backdrop material, accent color, font scale, and motion",
+            Self::UpdatesGuards => {
+                "Auto-update policy, Windows Task Scheduler, Smart Guards, and self-updates"
+            }
+            Self::PackagesHooks => {
+                "WinGet/Scoop/Chocolatey status & installer, scope, proxy, cache, and hooks"
+            }
+            Self::LogsQueue => {
+                "Activity Queue auto-removal interval and persistent Audit Log controls"
+            }
+            Self::Shortcuts => "Custom keybindings and quick navigation reference",
+        }
+    }
+}
+
+/// Filter tabs on the persistent Audit Logs screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AuditLogFilter {
+    #[default]
+    All,
+    Packages,
+    Settings,
+    Errors,
+    System,
+}
+
+impl AuditLogFilter {
+    pub const fn matches(self, cat: AuditCategory, level: AuditLevel) -> bool {
+        match self {
+            Self::All => true,
+            Self::Packages => matches!(cat, AuditCategory::Packages),
+            Self::Settings => matches!(cat, AuditCategory::Settings),
+            Self::Errors => {
+                matches!(cat, AuditCategory::Errors) || matches!(level, AuditLevel::Error)
+            }
+            Self::System => matches!(cat, AuditCategory::System),
+        }
+    }
+}
+
+/// Top workspace status banner with optional auto-dismiss timer and smooth hover pause.
+#[derive(Debug, Clone)]
+pub struct StatusBannerState {
+    pub id: u64,
+    pub message: String,
+    pub duration_secs: Option<u64>,
+    pub hovered: bool,
+    pub elapsed_accum: Duration,
+    pub active_since: Option<Instant>,
+}
+
+impl StatusBannerState {
+    pub fn new(id: u64, message: String, duration_secs: Option<u64>, now: Instant) -> Self {
+        Self {
+            id,
+            message,
+            duration_secs,
+            hovered: false,
+            elapsed_accum: Duration::ZERO,
+            active_since: duration_secs.map(|_| now),
+        }
+    }
+
+    pub fn set_hovered(&mut self, hovered: bool, now: Instant) {
+        if self.hovered == hovered {
+            return;
+        }
+        self.hovered = hovered;
+        if hovered {
+            if let Some(since) = self.active_since.take() {
+                self.elapsed_accum += now.saturating_duration_since(since);
+            }
+        } else if self.duration_secs.is_some() {
+            self.active_since = Some(now);
+        }
+    }
+
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.elapsed_accum
+            + self
+                .active_since
+                .map(|since| now.saturating_duration_since(since))
+                .unwrap_or(Duration::ZERO)
+    }
+
+    /// Returns fraction remaining (`0.0..=1.0`) for visual countdown strip rendering.
+    pub fn remaining_fraction(&self, now: Instant) -> Option<f32> {
+        let secs = self.duration_secs?;
+        let total = Duration::from_secs(secs.max(1)).as_secs_f32();
+        let remaining = (1.0 - (self.elapsed(now).as_secs_f32() / total)).clamp(0.0, 1.0);
+        Some(remaining)
+    }
+
+    /// Returns `true` when non-hovered banner lifetime has elapsed.
+    pub fn is_expired(&self, now: Instant) -> bool {
+        if self.hovered {
+            return false;
+        }
+        self.duration_secs
+            .is_some_and(|secs| self.elapsed(now) >= Duration::from_secs(secs))
+    }
 }
 
 /// Live state of Altair's own in-app self-updater.
@@ -56,6 +200,7 @@ pub enum LibraryFilter {
     Managed,
     Unmanaged,
     Pinned,
+    Ignored,
     SelfUpdating,
 }
 
@@ -151,8 +296,20 @@ pub struct AltairState {
     pub live_search_seq: u64,
     pub last_refresh_at: Option<String>,
     pub capturing_shortcut: Option<ShortcutAction>,
-    pub status_banner: Option<String>,
+    pub settings_tab: SettingsTab,
+    pub show_ignored_updates: bool,
+    pub status_banner: Option<StatusBannerState>,
+    pub next_banner_id: u64,
     pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,
+
+    // Audit Logs & System Dependencies
+    pub audit_logs: Vec<AuditLogEntry>,
+    pub next_audit_id: u64,
+    pub audit_filter: AuditLogFilter,
+    pub audit_search: String,
+    pub pm_dependencies: Vec<altair_pm::PackageManagerStatus>,
+    pub checking_pm_deps: bool,
+    pub installing_pm_dep: Option<altair_pm::PackageManagerKind>,
 
     // Altair self-updater, catalog sync & smooth in-app toasts
     pub self_update: SelfUpdateStatus,
@@ -279,6 +436,8 @@ impl AltairState {
         let browse_raw_sources = settings.raw_search_all_sources;
         let guard_status = altair_pm::evaluate_guards(&settings);
         let running_processes = altair_pm::running_process_names();
+        let audit_logs = load_audit_entries(&paths.audit_log_path());
+        let next_audit_id = audit_logs.iter().map(|e| e.id).max().unwrap_or(0) + 1;
 
         Ok(Self {
             paths,
@@ -344,8 +503,18 @@ impl AltairState {
             live_search_seq: 0,
             last_refresh_at: None,
             capturing_shortcut: None,
+            settings_tab: SettingsTab::General,
+            show_ignored_updates: false,
             status_banner: None,
+            next_banner_id: 1,
             cleanup_preview: None,
+            audit_logs,
+            next_audit_id,
+            audit_filter: AuditLogFilter::All,
+            audit_search: String::new(),
+            pm_dependencies: Vec::new(),
+            checking_pm_deps: false,
+            installing_pm_dep: None,
             self_update: SelfUpdateStatus::Idle,
             remote_changelog: None,
             syncing_remote_catalog: false,
@@ -527,6 +696,21 @@ impl AltairState {
         })
     }
 
+    /// Total count of manually ignored packages and skipped specific versions.
+    pub fn suppressed_updates_count(&self) -> usize {
+        self.settings.ignored_packages.len() + self.settings.skipped_versions.len()
+    }
+
+    /// Returns any specifically skipped versions recorded for `pkg_id` (case-insensitive).
+    pub fn skipped_versions_for_key(&self, pkg_id: &str) -> Vec<String> {
+        self.settings
+            .skipped_versions
+            .iter()
+            .filter(|(pkg, _)| pkg.eq_ignore_ascii_case(pkg_id))
+            .map(|(_, ver)| ver.clone())
+            .collect()
+    }
+
     /// Finds an active queue task for a given catalog app across all configured package IDs.
     pub fn active_task_for_app(&self, app: &CatalogApp) -> Option<&QueueTask> {
         self.queue.iter().find(|t| {
@@ -696,8 +880,8 @@ impl AltairState {
     ) -> u64 {
         prune_superseded_tasks(&mut self.queue, app_slug.as_deref(), &package_id, kind);
         if self.failed_tasks().is_empty()
-            && self.status_banner.as_deref().is_some_and(|msg| {
-                let lower = msg.to_ascii_lowercase();
+            && self.status_banner.as_ref().is_some_and(|b| {
+                let lower = b.message.to_ascii_lowercase();
                 lower.contains("failed") || lower.contains("1603") || lower.contains("cancelled")
             })
         {
@@ -996,6 +1180,40 @@ fn prune_superseded_tasks(
     });
 }
 
+/// Removes finished Activity Queue entries older than `max_age_minutes` according to `scope`.
+pub fn prune_expired_queue_tasks(
+    queue: &mut Vec<QueueTask>,
+    max_age_minutes: u32,
+    scope: QueueAutoClearScope,
+    now_utc: DateTime<Utc>,
+) -> usize {
+    if max_age_minutes == 0 {
+        return 0;
+    }
+    let max_age = chrono::Duration::minutes(i64::from(max_age_minutes));
+    let before = queue.len();
+    queue.retain(|q| {
+        if q.status.is_active() {
+            return true;
+        }
+        let eligible = match scope {
+            QueueAutoClearScope::CompletedOnly => q.status == QueueTaskStatus::Completed,
+            QueueAutoClearScope::AllFinished => matches!(
+                q.status,
+                QueueTaskStatus::Completed | QueueTaskStatus::Failed | QueueTaskStatus::Cancelled
+            ),
+        };
+        if !eligible {
+            return true;
+        }
+        match q.finished_at {
+            Some(done_at) => now_utc.signed_duration_since(done_at) < max_age,
+            None => true,
+        }
+    });
+    before.saturating_sub(queue.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1080,5 +1298,125 @@ mod tests {
         ));
         prune_superseded_tasks(&mut queue, Some("git"), "git", QueueTaskKind::Adopt);
         assert!(!queue.iter().any(|t| t.id == 5));
+    }
+
+    #[test]
+    fn status_banner_timer_countdown_and_hover_pause() {
+        let t0 = Instant::now();
+        let mut banner = StatusBannerState::new(1, "Done!".into(), Some(6), t0);
+        assert!(!banner.is_expired(t0 + Duration::from_secs(3)));
+        let frac = banner
+            .remaining_fraction(t0 + Duration::from_secs(3))
+            .unwrap();
+        assert!((frac - 0.5).abs() < 0.05);
+
+        banner.set_hovered(true, t0 + Duration::from_secs(3));
+        assert!(!banner.is_expired(t0 + Duration::from_secs(20)));
+        banner.set_hovered(false, t0 + Duration::from_secs(20));
+        assert!(!banner.is_expired(t0 + Duration::from_secs(22)));
+        assert!(banner.is_expired(t0 + Duration::from_secs(24)));
+    }
+
+    #[test]
+    fn prune_expired_queue_tasks_respects_interval_and_scope() {
+        let now = Utc::now();
+        let old = now - chrono::Duration::minutes(20);
+        let fresh = now - chrono::Duration::minutes(2);
+
+        let mut old_done = sample_task(
+            1,
+            None,
+            "A.B",
+            QueueTaskKind::Install,
+            QueueTaskStatus::Completed,
+        );
+        old_done.finished_at = Some(old);
+        let mut old_fail = sample_task(
+            2,
+            None,
+            "C.D",
+            QueueTaskKind::Update,
+            QueueTaskStatus::Failed,
+        );
+        old_fail.finished_at = Some(old);
+        let mut fresh_done = sample_task(
+            3,
+            None,
+            "E.F",
+            QueueTaskKind::Install,
+            QueueTaskStatus::Completed,
+        );
+        fresh_done.finished_at = Some(fresh);
+        let active = sample_task(
+            4,
+            None,
+            "G.H",
+            QueueTaskKind::Install,
+            QueueTaskStatus::Downloading,
+        );
+
+        let mut q = vec![old_done, old_fail, fresh_done, active];
+        let removed =
+            prune_expired_queue_tasks(&mut q, 15, QueueAutoClearScope::CompletedOnly, now);
+        assert_eq!(removed, 1);
+        let ids: Vec<u64> = q.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![2, 3, 4]);
+
+        let removed_all =
+            prune_expired_queue_tasks(&mut q, 15, QueueAutoClearScope::AllFinished, now);
+        assert_eq!(removed_all, 1);
+        let ids_after: Vec<u64> = q.iter().map(|t| t.id).collect();
+        assert_eq!(ids_after, vec![3, 4]);
+    }
+
+    #[test]
+    fn ignored_and_skipped_exclusions_restore_pending_update_when_cleared() {
+        let mut settings = AltairSettings::default();
+        settings.ignored_packages.push("mozilla.firefox".into());
+        settings
+            .skipped_versions
+            .push(("git.git".into(), "2.48.0".into()));
+
+        let mut firefox = InstalledApp {
+            id: "Mozilla.Firefox".into(),
+            name: "Firefox".into(),
+            publisher: "Mozilla".into(),
+            installed_version: "132.0".into(),
+            available_version: Some("133.0".into()),
+            source: PackageSourceKind::Winget,
+            winget_id: Some("Mozilla.Firefox".into()),
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: true,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+
+        assert!(!firefox.has_pending_update());
+        // Simulating unignore clears `is_ignored` so available update surfaces immediately.
+        settings
+            .ignored_packages
+            .retain(|p| !p.eq_ignore_ascii_case("Mozilla.Firefox"));
+        firefox.is_ignored = settings
+            .ignored_packages
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case("Mozilla.Firefox"));
+        assert!(firefox.has_pending_update());
+
+        // Skipped version match is case-insensitive on package ID and clears cleanly.
+        assert!(
+            settings
+                .skipped_versions
+                .iter()
+                .any(|(p, v)| p.eq_ignore_ascii_case("Git.Git") && v == "2.48.0")
+        );
+        settings
+            .skipped_versions
+            .retain(|(p, v)| !(p.eq_ignore_ascii_case("Git.Git") && v == "2.48.0"));
+        assert!(settings.skipped_versions.is_empty());
     }
 }

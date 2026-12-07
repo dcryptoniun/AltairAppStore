@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, badge_pill, filter_chip, installed_app_icon_with_cache, loading_banner,
+    active_task_pill, badge_pill, filter_chip_with_hint, installed_app_icon_with_cache,
+    loading_banner, sticky_page,
 };
 use crate::state::{AltairState, LibraryFilter};
 use altair_core::{
@@ -20,8 +21,8 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     let v_rescan = view.clone();
     let v_export = view.clone();
 
-    v_flex()
-        .gap_4()
+    let header = v_flex()
+        .gap_3()
         .w_full()
         .when(state.scanning_inventory, |this| {
             this.child(loading_banner(
@@ -70,8 +71,11 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .small()
                                 .icon(IconName::Download)
                                 .label("Export Bundle")
+                                .tooltip("Save your installed apps as a shareable .toml snapshot")
                                 .on_click(move |_, window, cx| {
-                                    v_export.update(cx, |app, cx| app.export_pc_bundle(false, window, cx));
+                                    v_export.update(cx, |app, cx| {
+                                        app.export_pc_bundle(false, window, cx)
+                                    });
                                 }),
                         )
                         .child(
@@ -85,6 +89,9 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 } else {
                                     "Refresh Inventory"
                                 })
+                                .tooltip(
+                                    "Rescan Windows Registry, WinGet, Scoop, and Chocolatey (F5)",
+                                )
                                 .on_click(move |_, _, cx| {
                                     v_rescan.update(cx, |app, cx| {
                                         app.refresh_installed_inventory(true, cx)
@@ -93,7 +100,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         ),
                 ),
         )
-        // Filter pills & bulk bar
+        // Sticky filter pills & bulk selection bar
         .child(
             h_flex()
                 .justify_between()
@@ -104,11 +111,54 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     h_flex()
                         .gap_2()
                         .flex_wrap()
-                        .child(lib_filter_chip("All", LibraryFilter::All, state, view.clone(), cx))
-                        .child(lib_filter_chip("Managed (WinGet/Scoop)", LibraryFilter::Managed, state, view.clone(), cx))
-                        .child(lib_filter_chip("Unmanaged / Adoptable", LibraryFilter::Unmanaged, state, view.clone(), cx))
-                        .child(lib_filter_chip("Pinned", LibraryFilter::Pinned, state, view.clone(), cx))
-                        .child(lib_filter_chip("Self-Updating", LibraryFilter::SelfUpdating, state, view.clone(), cx)),
+                        .child(lib_filter_chip(
+                            "All",
+                            "Show all detected installed Windows apps",
+                            LibraryFilter::All,
+                            state,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(lib_filter_chip(
+                            "Managed (WinGet/Scoop)",
+                            "Apps managed by WinGet, Scoop, or Chocolatey",
+                            LibraryFilter::Managed,
+                            state,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(lib_filter_chip(
+                            "Unmanaged / Adoptable",
+                            "Apps found in Windows Registry without package-manager tracking",
+                            LibraryFilter::Unmanaged,
+                            state,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(lib_filter_chip(
+                            "Pinned",
+                            "Apps pinned so automatic updates are skipped",
+                            LibraryFilter::Pinned,
+                            state,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(lib_filter_chip(
+                            "Ignored",
+                            "Apps hidden from update notifications and the Updates view",
+                            LibraryFilter::Ignored,
+                            state,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(lib_filter_chip(
+                            "Self-Updating",
+                            "Apps that update themselves (e.g., Discord, VS Code)",
+                            LibraryFilter::SelfUpdating,
+                            state,
+                            view.clone(),
+                            cx,
+                        )),
                 )
                 .when(!state.selected_library_ids.is_empty(), |this| {
                     let count = state.selected_library_ids.len();
@@ -131,6 +181,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .primary()
                                     .xsmall()
                                     .label("Update Selected")
+                                    .tooltip("Queue updates for all selected apps")
                                     .on_click(move |_, window, cx| {
                                         v_bupd.update(cx, |app, cx| {
                                             app.enqueue_selected_updates(window, cx)
@@ -142,6 +193,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .outline()
                                     .xsmall()
                                     .label("Export Selected")
+                                    .tooltip("Export only checked apps into a custom .toml bundle")
                                     .on_click(move |_, window, cx| {
                                         v_bexp.update(cx, |app, cx| {
                                             app.export_pc_bundle(true, window, cx)
@@ -154,6 +206,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .ghost()
                                     .xsmall()
                                     .label("Uninstall Selected")
+                                    .tooltip("Queue uninstalls for all selected apps")
                                     .on_click(move |_, window, cx| {
                                         v_buninst.update(cx, |app, cx| {
                                             app.enqueue_selected_uninstalls(window, cx)
@@ -165,6 +218,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .ghost()
                                     .xsmall()
                                     .label("Clear")
+                                    .tooltip("Clear current selection")
                                     .on_click(move |_, _, cx| {
                                         v_clr.update(cx, |app, cx| {
                                             app.state.selected_library_ids.clear();
@@ -174,7 +228,11 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                             ),
                     )
                 }),
-        )
+        );
+
+    let body = v_flex()
+        .gap_3()
+        .w_full()
         // Leftover Cleanup Preview Banner if active
         .when_some(state.cleanup_preview.as_ref(), |this, (app_name, entries)| {
             let v_close = view.clone();
@@ -288,22 +346,26 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         cx,
                     )
                 }))
-        })
+        });
+
+    sticky_page(header, body, cx)
 }
 
 fn lib_filter_chip(
     label: &str,
+    hint: &str,
     filter: LibraryFilter,
     state: &AltairState,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
     let active = state.library_filter == filter;
-    filter_chip(
+    filter_chip_with_hint(
         &format!("lib-flt-{filter:?}"),
         label,
         active,
         None,
+        Some(hint),
         cx,
         move |_, cx| {
             view.update(cx, |app, cx| {
@@ -335,11 +397,13 @@ fn render_library_row(
     let v_upd = view.clone();
     let v_admin = view.clone();
     let v_pin = view.clone();
+    let v_unign = view.clone();
     let v_uninst = view.clone();
     let v_clean = view.clone();
     let key_sel = key.clone();
     let key_upd = key.clone();
     let key_pin = key.clone();
+    let key_unign = key.clone();
     let key_uninst = key.clone();
     let name_upd = app.name.clone();
     let name_launch = app.name.clone();
@@ -441,6 +505,13 @@ fn render_library_row(
                                         cx.theme().accent.opacity(0.16),
                                     ))
                                 })
+                                .when(app.is_ignored, |this| {
+                                    this.child(badge_pill(
+                                        "Ignored",
+                                        cx.theme().warning,
+                                        cx.theme().warning.opacity(0.16),
+                                    ))
+                                })
                                 .when(app.is_self_updating, |this| {
                                     this.child(badge_pill(
                                         "Self-Updating",
@@ -532,6 +603,7 @@ fn render_library_row(
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::FolderOpen)
+                                    .tooltip("Open install location in File Explorer")
                                     .on_click(move |_, _, cx| {
                                         cx.open_with_system(Path::new(&loc));
                                     }),
@@ -543,6 +615,7 @@ fn render_library_row(
                                 .xsmall()
                                 .icon(IconName::ExternalLink)
                                 .label("Launch")
+                                .tooltip("Launch installed app executable or Start Menu shortcut")
                                 .on_click(move |_, window, cx| {
                                     let loc = install_loc_launch.clone();
                                     let nm = name_launch.clone();
@@ -556,6 +629,7 @@ fn render_library_row(
                                 .ghost()
                                 .xsmall()
                                 .label("Details")
+                                .tooltip("Open full App Detail page")
                                 .on_click(move |_, _, cx| {
                                     let inst = inst_for_btn.clone();
                                     v_det.update(cx, |this, cx| {
@@ -568,16 +642,40 @@ fn render_library_row(
                                 .ghost()
                                 .xsmall()
                                 .label(if app.is_pinned { "Unpin" } else { "Pin" })
+                                .tooltip(if app.is_pinned {
+                                    "Unpin version so future updates appear"
+                                } else {
+                                    "Pin current version to prevent updates"
+                                })
                                 .on_click(move |_, _, cx| {
                                     let k = key_pin.clone();
                                     v_pin.update(cx, |this, cx| this.toggle_pin(&k, cx));
                                 }),
                         )
+                        .when(app.is_ignored, |this| {
+                            let k = key_unign.clone();
+                            this.child(
+                                Button::new(SharedString::from(format!("lib-unign-{key}")))
+                                    .outline()
+                                    .xsmall()
+                                    .icon(IconName::RotateCcw)
+                                    .label("Unignore")
+                                    .tooltip(
+                                        "Restore update notifications and Updates list visibility",
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        let id = k.clone();
+                                        v_unign
+                                            .update(cx, |this, cx| this.unignore_package(&id, cx));
+                                    }),
+                            )
+                        })
                         .child(
                             Button::new(SharedString::from(format!("lib-clean-{key}")))
                                 .ghost()
                                 .xsmall()
                                 .label("Scan Leftovers")
+                                .tooltip("Scan AppData/ProgramData for leftover app folders")
                                 .on_click(move |_, _, cx| {
                                     let n = name_clean.clone();
                                     let p = pub_clean.clone();
@@ -594,6 +692,7 @@ fn render_library_row(
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Trash)
+                                        .tooltip("Uninstall package cleanly")
                                         .on_click(move |_, window, cx| {
                                             let id = key_uninst.clone();
                                             let nm = name_uninst.clone();
@@ -634,6 +733,7 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
                 LibraryFilter::Managed => app.source != PackageSourceKind::Unknown,
                 LibraryFilter::Unmanaged => app.source == PackageSourceKind::Unknown,
                 LibraryFilter::Pinned => app.is_pinned,
+                LibraryFilter::Ignored => app.is_ignored,
                 LibraryFilter::SelfUpdating => app.is_self_updating,
             }
         })

@@ -1,5 +1,7 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, format_task_status_label, installed_app_icon_with_cache};
+use crate::components::{
+    badge_pill, format_task_status_label, installed_app_icon_with_cache, sticky_page,
+};
 use crate::state::AltairState;
 use crate::toasts::ToastLevel;
 use altair_core::{QueueTaskKind, QueueTaskStatus};
@@ -35,94 +37,99 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
         .collect::<Vec<_>>()
         .join("\n");
 
-    v_flex()
-        .gap_4()
-        .w_full()
+    let header = h_flex()
+        .justify_between()
+        .items_center()
+        .flex_wrap()
+        .gap_2()
         .child(
-            h_flex()
-                .justify_between()
-                .items_center()
+            v_flex()
+                .gap_0p5()
                 .child(
-                    v_flex()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_bold()
-                                .text_color(cx.theme().foreground)
-                                .child("Activity Queue & Logs"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Real-time package operations, progress streams, and audit history."),
-                        ),
+                    div()
+                        .text_xl()
+                        .font_bold()
+                        .text_color(cx.theme().foreground)
+                        .child("Activity Queue & Logs"),
                 )
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .when(can_elevate && failed_count > 0, |this| {
-                            this.child(
-                                Button::new("queue-retry-admin-all")
-                                    .primary()
-                                    .small()
-                                    .icon(IconName::ShieldCheck)
-                                    .label(format!("Retry Failed as Admin ({failed_count})"))
-                                    .on_click(move |_, window, cx| {
-                                        v_admin_all.update(cx, |app, cx| {
-                                            app.retry_all_failed_as_admin(window, cx);
-                                        });
-                                    }),
-                            )
-                        })
-                        .child({
-                            let is_paused = state.queue_paused;
-                            Button::new("queue-pause-resume")
-                                .outline()
-                                .small()
-                                .label(if is_paused {
-                                    "Resume Queue"
-                                } else {
-                                    "Pause Queue"
-                                })
-                                .on_click(move |_, _, cx| {
-                                    v_pause.update(cx, |app, cx| {
-                                        app.set_queue_paused(!is_paused, cx);
-                                    });
-                                })
-                        })
-                        .child(
-                            Button::new("queue-toggle-logs")
-                                .outline()
-                                .small()
-                                .icon(IconName::Terminal)
-                                .label(if state.terminal_drawer_open {
-                                    "Hide Terminal Drawer"
-                                } else {
-                                    "Show Terminal Drawer"
-                                })
-                                .on_click(move |_, _, cx| {
-                                    v_drawer.update(cx, |app, cx| {
-                                        app.state.terminal_drawer_open = !app.state.terminal_drawer_open;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("queue-clear-done")
-                                .ghost()
-                                .small()
-                                .label("Clear Completed")
-                                .on_click(move |_, _, cx| {
-                                    v_clear.update(cx, |app, cx| {
-                                        app.state.queue.retain(|t| t.status.is_active());
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Real-time package operations, live terminal stream, and auto-prune queue items."),
                 ),
         )
+        .child(
+            h_flex()
+                .gap_2()
+                .when(can_elevate && failed_count > 0, |this| {
+                    this.child(
+                        Button::new("queue-retry-admin-all")
+                            .primary()
+                            .small()
+                            .icon(IconName::ShieldCheck)
+                            .label(format!("Retry Failed as Admin ({failed_count})"))
+                            .tooltip("Execute all failed operations sequentially under one UAC prompt")
+                            .on_click(move |_, window, cx| {
+                                v_admin_all.update(cx, |app, cx| {
+                                    app.retry_all_failed_as_admin(window, cx);
+                                });
+                            }),
+                    )
+                })
+                .child({
+                    let is_paused = state.queue_paused;
+                    Button::new("queue-pause-resume")
+                        .outline()
+                        .small()
+                        .label(if is_paused {
+                            "Resume Queue"
+                        } else {
+                            "Pause Queue"
+                        })
+                        .tooltip("Pause or resume dispatching newly queued package tasks")
+                        .on_click(move |_, _, cx| {
+                            v_pause.update(cx, |app, cx| {
+                                app.set_queue_paused(!is_paused, cx);
+                            });
+                        })
+                })
+                .child(
+                    Button::new("queue-toggle-logs")
+                        .outline()
+                        .small()
+                        .icon(IconName::Terminal)
+                        .label(if state.terminal_drawer_open {
+                            "Hide Terminal Drawer"
+                        } else {
+                            "Show Terminal Drawer"
+                        })
+                        .tooltip("Toggle raw WinGet / Scoop / Chocolatey command output stream")
+                        .on_click(move |_, _, cx| {
+                            v_drawer.update(cx, |app, cx| {
+                                app.state.terminal_drawer_open = !app.state.terminal_drawer_open;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("queue-clear-done")
+                        .ghost()
+                        .small()
+                        .label("Clear Completed")
+                        .tooltip("Remove all finished/failed/cancelled cards from the Activity Queue")
+                        .on_click(move |_, _, cx| {
+                            v_clear.update(cx, |app, cx| {
+                                app.state.queue.retain(|t| t.status.is_active());
+                                cx.notify();
+                            });
+                        }),
+                ),
+        );
+
+    let body = v_flex()
+        .gap_4()
+        .w_full()
         .child(if state.queue.is_empty() {
             div()
                 .p_8()
@@ -261,6 +268,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                         .xsmall()
                                                         .icon(IconName::ExternalLink)
                                                         .label("Launch")
+                                                        .tooltip("Launch installed app")
                                                         .on_click(move |_, window, cx| {
                                                             let nm = app_nm.clone();
                                                             let l = loc.clone();
@@ -283,6 +291,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                         .ghost()
                                                         .xsmall()
                                                         .label("Details")
+                                                        .tooltip("Open App Detail page")
                                                         .on_click(move |_, _, cx| {
                                                             let s = slug.clone();
                                                             let p = pkg.clone();
@@ -379,54 +388,57 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                                 .primary()
                                                                 .xsmall()
                                                                 .icon(IconName::ShieldCheck)
-                                                                .label(if is_tech_mismatch {
-                                                                    "Clean Upgrade (Admin)"
-                                                                } else {
-                                                                    "Retry as Admin"
-                                                                })
-                                                                .on_click(move |_, window, cx| {
-                                                                    v_admin.update(cx, |app, cx| {
-                                                                        app.retry_task_as_admin(
-                                                                            tid, window, cx,
-                                                                        );
-                                                                    });
-                                                                }),
-                                                            )
+                                                        .label(if is_tech_mismatch {
+                                                            "Clean Upgrade (Admin)"
+                                                        } else {
+                                                            "Retry as Admin"
                                                         })
-                                                    },
-                                                )
-                                                .when(!task.status.is_active() && has_logs, |this| {
-                                                    let v_clr = view.clone();
-                                                    this.child(
-                                                        Button::new(SharedString::from(format!(
-                                                            "q-clrlog-{tid}"
-                                                        )))
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .label("Clear Log")
-                                                        .on_click(move |_, _, cx| {
-                                                            v_clr.update(cx, |app, cx| {
-                                                                app.clear_task_logs(tid, cx);
+                                                        .tooltip("Retry operation with one-shot UAC elevation")
+                                                        .on_click(move |_, window, cx| {
+                                                            v_admin.update(cx, |app, cx| {
+                                                                app.retry_task_as_admin(
+                                                                    tid, window, cx,
+                                                                );
                                                             });
                                                         }),
                                                     )
                                                 })
-                                                .when(!task.status.is_active(), |this| {
-                                                    let v_rm = view.clone();
-                                                    this.child(
-                                                        Button::new(SharedString::from(format!(
-                                                            "q-rm-{tid}"
-                                                        )))
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .icon(IconName::X)
-                                                        .on_click(move |_, _, cx| {
-                                                            v_rm.update(cx, |app, cx| {
-                                                                app.remove_queue_task(tid, cx);
-                                                            });
-                                                        }),
-                                                    )
+                                            },
+                                        )
+                                        .when(!task.status.is_active() && has_logs, |this| {
+                                            let v_clr = view.clone();
+                                            this.child(
+                                                Button::new(SharedString::from(format!(
+                                                    "q-clrlog-{tid}"
+                                                )))
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Clear Log")
+                                                .tooltip("Clear captured terminal lines for this queue item")
+                                                .on_click(move |_, _, cx| {
+                                                    v_clr.update(cx, |app, cx| {
+                                                        app.clear_task_logs(tid, cx);
+                                                    });
                                                 }),
+                                            )
+                                        })
+                                        .when(!task.status.is_active(), |this| {
+                                            let v_rm = view.clone();
+                                            this.child(
+                                                Button::new(SharedString::from(format!(
+                                                    "q-rm-{tid}"
+                                                )))
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::X)
+                                                .tooltip("Remove this entry from Activity Queue")
+                                                .on_click(move |_, _, cx| {
+                                                    v_rm.update(cx, |app, cx| {
+                                                        app.remove_queue_task(tid, cx);
+                                                    });
+                                                }),
+                                            )
+                                        }),
                                         ),
                                 )
                                 .child(
@@ -542,7 +554,9 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                             ),
                     ),
             )
-        })
+        });
+
+    sticky_page(header, body, cx)
 }
 
 fn is_tech_mismatch_error(err: Option<&str>) -> bool {

@@ -3,7 +3,11 @@ use std::path::{Path, PathBuf};
 const RUN_REG_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const STARTUP_APPROVED_RUN_PATH: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const RUN_VALUE_NAME: &str = "AltairAppStore";
+const RUN_VALUE_NAME: &str = if cfg!(debug_assertions) {
+    "AltairAppStoreDev"
+} else {
+    "AltairAppStore"
+};
 /// Standard Windows 10/11 `StartupApproved` 12-byte enabled header (`0x02` = Enabled).
 const ENABLED_STARTUP_APPROVED: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -130,7 +134,7 @@ pub fn relaunch_as_admin() -> anyhow::Result<()> {
             None,
             w!("runas"),
             PCWSTR(exe_wide.as_ptr()),
-            w!("--open-window"),
+            w!("--open-window --relaunch"),
             None,
             SW_SHOWNORMAL,
         )
