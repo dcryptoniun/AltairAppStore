@@ -12,66 +12,65 @@ impl AltairApp {
             .filter(|t| t.status.is_active())
             .count();
 
-        let nav_item =
-            |label: &'static str, icon: IconName, target: Screen, badge: Option<usize>| {
-                let active = self.state.screen == target;
-                let is_updates = target == Screen::Updates;
-                let v = view.clone();
-                let mut item = SidebarMenuItem::new(label)
-                    .icon(icon)
-                    .active(active)
-                    .on_click(move |_, _, cx| {
-                        let scr = target.clone();
-                        v.update(cx, |app, cx| app.navigate(scr, cx));
-                    });
-                let mut show_red_dot = false;
-                if let Some(count) = badge
-                    && count > 0
-                {
-                    if is_updates {
-                        show_red_dot = true;
-                    }
-                    if !collapsed {
-                        item = item.suffix(move |_, cx| {
-                            let text = if count > 99 {
-                                "99+".to_string()
+        let nav_item = |label: String, icon: IconName, target: Screen, badge: Option<usize>| {
+            let active = self.state.screen == target;
+            let is_updates = target == Screen::Updates;
+            let v = view.clone();
+            let mut item = SidebarMenuItem::new(label)
+                .icon(icon)
+                .active(active)
+                .on_click(move |_, _, cx| {
+                    let scr = target.clone();
+                    v.update(cx, |app, cx| app.navigate(scr, cx));
+                });
+            let mut show_red_dot = false;
+            if let Some(count) = badge
+                && count > 0
+            {
+                if is_updates {
+                    show_red_dot = true;
+                }
+                if !collapsed {
+                    item = item.suffix(move |_, cx| {
+                        let text = if count > 99 {
+                            "99+".to_string()
+                        } else {
+                            count.to_string()
+                        };
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .h(px(20.0))
+                            .min_w(px(20.0))
+                            .px_1p5()
+                            .mr_0p5()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgba(0xFF_FF_FF_2A))
+                            .bg(if is_updates {
+                                rgb(0xDC_26_26).into()
                             } else {
-                                count.to_string()
-                            };
-                            div()
-                                .flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .justify_center()
-                                .h(px(20.0))
-                                .min_w(px(20.0))
-                                .px_1p5()
-                                .mr_0p5()
-                                .rounded_full()
-                                .border_1()
-                                .border_color(rgba(0xFF_FF_FF_2A))
-                                .bg(if is_updates {
-                                    rgb(0xDC_26_26).into()
-                                } else {
-                                    cx.theme().primary
-                                })
-                                .child(
-                                    div()
-                                        .text_color(rgb(0xFF_FF_FF))
-                                        .text_xs()
-                                        .font_bold()
-                                        .line_height(relative(1.0))
-                                        .child(text),
-                                )
-                        });
-                    }
+                                cx.theme().primary
+                            })
+                            .child(
+                                div()
+                                    .text_color(rgb(0xFF_FF_FF))
+                                    .text_xs()
+                                    .font_bold()
+                                    .line_height(relative(1.0))
+                                    .child(text),
+                            )
+                    });
                 }
-                AltairSidebarItem {
-                    item,
-                    collapsed,
-                    show_red_dot,
-                }
-            };
+            }
+            AltairSidebarItem {
+                item,
+                collapsed,
+                show_red_dot,
+            }
+        };
 
         Sidebar::new("altair-sidebar")
             .w(px(220.0))
@@ -120,17 +119,22 @@ impl AltairApp {
                     .into_any_element()
             }))
             .child(
-                SidebarGroup::new("Storefront").child(
+                SidebarGroup::new(self.state.t("nav-section-store")).child(
                     AltairSidebarMenu::new()
                         .child(nav_item(
-                            "Discover",
+                            self.state.t("nav-discover"),
                             IconName::LayoutDashboard,
                             Screen::Discover,
                             None,
                         ))
-                        .child(nav_item("Browse", IconName::Folder, Screen::Browse, None))
                         .child(nav_item(
-                            "Starter Packs",
+                            self.state.t("nav-browse"),
+                            IconName::Folder,
+                            Screen::Browse,
+                            None,
+                        ))
+                        .child(nav_item(
+                            self.state.t("nav-packs"),
                             IconName::Star,
                             Screen::Packs,
                             None,
@@ -138,57 +142,67 @@ impl AltairApp {
                 ),
             )
             .child(
-                SidebarGroup::new("System").child(
+                SidebarGroup::new(self.state.t("nav-section-manage")).child(
                     AltairSidebarMenu::new()
                         .child(nav_item(
-                            "Library",
+                            self.state.t("nav-library"),
                             IconName::FolderOpen,
                             Screen::Library,
                             None,
                         ))
                         .child(nav_item(
-                            "Startup Apps",
+                            self.state.t("nav-startup"),
                             IconName::Rocket,
                             Screen::Startup,
                             None,
                         ))
                         .child(nav_item(
-                            "Updates",
+                            self.state.t("nav-updates"),
                             IconName::ArrowDown,
                             Screen::Updates,
                             Some(update_count),
                         ))
                         .child(nav_item(
-                            "Queue",
+                            self.state.t("nav-queue"),
                             IconName::Inbox,
                             Screen::Queue,
                             Some(active_queue),
                         ))
-                        .child(nav_item("Logs", IconName::ScrollText, Screen::Logs, None)),
+                        .child(nav_item(
+                            self.state.t("nav-logs"),
+                            IconName::ScrollText,
+                            Screen::Logs,
+                            None,
+                        )),
                 ),
             )
             .child(
-                SidebarGroup::new("Altair").child(
+                SidebarGroup::new(self.state.t("nav-section-app")).child(
                     AltairSidebarMenu::new()
                         .child(nav_item(
-                            "Changelog",
+                            self.state.t("nav-changelog"),
                             IconName::Sparkles,
                             Screen::Changelog,
                             self.state.has_ready_self_update_badge(),
                         ))
                         .child(nav_item(
-                            "Settings",
+                            self.state.t("nav-settings"),
                             IconName::Settings,
                             Screen::Settings,
                             None,
                         ))
                         .child(nav_item(
-                            "Support",
+                            self.state.t("nav-support"),
                             IconName::HandHelping,
                             Screen::Support,
                             None,
                         ))
-                        .child(nav_item("Sponsor", IconName::Heart, Screen::Sponsor, None)),
+                        .child(nav_item(
+                            self.state.t("nav-sponsor"),
+                            IconName::Heart,
+                            Screen::Sponsor,
+                            None,
+                        )),
                 ),
             )
             .footer(
@@ -227,9 +241,11 @@ impl AltairApp {
         let v_pal = cx.entity();
         let v_ref = cx.entity();
         let v_sup = cx.entity();
-        let palette_label = format!(
-            "Commands ({})",
-            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette)
+        let shortcut_txt =
+            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette);
+        let palette_label = self.state.tf(
+            "tb-commands",
+            &[("shortcut", altair_core::FluentValue::from(shortcut_txt))],
         );
         let refresh_label = if self.state.scanning_inventory {
             "Refreshing...".to_string()
@@ -274,7 +290,7 @@ impl AltairApp {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Heart)
-                                        .label("Sponsor")
+                                        .label(self.state.t("tb-sponsor"))
                                         .tooltip("Support open-source Altair App Store development")
                                         .on_click(move |_, _, cx| {
                                             v_sup.update(cx, |app, cx| {

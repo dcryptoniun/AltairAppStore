@@ -4,7 +4,7 @@ use crate::components::{
 };
 use crate::state::{AppDetailTab, Screen};
 use crate::toasts::ToastLevel;
-use altair_core::{BadgeKind, Category};
+use altair_core::{BadgeKind, Category, InstallScope, TargetArch};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
@@ -62,6 +62,25 @@ pub fn render_app_detail(
     let app_slug3 = app.slug.clone();
     let app_slug4 = app.slug.clone();
     let winget_id = app.sources.winget.clone();
+    let preferred_pkg_id = app
+        .sources
+        .preferred(&state.settings.source_priority)
+        .map(|(_, id)| id.to_string())
+        .or_else(|| winget_id.clone());
+    let saved_pkg_opts = preferred_pkg_id
+        .as_deref()
+        .and_then(|id| state.settings.package_options_for(id))
+        .cloned();
+    let has_custom_pkg_opts = saved_pkg_opts.is_some();
+    let sha_info = state
+        .release_sha256
+        .get(&app.slug)
+        .or_else(|| {
+            preferred_pkg_id
+                .as_deref()
+                .and_then(|id| state.release_sha256.get(id))
+        })
+        .cloned();
     let homepage = app.homepage.clone();
     let github_repo = app.sources.github_repo.clone();
 
@@ -225,6 +244,32 @@ pub fn render_app_detail(
                                                 cx.theme().success.opacity(0.15),
                                             ))
                                         })
+                                        .when(has_custom_pkg_opts, |this| {
+                                            this.child(badge_pill(
+                                                "Custom Options",
+                                                cx.theme().primary,
+                                                cx.theme().primary.opacity(0.14),
+                                            ))
+                                        })
+                                        .when_some(sha_info.clone(), |this, (digest, src)| {
+                                            let short_hex: String = digest.chars().take(12).collect();
+                                            let _ = src;
+                                            this.child(badge_pill(
+                                                &format!("SHA-256: {short_hex}…"),
+                                                cx.theme().success,
+                                                cx.theme().success.opacity(0.16),
+                                            ))
+                                        })
+                                        .when(
+                                            sha_info.is_none() && github_repo.is_some(),
+                                            |this| {
+                                                this.child(badge_pill(
+                                                    "No Checksum Published",
+                                                    cx.theme().muted_foreground,
+                                                    cx.theme().secondary,
+                                                ))
+                                            },
+                                        )
                                         .when_some(installed, |this, inst| {
                                             let tech = inst.installer_tech();
                                             let needs_adm = inst.likely_requires_admin();
@@ -503,21 +548,33 @@ pub fn render_app_detail(
                                                         }),
                                                 )
                                             })
-                                            .when(installed.is_none(), |this| {
+                                            .when_some(preferred_pkg_id.clone(), |this, pid| {
+                                                let pid_sync = pid;
                                                 this.child(
                                                     Button::new("detail-opts-toggle")
                                                         .ghost()
                                                         .xsmall()
+                                                        .icon(IconName::Settings)
                                                         .label(if state.detail_options_open {
                                                             "Hide Options"
+                                                        } else if has_custom_pkg_opts {
+                                                            "Custom Options"
                                                         } else {
-                                                            "Version & Flags"
+                                                            "Install Options"
                                                         })
-                                                        .on_click(move |_, _, cx| {
+                                                        .tooltip("Customize & remember per-package scope, arch, flags, and shortcut rules across updates")
+                                                        .on_click(move |_, window, cx| {
+                                                            let pid_inner = pid_sync.clone();
                                                             v_opts.update(cx, |this, cx| {
                                                                 this.state.detail_options_open =
                                                                     !this.state.detail_options_open;
-                                                                cx.notify();
+                                                                if this.state.detail_options_open {
+                                                                    this.sync_detail_option_inputs(
+                                                                        &pid_inner, window, cx,
+                                                                    );
+                                                                } else {
+                                                                    cx.notify();
+                                                                }
                                                             });
                                                         }),
                                                 )
@@ -536,8 +593,10 @@ pub fn render_app_detail(
                         ),
                 ),
         )
-        // Info Tabs
-        .when(state.detail_options_open && installed.is_none(), |this| {
+        // Per-App Persistent Install & Update Options
+        .when(state.detail_options_open && preferred_pkg_id.is_some(), |this| {
+            let pid = preferred_pkg_id.clone().unwrap_or_default();
+            let cur_opts = saved_pkg_opts.clone().unwrap_or_default();
             let versions = winget_id
                 .as_deref()
                 .and_then(|id| state.available_versions.get(id))
@@ -547,6 +606,10 @@ pub fn render_app_detail(
                 .as_deref()
                 .is_some_and(|id| state.loading_versions.as_deref() == Some(id));
             let v_clear_ver = view.clone();
+            let v_save = view.clone();
+            let v_reset = view.clone();
+            let pid_save = pid.clone();
+            let pid_reset = pid.clone();
 
             this.child(
                 div()
@@ -562,22 +625,243 @@ pub fn render_app_detail(
                                 h_flex()
                                     .justify_between()
                                     .items_center()
+                                    .flex_wrap()
+                                    .gap_2()
                                     .child(
                                         div()
                                             .text_xs()
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
-                                            .child("Advanced Install Options (Version Picker, --location & --override)"),
+                                            .child(format!(
+                                                "Install & Update Options for {pid} (remembered across updates)"
+                                            )),
                                     )
-                                    .when(loading_vers, |b| {
-                                        b.child(badge_pill(
-                                            "Loading versions...",
-                                            cx.theme().accent,
-                                            cx.theme().accent.opacity(0.14),
-                                        ))
+                                    .child(
+                                        h_flex()
+                                            .gap_1p5()
+                                            .when(loading_vers, |b| {
+                                                b.child(badge_pill(
+                                                    "Loading versions...",
+                                                    cx.theme().accent,
+                                                    cx.theme().accent.opacity(0.14),
+                                                ))
+                                            })
+                                            .child(
+                                                Button::new("det-opts-reset")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label("Reset Defaults")
+                                                    .on_click(move |_, window, cx| {
+                                                        v_reset.update(cx, |this, cx| {
+                                                            this.reset_detail_package_options(
+                                                                &pid_reset, window, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new("det-opts-save")
+                                                    .primary()
+                                                    .xsmall()
+                                                    .icon(IconName::Check)
+                                                    .label("Save Overrides")
+                                                    .on_click(move |_, window, cx| {
+                                                        let pid_s = pid_save.clone();
+                                                        v_save.update(cx, |this, cx| {
+                                                            this.save_detail_package_options(
+                                                                &pid_s,
+                                                                |_| {},
+                                                                Some(window),
+                                                                cx,
+                                                            );
+                                                            this.push_toast(
+                                                                None,
+                                                                format!("Saved custom options for {pid_s}."),
+                                                                Some(ToastLevel::Success),
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Scope:"),
+                                    )
+                                    .children(
+                                        [
+                                            ("Global Default", None),
+                                            ("User", Some(InstallScope::User)),
+                                            ("Machine", Some(InstallScope::Machine)),
+                                        ]
+                                        .into_iter()
+                                        .map(|(lbl, sc)| {
+                                            let v = view.clone();
+                                            let pid_sc = pid.clone();
+                                            filter_chip(
+                                                &format!("det-scope-{lbl}"),
+                                                lbl,
+                                                cur_opts.scope == sc,
+                                                None,
+                                                cx,
+                                                move |_, cx| {
+                                                    let p = pid_sc.clone();
+                                                    v.update(cx, |this, cx| {
+                                                        this.save_detail_package_options(
+                                                            &p,
+                                                            |o| o.scope = sc,
+                                                            None,
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )
+                                        }),
+                                    )
+                                    .child(
+                                        div()
+                                            .ml_3()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Arch:"),
+                                    )
+                                    .children(
+                                        [
+                                            ("Global Default", None),
+                                            ("x64", Some(TargetArch::X64)),
+                                            ("arm64", Some(TargetArch::Arm64)),
+                                        ]
+                                        .into_iter()
+                                        .map(|(lbl, ar)| {
+                                            let v = view.clone();
+                                            let pid_ar = pid.clone();
+                                            filter_chip(
+                                                &format!("det-arch-{lbl}"),
+                                                lbl,
+                                                cur_opts.arch == ar,
+                                                None,
+                                                cx,
+                                                move |_, cx| {
+                                                    let p = pid_ar.clone();
+                                                    v.update(cx, |this, cx| {
+                                                        this.save_detail_package_options(
+                                                            &p,
+                                                            |o| o.arch = ar,
+                                                            None,
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )
+                                        }),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child({
+                                        let v = view.clone();
+                                        let p = pid.clone();
+                                        filter_chip(
+                                            "det-opt-nodesk",
+                                            "Skip Desktop Shortcut",
+                                            cur_opts.no_desktop_shortcut,
+                                            None,
+                                            cx,
+                                            move |_, cx| {
+                                                let id = p.clone();
+                                                v.update(cx, |this, cx| {
+                                                    this.save_detail_package_options(
+                                                        &id,
+                                                        |o| o.no_desktop_shortcut = !o.no_desktop_shortcut,
+                                                        None,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    })
+                                    .child({
+                                        let v = view.clone();
+                                        let p = pid.clone();
+                                        filter_chip(
+                                            "det-opt-nostart",
+                                            "Skip Start Menu Shortcut",
+                                            cur_opts.no_start_menu_shortcuts,
+                                            None,
+                                            cx,
+                                            move |_, cx| {
+                                                let id = p.clone();
+                                                v.update(cx, |this, cx| {
+                                                    this.save_detail_package_options(
+                                                        &id,
+                                                        |o| {
+                                                            o.no_start_menu_shortcuts =
+                                                                !o.no_start_menu_shortcuts
+                                                        },
+                                                        None,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    })
+                                    .child({
+                                        let v = view.clone();
+                                        let p = pid.clone();
+                                        filter_chip(
+                                            "det-opt-skiphash",
+                                            "Skip Hash Check",
+                                            cur_opts.skip_hash_check,
+                                            None,
+                                            cx,
+                                            move |_, cx| {
+                                                let id = p.clone();
+                                                v.update(cx, |this, cx| {
+                                                    this.save_detail_package_options(
+                                                        &id,
+                                                        |o| o.skip_hash_check = !o.skip_hash_check,
+                                                        None,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    })
+                                    .child({
+                                        let v = view.clone();
+                                        let p = pid.clone();
+                                        filter_chip(
+                                            "det-opt-interactive",
+                                            "Always Interactive",
+                                            cur_opts.interactive,
+                                            None,
+                                            cx,
+                                            move |_, cx| {
+                                                let id = p.clone();
+                                                v.update(cx, |this, cx| {
+                                                    this.save_detail_package_options(
+                                                        &id,
+                                                        |o| o.interactive = !o.interactive,
+                                                        None,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
                                     }),
                             )
-                            .when(!versions.is_empty(), |b| {
+                            .when(installed.is_none() && !versions.is_empty(), |b| {
                                 b.child(
                                     h_flex()
                                         .gap_1p5()

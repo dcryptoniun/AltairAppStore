@@ -3,6 +3,7 @@
 pub mod audit;
 pub mod bundle;
 pub mod error;
+pub mod i18n;
 pub mod models;
 pub mod settings;
 pub mod theme;
@@ -16,6 +17,9 @@ pub use bundle::{
     sanitize_pack_slug, save_custom_pack,
 };
 pub use error::{AltairError, Result};
+pub use i18n::{
+    FluentValue, LocaleInfo, Localizer, available_locales, resolve_effective_locale_tag,
+};
 pub use models::{
     AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, Category, InstalledApp,
     InstallerTech, PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus,
@@ -23,9 +27,9 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
-    NotificationPlacement, QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch,
-    UpdateMode, UpdateSchedule, WindowModeState, WindowPlacementState, build_channel_label,
-    is_debug_build,
+    NotificationPlacement, PackageInstallOptions, QueueAutoClearScope, SearchBarWidth,
+    SelfUpdateMode, TargetArch, ToolCustomPaths, UpdateMode, UpdateSchedule, WindowModeState,
+    WindowPlacementState, build_channel_label, is_debug_build,
 };
 pub use theme::{
     AltairThemeColors, AltairThemeDef, ThemePolarity, contrast_foreground_hex, normalize_hex_color,
@@ -123,6 +127,9 @@ mod tests {
         assert!(!defaults.start_minimized_to_tray);
         assert!(defaults.auto_fetch_icons);
         assert!(defaults.auto_fetch_screenshots);
+        assert!(defaults.show_installed_on_discover);
+        assert!(defaults.show_installed_on_browse);
+        assert!(defaults.auto_ignore_self_updaters);
     }
 
     #[test]

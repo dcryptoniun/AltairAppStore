@@ -165,6 +165,154 @@ impl AltairBundle {
         Ok(toml::from_str(raw)?)
     }
 
+    /// Parses either a native `.toml` bundle, a UniGetUI `.ubundle` / `.json` package list,
+    /// or a `winget export` JSON manifest.
+    pub fn from_toml_or_json(name_hint: Option<&str>, raw: &str) -> Result<Self> {
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with('{') || trimmed.starts_with("[{") {
+            Self::from_unigetui_or_winget_json(name_hint, trimmed)
+        } else {
+            Self::from_toml(raw)
+        }
+    }
+
+    /// Parses UniGetUI `.ubundle` / `.json` bundles and native `winget export` JSON manifests.
+    pub fn from_unigetui_or_winget_json(name_hint: Option<&str>, raw: &str) -> Result<Self> {
+        let val: serde_json::Value = serde_json::from_str(raw)?;
+        let mut apps = Vec::new();
+
+        // 1. UniGetUI `.ubundle` / `.json` (`packages` or `Packages` array)
+        if let Some(pkg_arr) = val
+            .get("packages")
+            .or_else(|| val.get("Packages"))
+            .and_then(|v| v.as_array())
+        {
+            for item in pkg_arr {
+                let Some(pkg_id) = item
+                    .get("Id")
+                    .or_else(|| item.get("id"))
+                    .or_else(|| item.get("PackageIdentifier"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let name = item
+                    .get("Name")
+                    .or_else(|| item.get("name"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(pkg_id)
+                    .to_string();
+                let source_raw = item
+                    .get("ManagerName")
+                    .or_else(|| item.get("Source"))
+                    .or_else(|| item.get("source"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("winget")
+                    .to_ascii_lowercase();
+                let source = if source_raw.contains("scoop") {
+                    PackageSourceKind::Scoop
+                } else if source_raw.contains("choco") {
+                    PackageSourceKind::Chocolatey
+                } else if source_raw.contains("github") {
+                    PackageSourceKind::GitHub
+                } else {
+                    PackageSourceKind::Winget
+                };
+                let version = item
+                    .get("Version")
+                    .or_else(|| item.get("version"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("latest"))
+                    .map(str::to_string);
+                let custom_args = item
+                    .get("InstallationOptions")
+                    .or_else(|| item.get("installation_options"))
+                    .and_then(|opts| {
+                        opts.get("CustomParameters")
+                            .or_else(|| opts.get("custom_parameters"))
+                    })
+                    .and_then(|v| {
+                        if let Some(arr) = v.as_array() {
+                            let joined: Vec<&str> = arr
+                                .iter()
+                                .filter_map(|x| x.as_str().map(str::trim))
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                            (!joined.is_empty()).then(|| joined.join(" "))
+                        } else {
+                            v.as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                        }
+                    });
+                apps.push(BundleAppEntry {
+                    name,
+                    slug: None,
+                    source,
+                    package_id: pkg_id.to_string(),
+                    version,
+                    pinned: false,
+                    custom_args,
+                });
+            }
+        } else if let Some(sources) = val.get("Sources").and_then(|v| v.as_array()) {
+            // 2. Native `winget export` JSON (`Sources[].Packages[].PackageIdentifier`)
+            for src in sources {
+                if let Some(pkgs) = src.get("Packages").and_then(|v| v.as_array()) {
+                    for pkg in pkgs {
+                        let Some(pkg_id) = pkg
+                            .get("PackageIdentifier")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        else {
+                            continue;
+                        };
+                        let version = pkg
+                            .get("Version")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        apps.push(BundleAppEntry {
+                            name: pkg_id.to_string(),
+                            slug: None,
+                            source: PackageSourceKind::Winget,
+                            package_id: pkg_id.to_string(),
+                            version,
+                            pinned: false,
+                            custom_args: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        if apps.is_empty() {
+            return Err(crate::error::AltairError::Config(
+                "No valid packages found in JSON / .ubundle file".into(),
+            ));
+        }
+
+        let pack_name = val
+            .get("Name")
+            .or_else(|| val.get("name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(name_hint)
+            .unwrap_or("Imported Package Bundle")
+            .to_string();
+
+        Ok(Self::new_custom_pack(pack_name, None, None, apps))
+    }
+
     /// Writes the bundle to disk atomically via temp file + rename.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
@@ -177,10 +325,22 @@ impl AltairBundle {
         Ok(())
     }
 
-    /// Reads a bundle from disk.
+    /// Reads a `.toml`, `.ubundle`, or `.json` bundle from disk.
     pub fn load_from_file(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)?;
-        Self::from_toml(&raw)
+        let stem = path.file_stem().and_then(|s| s.to_str());
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "ubundle" || ext == "json" {
+            Self::from_unigetui_or_winget_json(stem, &raw)
+        } else if ext == "toml" {
+            Self::from_toml(&raw)
+        } else {
+            Self::from_toml_or_json(stem, &raw)
+        }
     }
 }
 
@@ -246,4 +406,64 @@ pub fn delete_custom_pack(packs_dir: &Path, pack_id: &str) -> Result<()> {
         fs::remove_file(path)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unigetui_ubundle_json_packages() {
+        let json = r#"{
+            "Name": "Dev Setup",
+            "Packages": [
+                {
+                    "Id": "Git.Git",
+                    "Name": "Git",
+                    "Version": "2.47.1",
+                    "ManagerName": "WinGet",
+                    "InstallationOptions": {
+                        "CustomParameters": ["--silent", "/NORESTART"]
+                    }
+                },
+                {
+                    "Id": "main/ripgrep",
+                    "Name": "ripgrep",
+                    "ManagerName": "Scoop"
+                }
+            ]
+        }"#;
+        let bundle = AltairBundle::from_unigetui_or_winget_json(Some("fallback"), json)
+            .expect("should parse UniGetUI JSON");
+        assert_eq!(bundle.meta.name, "Dev Setup");
+        assert_eq!(bundle.apps.len(), 2);
+        assert_eq!(bundle.apps[0].source, PackageSourceKind::Winget);
+        assert_eq!(bundle.apps[0].package_id, "Git.Git");
+        assert_eq!(bundle.apps[0].version.as_deref(), Some("2.47.1"));
+        assert_eq!(
+            bundle.apps[0].custom_args.as_deref(),
+            Some("--silent /NORESTART")
+        );
+        assert_eq!(bundle.apps[1].source, PackageSourceKind::Scoop);
+    }
+
+    #[test]
+    fn parses_winget_export_json_sources() {
+        let json = r#"{
+            "Sources": [
+                {
+                    "Packages": [
+                        { "PackageIdentifier": "Mozilla.Firefox" },
+                        { "PackageIdentifier": "7zip.7zip", "Version": "24.08" }
+                    ]
+                }
+            ]
+        }"#;
+        let bundle = AltairBundle::from_unigetui_or_winget_json(Some("exported"), json)
+            .expect("should parse winget export JSON");
+        assert_eq!(bundle.meta.name, "exported");
+        assert_eq!(bundle.apps.len(), 2);
+        assert_eq!(bundle.apps[0].package_id, "Mozilla.Firefox");
+        assert_eq!(bundle.apps[1].version.as_deref(), Some("24.08"));
+    }
 }

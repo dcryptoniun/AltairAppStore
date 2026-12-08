@@ -30,7 +30,8 @@ impl ChocoProvider {
             )))
             .await;
 
-        let mut cmd = Command::new("choco");
+        let choco_exe = crate::tool_paths::resolve_choco_program();
+        let mut cmd = Command::new(&choco_exe);
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -131,7 +132,8 @@ impl PackageProvider for ChocoProvider {
     }
 
     async fn is_available(&self) -> bool {
-        let mut cmd = Command::new("choco");
+        let choco_exe = crate::tool_paths::resolve_choco_program();
+        let mut cmd = Command::new(&choco_exe);
         cmd.arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -142,7 +144,8 @@ impl PackageProvider for ChocoProvider {
     }
 
     async fn list_installed(&self) -> Result<Vec<InstalledApp>> {
-        let mut cmd = Command::new("choco");
+        let choco_exe = crate::tool_paths::resolve_choco_program();
+        let mut cmd = Command::new(&choco_exe);
         cmd.args(["list", "--limit-output"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

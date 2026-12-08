@@ -16,17 +16,118 @@ use gpui_kit::*;
 use super::{field_label, settings_section, toggle_row};
 
 pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {
-    let s = &app_root.state.settings;
+    let state = &app_root.state;
+    let s = &state.settings;
     let startup_registered = altair_pm::is_launch_at_login_registered();
     let is_elevated = altair_pm::is_running_elevated();
     let v_test = view.clone();
     let v_elev = view.clone();
     let v_hide = view.clone();
     let v_quit = view.clone();
+    let v_lang_auto = view.clone();
+    let v_lang_reload = view.clone();
+    let v_lang_open = view.clone();
+    let os_loc_lbl = state.os_locale.as_deref().unwrap_or("en-US");
+    let auto_lbl = state.tf(
+        "settings-language-auto",
+        &[("resolved", altair_core::FluentValue::from(os_loc_lbl))],
+    );
 
     v_flex()
         .gap_4()
         .w_full()
+        .child(settings_section(
+            &state.t("settings-language-section"),
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(field_label(&state.t("settings-language-label"), cx))
+                        .child(filter_chip_with_hint(
+                            "lang-auto",
+                            &auto_lbl,
+                            s.language.is_none(),
+                            None,
+                            Some("Match Windows display language automatically with en-US fallback"),
+                            cx,
+                            move |_, cx| {
+                                v_lang_auto.update(cx, |app, cx| {
+                                    app.set_language(None, cx);
+                                });
+                            },
+                        ))
+                        .children(state.localizer.available_locales().iter().map(|loc| {
+                            let tag = loc.tag.clone();
+                            let active = s
+                                .language
+                                .as_deref()
+                                .is_some_and(|l| l.eq_ignore_ascii_case(&tag));
+                            let chip_text = format!("{} ({}%)", loc.display_name, loc.coverage_percent);
+                            let v = view.clone();
+                            filter_chip_with_hint(
+                                &format!("lang-{}", loc.tag),
+                                &chip_text,
+                                active,
+                                None,
+                                Some("Switch Altair interface language"),
+                                cx,
+                                move |_, cx| {
+                                    let chosen = tag.clone();
+                                    v.update(cx, |app, cx| {
+                                        app.set_language(Some(chosen.clone()), cx);
+                                    });
+                                },
+                            )
+                        })),
+                )
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(state.t("settings-language-hint")),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("lang-open-folder")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::FolderOpen)
+                                        .label(state.t("settings-language-open-folder"))
+                                        .tooltip("Open local .ftl folder to test custom community translations without rebuilding")
+                                        .on_click(move |_, _, cx| {
+                                            v_lang_open.update(cx, |app, cx| {
+                                                app.open_locales_folder(cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("lang-reload")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .label(state.t("settings-language-reload"))
+                                        .tooltip("Re-scan embedded and local .ftl translation files")
+                                        .on_click(move |_, _, cx| {
+                                            v_lang_reload.update(cx, |app, cx| {
+                                                app.reload_translations(cx);
+                                            });
+                                        }),
+                                ),
+                        ),
+                ),
+            cx,
+        ))
         .child(settings_section(
             "Startup, Tray & Notifications",
             v_flex()
@@ -349,6 +450,77 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 ),
                         ),
                 ),
+            cx,
+        ))
+        .child(settings_section(
+            "Catalog & Storefront Display",
+            v_flex()
+                .gap_3()
+                .child(toggle_row(
+                    "gen-show-installed-discover",
+                    "Show installed apps on Discover",
+                    s.show_installed_on_discover,
+                    Some("Include already-installed apps inside Discover storefront rails"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.show_installed_on_discover = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Show Installed Apps on Discover",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "gen-show-installed-browse",
+                    "Show installed apps on Browse",
+                    s.show_installed_on_browse,
+                    Some("Include already-installed apps in Browse category and search grids"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.show_installed_on_browse = c;
+                                app.state.save_settings();
+                                app.state.refresh_browse_results();
+                                app.audit_setting_change(
+                                    "Show Installed Apps on Browse",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "gen-skip-self-updaters",
+                    "Skip self-updating apps during update checks & auto-updates (Discord, VS Code, Chrome)",
+                    s.auto_ignore_self_updaters,
+                    Some("Hide and skip apps that manage their own updates automatically"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.auto_ignore_self_updaters = c;
+                                app.state.save_settings();
+                                app.sync_tray_status();
+                                app.audit_setting_change(
+                                    "Skip Self-Updating Apps",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            });
+                        }
+                    },
+                )),
             cx,
         ))
 }

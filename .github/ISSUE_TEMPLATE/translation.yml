@@ -1,0 +1,24 @@
+name: Community Translation / Localization
+description: Contribute or update UI translations (Fluent .ftl) for Altair App Store
+title: "[i18n]: Add / update translation for <language>"
+labels: ["enhancement", "good first issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping translate **Altair App Store**!
+        You do **not** need Rust installed—simply copy `assets/locales/en-US/main.ftl` to `assets/locales/<bcp47>/main.ftl` (e.g. `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) and open a PR, or test live locally via `%LocalAppData%\com.dc.Altair\locales\<bcp47>\main.ftl`.
+  - type: input
+    id: locale_tag
+    attributes:
+      label: BCP-47 Locale Code
+      placeholder: e.g. es-ES, de-DE, ja-JP, pt-BR
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Translation Scope / Notes
+      placeholder: Full translation, partial draft, or review of an existing .ftl file
+    validations:
+      required: true

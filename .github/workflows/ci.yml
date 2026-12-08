@@ -28,6 +28,9 @@ jobs:
       - name: Run release helper unit tests
         run: python3 .github/scripts/release_helper.py test
 
+      - name: Validate Fluent locale files and coverage
+        run: python3 .github/scripts/i18n_check.py --strict
+
       - name: Validate Cargo.toml version and CHANGELOG.md format
         run: python3 .github/scripts/release_helper.py check
 

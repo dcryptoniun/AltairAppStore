@@ -335,7 +335,7 @@ pub(super) fn render_updates_guards_tab(
             ))
             .child(toggle_row(
                 "gd-self",
-                "Auto-ignore known self-updating apps (Discord, VS Code)",
+                "Skip self-updating apps during update checks & auto-updates (Discord, VS Code, Chrome)",
                 s.auto_ignore_self_updaters,
                 Some("Avoid redundant WinGet upgrades on apps that update themselves"),
                 cx,
@@ -345,8 +345,9 @@ pub(super) fn render_updates_guards_tab(
                         v.update(cx, |app, cx| {
                             app.state.settings.auto_ignore_self_updaters = c;
                             app.state.save_settings();
+                            app.sync_tray_status();
                             app.audit_setting_change(
-                                "Auto-Ignore Self-Updaters",
+                                "Skip Self-Updating Apps",
                                 if c { "Enabled" } else { "Disabled" },
                             );
                             cx.notify();
@@ -494,6 +495,22 @@ pub(super) fn render_packages_hooks_tab(
                             let busy_this = state.installing_pm_dep == Some(kind);
                             let busy_any = state.installing_pm_dep.is_some();
                             let v_act = view.clone();
+                            let v_browse = view.clone();
+                            let v_clear = view.clone();
+                            let custom_override = match kind {
+                                PackageManagerKind::Winget => s.tool_custom_paths.winget.clone(),
+                                PackageManagerKind::PowerShell7 => {
+                                    s.tool_custom_paths.pwsh7.clone()
+                                }
+                                PackageManagerKind::Scoop => s.tool_custom_paths.scoop.clone(),
+                                PackageManagerKind::Chocolatey => {
+                                    s.tool_custom_paths.chocolatey.clone()
+                                }
+                                PackageManagerKind::Git => s.tool_custom_paths.git.clone(),
+                            };
+                            let has_custom = custom_override
+                                .as_deref()
+                                .is_some_and(|p| !p.trim().is_empty());
                             let status_lbl = if installed {
                                 dep.version
                                     .as_deref()
@@ -548,6 +565,13 @@ pub(super) fn render_packages_hooks_tab(
                                                                 cx.theme().primary,
                                                                 cx.theme().primary.opacity(0.14),
                                                             ))
+                                                        })
+                                                        .when(has_custom, |b| {
+                                                            b.child(badge_pill(
+                                                                "Custom Path",
+                                                                cx.theme().accent,
+                                                                cx.theme().accent.opacity(0.16),
+                                                            ))
                                                         }),
                                                 )
                                                 .child(
@@ -564,78 +588,126 @@ pub(super) fn render_packages_hooks_tab(
                                                                         p.display()
                                                                     )
                                                                 })
+                                                                .or_else(|| {
+                                                                    custom_override.as_ref().map(|c| {
+                                                                        format!(
+                                                                            "{} • Override not runnable: {c}",
+                                                                            dep.note
+                                                                        )
+                                                                    })
+                                                                })
                                                                 .unwrap_or_else(|| dep.note.clone()),
                                                         ),
                                                 ),
                                         )
                                         .child(
-                                            Button::new(SharedString::from(format!(
-                                                "dep-act-{kind:?}"
-                                            )))
-                                            .when(!installed && kind.is_core_dependency(), |b| {
-                                                b.primary()
-                                            })
-                                            .when(installed || !kind.is_core_dependency(), |b| {
-                                                b.outline()
-                                            })
-                                            .xsmall()
-                                            .loading(busy_this)
-                                            .disabled(busy_any)
-                                            .icon(if installed {
-                                                IconName::RefreshCw
-                                            } else {
-                                                IconName::Download
-                                            })
-                                            .label(if busy_this {
-                                                if installed {
-                                                    "Updating..."
-                                                } else {
-                                                    "Installing..."
-                                                }
-                                            } else if installed {
-                                                "Update"
-                                            } else {
-                                                "Install"
-                                            })
-                                            .tooltip(match (kind, installed) {
-                                                (PackageManagerKind::Winget, false) => {
-                                                    "Download & install Microsoft App Installer (WinGet)"
-                                                }
-                                                (PackageManagerKind::Winget, true) => {
-                                                    "Check for WinGet / Microsoft.AppInstaller updates"
-                                                }
-                                                (PackageManagerKind::PowerShell7, false) => {
-                                                    "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop"
-                                                }
-                                                (PackageManagerKind::PowerShell7, true) => {
-                                                    "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop"
-                                                }
-                                                (PackageManagerKind::Scoop, false) => {
-                                                    "Install Scoop via official get.scoop.sh PowerShell script"
-                                                }
-                                                (PackageManagerKind::Scoop, true) => {
-                                                    "Run 'scoop update' to refresh Scoop and buckets"
-                                                }
-                                                (PackageManagerKind::Chocolatey, false) => {
-                                                    "Install Chocolatey via UAC-elevated official script"
-                                                }
-                                                (PackageManagerKind::Chocolatey, true) => {
-                                                    "Upgrade Chocolatey via UAC ('choco upgrade chocolatey')"
-                                                }
-                                                (PackageManagerKind::Git, false) => {
-                                                    "Install Git.Git via WinGet or Scoop"
-                                                }
-                                                (PackageManagerKind::Git, true) => {
-                                                    "Upgrade Git for Windows"
-                                                }
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                v_act.update(cx, |app, cx| {
-                                                    app.install_or_update_pm_dependency(
-                                                        kind, installed, cx,
-                                                    );
-                                                });
-                                            }),
+                                            h_flex()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .child(
+                                                    Button::new(SharedString::from(format!(
+                                                        "dep-browse-{kind:?}"
+                                                    )))
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(IconName::FolderOpen)
+                                                    .label("Path...")
+                                                    .tooltip("Select a custom executable/script path for this tool")
+                                                    .on_click(move |_, window, cx| {
+                                                        v_browse.update(cx, |app, cx| {
+                                                            app.browse_custom_tool_path(
+                                                                kind, window, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                                )
+                                                .when(has_custom, |this| {
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "dep-clear-{kind:?}"
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(IconName::X)
+                                                        .tooltip("Clear custom path and restore automatic detection")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_clear.update(cx, |app, cx| {
+                                                                app.clear_custom_tool_path(
+                                                                    kind, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                    )
+                                                })
+                                                .child(
+                                                    Button::new(SharedString::from(format!(
+                                                        "dep-act-{kind:?}"
+                                                    )))
+                                                    .when(!installed && kind.is_core_dependency(), |b| {
+                                                        b.primary()
+                                                    })
+                                                    .when(installed || !kind.is_core_dependency(), |b| {
+                                                        b.outline()
+                                                    })
+                                                    .xsmall()
+                                                    .loading(busy_this)
+                                                    .disabled(busy_any)
+                                                    .icon(if installed {
+                                                        IconName::RefreshCw
+                                                    } else {
+                                                        IconName::Download
+                                                    })
+                                                    .label(if busy_this {
+                                                        if installed {
+                                                            "Updating..."
+                                                        } else {
+                                                            "Installing..."
+                                                        }
+                                                    } else if installed {
+                                                        "Update"
+                                                    } else {
+                                                        "Install"
+                                                    })
+                                                    .tooltip(match (kind, installed) {
+                                                        (PackageManagerKind::Winget, false) => {
+                                                            "Download & install Microsoft App Installer (WinGet)"
+                                                        }
+                                                        (PackageManagerKind::Winget, true) => {
+                                                            "Check for WinGet / Microsoft.AppInstaller updates"
+                                                        }
+                                                        (PackageManagerKind::PowerShell7, false) => {
+                                                            "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop"
+                                                        }
+                                                        (PackageManagerKind::PowerShell7, true) => {
+                                                            "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop"
+                                                        }
+                                                        (PackageManagerKind::Scoop, false) => {
+                                                            "Install Scoop via official get.scoop.sh PowerShell script"
+                                                        }
+                                                        (PackageManagerKind::Scoop, true) => {
+                                                            "Run 'scoop update' to refresh Scoop and buckets"
+                                                        }
+                                                        (PackageManagerKind::Chocolatey, false) => {
+                                                            "Install Chocolatey via UAC-elevated official script"
+                                                        }
+                                                        (PackageManagerKind::Chocolatey, true) => {
+                                                            "Upgrade Chocolatey via UAC ('choco upgrade chocolatey')"
+                                                        }
+                                                        (PackageManagerKind::Git, false) => {
+                                                            "Install Git.Git via WinGet or Scoop"
+                                                        }
+                                                        (PackageManagerKind::Git, true) => {
+                                                            "Upgrade Git for Windows"
+                                                        }
+                                                    })
+                                                    .on_click(move |_, _, cx| {
+                                                        v_act.update(cx, |app, cx| {
+                                                            app.install_or_update_pm_dependency(
+                                                                kind, installed, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                                ),
                                         ),
                                 )
                         }))
@@ -816,6 +888,90 @@ pub(super) fn render_packages_hooks_tab(
                                 app.state.save_settings();
                                 app.audit_setting_change(
                                     "Prefer Portable (Scoop)",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "inst-no-desktop",
+                    "Do not add Desktop shortcuts after install",
+                    s.no_desktop_shortcut,
+                    Some("Automatically suppress newly created .lnk/.url icons added to User or Public Desktop"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.no_desktop_shortcut = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Skip Desktop Shortcuts",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "inst-no-startmenu",
+                    "Do not add Start Menu shortcuts after install",
+                    s.no_start_menu_shortcuts,
+                    Some("Suppress newly created Start Menu program shortcuts added by installers"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.no_start_menu_shortcuts = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Skip Start Menu Shortcuts",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "inst-interactive",
+                    "Run installers interactively by default",
+                    s.default_interactive_installs,
+                    Some("Pass --interactive instead of --silent when installing apps (can be overridden per app)"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.default_interactive_installs = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Default Interactive Installers",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
+                .child(toggle_row(
+                    "inst-skip-hash",
+                    "Skip SHA-256 hash verification for custom/direct assets",
+                    s.default_skip_hash_check,
+                    Some("Not recommended — disables checksum failure blocks unless overridden per app"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.default_skip_hash_check = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Skip Installer Hash Check",
                                     if c { "Enabled" } else { "Disabled" },
                                 );
                                 cx.notify();

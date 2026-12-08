@@ -2,8 +2,56 @@ use crate::error::Result;
 use crate::models::PackageSourceKind;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Custom user-specified executable overrides for Windows package managers & runtime tools.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolCustomPaths {
+    pub winget: Option<String>,
+    pub pwsh7: Option<String>,
+    pub scoop: Option<String>,
+    pub chocolatey: Option<String>,
+    pub git: Option<String>,
+}
+
+/// Persistent per-package install/upgrade overrides remembered across future updates.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackageInstallOptions {
+    pub scope: Option<InstallScope>,
+    pub arch: Option<TargetArch>,
+    pub custom_location: Option<String>,
+    pub custom_args: Option<String>,
+    pub skip_hash_check: bool,
+    pub no_desktop_shortcut: bool,
+    pub no_start_menu_shortcuts: bool,
+    pub interactive: bool,
+}
+
+impl PackageInstallOptions {
+    /// Returns `true` when all fields match clean empty defaults (so an entry can be pruned).
+    pub fn is_empty(&self) -> bool {
+        self.scope.is_none()
+            && self.arch.is_none()
+            && self
+                .custom_location
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            && self
+                .custom_args
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            && !self.skip_hash_check
+            && !self.no_desktop_shortcut
+            && !self.no_start_menu_shortcuts
+            && !self.interactive
+    }
+}
 
 /// Preferred installation scope passed to WinGet / installers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -261,6 +309,7 @@ impl AppPaths {
         fs::create_dir_all(cache_dir.join("screenshots"))?;
         fs::create_dir_all(data_dir.join("themes"))?;
         fs::create_dir_all(data_dir.join("packs"))?;
+        fs::create_dir_all(data_dir.join("locales"))?;
         fs::create_dir_all(data_dir.join("logs"))?;
         Ok(Self {
             data_dir,
@@ -295,6 +344,10 @@ impl AppPaths {
 
     pub fn packs_dir(&self) -> PathBuf {
         self.data_dir.join("packs")
+    }
+
+    pub fn locales_dir(&self) -> PathBuf {
+        self.data_dir.join("locales")
     }
 
     pub fn logs_dir(&self) -> PathBuf {
@@ -438,6 +491,12 @@ pub struct AltairSettings {
     pub sidebar_collapsed: bool,
     #[serde(default)]
     pub search_bar_width: SearchBarWidth,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default = "default_true")]
+    pub show_installed_on_discover: bool,
+    #[serde(default = "default_true")]
+    pub show_installed_on_browse: bool,
 
     // Package Managers
     pub enable_winget: bool,
@@ -446,6 +505,8 @@ pub struct AltairSettings {
     pub enable_github_releases: bool,
     pub source_priority: Vec<PackageSourceKind>,
     pub raw_search_all_sources: bool,
+    #[serde(default)]
+    pub tool_custom_paths: ToolCustomPaths,
 
     // Auto-Updates & Smart Guards
     pub update_mode: UpdateMode,
@@ -465,6 +526,14 @@ pub struct AltairSettings {
     pub target_arch: TargetArch,
     pub custom_install_dir: Option<String>,
     pub prefer_portable_scoop: bool,
+    #[serde(default)]
+    pub no_desktop_shortcut: bool,
+    #[serde(default)]
+    pub no_start_menu_shortcuts: bool,
+    #[serde(default)]
+    pub default_interactive_installs: bool,
+    #[serde(default)]
+    pub default_skip_hash_check: bool,
     pub clean_uninstall_scan: bool,
     #[serde(default = "default_true")]
     pub auto_elevate_admin_packages: bool,
@@ -521,6 +590,8 @@ pub struct AltairSettings {
     pub pinned_packages: Vec<String>,
     pub ignored_packages: Vec<String>,
     pub skipped_versions: Vec<(String, String)>,
+    #[serde(default)]
+    pub package_options: BTreeMap<String, PackageInstallOptions>,
 }
 
 impl Default for AltairSettings {
@@ -536,6 +607,9 @@ impl Default for AltairSettings {
             respect_os_reduced_motion: true,
             sidebar_collapsed: false,
             search_bar_width: SearchBarWidth::Compact,
+            language: None,
+            show_installed_on_discover: true,
+            show_installed_on_browse: true,
 
             enable_winget: true,
             enable_scoop: true,
@@ -548,6 +622,7 @@ impl Default for AltairSettings {
                 PackageSourceKind::Chocolatey,
             ],
             raw_search_all_sources: false,
+            tool_custom_paths: ToolCustomPaths::default(),
 
             update_mode: UpdateMode::Notify,
             update_schedule: UpdateSchedule::Every6Hours,
@@ -564,6 +639,10 @@ impl Default for AltairSettings {
             target_arch: TargetArch::Auto,
             custom_install_dir: None,
             prefer_portable_scoop: false,
+            no_desktop_shortcut: false,
+            no_start_menu_shortcuts: false,
+            default_interactive_installs: false,
+            default_skip_hash_check: false,
             clean_uninstall_scan: true,
             auto_elevate_admin_packages: true,
             prefer_pwsh7: true,
@@ -598,11 +677,66 @@ impl Default for AltairSettings {
             pinned_packages: Vec::new(),
             ignored_packages: Vec::new(),
             skipped_versions: Vec::new(),
+            package_options: BTreeMap::new(),
         }
     }
 }
 
 impl AltairSettings {
+    /// Returns case-insensitive persisted install/update overrides for `package_id`.
+    pub fn package_options_for(&self, package_id: &str) -> Option<&PackageInstallOptions> {
+        let needle = package_id.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        self.package_options
+            .get(&needle)
+            .or_else(|| self.package_options.get(package_id.trim()))
+            .or_else(|| {
+                self.package_options
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(&needle))
+                    .map(|(_, v)| v)
+            })
+    }
+
+    /// Saves or clears per-package custom install overrides normalized by lowercase ID.
+    pub fn set_package_options(&mut self, package_id: &str, opts: PackageInstallOptions) {
+        let key = package_id.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        if opts.is_empty() {
+            self.package_options.remove(&key);
+        } else {
+            self.package_options.insert(key, opts);
+        }
+    }
+
+    /// Merges global installation defaults with any per-package overrides for `package_id`.
+    pub fn effective_package_options(&self, package_id: &str) -> PackageInstallOptions {
+        let saved = self.package_options_for(package_id);
+        PackageInstallOptions {
+            scope: saved.and_then(|s| s.scope).or(Some(self.install_scope)),
+            arch: saved.and_then(|s| s.arch).or(Some(self.target_arch)),
+            custom_location: saved
+                .and_then(|s| s.custom_location.clone())
+                .or_else(|| self.custom_install_dir.clone()),
+            custom_args: saved.and_then(|s| s.custom_args.clone()),
+            skip_hash_check: saved
+                .map(|s| s.skip_hash_check || self.default_skip_hash_check)
+                .unwrap_or(self.default_skip_hash_check),
+            no_desktop_shortcut: saved
+                .map(|s| s.no_desktop_shortcut || self.no_desktop_shortcut)
+                .unwrap_or(self.no_desktop_shortcut),
+            no_start_menu_shortcuts: saved
+                .map(|s| s.no_start_menu_shortcuts || self.no_start_menu_shortcuts)
+                .unwrap_or(self.no_start_menu_shortcuts),
+            interactive: saved
+                .map(|s| s.interactive || self.default_interactive_installs)
+                .unwrap_or(self.default_interactive_installs),
+        }
+    }
     /// Returns `font_scale` safely clamped to the supported UI range (`0.90..=1.15`).
     pub fn sanitized_font_scale(&self) -> f32 {
         if self.font_scale.is_finite() {
@@ -647,5 +781,48 @@ impl AltairSettings {
         fs::write(&tmp_path, serialized)?;
         fs::rename(&tmp_path, path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_options_case_insensitive_upsert_and_merge() {
+        let mut settings = AltairSettings {
+            no_desktop_shortcut: true,
+            default_skip_hash_check: false,
+            ..AltairSettings::default()
+        };
+
+        settings.set_package_options(
+            "Mozilla.Firefox",
+            PackageInstallOptions {
+                scope: Some(InstallScope::Machine),
+                arch: Some(TargetArch::X64),
+                custom_location: Some(r"D:\Apps\Firefox".to_string()),
+                custom_args: Some("--silent".to_string()),
+                skip_hash_check: true,
+                no_desktop_shortcut: false,
+                no_start_menu_shortcuts: true,
+                interactive: false,
+            },
+        );
+
+        let effective = settings.effective_package_options("mozilla.firefox");
+        assert_eq!(effective.scope, Some(InstallScope::Machine));
+        assert_eq!(effective.arch, Some(TargetArch::X64));
+        assert_eq!(
+            effective.custom_location.as_deref(),
+            Some(r"D:\Apps\Firefox")
+        );
+        assert_eq!(effective.custom_args.as_deref(), Some("--silent"));
+        assert!(effective.skip_hash_check);
+        assert!(effective.no_desktop_shortcut);
+        assert!(effective.no_start_menu_shortcuts);
+
+        settings.set_package_options("MOZILLA.FIREFOX", PackageInstallOptions::default());
+        assert!(settings.package_options_for("Mozilla.Firefox").is_none());
     }
 }

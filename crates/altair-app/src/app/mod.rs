@@ -379,6 +379,7 @@ impl AltairApp {
             ),
         );
         // Kick off background WinGet inventory, icon caching, dependency probe & schedulers
+        altair_pm::set_tool_custom_paths(app.state.settings.tool_custom_paths.clone());
         app.sync_tray_status();
         app.refresh_installed_inventory_with_options(false, true, cx);
         app.refresh_pm_dependencies(cx);
@@ -423,6 +424,9 @@ impl AltairApp {
         if let Some(app) = self.state.resolve_catalog_app(slug) {
             if let Some(winget_id) = &app.sources.winget {
                 self.fetch_package_versions(winget_id, cx);
+            }
+            if let Some(repo) = &app.sources.github_repo {
+                self.fetch_release_notes_if_needed(&app.slug, repo, cx);
             }
             if self.state.settings.auto_fetch_screenshots {
                 self.fetch_app_screenshots(&app, false, cx);
@@ -1344,7 +1348,7 @@ impl AltairApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select Altair Pack or Snapshot (.toml)".into()),
+            prompt: Some("Select Bundle (.toml, UniGetUI .ubundle, .json)".into()),
         });
         cx.spawn_in(window, async move |this, window| {
             let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
@@ -1968,15 +1972,27 @@ impl AltairApp {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let id_bg = id.clone();
         rt.spawn(async move {
-            let res = WingetProvider::new().list_versions(&id_bg).await;
-            let _ = tx.send((id_bg, res));
+            let winget = WingetProvider::new();
+            let res = winget.list_versions(&id_bg).await;
+            let show_sha = winget
+                .fetch_show_info(&id_bg)
+                .await
+                .ok()
+                .and_then(|txt| altair_pm::parse_winget_installer_sha256(&txt));
+            let _ = tx.send((id_bg, res, show_sha));
         });
         cx.spawn(async move |this, cx| {
-            if let Ok((pkg, res)) = rx.await {
+            if let Ok((pkg, res, show_sha)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.loading_versions = None;
                     if let Ok(versions) = res {
-                        app.state.available_versions.insert(pkg, versions);
+                        app.state.available_versions.insert(pkg.clone(), versions);
+                    }
+                    if let Some(digest) = show_sha {
+                        app.state
+                            .release_sha256
+                            .entry(pkg)
+                            .or_insert((digest, "WinGet manifest".to_string()));
                     }
                     cx.notify();
                 });
@@ -2098,7 +2114,11 @@ impl AltairApp {
                         .ok_or_else(|| anyhow::anyhow!("Gist contains no files"))?;
                     let chosen = files
                         .iter()
-                        .find(|(name, _)| name.ends_with(".toml"))
+                        .find(|(name, _)| {
+                            name.ends_with(".toml")
+                                || name.ends_with(".ubundle")
+                                || name.ends_with(".json")
+                        })
                         .or_else(|| files.iter().next())
                         .ok_or_else(|| anyhow::anyhow!("Gist has no readable bundle files"))?
                         .1;
@@ -2124,7 +2144,7 @@ impl AltairApp {
                         .text()
                         .await?
                 };
-                AltairBundle::from_toml(&toml_text).map_err(Into::into)
+                AltairBundle::from_toml_or_json(None, &toml_text).map_err(Into::into)
             }
             .await;
             let _ = tx.send(result);
@@ -3152,6 +3172,7 @@ impl AltairApp {
         if self.state.checking_pm_deps {
             return;
         }
+        altair_pm::set_tool_custom_paths(self.state.settings.tool_custom_paths.clone());
         self.state.checking_pm_deps = true;
         cx.notify();
         let rt = self.state.runtime.clone();
@@ -3250,6 +3271,110 @@ impl AltairApp {
             }
         })
         .detach();
+    }
+
+    /// Prompts for a custom executable/script path for a package manager or tool dependency.
+    pub fn browse_custom_tool_path(
+        &mut self,
+        kind: PackageManagerKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = format!("Select executable or script for {}", kind.display_name());
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(window, async move |this, window| {
+            let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
+                return Some(());
+            };
+            let clean = path.to_string_lossy().into_owned();
+            let _ = this.update_in(window, |app, _, cx| {
+                let target = match kind {
+                    PackageManagerKind::Winget => &mut app.state.settings.tool_custom_paths.winget,
+                    PackageManagerKind::PowerShell7 => {
+                        &mut app.state.settings.tool_custom_paths.pwsh7
+                    }
+                    PackageManagerKind::Scoop => &mut app.state.settings.tool_custom_paths.scoop,
+                    PackageManagerKind::Chocolatey => {
+                        &mut app.state.settings.tool_custom_paths.chocolatey
+                    }
+                    PackageManagerKind::Git => &mut app.state.settings.tool_custom_paths.git,
+                };
+                *target = Some(clean.clone());
+                altair_pm::set_tool_custom_paths(app.state.settings.tool_custom_paths.clone());
+                app.state.save_settings();
+                app.audit_setting_change(&format!("Custom Path: {}", kind.short_name()), &clean);
+                app.push_toast(
+                    None,
+                    format!("Set custom {} path; re-probing...", kind.short_name()),
+                    Some(ToastLevel::Success),
+                    cx,
+                );
+                app.refresh_pm_dependencies(cx);
+            });
+            Some(())
+        })
+        .detach();
+    }
+
+    /// Clears any custom executable override for `kind` and falls back to automatic detection.
+    pub fn clear_custom_tool_path(&mut self, kind: PackageManagerKind, cx: &mut Context<Self>) {
+        let target = match kind {
+            PackageManagerKind::Winget => &mut self.state.settings.tool_custom_paths.winget,
+            PackageManagerKind::PowerShell7 => &mut self.state.settings.tool_custom_paths.pwsh7,
+            PackageManagerKind::Scoop => &mut self.state.settings.tool_custom_paths.scoop,
+            PackageManagerKind::Chocolatey => &mut self.state.settings.tool_custom_paths.chocolatey,
+            PackageManagerKind::Git => &mut self.state.settings.tool_custom_paths.git,
+        };
+        *target = None;
+        altair_pm::set_tool_custom_paths(self.state.settings.tool_custom_paths.clone());
+        self.state.save_settings();
+        self.audit_setting_change(
+            &format!("Custom Path: {}", kind.short_name()),
+            "Cleared (Auto)",
+        );
+        self.refresh_pm_dependencies(cx);
+    }
+
+    /// Sets the active UI language (`None` = follow Windows display locale) and reloads `.ftl` bundles.
+    pub fn set_language(&mut self, language: Option<String>, cx: &mut Context<Self>) {
+        self.state.settings.language = language.clone();
+        self.state.save_settings();
+        self.state.reload_localizer();
+        let active = self.state.localizer.active_tag().to_string();
+        let label = language.as_deref().unwrap_or("System Auto");
+        self.audit_setting_change("Display Language", &format!("{label} ({active})"));
+        cx.notify();
+    }
+
+    /// Re-scans embedded and `<data_dir>/locales` `.ftl` translation files live.
+    pub fn reload_translations(&mut self, cx: &mut Context<Self>) {
+        self.state.reload_localizer();
+        let count = self.state.localizer.available_locales().len();
+        self.push_toast(
+            None,
+            format!("Reloaded translations ({count} locale(s) available)."),
+            Some(ToastLevel::Success),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Opens the user's local `.ftl` translation folder in File Explorer for live testing.
+    pub fn open_locales_folder(&mut self, cx: &mut Context<Self>) {
+        let dir = self.state.paths.locales_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+        self.push_toast(
+            None,
+            format!("Opened locales folder: {}", dir.display()),
+            Some(ToastLevel::Info),
+            cx,
+        );
     }
 
     /// Displays an in-app toast in Altair's jitter-free overlay and arms auto-dismiss timing.
@@ -3505,6 +3630,250 @@ impl AltairApp {
         }
     }
 
+    pub fn enqueue_selected_catalog_installs(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut selected_slugs: Vec<String> =
+            self.state.selected_catalog_slugs.iter().cloned().collect();
+        selected_slugs.sort();
+        let selected: Vec<CatalogApp> = selected_slugs
+            .into_iter()
+            .filter_map(|slug| self.resolve_catalog_app(&slug))
+            .collect();
+        if selected.is_empty() {
+            return;
+        }
+        let mut pending_installs = Vec::new();
+        let mut pending_upgrades = Vec::new();
+        for app in selected {
+            let (source, pkg_id) = if self.state.settings.prefer_portable_scoop
+                && let Some(scoop_id) = &app.sources.scoop
+            {
+                (PackageSourceKind::Scoop, scoop_id.clone())
+            } else if let Some((src, id)) =
+                app.sources.preferred(&self.state.settings.source_priority)
+            {
+                (src, id.to_string())
+            } else {
+                continue;
+            };
+
+            if let Some(inst) = self.state.find_installed_for_app(&app).cloned() {
+                if inst.has_pending_update() {
+                    pending_upgrades.push(PendingUpgradeItem {
+                        app_slug: Some(app.slug.clone()),
+                        app_name: app.name.clone(),
+                        package_id: inst.winget_id.unwrap_or(inst.id),
+                        source: inst.source,
+                        previous_version: (!inst.installed_version.is_empty())
+                            .then_some(inst.installed_version),
+                    });
+                }
+            } else {
+                pending_installs.push(PendingInstallItem {
+                    app_slug: Some(app.slug.clone()),
+                    app_name: app.name.clone(),
+                    package_id: pkg_id,
+                    source,
+                    no_admin_required: app.no_admin_required,
+                    custom_args: None,
+                    version: None,
+                });
+            }
+        }
+        let n_inst = pending_installs.len();
+        let n_upd = pending_upgrades.len();
+        self.state.selected_catalog_slugs.clear();
+        if n_inst > 0 {
+            self.enqueue_detected_installs(pending_installs, window, cx);
+        }
+        if n_upd > 0 {
+            self.enqueue_detected_upgrades(pending_upgrades, window, cx);
+        }
+        if n_inst + n_upd == 0 {
+            self.push_toast(
+                None,
+                "All selected apps are already installed and up to date.",
+                Some(ToastLevel::Info),
+                cx,
+            );
+        } else {
+            self.push_toast(
+                None,
+                format!("Queued {n_inst} install(s) and {n_upd} update(s)."),
+                Some(ToastLevel::Success),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn save_selected_catalog_as_pack(&mut self, cx: &mut Context<Self>) {
+        let mut selected_slugs: Vec<String> =
+            self.state.selected_catalog_slugs.iter().cloned().collect();
+        selected_slugs.sort();
+        let mut entries = Vec::new();
+        for slug in selected_slugs {
+            let Some(app) = self.resolve_catalog_app(&slug) else {
+                continue;
+            };
+            if let Some((source, id)) = app.sources.preferred(&self.state.settings.source_priority)
+            {
+                entries.push(BundleAppEntry {
+                    name: app.name.clone(),
+                    slug: Some(app.slug.clone()),
+                    source,
+                    package_id: id.to_string(),
+                    version: None,
+                    pinned: false,
+                    custom_args: None,
+                });
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        let added = entries.len();
+        self.state.pack_draft_id = None;
+        self.state.pack_draft_apps = entries;
+        self.state.pack_builder_open = true;
+        self.state.selected_catalog_slugs.clear();
+        self.navigate(Screen::Packs, cx);
+        self.push_toast(
+            None,
+            format!("Loaded {added} selected app(s) into Pack Builder."),
+            Some(ToastLevel::Info),
+            cx,
+        );
+    }
+
+    pub fn enqueue_selected_update_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets: Vec<_> = self
+            .state
+            .actionable_updates()
+            .into_iter()
+            .filter(|app| {
+                let key = app.winget_id.as_deref().unwrap_or(&app.id);
+                self.state.selected_update_ids.contains(key)
+            })
+            .map(|a| PendingUpgradeItem {
+                app_slug: a.catalog_slug.clone(),
+                app_name: a.name.clone(),
+                package_id: a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
+                source: a.source,
+                previous_version: (!a.installed_version.is_empty())
+                    .then(|| a.installed_version.clone()),
+            })
+            .collect();
+        let count = targets.len();
+        if count > 0 {
+            self.state.selected_update_ids.clear();
+            self.enqueue_detected_upgrades(targets, window, cx);
+            self.push_toast(
+                None,
+                format!("Queued updates for {count} selected app(s)."),
+                Some(ToastLevel::Info),
+                cx,
+            );
+            cx.notify();
+        }
+    }
+
+    pub fn ignore_selected_update_rows(&mut self, cx: &mut Context<Self>) {
+        let keys: Vec<String> = self.state.selected_update_ids.iter().cloned().collect();
+        if keys.is_empty() {
+            return;
+        }
+        let mut added = 0usize;
+        for key in &keys {
+            if !self
+                .state
+                .settings
+                .ignored_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(key))
+            {
+                self.state.settings.ignored_packages.push(key.clone());
+                added += 1;
+            }
+        }
+        self.state.selected_update_ids.clear();
+        self.state.sync_installed_flags();
+        self.state.save_settings();
+        self.sync_tray_status();
+        self.set_status_banner(
+            format!("Ignored updates for {added} selected package(s)."),
+            cx,
+        );
+        self.log_audit(
+            AuditCategory::Packages,
+            AuditLevel::Warning,
+            "Bulk Ignored Updates",
+            None,
+            &format!("Ignored {added} package(s) from Updates"),
+        );
+        cx.notify();
+    }
+
+    pub fn set_selected_startup_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let targets: Vec<StartupAppEntry> = self
+            .state
+            .startup_apps
+            .iter()
+            .filter(|e| self.state.selected_startup_ids.contains(&e.id) && e.enabled != enabled)
+            .cloned()
+            .collect();
+        if targets.is_empty() {
+            self.state.selected_startup_ids.clear();
+            cx.notify();
+            return;
+        }
+        let mut changed = 0usize;
+        let mut failed = 0usize;
+        for entry in targets {
+            match altair_pm::set_startup_app_enabled(&entry, enabled) {
+                Ok(()) => {
+                    if let Some(item) = self
+                        .state
+                        .startup_apps
+                        .iter_mut()
+                        .find(|e| e.id == entry.id)
+                    {
+                        item.enabled = enabled;
+                    }
+                    changed += 1;
+                }
+                Err(_) => {
+                    failed += 1;
+                }
+            }
+        }
+        self.state.selected_startup_ids.clear();
+        let state_lbl = if enabled { "Enabled" } else { "Disabled" };
+        self.set_status_banner(
+            if failed == 0 {
+                format!("{state_lbl} {changed} selected startup entry(s).")
+            } else {
+                format!("{state_lbl} {changed} startup entry(s); {failed} failed (try Admin).")
+            },
+            cx,
+        );
+        self.log_audit(
+            AuditCategory::System,
+            if failed == 0 {
+                AuditLevel::Info
+            } else {
+                AuditLevel::Warning
+            },
+            &format!("Bulk Startup {state_lbl}"),
+            None,
+            &format!("{changed} changed, {failed} failed"),
+        );
+        cx.notify();
+    }
+
     pub fn refresh_installed_inventory(&mut self, manual: bool, cx: &mut Context<Self>) {
         self.refresh_installed_inventory_with_options(manual, false, cx);
     }
@@ -3708,15 +4077,28 @@ impl AltairApp {
 
         rt.spawn(async move {
             let res = altair_pm::fetch_latest_release(&http, &repo_owned).await;
-            let _ = tx.send(res);
+            let sha = match &res {
+                Ok(info) => {
+                    if let Some(asset) = altair_pm::pick_windows_asset(info) {
+                        altair_pm::resolve_release_asset_sha256(&http, info, asset).await
+                    } else {
+                        None
+                    }
+                }
+                Err(_) => None,
+            };
+            let _ = tx.send((res, sha));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.await {
+            if let Ok((res, sha)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.loading_release = None;
                     if let Ok(info) = res {
-                        app.state.release_notes.insert(slug_owned, info);
+                        app.state.release_notes.insert(slug_owned.clone(), info);
+                    }
+                    if let Some(pair) = sha {
+                        app.state.release_sha256.insert(slug_owned, pair);
                     }
                     cx.notify();
                 });
@@ -3782,10 +4164,14 @@ impl AltairApp {
     ) {
         let is_elevated = altair_pm::is_running_elevated();
         let auto_elevate = self.state.settings.auto_elevate_admin_packages;
-        let is_machine = self.state.settings.install_scope == InstallScope::Machine;
         let mut elevated_batch: Vec<QueueTask> = Vec::new();
 
         for item in items {
+            let eff = self
+                .state
+                .settings
+                .effective_package_options(&item.package_id);
+            let is_machine = eff.scope == Some(InstallScope::Machine);
             let needs_single_uac = auto_elevate
                 && !is_elevated
                 && !item.no_admin_required
@@ -4033,6 +4419,85 @@ impl AltairApp {
                 previous_version: prev_ver,
             }],
             window,
+            cx,
+        );
+    }
+
+    /// Syncs the App Detail `--location` and `--override` inputs with saved overrides for `package_id`.
+    pub fn sync_detail_option_inputs(
+        &mut self,
+        package_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self
+            .state
+            .settings
+            .package_options_for(package_id)
+            .cloned()
+            .unwrap_or_default();
+        let loc = saved.custom_location.unwrap_or_default();
+        let args = saved.custom_args.unwrap_or_default();
+        self.detail_location_input
+            .update(cx, |inp, cx| inp.set_value(loc, window, cx));
+        self.detail_override_input
+            .update(cx, |inp, cx| inp.set_value(args, window, cx));
+        cx.notify();
+    }
+
+    /// Saves persistent per-package install & update overrides from App Detail.
+    pub fn save_detail_package_options(
+        &mut self,
+        package_id: &str,
+        mutate: impl FnOnce(&mut altair_core::PackageInstallOptions),
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut opts = self
+            .state
+            .settings
+            .package_options_for(package_id)
+            .cloned()
+            .unwrap_or_default();
+        if window.is_some() {
+            let loc = self
+                .detail_location_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            let args = self
+                .detail_override_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            opts.custom_location = (!loc.is_empty()).then_some(loc);
+            opts.custom_args = (!args.is_empty()).then_some(args);
+        }
+        mutate(&mut opts);
+        self.state.settings.set_package_options(package_id, opts);
+        self.state.save_settings();
+        self.audit_setting_change("Per-App Install Options", package_id);
+        cx.notify();
+    }
+
+    /// Clears persisted per-package overrides for `package_id`.
+    pub fn reset_detail_package_options(
+        &mut self,
+        package_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state
+            .settings
+            .set_package_options(package_id, altair_core::PackageInstallOptions::default());
+        self.state.save_settings();
+        self.sync_detail_option_inputs(package_id, window, cx);
+        self.push_toast(
+            None,
+            format!("Reset custom options for {package_id} to global defaults."),
+            Some(ToastLevel::Info),
             cx,
         );
     }
@@ -4382,10 +4847,6 @@ impl AltairApp {
     }
 
     fn enqueue_tasks_elevated_cx(&mut self, source_tasks: Vec<QueueTask>, cx: &mut Context<Self>) {
-        let scope = self.state.settings.install_scope;
-        let arch = self.state.settings.target_arch;
-        let custom_dir = self.state.settings.custom_install_dir.clone();
-
         let mut queued_tasks: Vec<(u64, String, QueueTaskKind, ElevatedCommandSpec)> = Vec::new();
         for task in source_tasks {
             if self.state.queue.iter().any(|q| {
@@ -4395,6 +4856,19 @@ impl AltairApp {
             }) {
                 continue;
             }
+            let effective_opts = self
+                .state
+                .settings
+                .effective_package_options(&task.package_id);
+            let scope = effective_opts
+                .scope
+                .unwrap_or(self.state.settings.install_scope);
+            let arch = effective_opts
+                .arch
+                .unwrap_or(self.state.settings.target_arch);
+            let custom_dir = effective_opts
+                .custom_location
+                .or_else(|| self.state.settings.custom_install_dir.clone());
             let inst = self.state.find_installed_by_package_id(&task.package_id);
             let detected_scope = inst.and_then(|a| a.install_scope);
             let detected_msi = inst.is_some_and(|a| a.is_msi());
@@ -4404,7 +4878,8 @@ impl AltairApp {
                 detected_scope,
                 detected_msi,
                 arch,
-                custom_dir.clone(),
+                custom_dir,
+                effective_opts.custom_args.clone(),
             );
             let new_id = self.state.push_task(
                 task.app_slug.clone(),
@@ -4707,12 +5182,26 @@ impl AltairApp {
         let rt = self.state.runtime.clone();
         let sem = self.state.download_semaphore.clone();
         let paused_flag = self.queue_paused_flag.clone();
-        let scope = self.state.settings.install_scope;
-        let arch = self.state.settings.target_arch;
+        let effective_opts = self.state.settings.effective_package_options(&package_id);
+        let scope = effective_opts
+            .scope
+            .unwrap_or(self.state.settings.install_scope);
+        let arch = effective_opts
+            .arch
+            .unwrap_or(self.state.settings.target_arch);
         let prefer_pwsh7 = self.state.settings.prefer_pwsh7;
         let clean_scan = self.state.settings.clean_uninstall_scan;
-        let custom_location =
-            override_location.or_else(|| self.state.settings.custom_install_dir.clone());
+        let skip_desktop_shortcut = effective_opts.no_desktop_shortcut;
+        let skip_start_menu_shortcuts = effective_opts.no_start_menu_shortcuts;
+        let effective_interactive = interactive || effective_opts.interactive;
+        let effective_scope_override = scope_override.or_else(|| {
+            self.state
+                .settings
+                .package_options_for(&package_id)
+                .and_then(|p| p.scope)
+        });
+        let effective_custom_args = custom_args.or(effective_opts.custom_args);
+        let custom_location = override_location.or(effective_opts.custom_location);
         let hooks_enabled = self.state.settings.enable_install_hooks
             && matches!(
                 kind,
@@ -4760,11 +5249,19 @@ impl AltairApp {
                         source,
                         scope,
                         arch,
-                        interactive,
+                        interactive: effective_interactive,
                         custom_location,
-                        custom_args,
+                        custom_args: effective_custom_args,
                         version,
                     };
+
+                    let shortcut_snap = matches!(
+                        kind,
+                        QueueTaskKind::Install | QueueTaskKind::Update | QueueTaskKind::Adopt
+                    )
+                    .then_some(())
+                    .filter(|_| skip_desktop_shortcut || skip_start_menu_shortcuts)
+                    .map(|_| altair_pm::capture_shortcut_snapshot());
 
                     let op_fut = async {
                         if let Some(script) = pre_hook.as_deref() {
@@ -4817,16 +5314,16 @@ impl AltairApp {
                                         if clean_upgrade {
                                             p.clean_upgrade(
                                                 &package_id,
-                                                scope_override.unwrap_or(scope),
+                                                effective_scope_override.unwrap_or(scope),
                                                 prog_tx.clone(),
                                             )
                                             .await?
                                         } else {
                                             p.upgrade_with_options(
                                                 &package_id,
-                                                scope_override,
+                                                effective_scope_override,
                                                 force_allusers,
-                                                false,
+                                                effective_interactive,
                                                 prog_tx.clone(),
                                             )
                                             .await?
@@ -4836,6 +5333,21 @@ impl AltairApp {
                                         p.uninstall(&package_id, prog_tx.clone()).await?;
                                     }
                                 }
+                            }
+                        }
+                        if let Some(snap) = &shortcut_snap {
+                            let removed = altair_pm::prune_new_shortcuts(
+                                snap,
+                                skip_desktop_shortcut,
+                                skip_start_menu_shortcuts,
+                            );
+                            for r in removed {
+                                let _ = prog_tx
+                                    .send(ProgressEvent::LogLine(format!(
+                                        "[shortcut-guard] Suppressed shortcut: {}",
+                                        r.display()
+                                    )))
+                                    .await;
                             }
                         }
                         if let Some(script) = post_hook.as_deref() {
@@ -5050,8 +5562,11 @@ fn build_elevated_command_spec(
     detected_msi: bool,
     arch: altair_core::TargetArch,
     custom_location: Option<String>,
+    custom_args: Option<String>,
 ) -> ElevatedCommandSpec {
     let effective_scope = detected_scope.unwrap_or(settings_scope);
+    let choco_exe = altair_pm::resolve_choco_program();
+    let winget_exe = altair_pm::resolve_winget_program();
     let req = InstallRequest {
         package_id: task.package_id.clone(),
         source: task.source,
@@ -5059,7 +5574,7 @@ fn build_elevated_command_spec(
         arch,
         interactive: false,
         custom_location,
-        custom_args: None,
+        custom_args,
         version: task
             .previous_version
             .clone()
@@ -5080,7 +5595,7 @@ fn build_elevated_command_spec(
             ];
             ElevatedCommandSpec {
                 display_cmd: format!("choco {}", args.join(" ")),
-                program: "choco".to_string(),
+                program: choco_exe,
                 args,
                 machine_fallback_args: None,
                 follow_up_args: None,
@@ -5099,7 +5614,7 @@ fn build_elevated_command_spec(
                         uninstall_args.join(" "),
                         install_args.join(" ")
                     ),
-                    program: "winget".to_string(),
+                    program: winget_exe,
                     args: uninstall_args,
                     machine_fallback_args: None,
                     follow_up_args: Some(install_args),
@@ -5146,7 +5661,7 @@ fn build_elevated_command_spec(
             };
             ElevatedCommandSpec {
                 display_cmd: format!("winget {}", args.join(" ")),
-                program: "winget".to_string(),
+                program: winget_exe,
                 args,
                 machine_fallback_args,
                 follow_up_args: None,
