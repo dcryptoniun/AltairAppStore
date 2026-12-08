@@ -31,23 +31,29 @@ impl ScoopProvider {
     }
 
     fn resolve_command(prefer_pwsh7: bool) -> ScoopCommand {
-        if let Ok(profile) = std::env::var("USERPROFILE") {
-            let base = PathBuf::from(profile).join("scoop");
-            let script = base
-                .join("apps")
-                .join("scoop")
-                .join("current")
-                .join("bin")
-                .join("scoop.ps1");
-            if script.is_file() {
+        let custom = crate::tool_paths::get_tool_custom_paths();
+        let env = crate::tool_paths::read_fresh_windows_env();
+        for cand in crate::tool_paths::resolve_tool_candidates(
+            crate::tool_paths::ToolId::Scoop,
+            &custom,
+            &env,
+        ) {
+            if cand
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("ps1"))
+            {
                 return ScoopCommand::PowerShellScript {
                     ps_exe: resolve_powershell_exe(prefer_pwsh7),
-                    script,
+                    script: cand,
                 };
             }
-            let shim = base.join("shims").join("scoop.cmd");
-            if shim.is_file() {
-                return ScoopCommand::ShimCmd(shim);
+            if cand
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+            {
+                return ScoopCommand::ShimCmd(cand);
             }
         }
         ScoopCommand::ShimCmd(PathBuf::from("scoop"))
@@ -204,53 +210,58 @@ impl PackageProvider for ScoopProvider {
     }
 
     async fn list_installed(&self) -> Result<Vec<InstalledApp>> {
-        let Ok(profile) = std::env::var("USERPROFILE") else {
-            return Ok(Vec::new());
-        };
-        let apps_dir = PathBuf::from(profile).join("scoop").join("apps");
-        if !apps_dir.exists() {
-            return Ok(Vec::new());
-        }
-
+        let custom = crate::tool_paths::get_tool_custom_paths();
+        let env = crate::tool_paths::read_fresh_windows_env();
+        let roots = crate::tool_paths::resolve_scoop_roots(custom.scoop.as_deref(), &env);
         let mut installed = Vec::new();
-        for entry in std::fs::read_dir(&apps_dir)?.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
+        let mut seen = std::collections::HashSet::new();
+        for root in roots {
+            let apps_dir = root.join("apps");
+            if !apps_dir.exists() {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name == "scoop" {
+            let Ok(entries) = std::fs::read_dir(&apps_dir) else {
                 continue;
-            }
-            let manifest_path = path.join("current").join("manifest.json");
-            let version = std::fs::read_to_string(&manifest_path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .and_then(|v| {
-                    v.get("version")
-                        .and_then(|x| x.as_str())
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| "current".to_string());
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.eq_ignore_ascii_case("scoop") || !seen.insert(name.to_ascii_lowercase()) {
+                    continue;
+                }
+                let manifest_path = path.join("current").join("manifest.json");
+                let version = std::fs::read_to_string(&manifest_path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                    .and_then(|v| {
+                        v.get("version")
+                            .and_then(|x| x.as_str())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| "current".to_string());
 
-            installed.push(InstalledApp {
-                id: name.clone(),
-                name,
-                publisher: "Scoop".to_string(),
-                installed_version: version,
-                available_version: None,
-                source: PackageSourceKind::Scoop,
-                winget_id: None,
-                catalog_slug: None,
-                install_location: Some(path.to_string_lossy().into_owned()),
-                uninstall_command: None,
-                install_scope: Some(altair_core::InstallScope::User),
-                is_pinned: false,
-                is_ignored: false,
-                is_self_updating: false,
-                estimated_size_kb: None,
-                install_date: None,
-            });
+                installed.push(InstalledApp {
+                    id: name.clone(),
+                    name,
+                    publisher: "Scoop".to_string(),
+                    installed_version: version,
+                    available_version: None,
+                    source: PackageSourceKind::Scoop,
+                    winget_id: None,
+                    catalog_slug: None,
+                    install_location: Some(path.to_string_lossy().into_owned()),
+                    uninstall_command: None,
+                    install_scope: Some(altair_core::InstallScope::User),
+                    is_pinned: false,
+                    is_ignored: false,
+                    is_self_updating: false,
+                    estimated_size_kb: None,
+                    install_date: None,
+                });
+            }
         }
         Ok(installed)
     }

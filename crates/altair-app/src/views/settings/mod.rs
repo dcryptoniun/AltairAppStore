@@ -51,7 +51,7 @@ pub fn render_settings(
                                         .text_xl()
                                         .font_bold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Settings & Customization"),
+                                        .child(state.t("settings-title")),
                                 )
                                 .when(is_debug_build(), |b| {
                                     b.child(dev_build_badge("set-dev-badge", cx))
@@ -104,9 +104,17 @@ pub fn render_settings(
                         SettingsTab::LogsQueue => IconName::ScrollText,
                         SettingsTab::Shortcuts => IconName::Terminal,
                     };
+                    let tab_label = match tab {
+                        SettingsTab::General => state.t("settings-tab-general"),
+                        SettingsTab::Appearance => state.t("settings-tab-appearance"),
+                        SettingsTab::UpdatesGuards => state.t("settings-tab-updates"),
+                        SettingsTab::PackagesHooks => state.t("settings-tab-packages"),
+                        SettingsTab::LogsQueue => state.t("settings-tab-logs"),
+                        SettingsTab::Shortcuts => state.t("settings-tab-shortcuts"),
+                    };
                     filter_chip_with_hint(
                         &format!("set-tab-{tab:?}"),
-                        tab.label(),
+                        &tab_label,
                         active_tab == tab,
                         Some(icon),
                         Some(tab.hint()),

@@ -336,26 +336,38 @@ pub enum CardAction {
     Update,
 }
 
-/// Renders an interactive App Card with 48x48 squircle icon, badges, and smart action button.
+/// Renders an interactive App Card with an optional multi-select checkbox toggle.
 #[allow(clippy::too_many_arguments)]
-pub fn render_app_card(
+pub fn render_app_card_with_selection(
     id_prefix: &str,
     app: &CatalogApp,
     cached_icon: Option<&std::path::Path>,
     installed: Option<&InstalledApp>,
     active_task: Option<&QueueTask>,
     compact: bool,
+    selected: bool,
+    on_toggle_select: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
     on_open_detail: impl Fn(&mut Window, &mut App) + 'static,
     on_action: impl Fn(CardAction, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let selection = Some((selected, on_toggle_select));
     let primary = cx.theme().primary;
     let accent = cx.theme().accent;
     let success = cx.theme().success;
     let muted_fg = cx.theme().muted_foreground;
-    let surface = cx.theme().popover;
+    let is_selected = selection.as_ref().is_some_and(|(s, _)| *s);
+    let surface = if is_selected {
+        cx.theme().secondary
+    } else {
+        cx.theme().popover
+    };
     let elevated = cx.theme().secondary;
-    let border = cx.theme().border;
+    let border = if is_selected {
+        primary.opacity(0.65)
+    } else {
+        cx.theme().border
+    };
 
     let has_update = installed.is_some_and(|i| i.has_pending_update());
     let is_installed = installed.is_some();
@@ -369,6 +381,7 @@ pub fn render_app_card(
     };
 
     let pad = if compact { 12.0 } else { 16.0 };
+    let slug_for_chk = app.slug.clone();
 
     div()
         .id(SharedString::from(format!("{id_prefix}-card-{}", app.slug)))
@@ -395,6 +408,31 @@ pub fn render_app_card(
                     h_flex()
                         .gap_3()
                         .items_start()
+                        .when_some(selection, |this, (checked, on_toggle)| {
+                            this.child(
+                                Button::new(SharedString::from(format!(
+                                    "{id_prefix}-chk-{slug_for_chk}"
+                                )))
+                                .ghost()
+                                .xsmall()
+                                .icon(if checked {
+                                    IconName::Check
+                                } else {
+                                    IconName::Square
+                                })
+                                .tooltip(if checked {
+                                    "Deselect from batch selection"
+                                } else {
+                                    "Select for batch install or pack creation"
+                                })
+                                .on_click(
+                                    move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        on_toggle(window, cx);
+                                    },
+                                ),
+                            )
+                        })
                         .child(app_squircle_icon_with_cache(
                             app,
                             cached_icon,

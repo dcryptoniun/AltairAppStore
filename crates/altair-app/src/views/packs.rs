@@ -75,7 +75,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .outline()
                                 .icon(IconName::Download)
                                 .label("Import & Install All")
-                                .tooltip("Choose a .toml bundle and install all missing apps")
+                                .tooltip("Choose an Altair .toml, UniGetUI .ubundle, or WinGet .json bundle and install missing apps")
                                 .on_click(move |_, window, cx| {
                                     v_import_install.update(cx, |this, cx| {
                                         this.import_pack_file(true, window, cx)
@@ -86,8 +86,8 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                             Button::new("bundle-import")
                                 .outline()
                                 .icon(IconName::Upload)
-                                .label("Import Pack (.toml)")
-                                .tooltip("Preview & save a local .toml bundle into Custom Packs")
+                                .label("Import Pack (.toml / .ubundle)")
+                                .tooltip("Preview & save a local .toml, UniGetUI .ubundle, or WinGet .json bundle into Custom Packs")
                                 .on_click(move |_, window, cx| {
                                     v_import.update(cx, |this, cx| {
                                         this.import_pack_file(false, window, cx)

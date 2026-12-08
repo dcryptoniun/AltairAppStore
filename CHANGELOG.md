@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-08
+
+### Added
+- **Multi-Select Checkboxes & Batch Actions Across Views (`views/{discover,browse,updates,startup}.rs`, `components.rs`, `app/mod.rs`):** Added card & row selection checkboxes and contextual batch toolbars across **Discover** & **Browse** (`Install Selected`, `Save as Pack`, `Select Visible`), **Updates** (`Select All`, `Update Selected`, `Ignore Selected`), and **Startup Apps** (`Select Visible`, `Enable Selected`, `Disable Selected`) alongside **Library** (resolves `#20`).
+- **Default Install Options & Shortcut Suppression (`altair-pm/src/shortcuts_guard.rs`, `settings.rs`, `views/settings/updates_packages.rs`):** Added global toggles under **Settings → Packages & Dependencies** to suppress new Desktop `.lnk`/`.url` icons (`no_desktop_shortcut`), suppress Start Menu shortcuts (`no_start_menu_shortcuts`), default to interactive installers (`default_interactive_installs`), and default hash-skip behavior (`default_skip_hash_check`), backed by post-install snapshot diff pruning.
+- **Persistent Per-App Install & Update Options (`settings.rs`, `views/detail/mod.rs`, `app/mod.rs`):** Remember per-package scope, architecture, install directory, custom CLI arguments, skip-hash, shortcut guards, and interactive preference in App Detail and automatically apply them across installs, manual updates, auto-updates, Admin retries, and headless CLI runs.
+- **UniGetUI `.ubundle` / `.json` & `winget export` Bundle Import (`altair-core/src/bundle.rs`, `views/packs.rs`, `cli.rs`):** Added native parsing and import support for UniGetUI `.ubundle`/`.json` package lists and `winget export` JSON manifests in Pack import, Gist/URL restore, and headless `altair restore`.
+- **Installer SHA-256 Verification Badges (`altair-pm/src/github.rs`, `views/detail/mod.rs`):** Resolves published installer SHA-256 checksums from GitHub Releases (`SHA256SUMS.txt`, `.sha256` sidecars, or release bodies) and `winget show` manifests directly in **App Detail**.
+- **Custom Tool Executable Overrides (`altair-pm/src/tool_paths.rs`, `views/settings/updates_packages.rs`):** Added **Path...** browse and Clear controls per package manager/tool (`WinGet`, `PowerShell 7`, `Scoop`, `Chocolatey`, `Git`) in **Settings → Packages & Dependencies**.
+- **Fluent Localization Base & Community Kit (`assets/locales/en-US/main.ftl`, `altair-core/src/i18n.rs`, `views/settings/general_appearance.rs`, `.github/scripts/i18n_check.py`, `.github/ISSUE_TEMPLATE/translation.yml`):** Added embedded `fluent-bundle` / `unic-langid` localization (`en-US` canonical base, OS locale detection, external `<data_dir>/locales/` live override reload, Settings **Language & Localization** controls, and strict CI key/syntax checks).
+- **Catalog Visibility & Self-Updater Controls (`settings.rs`, `views/settings/general_appearance.rs`, `views/{discover,updates,library}.rs`, `altair-pm/src/lib.rs`, `cli.rs`):** Added **Show installed apps on Discover** and **Show installed apps on Browse** switches (enabled by default) in **Settings → General**, added an inline **Skip self-updating** switch & skipped counter directly in **Updates** (enabled by default, synced across GUI, self-updating package ID detection, and CLI `check`/`update --all`), and displayed explicit **Installed → Update** version badges and labels across both **Updates** and **Library**.
+- **Bundled & External Catalog Expansion (`assets/catalog/curated.toml`, `dcryptoniun/altair-catalog`):** Expanded bundled curated apps to **152** (+13 WinGet-verified **ArtCraft / storytold** pure-Rust creative and productivity apps: `PhotoCraft`, `LightCraft`, `VectorCraft`, `TextureCraft`, `MaterialCraft`, `FilmCraft`, `EffectCraft`, `CADCraft`, `WordCraft`, `GridCraft`, `DeckCraft`, `PdfCraft`, `Craft Anything`) and opened `dcryptoniun/altair-catalog#1` expanding the remote catalog to **282** live-verified Windows apps with `scripts/enrich_winget.py` nightly `winget show` enrichment.
+
+### Fixed
+- **Reliable Windows Package Manager & Tool Resolution (`altair-pm/src/tool_paths.rs`, `deps.rs`, `winget.rs`, `scoop.rs`, `choco.rs`, `powershell.rs`):** Read fresh `HKLM`/`HKCU` Registry `Environment` `PATH` & variables, probe canonical install paths and `WindowsApps` reparse aliases via `symlink_metadata`, and scan both user (`%SCOOP%`) and global (`%SCOOP_GLOBAL%`) Scoop roots uniformly across detection, CLI invocations, and elevated batches (resolves `#19`).
+- **TOML vs. JSON Bundle Detection (`altair-core/src/bundle.rs`):** Ensured `.toml` bundle headers starting with `[meta]` are parsed strictly as TOML rather than JSON arrays.
+
 ## [0.5.2] - 2026-12-07
 
 ### Added
@@ -176,7 +193,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.4.1...v0.5.0

@@ -1,11 +1,12 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, filter_chip_with_hint, loading_banner, render_app_card, sticky_page,
+    CardAction, badge_pill, filter_chip_with_hint, loading_banner, render_app_card_with_selection,
+    sticky_page,
 };
 use crate::state::AltairState;
 use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -283,8 +284,91 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                     state.browse_source,
                     view.clone(),
                     cx,
-                )),
-        );
+                ))
+                .when(!state.browse_results.is_empty(), |this| {
+                    let v_sel_vis = view.clone();
+                    let visible_slugs: Vec<String> =
+                        state.browse_results.iter().map(|a| a.slug.clone()).collect();
+                    this.child(
+                        Button::new("browse-sel-visible")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Check)
+                            .label("Select Visible")
+                            .tooltip("Select all currently visible apps for batch install or pack export")
+                            .on_click(move |_, _, cx| {
+                                let slugs = visible_slugs.clone();
+                                v_sel_vis.update(cx, |app, cx| {
+                                    for s in slugs {
+                                        app.state.selected_catalog_slugs.insert(s);
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                }),
+        )
+        .when(!state.selected_catalog_slugs.is_empty(), |this| {
+            let count = state.selected_catalog_slugs.len();
+            let v_inst = view.clone();
+            let v_pack = view.clone();
+            let v_clr = view.clone();
+            this.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().primary.opacity(0.45))
+                    .child(badge_pill(
+                        &format!("{count} selected"),
+                        cx.theme().primary,
+                        cx.theme().primary.opacity(0.16),
+                    ))
+                    .child(
+                        Button::new("browse-sel-install")
+                            .primary()
+                            .xsmall()
+                            .icon(IconName::Download)
+                            .label(format!("Install Selected ({count})"))
+                            .tooltip("Queue silent installs/updates for all checked apps")
+                            .on_click(move |_, window, cx| {
+                                v_inst.update(cx, |app, cx| {
+                                    app.enqueue_selected_catalog_installs(window, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("browse-sel-pack")
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::Package)
+                            .label("Save as Pack")
+                            .tooltip("Open Pack Builder pre-filled with selected apps")
+                            .on_click(move |_, _, cx| {
+                                v_pack.update(cx, |app, cx| {
+                                    app.save_selected_catalog_as_pack(cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("browse-sel-clear")
+                            .ghost()
+                            .xsmall()
+                            .label("Clear")
+                            .on_click(move |_, _, cx| {
+                                v_clr.update(cx, |app, cx| {
+                                    app.state.selected_catalog_slugs.clear();
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            )
+        });
 
     let body = if state.browse_results.is_empty() {
         let live_q = state.search_text.trim().to_string();
@@ -343,17 +427,30 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
             .children(state.browse_results.iter().map(|app| {
                 let installed = state.find_installed_for_app(app);
                 let active_task = state.active_task_for_app(app);
+                let is_selected = state.selected_catalog_slugs.contains(&app.slug);
+                let slug_sel = app.slug.clone();
                 let slug_open = app.slug.clone();
                 let slug_act = app.slug.clone();
+                let v_sel = view.clone();
                 let v_open = view.clone();
                 let v_act = view.clone();
-                render_app_card(
+                render_app_card_with_selection(
                     "browse",
                     app,
                     state.icon_paths.get(&app.slug).map(|p| p.as_path()),
                     installed,
                     active_task,
                     compact,
+                    is_selected,
+                    move |_, cx| {
+                        let s = slug_sel.clone();
+                        v_sel.update(cx, |this, cx| {
+                            if !this.state.selected_catalog_slugs.remove(&s) {
+                                this.state.selected_catalog_slugs.insert(s);
+                            }
+                            cx.notify();
+                        });
+                    },
                     cx,
                     move |_, cx| {
                         let s = slug_open.clone();

@@ -289,6 +289,7 @@ where
         return Some(1);
     };
     let settings = AltairSettings::load(&paths.config_path()).unwrap_or_default();
+    altair_pm::set_tool_custom_paths(settings.tool_custom_paths.clone());
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -364,6 +365,8 @@ where
                                         .pinned_packages
                                         .iter()
                                         .any(|p| p.eq_ignore_ascii_case(&u.package_id))
+                                    && !(settings.auto_ignore_self_updaters
+                                        && altair_pm::is_known_self_updating_id(&u.package_id))
                             })
                             .collect();
                         if actionable.is_empty() {
@@ -408,6 +411,8 @@ where
                                         .pinned_packages
                                         .iter()
                                         .any(|p| p.eq_ignore_ascii_case(&u.package_id))
+                                    && !(settings.auto_ignore_self_updaters
+                                        && altair_pm::is_known_self_updating_id(&u.package_id))
                             })
                             .map(|u| u.package_id)
                             .collect(),
@@ -431,6 +436,9 @@ where
                 let mut last_err_code = 1;
                 for id in targets {
                     println!("Updating {id}...");
+                    let eff = settings.effective_package_options(&id);
+                    let snap = (eff.no_desktop_shortcut || eff.no_start_menu_shortcuts)
+                        .then(altair_pm::capture_shortcut_snapshot);
                     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
                     tokio::spawn(async move {
                         while let Some(ev) = rx.recv().await {
@@ -439,8 +447,20 @@ where
                             }
                         }
                     });
-                    match wg.upgrade(&id, tx).await {
-                        Ok(()) => succeeded += 1,
+                    match wg
+                        .upgrade_with_options(&id, eff.scope, false, eff.interactive, tx)
+                        .await
+                    {
+                        Ok(()) => {
+                            if let Some(s) = snap {
+                                let _ = altair_pm::prune_new_shortcuts(
+                                    &s,
+                                    eff.no_desktop_shortcut,
+                                    eff.no_start_menu_shortcuts,
+                                );
+                            }
+                            succeeded += 1;
+                        }
                         Err(err) => {
                             eprintln!("Failed to update {id}: {}", concise_error(&err));
                             last_err_code = exit_code_for_error(&err);

@@ -15,7 +15,9 @@ pub mod registry;
 pub mod scheduler;
 pub mod scoop;
 pub mod self_update;
+pub mod shortcuts_guard;
 pub mod startup;
+pub mod tool_paths;
 pub mod windows_startup;
 pub mod winget;
 
@@ -34,7 +36,11 @@ pub use deps::{
 };
 pub use elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
-pub use github::{GitHubReleaseAsset, GitHubReleaseInfo, fetch_latest_release, pick_windows_asset};
+pub use github::{
+    GitHubReleaseAsset, GitHubReleaseInfo, extract_sha256_from_release_body, fetch_latest_release,
+    find_checksum_asset, parse_winget_installer_sha256, pick_windows_asset,
+    resolve_release_asset_sha256,
+};
 pub use guards::{
     GuardBlock, GuardStatus, evaluate_guards, evaluate_guards_with_signals, is_app_running,
     is_in_quiet_hours, running_process_names,
@@ -53,10 +59,18 @@ pub use self_update::{
     parse_semver, parse_semver_tuple, parse_sha256sums_for, pick_self_update_asset,
     validate_release_asset_url, verify_sha256_bytes,
 };
+pub use shortcuts_guard::{
+    ShortcutSnapshot, capture_shortcut_snapshot, diff_new_shortcuts, prune_new_shortcuts,
+};
 pub use startup::{
     build_run_command, is_launch_at_login_registered, is_running_elevated,
     is_startup_approved_bytes_enabled, launch_installed_app, relaunch_as_admin,
     sync_launch_at_login,
+};
+pub use tool_paths::{
+    ToolId, get_tool_custom_paths, read_fresh_windows_env, resolve_choco_program,
+    resolve_scoop_roots, resolve_tool_candidates, resolve_winget_program, set_tool_custom_paths,
+    system_locale_tag,
 };
 pub use windows_startup::{
     StartupAppEntry, StartupLocation, encode_startup_approved_bytes, list_startup_apps,
@@ -82,6 +96,40 @@ fn strip_trailing_version_norm(name: &str) -> String {
         }
     }
     normalize_app_name(&tokens.join(" "))
+}
+
+/// Returns `true` when `package_id` matches a known self-updating desktop app.
+pub fn is_known_self_updating_id(package_id: &str) -> bool {
+    let lower = package_id.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "discord.discord"
+            | "discord.discord.ptb"
+            | "discord.discord.canary"
+            | "vencord.vesktop"
+            | "microsoft.visualstudiocode"
+            | "microsoft.visualstudiocode.insiders"
+            | "vscodium.vscodium"
+            | "anysphere.cursor"
+            | "google.chrome"
+            | "microsoft.edge"
+            | "brave.brave"
+            | "mozilla.firefox"
+            | "spotify.spotify"
+            | "slacktechnologies.slack"
+            | "zoom.zoom"
+            | "microsoft.teams"
+            | "valve.steam"
+            | "telegram.telegramdesktop"
+            | "obsidian.obsidian"
+            | "notion.notion"
+            | "figma.figma"
+            | "postman.postman"
+            | "agilebits.1password"
+            | "dropbox.dropbox"
+            | "github.githubdesktop"
+            | "epicgames.epicgameslauncher"
+    )
 }
 
 /// Merges Registry ARP entries with `winget list`, `winget upgrade`, and curated catalog adoption matching.
@@ -166,9 +214,12 @@ pub fn merge_installed_inventory(
             if let Some(upd) = updates_by_id.get(&wg_id) {
                 app.available_version = Some(upd.available_version.clone());
             }
+            if is_known_self_updating_id(&wg_id) {
+                app.is_self_updating = true;
+            }
             if let Some(cat) = catalog_by_winget.get(&wg_id) {
                 app.catalog_slug = Some(cat.slug.clone());
-                app.is_self_updating = cat.self_updating;
+                app.is_self_updating = app.is_self_updating || cat.self_updating;
                 if app.publisher.is_empty() {
                     app.publisher = cat.publisher.clone();
                 }
@@ -176,7 +227,12 @@ pub fn merge_installed_inventory(
         } else if let Some(cat) = catalog_by_norm_name.get(&norm) {
             app.catalog_slug = Some(cat.slug.clone());
             app.winget_id = cat.sources.winget.clone();
-            app.is_self_updating = cat.self_updating;
+            app.is_self_updating = cat.self_updating
+                || cat
+                    .sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(is_known_self_updating_id);
             if app.publisher.is_empty() {
                 app.publisher = cat.publisher.clone();
             }
@@ -193,7 +249,12 @@ pub fn merge_installed_inventory(
         if let Some(cat) = catalog_by_norm_name.get(&norm) {
             reg.catalog_slug = Some(cat.slug.clone());
             reg.winget_id = cat.sources.winget.clone();
-            reg.is_self_updating = cat.self_updating;
+            reg.is_self_updating = cat.self_updating
+                || cat
+                    .sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(is_known_self_updating_id);
         }
         merged.push(reg);
     }

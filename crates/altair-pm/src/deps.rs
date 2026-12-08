@@ -1,6 +1,11 @@
 use crate::elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
 use crate::startup::is_running_elevated;
+use crate::tool_paths::{
+    ToolId, get_tool_custom_paths, read_fresh_windows_env, resolve_tool_candidates,
+    resolve_winget_program,
+};
 use anyhow::{Context, Result, anyhow};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::process::Command;
@@ -52,6 +57,16 @@ impl PackageManagerKind {
 
     pub const fn is_core_dependency(self) -> bool {
         matches!(self, Self::Winget)
+    }
+
+    pub const fn tool_id(self) -> ToolId {
+        match self {
+            Self::Winget => ToolId::Winget,
+            Self::PowerShell7 => ToolId::PowerShell7,
+            Self::Scoop => ToolId::Scoop,
+            Self::Chocolatey => ToolId::Chocolatey,
+            Self::Git => ToolId::Git,
+        }
     }
 
     pub const fn description(self) -> &'static str {
@@ -151,31 +166,30 @@ pub fn parse_pm_version_output(kind: PackageManagerKind, raw: &str) -> Option<St
     None
 }
 
-async fn resolve_exe_path(candidate: &str) -> Option<PathBuf> {
-    let mut cmd = Command::new("where.exe");
-    cmd.arg(candidate)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd.output().await.ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .map(PathBuf::from)
-}
-
-async fn probe_command_version(
-    program: &str,
+async fn probe_single_candidate(
+    program: &std::path::Path,
     args: &[&str],
-    via_cmd: bool,
+    fresh_path: Option<&str>,
 ) -> Option<(String, Option<PathBuf>)> {
-    let mut cmd = if via_cmd {
+    let ext = program
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut cmd = if ext == "ps1" {
+        let ps_exe = crate::powershell::resolve_powershell_exe(true);
+        let mut c = Command::new(ps_exe);
+        c.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(program)
+        .args(args);
+        c
+    } else if ext == "cmd" || ext == "bat" {
         let mut c = Command::new("cmd");
         c.arg("/C").arg(program).args(args);
         c
@@ -184,6 +198,12 @@ async fn probe_command_version(
         c.args(args);
         c
     };
+
+    if let Some(p) = fresh_path
+        && !p.is_empty()
+    {
+        cmd.env("PATH", p);
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -201,14 +221,43 @@ async fn probe_command_version(
     } else {
         stdout
     };
-    let path = resolve_exe_path(program).await;
-    Some((combined, path))
+    Some((combined, Some(program.to_path_buf())))
 }
 
-/// Checks system availability and versions for WinGet, Scoop, Chocolatey, and Git concurrently.
+async fn probe_tool_candidates(
+    tool: ToolId,
+    fallback_name: &str,
+    args: &[&str],
+    custom: &altair_core::ToolCustomPaths,
+    env: &HashMap<String, String>,
+) -> Option<(String, Option<PathBuf>)> {
+    let fresh_path = env.get("PATH").map(String::as_str);
+    let candidates = resolve_tool_candidates(tool, custom, env);
+    for cand in &candidates {
+        if let Some(found) = probe_single_candidate(cand, args, fresh_path).await {
+            return Some(found);
+        }
+    }
+    // Final fallback: bare command name (honoring refreshed Registry PATH)
+    let fallback_path = std::path::Path::new(fallback_name);
+    if let Some((out, _)) = probe_single_candidate(fallback_path, args, fresh_path).await {
+        return Some((out, candidates.into_iter().next()));
+    }
+    None
+}
+
+/// Checks system availability and versions for WinGet, PowerShell 7, Scoop, Chocolatey, and Git
+/// concurrently using custom overrides, refreshed Windows Registry `PATH`, and canonical paths.
 pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
+    let custom = get_tool_custom_paths();
+    let env = tokio::task::spawn_blocking(read_fresh_windows_env)
+        .await
+        .unwrap_or_default();
+
     let winget_fut = async {
-        if let Some((out, path)) = probe_command_version("winget", &["--version"], false).await {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Winget, "winget", &["--version"], &custom, &env).await
+        {
             let version = parse_pm_version_output(PackageManagerKind::Winget, &out);
             PackageManagerStatus {
                 kind: PackageManagerKind::Winget,
@@ -223,36 +272,21 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 installed: false,
                 version: None,
                 exe_path: None,
-                note: "Missing! Click Install to install Microsoft App Installer (WinGet)."
-                    .to_string(),
+                note: "Missing! Click Install or Browse to locate winget.exe.".to_string(),
             }
         }
     };
 
     let scoop_fut = async {
-        let mut shim_path = None;
-        if let Ok(profile) = std::env::var("USERPROFILE") {
-            let shim = PathBuf::from(profile)
-                .join("scoop")
-                .join("shims")
-                .join("scoop.cmd");
-            if shim.exists() {
-                shim_path = Some(shim);
-            }
-        }
-        let cmd_target = shim_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "scoop".to_string());
-        if let Some((out, resolved)) =
-            probe_command_version(&cmd_target, &["--version"], true).await
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Scoop, "scoop.cmd", &["--version"], &custom, &env).await
         {
             let version = parse_pm_version_output(PackageManagerKind::Scoop, &out);
             PackageManagerStatus {
                 kind: PackageManagerKind::Scoop,
                 installed: true,
                 version,
-                exe_path: shim_path.or(resolved),
+                exe_path: path,
                 note: "Installed (portable user-space apps).".to_string(),
             }
         } else {
@@ -261,13 +295,15 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 installed: false,
                 version: None,
                 exe_path: None,
-                note: "Optional — install for non-admin portable utilities.".to_string(),
+                note: "Optional — install or Browse to scoop.ps1 / scoop.cmd.".to_string(),
             }
         }
     };
 
     let choco_fut = async {
-        if let Some((out, path)) = probe_command_version("choco", &["--version"], false).await {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Chocolatey, "choco", &["--version"], &custom, &env).await
+        {
             let version = parse_pm_version_output(PackageManagerKind::Chocolatey, &out);
             PackageManagerStatus {
                 kind: PackageManagerKind::Chocolatey,
@@ -282,14 +318,15 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 installed: false,
                 version: None,
                 exe_path: None,
-                note: "Optional — install for legacy/enterprise packages (requires UAC)."
-                    .to_string(),
+                note: "Optional — install or Browse to locate choco.exe.".to_string(),
             }
         }
     };
 
     let git_fut = async {
-        if let Some((out, path)) = probe_command_version("git", &["--version"], false).await {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Git, "git", &["--version"], &custom, &env).await
+        {
             let version = parse_pm_version_output(PackageManagerKind::Git, &out);
             PackageManagerStatus {
                 kind: PackageManagerKind::Git,
@@ -310,16 +347,15 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
     };
 
     let pwsh_fut = async {
-        let target = crate::powershell::find_pwsh7_path()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "pwsh".to_string());
-        if let Some((out, path)) = probe_command_version(&target, &["--version"], false).await {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::PowerShell7, "pwsh", &["--version"], &custom, &env).await
+        {
             let version = parse_pm_version_output(PackageManagerKind::PowerShell7, &out);
             PackageManagerStatus {
                 kind: PackageManagerKind::PowerShell7,
                 installed: true,
                 version,
-                exe_path: path.or_else(crate::powershell::find_pwsh7_path),
+                exe_path: path,
                 note: "Installed (preferred over legacy Windows PowerShell 5.1).".to_string(),
             }
         } else {
@@ -456,8 +492,9 @@ pub async fn install_or_update_package_manager(
         }
         PackageManagerKind::PowerShell7 => {
             let verb = if is_update { "upgrade" } else { "install" };
+            let wg_exe = resolve_winget_program();
             if run_quiet_command(
-                "winget",
+                &wg_exe,
                 &[
                     verb,
                     "--id",
@@ -546,8 +583,9 @@ pub async fn install_or_update_package_manager(
         }
         PackageManagerKind::Git => {
             let verb = if is_update { "upgrade" } else { "install" };
+            let wg_exe = resolve_winget_program();
             if run_quiet_command(
-                "winget",
+                &wg_exe,
                 &[
                     verb,
                     "--id",

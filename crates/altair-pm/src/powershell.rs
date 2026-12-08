@@ -28,31 +28,19 @@ pub fn resolve_powershell_exe(prefer_pwsh7: bool) -> String {
     }
 }
 
-/// Locates an installed PowerShell 7 (`pwsh.exe`) binary without spawning subprocesses.
+/// Locates an installed PowerShell 7 (`pwsh.exe`) binary honoring custom tool overrides,
+/// fresh Windows Registry `PATH`, and standard installation folders.
 #[cfg(windows)]
 pub fn find_pwsh7_path() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            candidates.push(dir.join("pwsh.exe"));
-        }
-    }
-    if let Ok(pf) = std::env::var("ProgramFiles") {
-        let base = PathBuf::from(pf).join("PowerShell");
-        candidates.push(base.join("7").join("pwsh.exe"));
-        candidates.push(base.join("7-preview").join("pwsh.exe"));
-    }
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        candidates.push(
-            PathBuf::from(local)
-                .join("Microsoft")
-                .join("WindowsApps")
-                .join("pwsh.exe"),
-        );
-    }
-
-    candidates.into_iter().find(|p| p.is_file())
+    let custom = crate::tool_paths::get_tool_custom_paths();
+    let env = crate::tool_paths::read_fresh_windows_env();
+    crate::tool_paths::resolve_tool_candidates(
+        crate::tool_paths::ToolId::PowerShell7,
+        &custom,
+        &env,
+    )
+    .into_iter()
+    .next()
 }
 
 #[cfg(not(windows))]

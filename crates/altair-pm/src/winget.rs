@@ -186,7 +186,8 @@ impl WingetProvider {
         if trimmed.len() < 2 {
             return Ok(Vec::new());
         }
-        let mut cmd = Command::new("winget");
+        let wg_exe = crate::tool_paths::resolve_winget_program();
+        let mut cmd = Command::new(&wg_exe);
         cmd.args([
             "search",
             "--query",
@@ -254,7 +255,8 @@ impl WingetProvider {
     }
 
     async fn run_capture(args: &[&str]) -> Result<String> {
-        let mut cmd = Command::new("winget");
+        let wg_exe = crate::tool_paths::resolve_winget_program();
+        let mut cmd = Command::new(&wg_exe);
         cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -298,7 +300,8 @@ impl WingetProvider {
             )))
             .await;
 
-        let mut cmd = Command::new("winget");
+        let wg_exe = crate::tool_paths::resolve_winget_program();
+        let mut cmd = Command::new(&wg_exe);
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

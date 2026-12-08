@@ -2,9 +2,9 @@ use crate::toasts::ToastItem;
 use altair_catalog::{CatalogDb, CatalogStats};
 use altair_core::{
     AltairBundle, AltairSettings, AltairThemeDef, AppMedia, AppPaths, AuditCategory, AuditLevel,
-    AuditLogEntry, BadgeKind, BundleAppEntry, CatalogApp, CatalogSort, Category, InstallScope,
-    InstalledApp, PackageSourceKind, PackageSources, QueueAutoClearScope, QueueTask, QueueTaskKind,
-    QueueTaskStatus, StarterPack, load_audit_entries, load_custom_packs,
+    AuditLogEntry, BadgeKind, BundleAppEntry, CatalogApp, CatalogSort, Category, FluentValue,
+    InstallScope, InstalledApp, Localizer, PackageSourceKind, PackageSources, QueueAutoClearScope,
+    QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack, load_audit_entries, load_custom_packs,
 };
 use altair_pm::{
     GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, SelfUpdateRelease,
@@ -55,17 +55,6 @@ impl SettingsTab {
             Self::LogsQueue,
             Self::Shortcuts,
         ]
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::General => "General & Tray",
-            Self::Appearance => "Appearance",
-            Self::UpdatesGuards => "Updates & Guards",
-            Self::PackagesHooks => "Packages & Dependencies",
-            Self::LogsQueue => "Logs & Queue",
-            Self::Shortcuts => "Shortcuts",
-        }
     }
 
     pub const fn hint(self) -> &'static str {
@@ -238,6 +227,8 @@ pub enum ShortcutAction {
 pub struct AltairState {
     pub paths: AppPaths,
     pub settings: AltairSettings,
+    pub os_locale: Option<String>,
+    pub localizer: Localizer,
     pub db: Arc<Mutex<CatalogDb>>,
     pub themes: Vec<AltairThemeDef>,
     pub runtime: Arc<tokio::runtime::Runtime>,
@@ -265,6 +256,7 @@ pub struct AltairState {
     // App Detail & Updates UI state
     pub detail_tab: AppDetailTab,
     pub release_notes: HashMap<String, GitHubReleaseInfo>,
+    pub release_sha256: HashMap<String, (String, String)>,
     pub loading_release: Option<String>,
     pub available_versions: HashMap<String, Vec<String>>,
     pub loading_versions: Option<String>,
@@ -301,6 +293,9 @@ pub struct AltairState {
     pub last_auto_check_at: Option<DateTime<Utc>>,
     pub library_filter: LibraryFilter,
     pub selected_library_ids: HashSet<String>,
+    pub selected_catalog_slugs: HashSet<String>,
+    pub selected_update_ids: HashSet<String>,
+    pub selected_startup_ids: HashSet<String>,
     pub scanning_inventory: bool,
     pub syncing_index: bool,
     pub searching_winget: bool,
@@ -453,10 +448,18 @@ impl AltairState {
         let running_processes = altair_pm::running_process_names();
         let audit_logs = load_audit_entries(&paths.audit_log_path());
         let next_audit_id = audit_logs.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        let os_locale = altair_pm::system_locale_tag();
+        let localizer = Localizer::new(
+            settings.language.as_deref(),
+            os_locale.as_deref(),
+            Some(&paths.locales_dir()),
+        );
 
         Ok(Self {
             paths,
             settings,
+            os_locale,
+            localizer,
             db: Arc::new(Mutex::new(db)),
             themes,
             runtime,
@@ -478,6 +481,7 @@ impl AltairState {
             browse_raw_sources,
             detail_tab: AppDetailTab::Overview,
             release_notes: HashMap::new(),
+            release_sha256: HashMap::new(),
             loading_release: None,
             available_versions: HashMap::new(),
             loading_versions: None,
@@ -512,6 +516,9 @@ impl AltairState {
             last_auto_check_at: None,
             library_filter: LibraryFilter::All,
             selected_library_ids: HashSet::new(),
+            selected_catalog_slugs: HashSet::new(),
+            selected_update_ids: HashSet::new(),
+            selected_startup_ids: HashSet::new(),
             scanning_inventory: false,
             syncing_index: false,
             searching_winget: false,
@@ -547,6 +554,25 @@ impl AltairState {
             queue_paused: false,
             download_semaphore,
         })
+    }
+
+    /// Translates `key` via the loaded Fluent localization bundle with automatic `en-US` fallback.
+    pub fn t(&self, key: &str) -> String {
+        self.localizer.t(key)
+    }
+
+    /// Translates `key` with named Fluent parameters (`{ $var }`).
+    pub fn tf<'a>(&self, key: &str, args: &[(&'a str, FluentValue<'a>)]) -> String {
+        self.localizer.tf(key, args)
+    }
+
+    /// Reloads embedded and external `.ftl` translations using the current language setting.
+    pub fn reload_localizer(&mut self) {
+        self.localizer = Localizer::new(
+            self.settings.language.as_deref(),
+            self.os_locale.as_deref(),
+            Some(&self.paths.locales_dir()),
+        );
     }
 
     /// Re-runs the SQLite FTS5 browse query with current filter state and merges live WinGet hits.
@@ -604,6 +630,15 @@ impl AltairState {
                     self.browse_results.push(live.clone());
                 }
             }
+        }
+
+        if !self.settings.show_installed_on_browse {
+            self.browse_results.retain(|app| {
+                !self
+                    .installed
+                    .iter()
+                    .any(|inst| catalog_app_matches_installed(app, inst))
+            });
         }
     }
 
@@ -689,20 +724,9 @@ impl AltairState {
 
     /// Finds an installed entry matching a `CatalogApp` by slug or WinGet ID.
     pub fn find_installed_for_app(&self, app: &CatalogApp) -> Option<&InstalledApp> {
-        let wg_lower = app.sources.winget.as_deref().map(str::to_ascii_lowercase);
-        self.installed.iter().find(|inst| {
-            inst.catalog_slug.as_deref() == Some(app.slug.as_str())
-                || (wg_lower.is_some()
-                    && inst.winget_id.as_deref().map(str::to_ascii_lowercase) == wg_lower)
-                || (app.sources.scoop.is_some()
-                    && inst.source == PackageSourceKind::Scoop
-                    && Some(inst.id.as_str()) == app.sources.scoop.as_deref())
-                || (app.sources.choco.is_some()
-                    && inst.source == PackageSourceKind::Chocolatey
-                    && Some(inst.id.as_str()) == app.sources.choco.as_deref())
-                || inst.id.eq_ignore_ascii_case(&app.slug)
-                || installed_synthetic_slug(inst) == app.slug
-        })
+        self.installed
+            .iter()
+            .find(|inst| catalog_app_matches_installed(app, inst))
     }
 
     /// Finds an installed entry matching a package ID (`winget_id` or `id`).
@@ -718,6 +742,18 @@ impl AltairState {
     /// Total count of manually ignored packages and skipped specific versions.
     pub fn suppressed_updates_count(&self) -> usize {
         self.settings.ignored_packages.len() + self.settings.skipped_versions.len()
+    }
+
+    /// Count of installed self-updating apps that currently have a pending WinGet update
+    /// hidden because `auto_ignore_self_updaters` is enabled.
+    pub fn skipped_self_updaters_count(&self) -> usize {
+        if !self.settings.auto_ignore_self_updaters {
+            return 0;
+        }
+        self.installed
+            .iter()
+            .filter(|app| app.has_pending_update() && app.is_self_updating)
+            .count()
     }
 
     /// Returns any specifically skipped versions recorded for `pkg_id` (case-insensitive).
@@ -1176,6 +1212,21 @@ pub fn winget_hit_to_catalog_app(hit: WingetSearchHit) -> CatalogApp {
         popularity_score: 10,
         updated_at: None,
     }
+}
+
+fn catalog_app_matches_installed(app: &CatalogApp, inst: &InstalledApp) -> bool {
+    let wg_lower = app.sources.winget.as_deref().map(str::to_ascii_lowercase);
+    inst.catalog_slug.as_deref() == Some(app.slug.as_str())
+        || (wg_lower.is_some()
+            && inst.winget_id.as_deref().map(str::to_ascii_lowercase) == wg_lower)
+        || (app.sources.scoop.is_some()
+            && inst.source == PackageSourceKind::Scoop
+            && Some(inst.id.as_str()) == app.sources.scoop.as_deref())
+        || (app.sources.choco.is_some()
+            && inst.source == PackageSourceKind::Chocolatey
+            && Some(inst.id.as_str()) == app.sources.choco.as_deref())
+        || inst.id.eq_ignore_ascii_case(&app.slug)
+        || installed_synthetic_slug(inst) == app.slug
 }
 
 fn same_operation_lane(a: QueueTaskKind, b: QueueTaskKind) -> bool {

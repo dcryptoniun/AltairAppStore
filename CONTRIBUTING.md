@@ -66,6 +66,20 @@ To propose a new curated application (recommended 1-PR path via [**dcryptoniun/a
 
 Drop a `.toml` file in `assets/themes/` following the schema in `altair-midnight.toml` and run `cargo test -p altair-app` to validate all hex color values.
 
+## Translating Altair UI (`assets/locales/`)
+
+Altair uses [Project Fluent](https://projectfluent.org/) (`fluent-bundle`) with `assets/locales/en-US/main.ftl` as the canonical source of truth:
+
+1. Copy `assets/locales/en-US/main.ftl` to `assets/locales/<BCP47-tag>/main.ftl` (e.g., `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) or submit requests via the **Translation** issue template.
+2. Keep every Fluent variable placeholder (`{ $count }`, `{ $version }`, `{ $query }`) intact while translating human-facing strings cleanly. Missing keys fall back automatically to `en-US` at runtime.
+3. Validate syntax and coverage against `en-US` before opening a PR:
+
+```powershell
+python .github/scripts/i18n_check.py --strict
+```
+
+4. You can also test translations live without recompiling by dropping `<tag>/main.ftl` inside Altair's data `locales/` folder (**Settings → General → Open Locales Folder** → **Reload Translations**).
+
 ## Pull Request Process
 
 1. Create a descriptive branch (`feat/...`, `fix/...`, `catalog/...`).

@@ -3471,3 +3471,305 @@ scoop = "main/croc"
 choco = "croc"
 github_repo = "schollz/croc"
 portable_available = true
+
+# ── ArtCraft / Storytold Rust Creative & Productivity Suite ───────────────────
+
+[[apps]]
+slug = "photocraft"
+name = "PhotoCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source raster photo editor written from scratch in pure Rust with GPU layers and ICC color."
+description = "Clean-room GPU-accelerated photo and image editor supporting PSD/RAW workflows, black point compensation, soft proofing, and non-destructive adjustments."
+categories = ["design", "media", "foss-gems"]
+tags = ["photo-editor", "raster", "layers", "icc", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/photocraft"
+repository = "https://github.com/storytold/photocraft"
+version = "0.24.2"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 91
+
+[apps.sources]
+winget = "ArtCraft.PhotoCraft"
+github_repo = "storytold/photocraft"
+portable_available = true
+
+[[apps]]
+slug = "lightcraft"
+name = "LightCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source non-destructive RAW photo developer & darkroom written in pure Rust."
+description = "Scene-referred wide-gamut 32-bit float darkroom for non-destructive exposure, tone curves, highlights, shadows, and clean filmic color grading."
+categories = ["design", "media", "foss-gems"]
+tags = ["raw", "photo-editor", "darkroom", "32-bit", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/lightcraft"
+repository = "https://github.com/storytold/lightcraft"
+version = "0.22.0"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "ArtCraft.LightCraft"
+github_repo = "storytold/lightcraft"
+portable_available = false
+
+[[apps]]
+slug = "vectorcraft"
+name = "VectorCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source vector illustration and Bezier graphics tool written from scratch in pure Rust."
+description = "Precision vector illustration studio featuring SVG/PDF support, boolean path operations, artboards, gradients, and crisp GPU viewport rendering."
+categories = ["design", "foss-gems"]
+tags = ["vector", "illustration", "svg", "bezier", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/vectorcraft"
+repository = "https://github.com/storytold/vectorcraft"
+version = "0.25.3"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 85
+
+[apps.sources]
+winget = "ArtCraft.VectorCraft"
+github_repo = "storytold/vectorcraft"
+portable_available = true
+
+[[apps]]
+slug = "texturecraft"
+name = "TextureCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source procedural PBR texture and surface authoring tool written in pure Rust."
+description = "Author tileable textures, height/normal/roughness PBR maps, and procedural 3D materials without subscriptions."
+categories = ["design", "gaming"]
+tags = ["textures", "pbr", "3d", "procedural", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/texturecraft"
+repository = "https://github.com/storytold/texturecraft"
+version = "0.7.1"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 78
+
+[apps.sources]
+winget = "ArtCraft.TextureCraft"
+github_repo = "storytold/texturecraft"
+portable_available = true
+
+[[apps]]
+slug = "materialcraft"
+name = "MaterialCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source node-based PBR material designer written from scratch in pure Rust."
+description = "Create realistic node-graph shaders, layered PBR maps, and real-time material previews for games and 3D scenes."
+categories = ["design", "gaming"]
+tags = ["materials", "pbr", "node-graph", "shader", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/materialcraft"
+repository = "https://github.com/storytold/materialcraft"
+version = "0.5.0"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 77
+
+[apps.sources]
+winget = "ArtCraft.MaterialCraft"
+github_repo = "storytold/materialcraft"
+portable_available = true
+
+[[apps]]
+slug = "filmcraft"
+name = "FilmCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source nonlinear video editor written from scratch in pure Rust."
+description = "Fast GPU-backed NLE timeline editor for multi-track video/audio editing, keyframing, color grading, and high-bitrate export."
+categories = ["media", "design", "foss-gems"]
+tags = ["video-editor", "nle", "timeline", "color-grading", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/filmcraft"
+repository = "https://github.com/storytold/filmcraft"
+version = "0.21.1"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "ArtCraft.FilmCraft"
+github_repo = "storytold/filmcraft"
+portable_available = true
+
+[[apps]]
+slug = "effectcraft"
+name = "EffectCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source motion graphics and node/layer compositing tool written in pure Rust."
+description = "Keyframed motion graphics, visual effects compositing, masks, blurs, and GPU-accelerated shader effects."
+categories = ["media", "design"]
+tags = ["vfx", "compositing", "motion-graphics", "keyframes", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/effectcraft"
+repository = "https://github.com/storytold/effectcraft"
+version = "0.26.0"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 81
+
+[apps.sources]
+winget = "ArtCraft.EffectCraft"
+github_repo = "storytold/effectcraft"
+portable_available = false
+
+[[apps]]
+slug = "cadcraft"
+name = "CADCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source clean-room 2D/parametric CAD drafting application written in pure Rust."
+description = "Precision DXF/DWG compatible CAD drafting featuring object snaps, layers, parametric constraints, dimensions, hatching, blocks, and PDF/SVG plotting."
+categories = ["design", "developer", "foss-gems"]
+tags = ["cad", "drafting", "dxf", "dwg", "2d", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/storytold/cadcraft"
+repository = "https://github.com/storytold/cadcraft"
+version = "0.21.0"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 83
+
+[apps.sources]
+winget = "ArtCraft.CadCraft"
+github_repo = "storytold/cadcraft"
+portable_available = false
+
+[[apps]]
+slug = "wordcraft"
+name = "WordCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source clean-room word processor written from scratch in pure Rust."
+description = "Fast local document editor supporting rich typography, DOCX round-tripping, styles, headers/footers, and print-ready PDF export."
+categories = ["productivity", "foss-gems"]
+tags = ["word-processor", "documents", "docx", "writing", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry", "portable"]
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/storytold/wordcraft"
+repository = "https://github.com/storytold/wordcraft"
+version = "0.20.2"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 82
+
+[apps.sources]
+winget = "ArtCraft.WordCraft"
+github_repo = "storytold/wordcraft"
+portable_available = true
+
+[[apps]]
+slug = "gridcraft"
+name = "GridCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source clean-room spreadsheet application written in pure Rust."
+description = "XLSX/CSV compatible spreadsheet engine with 500+ worksheet functions, dynamic arrays, PivotTables, 17 chart types, and virtualized scrolling."
+categories = ["productivity", "foss-gems"]
+tags = ["spreadsheet", "xlsx", "formulas", "charts", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/storytold/gridcraft"
+repository = "https://github.com/storytold/gridcraft"
+version = "0.20.0"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 83
+
+[apps.sources]
+winget = "ArtCraft.GridCraft"
+github_repo = "storytold/gridcraft"
+portable_available = false
+
+[[apps]]
+slug = "deckcraft"
+name = "DeckCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source presentation & slide deck editor written from scratch in pure Rust."
+description = "Craft crisp slide decks with master layouts, vector shapes, presenter notes, transitions, and PPTX/PDF interoperability."
+categories = ["productivity", "design"]
+tags = ["presentations", "slides", "pptx", "keynote", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://github.com/storytold/deckcraft"
+repository = "https://github.com/storytold/deckcraft"
+version = "0.20.0"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 79
+
+[apps.sources]
+winget = "ArtCraft.DeckCraft"
+github_repo = "storytold/deckcraft"
+portable_available = false
+
+[[apps]]
+slug = "pdfcraft"
+name = "PdfCraft"
+publisher = "Learning Machines LLC"
+summary = "Open-source PDF reader and editor written from scratch in pure Rust."
+description = "Fast PDF viewer and editor with kerning/ligature fidelity, RTL & vertical CJK text rendering, annotations, blend modes, and clean export."
+categories = ["productivity", "utilities", "foss-gems"]
+tags = ["pdf", "reader", "editor", "annotations", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/pdfcraft"
+repository = "https://github.com/storytold/pdfcraft"
+version = "0.23.2"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 85
+
+[apps.sources]
+winget = "ArtCraft.PdfCraft"
+github_repo = "storytold/pdfcraft"
+portable_available = false
+
+[[apps]]
+slug = "craft-anything"
+name = "Craft Anything"
+publisher = "Learning Machines LLC"
+summary = "Open-source workspace to understand how any software works and craft your own."
+description = "Clean-room software analysis, specification extraction, and AI-assisted application rebuilding studio from ArtCraft."
+categories = ["developer", "ai", "utilities"]
+tags = ["reverse-engineering", "builder", "ai", "rust", "artcraft"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT OR Apache-2.0"
+homepage = "https://getartcraft.com/apps/craft-anything"
+repository = "https://github.com/storytold/craft-anything"
+version = "0.6.1"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 87
+
+[apps.sources]
+winget = "ArtCraft.CraftAnything"
+github_repo = "storytold/craft-anything"
+portable_available = false
+

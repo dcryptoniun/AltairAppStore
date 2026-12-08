@@ -3,7 +3,7 @@ use crate::components::{badge_pill, filter_chip_with_hint, sticky_page};
 use crate::state::{AltairState, StartupFilter};
 use altair_pm::StartupAppEntry;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -108,8 +108,86 @@ pub fn render_startup_section(
                             },
                         )
                     }),
-                ),
-        );
+                )
+                .when(!entries.is_empty(), |this| {
+                    let v_sel_vis = view.clone();
+                    let visible_ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+                    this.child(
+                        Button::new("st-sel-visible")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Check)
+                            .label("Select Visible")
+                            .tooltip("Select all visible startup entries for batch enable/disable")
+                            .on_click(move |_, _, cx| {
+                                let ids = visible_ids.clone();
+                                v_sel_vis.update(cx, |app, cx| {
+                                    for id in ids {
+                                        app.state.selected_startup_ids.insert(id);
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                }),
+        )
+        .when(!state.selected_startup_ids.is_empty(), |this| {
+            let count = state.selected_startup_ids.len();
+            let v_en = view.clone();
+            let v_dis = view.clone();
+            let v_clr = view.clone();
+            this.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().primary.opacity(0.45))
+                    .child(badge_pill(
+                        &format!("{count} selected"),
+                        cx.theme().primary,
+                        cx.theme().primary.opacity(0.16),
+                    ))
+                    .child(
+                        Button::new("st-sel-enable")
+                            .primary()
+                            .xsmall()
+                            .label("Enable Selected")
+                            .on_click(move |_, _, cx| {
+                                v_en.update(cx, |app, cx| {
+                                    app.set_selected_startup_enabled(true, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("st-sel-disable")
+                            .outline()
+                            .xsmall()
+                            .label("Disable Selected")
+                            .on_click(move |_, _, cx| {
+                                v_dis.update(cx, |app, cx| {
+                                    app.set_selected_startup_enabled(false, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("st-sel-clr")
+                            .ghost()
+                            .xsmall()
+                            .label("Clear")
+                            .on_click(move |_, _, cx| {
+                                v_clr.update(cx, |app, cx| {
+                                    app.state.selected_startup_ids.clear();
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            )
+        });
 
     let body = if entries.is_empty() {
         div()
@@ -129,19 +207,49 @@ pub fn render_startup_section(
             .children(entries.into_iter().enumerate().map(|(idx, entry)| {
                 let cloned = entry.clone();
                 let next_enabled = !entry.enabled;
+                let is_selected = state.selected_startup_ids.contains(&entry.id);
+                let id_sel = entry.id.clone();
+                let v_sel = view.clone();
                 let v_toggle = view.clone();
                 div()
                     .px_4()
                     .py_3()
                     .rounded(px(10.0))
-                    .bg(cx.theme().popover)
+                    .bg(if is_selected {
+                        cx.theme().secondary
+                    } else {
+                        cx.theme().popover
+                    })
                     .border_1()
-                    .border_color(cx.theme().border)
+                    .border_color(if is_selected {
+                        cx.theme().primary.opacity(0.6)
+                    } else {
+                        cx.theme().border
+                    })
                     .child(
                         h_flex()
                             .justify_between()
                             .items_center()
                             .gap_3()
+                            .child(
+                                Button::new(SharedString::from(format!("st-chk-{idx}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(if is_selected {
+                                        IconName::Check
+                                    } else {
+                                        IconName::Square
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        let id = id_sel.clone();
+                                        v_sel.update(cx, |app, cx| {
+                                            if !app.state.selected_startup_ids.remove(&id) {
+                                                app.state.selected_startup_ids.insert(id);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
                             .child(
                                 v_flex()
                                     .flex_1()

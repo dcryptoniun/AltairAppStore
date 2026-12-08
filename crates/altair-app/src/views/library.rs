@@ -568,6 +568,19 @@ fn render_library_row(
                                         cx.theme().secondary,
                                     ))
                                 })
+                                .when(has_upd, |this| {
+                                    let inst_v = if app.installed_version.is_empty() {
+                                        "?"
+                                    } else {
+                                        &app.installed_version
+                                    };
+                                    let avail_v = app.available_version.as_deref().unwrap_or("");
+                                    this.child(badge_pill(
+                                        &format!("Update: v{inst_v} → v{avail_v}"),
+                                        cx.theme().accent,
+                                        cx.theme().accent.opacity(0.16),
+                                    ))
+                                })
                                 .when(app.is_pinned, |this| {
                                     this.child(badge_pill(
                                         "Pinned",
@@ -602,20 +615,28 @@ fn render_library_row(
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .truncate()
-                                .child(format!(
-                                    "{} • v{} • {}",
-                                    if app.publisher.is_empty() {
+                                .child({
+                                    let pub_str = if app.publisher.is_empty() {
                                         "Unknown publisher"
                                     } else {
                                         &app.publisher
-                                    },
-                                    if app.installed_version.is_empty() {
+                                    };
+                                    let inst_v = if app.installed_version.is_empty() {
                                         "—"
                                     } else {
                                         &app.installed_version
-                                    },
-                                    app.winget_id.as_deref().unwrap_or(&app.id)
-                                )),
+                                    };
+                                    let id_str = app.winget_id.as_deref().unwrap_or(&app.id);
+                                    if has_upd {
+                                        let avail_v =
+                                            app.available_version.as_deref().unwrap_or("—");
+                                        format!(
+                                            "{pub_str} • Installed: v{inst_v} • Update: v{avail_v} • {id_str}"
+                                        )
+                                    } else {
+                                        format!("{pub_str} • Installed: v{inst_v} • {id_str}")
+                                    }
+                                }),
                         ),
                 )
                 .child(
@@ -637,12 +658,19 @@ fn render_library_row(
                         .when(active_task.is_none() && has_upd, |this| {
                             let id = key_upd.clone();
                             let nm = name_upd.clone();
+                            let inst_v = if app.installed_version.is_empty() {
+                                "?"
+                            } else {
+                                &app.installed_version
+                            };
+                            let avail_v = app.available_version.as_deref().unwrap_or("");
                             this.child(
                                 Button::new(SharedString::from(format!("lib-upd-{key}")))
                                     .primary()
                                     .xsmall()
                                     .icon(IconName::ArrowUp)
-                                    .label("Update")
+                                    .label(format!("Update v{avail_v}"))
+                                    .tooltip(format!("Update from v{inst_v} to v{avail_v}"))
                                     .on_click(move |_, window, cx| {
                                         v_upd.update(cx, |this, cx| {
                                             this.enqueue_upgrade_raw(&nm, &id, src, window, cx)

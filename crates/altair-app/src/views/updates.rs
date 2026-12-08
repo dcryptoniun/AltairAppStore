@@ -7,6 +7,7 @@ use altair_core::{InstallScope, UpdateMode};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,12 +15,14 @@ use gpui_kit::*;
 /// Screen 5: Updates & Auto-Update Center.
 pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let updates = state.actionable_updates();
+    let skipped_self_count = state.skipped_self_updaters_count();
     let suppressed_count = state.suppressed_updates_count();
     let v_check = view.clone();
     let v_all = view.clone();
     let v_admin_all = view.clone();
     let v_guards = view.clone();
     let v_set = view.clone();
+    let v_skip_self = view.clone();
     let v_toggle_suppressed = view.clone();
     let can_elevate = !altair_pm::is_running_elevated();
     let failed_count = state.failed_tasks().len();
@@ -101,7 +104,29 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         }),
                                 )
                                 .when(!updates.is_empty(), |this| {
+                                    let v_sel_all = view.clone();
+                                    let all_keys: Vec<String> = updates
+                                        .iter()
+                                        .map(|a| a.winget_id.as_deref().unwrap_or(&a.id).to_string())
+                                        .collect();
                                     this.child(
+                                        Button::new("upd-sel-all")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Check)
+                                            .label("Select All")
+                                            .tooltip("Select all pending updates for batch update or ignore")
+                                            .on_click(move |_, _, cx| {
+                                                let keys = all_keys.clone();
+                                                v_sel_all.update(cx, |app, cx| {
+                                                    for k in keys {
+                                                        app.state.selected_update_ids.insert(k);
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    )
+                                    .child(
                                         Button::new("upd-all")
                                             .primary()
                                             .icon(IconName::ArrowUp)
@@ -176,7 +201,43 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     } else {
                                         cx.theme().warning.opacity(0.16)
                                     },
-                                )),
+                                ))
+                                .when(skipped_self_count > 0, |this| {
+                                    this.child(badge_pill(
+                                        &format!("{skipped_self_count} self-updater(s) skipped"),
+                                        cx.theme().muted_foreground,
+                                        cx.theme().secondary,
+                                    ))
+                                })
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(
+                                            Switch::new("upd-skip-self")
+                                                .checked(state.settings.auto_ignore_self_updaters)
+                                                .tooltip("Skip self-updating apps (Discord, VS Code, Chrome, etc.) in Updates & auto-updates")
+                                                .on_change(move |val, _, cx| {
+                                                    let enabled = *val;
+                                                    v_skip_self.update(cx, |app, cx| {
+                                                        app.state.settings.auto_ignore_self_updaters = enabled;
+                                                        app.state.save_settings();
+                                                        app.sync_tray_status();
+                                                        app.audit_setting_change(
+                                                            "Skip Self-Updating Apps",
+                                                            if enabled { "Enabled" } else { "Disabled" },
+                                                        );
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("Skip self-updating"),
+                                        ),
+                                ),
                         )
                         .child(
                             h_flex()
@@ -226,7 +287,68 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 ),
                         ),
                 ),
-        );
+        )
+        .when(!state.selected_update_ids.is_empty(), |this| {
+            let count = state.selected_update_ids.len();
+            let v_upd_sel = view.clone();
+            let v_ign_sel = view.clone();
+            let v_clr_sel = view.clone();
+            this.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().primary.opacity(0.45))
+                    .child(badge_pill(
+                        &format!("{count} selected"),
+                        cx.theme().primary,
+                        cx.theme().primary.opacity(0.16),
+                    ))
+                    .child(
+                        Button::new("upd-sel-run")
+                            .primary()
+                            .xsmall()
+                            .icon(IconName::ArrowUp)
+                            .label(format!("Update Selected ({count})"))
+                            .tooltip("Queue upgrades only for the checked updates")
+                            .on_click(move |_, window, cx| {
+                                v_upd_sel.update(cx, |app, cx| {
+                                    app.enqueue_selected_update_rows(window, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("upd-sel-ign")
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::EyeOff)
+                            .label("Ignore Selected")
+                            .tooltip("Ignore future update prompts for checked packages")
+                            .on_click(move |_, _, cx| {
+                                v_ign_sel.update(cx, |app, cx| {
+                                    app.ignore_selected_update_rows(cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("upd-sel-clr")
+                            .ghost()
+                            .xsmall()
+                            .label("Clear")
+                            .on_click(move |_, _, cx| {
+                                v_clr_sel.update(cx, |app, cx| {
+                                    app.state.selected_update_ids.clear();
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            )
+        });
 
     // Update rows (plus expandable Ignored / Skipped manager)
     let update_list = if updates.is_empty() {
@@ -305,14 +427,25 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 let expanded_notes = state.expanded_update_notes.contains(&pkg_id);
                 let notes_text = state.update_release_notes.get(&pkg_id).cloned();
                 let loading_notes = state.loading_update_notes.as_deref() == Some(&pkg_id);
+                let is_selected = state.selected_update_ids.contains(&pkg_id);
+                let pkg_chk = pkg_id.clone();
+                let v_chk = view.clone();
 
                 div()
                     .px_4()
                     .py_3()
                     .rounded(px(10.0))
-                    .bg(cx.theme().popover)
+                    .bg(if is_selected {
+                        cx.theme().secondary
+                    } else {
+                        cx.theme().popover
+                    })
                     .border_1()
-                    .border_color(cx.theme().border)
+                    .border_color(if is_selected {
+                        cx.theme().primary.opacity(0.6)
+                    } else {
+                        cx.theme().border
+                    })
                     .child(
                         v_flex()
                             .gap_2()
@@ -321,6 +454,34 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .justify_between()
                                     .items_center()
                                     .gap_3()
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "upd-chk-{pkg_id}"
+                                        )))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(if is_selected {
+                                            IconName::Check
+                                        } else {
+                                            IconName::Square
+                                        })
+                                        .tooltip(if is_selected {
+                                            "Deselect from batch updates"
+                                        } else {
+                                            "Select for batch update or ignore"
+                                        })
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                let k = pkg_chk.clone();
+                                                v_chk.update(cx, |app, cx| {
+                                                    if !app.state.selected_update_ids.remove(&k) {
+                                                        app.state.selected_update_ids.insert(k);
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ),
+                                    )
                                     .child(installed_app_icon_with_cache(
                                         &app.name, icon_path, 32.0,
                                     ))
@@ -352,8 +513,12 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                     )
                                                     .child(badge_pill(
                                                         &format!(
-                                                            "{} → {avail}",
-                                                            app.installed_version
+                                                            "v{} → v{avail}",
+                                                            if app.installed_version.is_empty() {
+                                                                "?"
+                                                            } else {
+                                                                &app.installed_version
+                                                            }
                                                         ),
                                                         cx.theme().accent,
                                                         cx.theme().accent.opacity(0.16),
@@ -404,8 +569,13 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                     .text_xs()
                                                     .text_color(cx.theme().muted_foreground)
                                                     .child(format!(
-                                                        "{pkg_id} • {}",
-                                                        src.display_name()
+                                                        "{pkg_id} • {} • Current: v{} • Update: v{avail}",
+                                                        src.display_name(),
+                                                        if app.installed_version.is_empty() {
+                                                            "?"
+                                                        } else {
+                                                            &app.installed_version
+                                                        }
                                                     )),
                                             )
                                     })
