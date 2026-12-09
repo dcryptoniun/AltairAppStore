@@ -1,9 +1,10 @@
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
-use altair_core::{AltairBundle, AltairSettings, AppPaths};
+use altair_core::{AltairBundle, AltairSettings, AppPaths, PackageSourceKind};
 use altair_pm::{
-    PackageProvider, ProviderError, WingetProvider, concise_error, export_powershell_bootstrap,
-    export_winget_import_json, merge_installed_inventory, scan_registry_installed_apps,
-    validate_package_identifier,
+    ChocoProvider, PackageProvider, PackageUpdateInfo, ProviderError, ScoopProvider,
+    WingetProvider, concise_error, export_powershell_bootstrap, export_winget_import_json,
+    merge_installed_inventory, scan_registry_installed_apps, validate_package_identifier,
+    validate_scoop_target,
 };
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -181,8 +182,8 @@ fn print_help() {
          \n\
          COMMANDS:\n\
            ui, launch                               Launch or foreground the Altair GUI window\n\
-           check                                    Check for pending WinGet updates\n\
-           sync [--url <manifest_url>]              Sync remote altair-catalog database\n\
+           check                                    Check for pending updates across enabled providers\n\
+           sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets\n\
            update [--all | --id <package_id>]       Run pending updates headlessly\n\
            export [--format toml|winget-json|ps1] [--out <file>]\n\
                                                     Export installed applications\n\
@@ -320,15 +321,24 @@ where
                     .or_else(|| settings.catalog_manifest_url.clone())
                     .unwrap_or_else(|| DEFAULT_CATALOG_MANIFEST_URL.to_string());
                 let http = build_cli_http_client(settings.proxy_url.as_deref());
-                match sync_catalog_into_db(
+                let outcome = sync_catalog_into_db(
                     &http,
                     &url,
                     settings.synced_catalog_version.as_deref(),
                     &db,
                     &paths.catalog_db_path(),
                 )
-                .await
-                {
+                .await;
+                if settings.enable_scoop && ScoopProvider::new().is_available().await {
+                    match ScoopProvider::refresh_buckets().await {
+                        Ok(()) => println!("Refreshed Scoop buckets."),
+                        Err(err) => eprintln!(
+                            "Warning: Scoop bucket refresh failed: {}",
+                            concise_error(&err)
+                        ),
+                    }
+                }
+                match outcome {
                     Ok(SyncOutcome::Updated { version, bytes }) => {
                         let mut updated = settings;
                         updated.synced_catalog_version = Some(version.clone());
@@ -350,71 +360,58 @@ where
                     }
                 }
             }
-            CliCommand::Check => {
-                let wg = WingetProvider;
-                match wg.list_updates().await {
-                    Ok(updates) => {
-                        let actionable: Vec<_> = updates
-                            .into_iter()
-                            .filter(|u| {
-                                !settings
-                                    .ignored_packages
-                                    .iter()
-                                    .any(|p| p.eq_ignore_ascii_case(&u.package_id))
-                                    && !settings
-                                        .pinned_packages
-                                        .iter()
-                                        .any(|p| p.eq_ignore_ascii_case(&u.package_id))
-                                    && !(settings.auto_ignore_self_updaters
-                                        && altair_pm::is_known_self_updating_id(&u.package_id))
-                            })
-                            .collect();
-                        if actionable.is_empty() {
-                            println!("All packages are up to date.");
-                        } else {
-                            println!("{} update(s) available:", actionable.len());
-                            for u in actionable {
-                                println!(
-                                    "  - {} ({}): {} -> {}",
-                                    u.name, u.package_id, u.current_version, u.available_version
-                                );
+            CliCommand::Check => match query_all_enabled_updates(&settings).await {
+                Ok(updates) => {
+                    let actionable: Vec<_> = filter_actionable_updates(&settings, updates);
+                    if actionable.is_empty() {
+                        println!("All packages are up to date.");
+                    } else {
+                        println!("{} update(s) available:", actionable.len());
+                        for u in actionable {
+                            println!(
+                                "  - [{}] {} ({}): {} -> {}",
+                                u.source.display_name(),
+                                u.name,
+                                u.package_id,
+                                u.current_version,
+                                u.available_version
+                            );
+                        }
+                    }
+                    0
+                }
+                Err(err) => {
+                    eprintln!("Update check failed: {}", concise_error(&err));
+                    exit_code_for_error(&err)
+                }
+            },
+            CliCommand::Update { package_id, all } => {
+                let targets: Vec<(PackageSourceKind, String)> = if let Some(id) = package_id {
+                    let clean = if id.contains('/') {
+                        match validate_scoop_target(&id) {
+                            Ok((Some(b), p)) => format!("{b}/{p}"),
+                            Ok((None, p)) => p.to_string(),
+                            Err(err) => {
+                                eprintln!("altair error: {err}");
+                                return 2;
                             }
                         }
-                        0
-                    }
-                    Err(err) => {
-                        eprintln!("Update check failed: {}", concise_error(&err));
-                        exit_code_for_error(&err)
-                    }
-                }
-            }
-            CliCommand::Update { package_id, all } => {
-                let wg = WingetProvider;
-                let targets: Vec<String> = if let Some(id) = package_id {
-                    match validate_package_identifier(&id, "package ID") {
-                        Ok(clean) => vec![clean],
-                        Err(err) => {
-                            eprintln!("altair error: {err}");
-                            return 2;
+                    } else {
+                        match validate_package_identifier(&id, "package ID") {
+                            Ok(clean) => clean,
+                            Err(err) => {
+                                eprintln!("altair error: {err}");
+                                return 2;
+                            }
                         }
-                    }
+                    };
+                    let source = detect_cli_target_source(&settings, &clean).await;
+                    vec![(source, clean)]
                 } else if all {
-                    match wg.list_updates().await {
-                        Ok(list) => list
+                    match query_all_enabled_updates(&settings).await {
+                        Ok(list) => filter_actionable_updates(&settings, list)
                             .into_iter()
-                            .filter(|u| {
-                                !settings
-                                    .ignored_packages
-                                    .iter()
-                                    .any(|p| p.eq_ignore_ascii_case(&u.package_id))
-                                    && !settings
-                                        .pinned_packages
-                                        .iter()
-                                        .any(|p| p.eq_ignore_ascii_case(&u.package_id))
-                                    && !(settings.auto_ignore_self_updaters
-                                        && altair_pm::is_known_self_updating_id(&u.package_id))
-                            })
-                            .map(|u| u.package_id)
+                            .map(|u| (u.source, u.package_id))
                             .collect(),
                         Err(err) => {
                             eprintln!("Failed to query updates: {}", concise_error(&err));
@@ -434,8 +431,8 @@ where
                 let mut succeeded = 0usize;
                 let mut failed = 0usize;
                 let mut last_err_code = 1;
-                for id in targets {
-                    println!("Updating {id}...");
+                for (source, id) in targets {
+                    println!("Updating [{}] {id}...", source.display_name());
                     let eff = settings.effective_package_options(&id);
                     let snap = (eff.no_desktop_shortcut || eff.no_start_menu_shortcuts)
                         .then(altair_pm::capture_shortcut_snapshot);
@@ -447,10 +444,18 @@ where
                             }
                         }
                     });
-                    match wg
-                        .upgrade_with_options(&id, eff.scope, false, eff.interactive, tx)
-                        .await
-                    {
+                    let op_res = match source {
+                        PackageSourceKind::Scoop => ScoopProvider::new().upgrade(&id, tx).await,
+                        PackageSourceKind::Chocolatey => {
+                            ChocoProvider::new().upgrade(&id, tx).await
+                        }
+                        _ => {
+                            WingetProvider
+                                .upgrade_with_options(&id, eff.scope, false, eff.interactive, tx)
+                                .await
+                        }
+                    };
+                    match op_res {
                         Ok(()) => {
                             if let Some(s) = snap {
                                 let _ = altair_pm::prune_new_shortcuts(
@@ -480,8 +485,26 @@ where
                 let reg = tokio::task::spawn_blocking(scan_registry_installed_apps)
                     .await
                     .unwrap_or_default();
-                let wg_list = WingetProvider.list_installed().await.unwrap_or_default();
-                let merged = merge_installed_inventory(wg_list, Vec::new(), reg, &[]);
+                let mut installed = Vec::new();
+                if settings.enable_winget {
+                    let wg = WingetProvider;
+                    if wg.is_available().await {
+                        installed.extend(wg.list_installed().await.unwrap_or_default());
+                    }
+                }
+                if settings.enable_scoop {
+                    let scoop = ScoopProvider::new();
+                    if scoop.is_available().await {
+                        installed.extend(scoop.list_installed().await.unwrap_or_default());
+                    }
+                }
+                if settings.enable_chocolatey {
+                    let choco = ChocoProvider::new();
+                    if choco.is_available().await {
+                        installed.extend(choco.list_installed().await.unwrap_or_default());
+                    }
+                }
+                let merged = merge_installed_inventory(installed, Vec::new(), reg, &[]);
                 let content = match format {
                     ExportFormat::Toml => {
                         let bundle = AltairBundle::from_installed("Altair CLI Snapshot", &merged);
@@ -520,6 +543,104 @@ where
 
     flush_stdio();
     Some(code)
+}
+
+fn filter_actionable_updates(
+    settings: &AltairSettings,
+    updates: Vec<PackageUpdateInfo>,
+) -> Vec<PackageUpdateInfo> {
+    updates
+        .into_iter()
+        .filter(|u| {
+            !settings
+                .ignored_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&u.package_id))
+                && !settings
+                    .pinned_packages
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&u.package_id))
+                && !(settings.auto_ignore_self_updaters
+                    && altair_pm::is_known_self_updating_id(&u.package_id))
+        })
+        .collect()
+}
+
+async fn query_all_enabled_updates(
+    settings: &AltairSettings,
+) -> anyhow::Result<Vec<PackageUpdateInfo>> {
+    let mut updates = Vec::new();
+    let mut any_available = false;
+    let mut last_err: Option<anyhow::Error> = None;
+
+    if settings.enable_winget {
+        let wg = WingetProvider;
+        if wg.is_available().await {
+            any_available = true;
+            match wg.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => last_err = Some(err),
+            }
+        }
+    }
+    if settings.enable_scoop {
+        let scoop = ScoopProvider::new();
+        if scoop.is_available().await {
+            any_available = true;
+            match scoop.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => last_err = Some(err),
+            }
+        }
+    }
+    if settings.enable_chocolatey {
+        let choco = ChocoProvider::new();
+        if choco.is_available().await {
+            any_available = true;
+            match choco.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => last_err = Some(err),
+            }
+        }
+    }
+
+    if !any_available {
+        return Err(ProviderError::Unavailable(
+            "No enabled package manager (WinGet / Scoop / Chocolatey)".into(),
+        )
+        .into());
+    }
+    if updates.is_empty()
+        && let Some(err) = last_err
+    {
+        return Err(err);
+    }
+    Ok(updates)
+}
+
+async fn detect_cli_target_source(settings: &AltairSettings, id: &str) -> PackageSourceKind {
+    if id.contains('/') {
+        return PackageSourceKind::Scoop;
+    }
+    if settings.enable_scoop {
+        let scoop = ScoopProvider::new();
+        if scoop.is_available().await
+            && let Ok(installed) = scoop.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Scoop;
+        }
+    }
+    if settings.enable_chocolatey && !id.contains('.') {
+        let choco = ChocoProvider::new();
+        if choco.is_available().await
+            && let Ok(installed) = choco.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Chocolatey;
+        }
+    }
+    PackageSourceKind::Winget
 }
 
 #[cfg(test)]
@@ -576,5 +697,39 @@ mod tests {
                 all: false
             })
         );
+        assert!(parse_cli_args(["altair.exe", "update", "--unknown"]).is_err());
+        assert!(parse_cli_args(["altair.exe", "export", "--format", "xml"]).is_err());
+    }
+
+    #[test]
+    fn exit_code_for_error_maps_contract_codes() {
+        let invalid: anyhow::Error = ProviderError::InvalidInput("bad id".into()).into();
+        assert_eq!(exit_code_for_error(&invalid), 2);
+
+        let unavailable: anyhow::Error = ProviderError::Unavailable("scoop".into()).into();
+        assert_eq!(exit_code_for_error(&unavailable), 3);
+
+        let unsupported: anyhow::Error = ProviderError::Unsupported("not supported".into()).into();
+        assert_eq!(exit_code_for_error(&unsupported), 3);
+
+        let partial: anyhow::Error = ProviderError::PartialFailure {
+            succeeded: 2,
+            failed: 1,
+            summary: "2 succeeded, 1 failed".into(),
+        }
+        .into();
+        assert_eq!(exit_code_for_error(&partial), 4);
+
+        let cmd_fail: anyhow::Error = ProviderError::CommandFailed {
+            program: "winget".into(),
+            code: Some(1),
+            summary: "failed".into(),
+            detail: String::new(),
+        }
+        .into();
+        assert_eq!(exit_code_for_error(&cmd_fail), 1);
+
+        let generic = anyhow::anyhow!("unexpected failure");
+        assert_eq!(exit_code_for_error(&generic), 1);
     }
 }

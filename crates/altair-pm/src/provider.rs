@@ -121,6 +121,15 @@ impl ProgressEvent {
 pub trait PackageProvider: Send + Sync {
     fn kind(&self) -> PackageSourceKind;
 
+    /// Returns `true` when operating on `package_id` with `scope` is expected to require UAC elevation.
+    fn requires_elevation(
+        &self,
+        _package_id: &str,
+        scope: Option<altair_core::InstallScope>,
+    ) -> bool {
+        matches!(scope, Some(altair_core::InstallScope::Machine))
+    }
+
     fn is_available(&self) -> impl std::future::Future<Output = bool> + Send;
 
     fn list_installed(&self)

@@ -21,7 +21,7 @@ pub mod tool_paths;
 pub mod windows_startup;
 pub mod winget;
 
-pub use choco::ChocoProvider;
+pub use choco::{ChocoProvider, parse_choco_outdated_output};
 pub use cleanup::{
     LeftoverConfidence, LeftoverEntry, normalize_verbatim_path, revalidate_and_remove_leftover,
     scan_leftovers, scan_leftovers_in_roots, validate_candidate_within_roots,
@@ -46,7 +46,7 @@ pub use guards::{
     is_in_quiet_hours, running_process_names,
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
-pub use process::{validate_package_identifier, validate_scoop_target};
+pub use process::{strip_ansi_escapes, validate_package_identifier, validate_scoop_target};
 pub use provider::{
     InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError, concise_error,
 };
@@ -98,6 +98,23 @@ fn strip_trailing_version_norm(name: &str) -> String {
     normalize_app_name(&tokens.join(" "))
 }
 
+/// Returns `true` when operating on `package_id` with `source`/`scope` requires UAC elevation.
+pub fn source_requires_elevation(
+    source: altair_core::PackageSourceKind,
+    package_id: &str,
+    scope: Option<InstallScope>,
+) -> bool {
+    match source {
+        altair_core::PackageSourceKind::Scoop => {
+            ScoopProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::Chocolatey => {
+            ChocoProvider::new().requires_elevation(package_id, scope)
+        }
+        _ => WingetProvider::new().requires_elevation(package_id, scope),
+    }
+}
+
 /// Returns `true` when `package_id` matches a known self-updating desktop app.
 pub fn is_known_self_updating_id(package_id: &str) -> bool {
     let lower = package_id.trim().to_ascii_lowercase();
@@ -140,8 +157,15 @@ pub fn merge_installed_inventory(
     curated_apps: &[CatalogApp],
 ) -> Vec<InstalledApp> {
     let mut updates_by_id: HashMap<String, &PackageUpdateInfo> = HashMap::new();
+    let mut updates_by_source_id: HashMap<
+        (altair_core::PackageSourceKind, String),
+        &PackageUpdateInfo,
+    > = HashMap::new();
     for upd in &winget_updates {
-        updates_by_id.insert(upd.package_id.to_ascii_lowercase(), upd);
+        if upd.source == altair_core::PackageSourceKind::Winget {
+            updates_by_id.insert(upd.package_id.to_ascii_lowercase(), upd);
+        }
+        updates_by_source_id.insert((upd.source, upd.package_id.to_ascii_lowercase()), upd);
     }
 
     let mut reg_by_norm_name: HashMap<String, &InstalledApp> = HashMap::new();
@@ -210,8 +234,13 @@ pub fn merge_installed_inventory(
             }
         }
 
+        if let Some(upd) = updates_by_source_id.get(&(app.source, app.id.to_ascii_lowercase())) {
+            app.available_version = Some(upd.available_version.clone());
+        }
         if let Some(wg_id) = app.winget_id.as_ref().map(|s| s.to_ascii_lowercase()) {
-            if let Some(upd) = updates_by_id.get(&wg_id) {
+            if app.available_version.is_none()
+                && let Some(upd) = updates_by_id.get(&wg_id)
+            {
                 app.available_version = Some(upd.available_version.clone());
             }
             if is_known_self_updating_id(&wg_id) {
@@ -450,5 +479,78 @@ mod tests {
         );
         assert!(tech_args.iter().any(|a| a == "--uninstall-previous"));
         assert!(!tech_args.iter().any(|a| a == "ALLUSERS=1"));
+    }
+
+    #[test]
+    fn merge_attaches_scoop_and_chocolatey_updates_by_source_and_id() {
+        let scoop_app = InstalledApp {
+            id: "ripgrep".into(),
+            name: "ripgrep".into(),
+            publisher: "Scoop".into(),
+            installed_version: "14.1.0".into(),
+            available_version: None,
+            source: PackageSourceKind::Scoop,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: Some(InstallScope::User),
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+        let choco_app = InstalledApp {
+            id: "7zip.install".into(),
+            name: "7zip.install".into(),
+            publisher: "Chocolatey".into(),
+            installed_version: "24.08".into(),
+            available_version: None,
+            source: PackageSourceKind::Chocolatey,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: Some(InstallScope::Machine),
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+        let updates = vec![
+            PackageUpdateInfo {
+                package_id: "ripgrep".into(),
+                name: "ripgrep".into(),
+                current_version: "14.1.0".into(),
+                available_version: "14.1.1".into(),
+                source: PackageSourceKind::Scoop,
+            },
+            PackageUpdateInfo {
+                package_id: "7zip.install".into(),
+                name: "7zip.install".into(),
+                current_version: "24.08".into(),
+                available_version: "24.09".into(),
+                source: PackageSourceKind::Chocolatey,
+            },
+        ];
+
+        let merged = merge_installed_inventory(vec![scoop_app, choco_app], updates, vec![], &[]);
+        assert_eq!(merged.len(), 2);
+        let s = merged.iter().find(|a| a.id == "ripgrep").unwrap();
+        assert_eq!(s.available_version.as_deref(), Some("14.1.1"));
+        let c = merged.iter().find(|a| a.id == "7zip.install").unwrap();
+        assert_eq!(c.available_version.as_deref(), Some("24.09"));
+        assert!(!source_requires_elevation(
+            PackageSourceKind::Scoop,
+            "ripgrep",
+            Some(InstallScope::Machine)
+        ));
+        assert!(source_requires_elevation(
+            PackageSourceKind::Chocolatey,
+            "7zip.install",
+            None
+        ));
     }
 }

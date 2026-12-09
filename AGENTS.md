@@ -7,11 +7,17 @@ Follow these rules whenever modifying or extending this repository:
 - **Language:** Pure Rust (Edition 2024), strictly statically typed.
 - **UI Framework:** `gpui-kit` (`0.12.x` — GPUI + `gpui-component` + `gpui-base` + `gpui-kit-assets`). Zero WebView/Electron.
 - **Async Runtime Bridge:** `altair-app` runs GPUI's UI executor alongside a shared `tokio::runtime::Runtime` (`state.runtime`). Never call `tokio::process` or `reqwest` directly inside `cx.spawn` without running inside `state.runtime.spawn(...)` and bridging back via `tokio::sync::oneshot` or `mpsc::unbounded_channel`.
-- **Workspace Layout:**
-  - `crates/altair-core`: Domain models, settings, `.toml` themes, `.toml` bundles. Keep free of GUI/process/SQLite dependencies.
-  - `crates/altair-catalog`: `rusqlite` (bundled) + FTS5 search, `source2.msix` parser, `zstd` catalog sync.
-  - `crates/altair-pm`: `PackageProvider` trait, WinGet CLI, Scoop, Chocolatey, Registry ARP scanner, GitHub Releases client, leftover scanner.
-  - `crates/altair-app`: GPUI views (`src/views/`), reusable components (`src/components.rs`), theme loader (`src/theme_loader.rs`), and Windows resource embedding (`build.rs`).
+- **Workspace Layout & Strict Dependency Graph (Acyclic DAG):**
+  - `crates/altair-core`: Domain models, settings, `.toml` themes, `.toml` bundles, `fluent-bundle` i18n. Keep free of GUI/process/SQLite/network dependencies.
+  - `crates/altair-catalog`: `rusqlite` (bundled) + FTS5 search, `source2.msix` parser, `zstd` catalog sync (depends only on `altair-core`).
+  - `crates/altair-pm`: `PackageProvider` trait, WinGet CLI, Scoop, Chocolatey, Registry ARP scanner, GitHub Releases client, leftover scanner, shortcut guard (depends only on `altair-core`).
+  - `crates/altair-app`: GPUI views (`src/views/`), reusable components (`src/components.rs`), theme loader (`src/theme_loader.rs`), headless CLI (`src/cli.rs`), and Windows resource embedding (`build.rs`). Never introduce circular crate dependencies.
+- **Security & Provider Invariants:**
+  - Never construct shell strings or pass unvalidated arguments to `cmd /C` or PowerShell: validate identifiers/targets via `validate_package_identifier` / `validate_scoop_target` and always pass isolated arguments via `Command::args(&[...])`.
+  - Never request or force UAC Administrator elevation (`requires_elevation()`) for standard user-scoped **Scoop** packages, and keep mixed batch queues strictly split.
+  - Keep SHA-256 verification fail-closed on catalog sync and self-updates, and keep `cargo clippy --workspace --all-targets --locked -- -D warnings` clean.
+- **Multi-Repo Single-Source-of-Truth Sync Rule:**
+  - When updating Windows CLI flags, settings workflows, catalog schema, or user-facing features in `AltairAppStore`, synchronize matching documentation/scripts in **`dcryptoniun/altair-website`** and **`dcryptoniun/altair-catalog`** as appropriate (never leave `altair.exe` legacy examples or stale release metadata).
 
 ## Coding & UI Conventions
 
@@ -50,9 +56,11 @@ Before concluding any change, always run and verify:
 
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo build -p altair-app
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --locked -p altair-app
+python .github/scripts/i18n_check.py --strict
+python .github/scripts/vt_scan.py test
 python .github/scripts/release_helper.py test
 python .github/scripts/release_helper.py check
 python .github/scripts/release_helper.py notes --if-present

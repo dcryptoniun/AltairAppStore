@@ -3900,25 +3900,30 @@ impl AltairApp {
 
         rt.spawn(async move {
             let mut extra_installed = Vec::new();
-            let mut wg_upds = Vec::new();
+            let mut all_upds = Vec::new();
 
             if use_winget {
                 let wg = WingetProvider::new();
                 if wg.is_available().await {
                     extra_installed.extend(wg.list_installed().await.unwrap_or_default());
-                    wg_upds = wg.list_updates().await.unwrap_or_default();
+                    all_upds.extend(wg.list_updates().await.unwrap_or_default());
                 }
             }
             if use_scoop {
                 let scoop = ScoopProvider::new();
                 if scoop.is_available().await {
+                    if manual {
+                        let _ = ScoopProvider::refresh_buckets().await;
+                    }
                     extra_installed.extend(scoop.list_installed().await.unwrap_or_default());
+                    all_upds.extend(scoop.list_updates().await.unwrap_or_default());
                 }
             }
             if use_choco {
                 let choco = ChocoProvider::new();
                 if choco.is_available().await {
                     extra_installed.extend(choco.list_installed().await.unwrap_or_default());
+                    all_upds.extend(choco.list_updates().await.unwrap_or_default());
                 }
             }
 
@@ -3933,11 +3938,11 @@ impl AltairApp {
             .unwrap_or_default();
             let merged = altair_pm::merge_installed_inventory(
                 extra_installed,
-                wg_upds.clone(),
+                all_upds.clone(),
                 reg,
                 &curated,
             );
-            let _ = tx.send((merged, wg_upds, guards, procs));
+            let _ = tx.send((merged, all_upds, guards, procs));
         });
 
         cx.spawn(async move |this, cx| {
@@ -4785,6 +4790,7 @@ impl AltairApp {
         let is_elevated = altair_pm::is_running_elevated();
         let needs_admin = !is_elevated
             && self.state.settings.auto_elevate_admin_packages
+            && task.source != PackageSourceKind::Scoop
             && (inst.is_some_and(|a| a.likely_requires_admin())
                 || (is_tech_mismatch
                     && detected_scope == Some(altair_core::InstallScope::Machine)));
@@ -4819,6 +4825,16 @@ impl AltairApp {
         let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
             return;
         };
+        if task.source == PackageSourceKind::Scoop {
+            self.push_toast(
+                None,
+                "Scoop packages run per-user without Administrator elevation; retrying normally.",
+                Some(ToastLevel::Info),
+                cx,
+            );
+            self.retry_task(task_id, window, cx);
+            return;
+        }
         self.enqueue_tasks_elevated(vec![task], window, cx);
     }
 
@@ -4849,6 +4865,22 @@ impl AltairApp {
     fn enqueue_tasks_elevated_cx(&mut self, source_tasks: Vec<QueueTask>, cx: &mut Context<Self>) {
         let mut queued_tasks: Vec<(u64, String, QueueTaskKind, ElevatedCommandSpec)> = Vec::new();
         for task in source_tasks {
+            if task.source == PackageSourceKind::Scoop {
+                self.enqueue_package_op_with_options(
+                    task.app_slug,
+                    task.app_name,
+                    task.package_id,
+                    task.source,
+                    task.kind,
+                    false,
+                    PackageOpOptions {
+                        previous_version: task.previous_version,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                continue;
+            }
             if self.state.queue.iter().any(|q| {
                 q.status.is_active()
                     && q.kind == task.kind

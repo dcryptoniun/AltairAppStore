@@ -194,6 +194,18 @@ jobs:
           }
           Write-Host "Verified all packaged release artifacts, checksums, and portable ZIP layout."
 
+      - name: Upload release artifacts for security scanning & provenance attestation
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
+          path: |
+            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
+            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
+            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64.exe
+            dist/SHA256SUMS.txt
+          retention-days: 5
+          if-no-files-found: error
+
       - name: Create annotated Git tag & GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -209,14 +221,75 @@ jobs:
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64.exe
             dist/SHA256SUMS.txt
 
+  security-scan-and-attest:
+    name: Antivirus Scan, SLSA Provenance & Website Sync
+    needs: [detect-version-change, build-and-publish-release]
+    if: needs.detect-version-change.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download built release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
+          path: release-artifacts
+
+      - name: Generate GitHub Build Provenance Attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-artifacts/altair-*
+
+      - name: Run ClamAV antivirus scan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clamav
+          sudo freshclam || true
+          clamscan -r --infected --no-summary release-artifacts
+
+      - name: Run VirusTotal v3 scan & render security summary
+        env:
+          VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+        run: |
+          python3 .github/scripts/vt_scan.py test
+          python3 .github/scripts/vt_scan.py scan release-artifacts --out vt_report.md
+
+      - name: Append security & attestation verification report to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.detect-version-change.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json body --jq '.body' > existing_body.md
+          python3 .github/scripts/vt_scan.py merge-body --existing existing_body.md --section vt_report.md --out updated_body.md
+          gh release edit "$TAG" --notes-file updated_body.md
+
       - name: Trigger Vercel website rebuild
-        shell: pwsh
         env:
           VERCEL_WEBSITE_DEPLOY_HOOK: ${{ secrets.VERCEL_WEBSITE_DEPLOY_HOOK }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:VERCEL_WEBSITE_DEPLOY_HOOK)) {
-            Write-Host "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping website rebuild."
+          if [ -z "$VERCEL_WEBSITE_DEPLOY_HOOK" ]; then
+            echo "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping."
+          else
+            curl -sS -X POST "$VERCEL_WEBSITE_DEPLOY_HOOK" > /dev/null
+            echo "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.tag }}"
+          fi
+
+      - name: Dispatch altair-website repository sync event
+        env:
+          WEBSITE_SYNC_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN }}
+          TAG: ${{ needs.detect-version-change.outputs.tag }}
+        run: |
+          if [ -z "$WEBSITE_SYNC_TOKEN" ]; then
+            echo "WEBSITE_SYNC_TOKEN secret is not configured; skipping repository_dispatch."
             exit 0
-          }
-          Invoke-RestMethod -Method Post -Uri $env:VERCEL_WEBSITE_DEPLOY_HOOK | Out-Null
-          Write-Host "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.tag }}"
+          fi
+          curl -sS -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $WEBSITE_SYNC_TOKEN" \
+            https://api.github.com/repos/dcryptoniun/altair-website/dispatches \
+            -d "{\"event_type\":\"altair-release\",\"client_payload\":{\"tag\":\"$TAG\"}}"

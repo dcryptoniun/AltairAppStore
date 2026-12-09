@@ -436,6 +436,14 @@ impl PackageProvider for WingetProvider {
         PackageSourceKind::Winget
     }
 
+    fn requires_elevation(
+        &self,
+        _package_id: &str,
+        scope: Option<altair_core::InstallScope>,
+    ) -> bool {
+        matches!(scope, Some(altair_core::InstallScope::Machine))
+    }
+
     async fn is_available(&self) -> bool {
         Self::run_capture(&["--version"]).await.is_ok()
     }

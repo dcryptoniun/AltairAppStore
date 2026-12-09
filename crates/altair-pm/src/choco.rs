@@ -1,5 +1,5 @@
 use crate::process::{
-    BoundedOutputTail, CREATE_NO_WINDOW, ChildJobGuard, MAX_CAPTURED_LOG_BYTES,
+    BoundedOutputTail, CREATE_NO_WINDOW, ChildJobGuard, MAX_CAPTURED_LOG_BYTES, strip_ansi_escapes,
     validate_package_identifier,
 };
 use crate::provider::{
@@ -63,7 +63,8 @@ impl ChocoProvider {
                     break;
                 }
                 let lossy = String::from_utf8_lossy(&buf);
-                let clean = lossy.trim();
+                let stripped = strip_ansi_escapes(&lossy);
+                let clean = stripped.trim();
                 if !clean.is_empty() {
                     tail.push(clean.to_string());
                     let _ = tx_out.send(ProgressEvent::LogLine(clean.to_string())).await;
@@ -82,7 +83,8 @@ impl ChocoProvider {
                     break;
                 }
                 let lossy = String::from_utf8_lossy(&buf);
-                let clean = lossy.trim();
+                let stripped = strip_ansi_escapes(&lossy);
+                let clean = stripped.trim();
                 if !clean.is_empty() {
                     tail.push(clean.to_string());
                     let _ = tx_err
@@ -129,6 +131,14 @@ impl ChocoProvider {
 impl PackageProvider for ChocoProvider {
     fn kind(&self) -> PackageSourceKind {
         PackageSourceKind::Chocolatey
+    }
+
+    fn requires_elevation(
+        &self,
+        _package_id: &str,
+        _scope: Option<altair_core::InstallScope>,
+    ) -> bool {
+        true
     }
 
     async fn is_available(&self) -> bool {
@@ -196,10 +206,33 @@ impl PackageProvider for ChocoProvider {
     }
 
     async fn list_updates(&self) -> Result<Vec<PackageUpdateInfo>> {
-        Err(ProviderError::Unsupported(
-            "Chocolatey update discovery is not available inside Altair yet.".into(),
-        )
-        .into())
+        let choco_exe = crate::tool_paths::resolve_choco_program();
+        let mut cmd = Command::new(&choco_exe);
+        cmd.args(["outdated", "-r", "--ignore-unfound"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let out = match cmd.output().await {
+            Ok(out) => out,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ProviderError::Unavailable("Chocolatey".into()).into());
+            }
+            Err(err) => return Err(err).context("Failed to invoke choco outdated"),
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let updates = parse_choco_outdated_output(&stdout);
+        if !out.status.success() && !(out.status.code() == Some(2) && !updates.is_empty()) {
+            return Err(ProviderError::CommandFailed {
+                program: "choco".into(),
+                code: out.status.code(),
+                summary: "Chocolatey outdated check failed".into(),
+                detail: format!("{}\n{}", stdout, String::from_utf8_lossy(&out.stderr)),
+            }
+            .into());
+        }
+        Ok(updates)
     }
 
     async fn install(&self, req: &InstallRequest, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
@@ -225,5 +258,66 @@ impl PackageProvider for ChocoProvider {
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
         let id = validate_package_identifier(package_id, "package ID")?;
         Self::run_streaming(vec!["uninstall".into(), id, "-y".into()], tx).await
+    }
+}
+
+/// Parses `choco outdated -r` output (`name|currentVersion|availableVersion|pinned`), skipping pinned or up-to-date entries.
+pub fn parse_choco_outdated_output(output: &str) -> Vec<PackageUpdateInfo> {
+    let mut updates = Vec::new();
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || !line.contains('|') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('|').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let id = parts[0].trim();
+        let current = parts[1].trim();
+        let available = parts[2].trim();
+        let pinned = parts
+            .get(3)
+            .is_some_and(|p| p.trim().eq_ignore_ascii_case("true"));
+        if id.is_empty()
+            || current.is_empty()
+            || available.is_empty()
+            || pinned
+            || current == available
+        {
+            continue;
+        }
+        updates.push(PackageUpdateInfo {
+            package_id: id.to_string(),
+            name: id.to_string(),
+            current_version: current.to_string(),
+            available_version: available.to_string(),
+            source: PackageSourceKind::Chocolatey,
+        });
+    }
+    updates
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_choco_outdated_pipe_delimited_fixture() {
+        let raw = "Chocolatey v2.4.1\n7zip.install|24.08|24.09|false\ngit|2.46.0|2.47.1|false\ncurl|8.10.1|8.11.0|true\nsame|1.0.0|1.0.0|false\n";
+        let updates = parse_choco_outdated_output(raw);
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0].package_id, "7zip.install");
+        assert_eq!(updates[0].current_version, "24.08");
+        assert_eq!(updates[0].available_version, "24.09");
+        assert_eq!(updates[0].source, PackageSourceKind::Chocolatey);
+        assert_eq!(updates[1].package_id, "git");
+    }
+
+    #[test]
+    fn choco_requires_uac_elevation() {
+        assert!(
+            ChocoProvider::new().requires_elevation("git", Some(altair_core::InstallScope::User))
+        );
     }
 }
