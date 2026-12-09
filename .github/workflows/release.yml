@@ -283,8 +283,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clamav
           sudo systemctl stop clamav-freshclam || true
-          grep -v '^NotifyClamd' /etc/clamav/freshclam.conf > /tmp/freshclam.conf || cp /etc/clamav/freshclam.conf /tmp/freshclam.conf
-          sudo freshclam --config-file=/tmp/freshclam.conf --stdout || (sleep 5 && sudo freshclam --config-file=/tmp/freshclam.conf --stdout)
+          sudo freshclam --stdout || (sleep 5 && sudo freshclam --stdout)
           clamscan -r --infected --no-summary release-artifacts
 
       - name: Run VirusTotal v3 scan & render security summary
