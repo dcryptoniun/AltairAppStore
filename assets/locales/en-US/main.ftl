@@ -26,6 +26,7 @@ nav-changelog = What's New
 tb-search-placeholder = Search apps, tools, or winget IDs...
 tb-commands = Commands ({ $shortcut })
 tb-sponsor = Sponsor
+tb-star-github = Star on GitHub
 tb-whats-new = What's New
 tb-check-updates = Check Updates
 action-get = Get
