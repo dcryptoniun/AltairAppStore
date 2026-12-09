@@ -11,6 +11,10 @@ on:
         description: "Create release for current Cargo.toml version even if Cargo.toml wasn't modified in the latest commit"
         type: boolean
         default: false
+      security_rescan_tag:
+        description: "Optional existing tag (e.g. v0.5.4) to re-run ClamAV, VirusTotal & Provenance checks without creating a new release"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -28,6 +32,8 @@ jobs:
       should_release: ${{ steps.eval.outputs.should_release }}
       version: ${{ steps.eval.outputs.version }}
       tag: ${{ steps.eval.outputs.tag }}
+      rescan_tag: ${{ steps.eval.outputs.rescan_tag }}
+      scan_tag: ${{ steps.eval.outputs.scan_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -44,6 +50,7 @@ jobs:
           REPO_OWNER: ${{ github.repository_owner }}
           EVENT_NAME: ${{ github.event_name }}
           FORCE_RELEASE: ${{ inputs.force_release }}
+          INPUT_RESCAN_TAG: ${{ inputs.security_rescan_tag }}
         run: |
           NEW_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('Cargo.toml').read_text()))")
           TAG="v${NEW_VER}"
@@ -81,10 +88,25 @@ jobs:
             SHOULD_RELEASE="true"
           fi
 
+          RESCAN_TAG=""
+          SCAN_TAG="${TAG}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RESCAN_TAG" ] && [ "$AUTHORIZED" = "true" ]; then
+            if [[ "$INPUT_RESCAN_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              RESCAN_TAG="$INPUT_RESCAN_TAG"
+              SCAN_TAG="$RESCAN_TAG"
+              SHOULD_RELEASE="false"
+            else
+              echo "::error::Invalid security_rescan_tag format: ${INPUT_RESCAN_TAG}"
+              exit 1
+            fi
+          fi
+
           echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
-          echo "version_changed=${VERSION_CHANGED} tag_exists=${TAG_EXISTS} authorized=${AUTHORIZED} should_release=${SHOULD_RELEASE}"
+          echo "rescan_tag=${RESCAN_TAG}" >> "$GITHUB_OUTPUT"
+          echo "scan_tag=${SCAN_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_changed=${VERSION_CHANGED} tag_exists=${TAG_EXISTS} authorized=${AUTHORIZED} should_release=${SHOULD_RELEASE} rescan_tag=${RESCAN_TAG}"
 
   build-and-publish-release:
     name: Build & Publish Windows x64 Release
@@ -224,7 +246,7 @@ jobs:
   security-scan-and-attest:
     name: Antivirus Scan, SLSA Provenance & Website Sync
     needs: [detect-version-change, build-and-publish-release]
-    if: needs.detect-version-change.outputs.should_release == 'true'
+    if: ${{ always() && ((needs.detect-version-change.outputs.should_release == 'true' && needs.build-and-publish-release.result == 'success') || (needs.detect-version-change.outputs.rescan_tag != '' && github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -235,10 +257,21 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download built release artifacts
+        if: needs.build-and-publish-release.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: release-artifacts
+
+      - name: Download existing published release artifacts for rescan
+        if: needs.build-and-publish-release.result != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
+        run: |
+          mkdir -p release-artifacts
+          gh release download "$TAG" --dir release-artifacts --pattern "altair-*" --pattern "SHA256SUMS.txt"
+          (cd release-artifacts && sha256sum -c SHA256SUMS.txt)
 
       - name: Generate GitHub Build Provenance Attestations
         uses: actions/attest-build-provenance@v2
@@ -249,7 +282,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clamav
-          sudo freshclam || true
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --stdout || (sleep 5 && sudo freshclam --stdout)
           clamscan -r --infected --no-summary release-artifacts
 
       - name: Run VirusTotal v3 scan & render security summary
@@ -262,7 +296,7 @@ jobs:
       - name: Append security & attestation verification report to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.detect-version-change.outputs.tag }}
+          TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
         run: |
           gh release view "$TAG" --json body --jq '.body' > existing_body.md
           python3 .github/scripts/vt_scan.py merge-body --existing existing_body.md --section vt_report.md --out updated_body.md
@@ -276,13 +310,13 @@ jobs:
             echo "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping."
           else
             curl -sS -X POST "$VERCEL_WEBSITE_DEPLOY_HOOK" > /dev/null
-            echo "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.tag }}"
+            echo "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.scan_tag }}"
           fi
 
       - name: Dispatch altair-website repository sync event
         env:
           WEBSITE_SYNC_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN }}
-          TAG: ${{ needs.detect-version-change.outputs.tag }}
+          TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
         run: |
           if [ -z "$WEBSITE_SYNC_TOKEN" ]; then
             echo "WEBSITE_SYNC_TOKEN secret is not configured; skipping repository_dispatch."
