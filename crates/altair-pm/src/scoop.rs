@@ -222,7 +222,55 @@ impl ScoopProvider {
     /// Reads installed `<root>/apps/<app>/current/{manifest,install}.json` files and compares
     /// versions against local bucket manifests `<root>/buckets/<bucket>/bucket/<app>.json`.
     pub fn discover_updates_in_roots(roots: &[PathBuf]) -> Vec<PackageUpdateInfo> {
+        Self::discover_updates_and_host_changes_in_roots(roots).0
+    }
+
+    /// Discovers `(package_id, old_host, new_host)` transitions for pending Scoop updates whose
+    /// upstream download host changed between the installed manifest and the bucket manifest.
+    pub fn discover_host_changes_in_roots(roots: &[PathBuf]) -> Vec<(String, String, String)> {
+        Self::discover_updates_and_host_changes_in_roots(roots).1
+    }
+
+    /// Queries pending Scoop updates asynchronously for installer host changes.
+    pub async fn list_host_changes(&self) -> Vec<(String, String, String)> {
+        let custom = crate::tool_paths::get_tool_custom_paths();
+        let env = crate::tool_paths::read_fresh_windows_env();
+        let roots = crate::tool_paths::resolve_scoop_roots(custom.scoop.as_deref(), &env);
+        tokio::task::spawn_blocking(move || Self::discover_host_changes_in_roots(&roots))
+            .await
+            .unwrap_or_default()
+    }
+
+    /// Extracts the primary download URL hostname from a Scoop JSON manifest.
+    pub fn extract_scoop_manifest_host(manifest: &serde_json::Value) -> Option<String> {
+        fn url_from_val(val: &serde_json::Value) -> Option<&str> {
+            val.as_str()
+                .or_else(|| val.as_array().and_then(|arr| arr.first()?.as_str()))
+        }
+        if let Some(url) = manifest.get("url").and_then(url_from_val)
+            && let Some(host) = crate::winget::extract_url_host(url)
+        {
+            return Some(host);
+        }
+        for arch_key in ["64bit", "arm64", "32bit"] {
+            if let Some(url) = manifest
+                .get("architecture")
+                .and_then(|a| a.get(arch_key))
+                .and_then(|entry| entry.get("url"))
+                .and_then(url_from_val)
+                && let Some(host) = crate::winget::extract_url_host(url)
+            {
+                return Some(host);
+            }
+        }
+        None
+    }
+
+    fn discover_updates_and_host_changes_in_roots(
+        roots: &[PathBuf],
+    ) -> (Vec<PackageUpdateInfo>, Vec<(String, String, String)>) {
         let mut updates = Vec::new();
+        let mut host_changes = Vec::new();
         let mut seen = std::collections::HashSet::new();
 
         for root in roots {
@@ -310,6 +358,13 @@ impl ScoopProvider {
                 };
 
                 if available_version != current_version {
+                    if let (Some(old_host), Some(new_host)) = (
+                        Self::extract_scoop_manifest_host(&manifest_json),
+                        Self::extract_scoop_manifest_host(&bucket_json),
+                    ) && !old_host.eq_ignore_ascii_case(&new_host)
+                    {
+                        host_changes.push((name.clone(), old_host, new_host));
+                    }
                     updates.push(PackageUpdateInfo {
                         package_id: name.clone(),
                         name,
@@ -320,7 +375,7 @@ impl ScoopProvider {
                 }
             }
         }
-        updates
+        (updates, host_changes)
     }
 }
 
@@ -548,5 +603,38 @@ mod tests {
             err.downcast_ref::<ProviderError>(),
             Some(ProviderError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn scoop_discover_host_changes_flags_changed_installer_host() {
+        let root_guard = TempDirGuard::new("scoop_host_chg");
+        let root = &root_guard.0;
+
+        let cur = root.join("apps").join("python").join("current");
+        std::fs::create_dir_all(&cur).unwrap();
+        std::fs::write(
+            cur.join("manifest.json"),
+            r#"{"version":"3.15.1","architecture":{"64bit":{"url":"https://github.com/python/releases/3.15.1.zip"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(cur.join("install.json"), r#"{"bucket":"main"}"#).unwrap();
+
+        let bucket_dir = root.join("buckets").join("main").join("bucket");
+        std::fs::create_dir_all(&bucket_dir).unwrap();
+        std::fs::write(
+            bucket_dir.join("python.json"),
+            r#"{"version":"3.15.2","architecture":{"64bit":{"url":"https://download.microsoft.com/python/3.15.2.zip"}}}"#,
+        )
+        .unwrap();
+
+        let changes = ScoopProvider::discover_host_changes_in_roots(std::slice::from_ref(root));
+        assert_eq!(
+            changes,
+            vec![(
+                "python".to_string(),
+                "github.com".to_string(),
+                "download.microsoft.com".to_string()
+            )]
+        );
     }
 }

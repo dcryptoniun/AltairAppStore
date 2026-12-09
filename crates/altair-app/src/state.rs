@@ -214,6 +214,13 @@ pub enum AppDetailTab {
     Specs,
 }
 
+/// Recorded hostname transition when a pending update downloads from a different host than the installed version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallerHostChange {
+    pub old_host: String,
+    pub new_host: String,
+}
+
 /// Identifies which global keyboard shortcut is currently being rebound in Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutAction {
@@ -265,6 +272,9 @@ pub struct AltairState {
     pub expanded_update_notes: HashSet<String>,
     pub update_release_notes: HashMap<String, String>,
     pub loading_update_notes: Option<String>,
+    pub installer_host_changes: HashMap<String, InstallerHostChange>,
+    pub detected_installer_hosts: HashMap<String, String>,
+    pub checked_host_versions: HashMap<String, String>,
     pub lightbox_media: Option<(Vec<MediaSource>, usize)>,
 
     // Catalog & Inventory data
@@ -490,6 +500,9 @@ impl AltairState {
             expanded_update_notes: HashSet::new(),
             update_release_notes: HashMap::new(),
             loading_update_notes: None,
+            installer_host_changes: HashMap::new(),
+            detected_installer_hosts: HashMap::new(),
+            checked_host_versions: HashMap::new(),
             lightbox_media: None,
             browse_results: curated_apps.clone(),
             curated_apps,
@@ -928,6 +941,15 @@ impl AltairState {
             .count()
             .max(1);
         Some((running, total, avg_pct))
+    }
+
+    /// Returns installer host change metadata for a package when its pending update host differs from the installed version.
+    pub fn installer_host_change_for(&self, package_id: &str) -> Option<&InstallerHostChange> {
+        let key = package_id.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return None;
+        }
+        self.installer_host_changes.get(&key)
     }
 
     /// Allocates and pushes a new queued task, clearing any superseded failed/cancelled

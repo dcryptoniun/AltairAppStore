@@ -6,8 +6,8 @@ use crate::media::{
 };
 use crate::notifications::NotificationTarget;
 use crate::state::{
-    AltairState, MediaSource, Screen, SelfUpdateStatus, ShortcutAction, StatusBannerState,
-    prune_expired_queue_tasks, winget_hit_to_catalog_app,
+    AltairState, InstallerHostChange, MediaSource, Screen, SelfUpdateStatus, ShortcutAction,
+    StatusBannerState, prune_expired_queue_tasks, winget_hit_to_catalog_app,
 };
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::toasts::{
@@ -2488,10 +2488,16 @@ impl AltairApp {
         .detach();
     }
 
-    fn maybe_apply_auto_update_policy(&mut self, cx: &mut Context<Self>) {
+    pub fn maybe_apply_auto_update_policy(&mut self, cx: &mut Context<Self>) {
         self.state.refresh_guard_status();
-        let mode = self.state.settings.update_mode;
-        if mode == UpdateMode::Manual {
+        let effective_mode = if self.state.settings.update_mode == UpdateMode::Manual {
+            UpdateMode::Manual
+        } else if self.state.settings.is_auto_update_enabled() {
+            UpdateMode::SilentAuto
+        } else {
+            UpdateMode::Notify
+        };
+        if effective_mode == UpdateMode::Manual {
             return;
         }
 
@@ -2513,7 +2519,7 @@ impl AltairApp {
             return;
         }
 
-        match mode {
+        match effective_mode {
             UpdateMode::Manual => {}
             UpdateMode::Notify => {
                 let count = pending.len();
@@ -2536,7 +2542,7 @@ impl AltairApp {
                         continue;
                     }
                     let pkg_id = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
-                    let failed_previously = self
+                    let stopped_previously = self
                         .state
                         .queue
                         .iter()
@@ -2544,8 +2550,13 @@ impl AltairApp {
                             t.kind == QueueTaskKind::Update
                                 && t.package_id.eq_ignore_ascii_case(&pkg_id)
                         })
-                        .is_some_and(|latest| latest.status == QueueTaskStatus::Failed);
-                    if failed_previously {
+                        .is_some_and(|latest| {
+                            matches!(
+                                latest.status,
+                                QueueTaskStatus::Failed | QueueTaskStatus::Cancelled
+                            )
+                        });
+                    if stopped_previously {
                         continue;
                     }
                     if self.state.is_installed_app_running(app) {
@@ -3959,6 +3970,7 @@ impl AltairApp {
                     let upd_count = app.state.actionable_updates().len();
                     app.sync_tray_status();
                     if manual {
+                        app.state.checked_host_versions.clear();
                         app.set_status_banner(
                             format!(
                                 "Refreshed inventory: {} installed apps, {} pending update(s).",
@@ -3967,7 +3979,9 @@ impl AltairApp {
                             ),
                             cx,
                         );
-                    } else if allow_auto_policy {
+                    }
+                    app.check_pending_update_installer_hosts(cx);
+                    if allow_auto_policy || app.state.settings.is_auto_update_enabled() {
                         app.state.auto_update_startup_done = true;
                         app.maybe_apply_auto_update_policy(cx);
                     }
@@ -3976,6 +3990,175 @@ impl AltairApp {
             } else {
                 let _ = this.update(cx, |app, cx| {
                     app.state.scanning_inventory = false;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Asynchronously verifies whether pending updates changed installer download hosts
+    /// compared to the currently installed version (surfacing a non-blocking warning badge).
+    fn check_pending_update_installer_hosts(&mut self, cx: &mut Context<Self>) {
+        #[derive(Clone)]
+        struct PendingHostProbe {
+            pkg_lower: String,
+            pkg_id: String,
+            source: PackageSourceKind,
+            installed_version: String,
+            available_version: String,
+        }
+
+        let mut probes = Vec::new();
+        let mut to_mark = Vec::new();
+        let mut has_scoop_pending = false;
+        for app in self.state.actionable_updates() {
+            let Some(avail) = app.available_version.clone() else {
+                continue;
+            };
+            let pkg_id = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
+            let pkg_lower = pkg_id.trim().to_ascii_lowercase();
+            if pkg_lower.is_empty()
+                || self.state.checked_host_versions.get(&pkg_lower) == Some(&avail)
+            {
+                continue;
+            }
+            to_mark.push((pkg_lower.clone(), avail.clone()));
+            if app.source == PackageSourceKind::Scoop {
+                has_scoop_pending = true;
+            } else if app.source == PackageSourceKind::Winget {
+                probes.push(PendingHostProbe {
+                    pkg_lower,
+                    pkg_id,
+                    source: app.source,
+                    installed_version: app.installed_version.clone(),
+                    available_version: avail,
+                });
+            }
+        }
+        for (pkg_lower, avail) in to_mark {
+            self.state.checked_host_versions.insert(pkg_lower, avail);
+        }
+
+        if !has_scoop_pending && probes.is_empty() {
+            return;
+        }
+
+        let persisted_hosts = self.state.settings.installer_hosts.clone();
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<(
+            Vec<(String, InstallerHostChange)>,
+            Vec<(String, String)>,
+            Vec<(String, String)>,
+        )>();
+
+        rt.spawn(async move {
+            let mut changes = Vec::new();
+            let mut baseline_updates = Vec::new();
+            let mut detected_new = Vec::new();
+
+            if has_scoop_pending {
+                for (id, old_host, new_host) in ScoopProvider::new().list_host_changes().await {
+                    let key = id.trim().to_ascii_lowercase();
+                    detected_new.push((key.clone(), new_host.clone()));
+                    changes.push((key, InstallerHostChange { old_host, new_host }));
+                }
+            }
+
+            if !probes.is_empty() {
+                let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+                let mut tasks = Vec::with_capacity(probes.len());
+                for probe in probes {
+                    let permit_sem = sem.clone();
+                    let persisted = persisted_hosts.get(&probe.pkg_lower).cloned();
+                    tasks.push(tokio::spawn(async move {
+                        let _permit = permit_sem.acquire_owned().await.ok()?;
+                        if probe.source != PackageSourceKind::Winget {
+                            return None;
+                        }
+                        let wg = WingetProvider::new();
+                        let new_show = match wg
+                            .fetch_show_info_version(&probe.pkg_id, Some(&probe.available_version))
+                            .await
+                        {
+                            Ok(s) => s,
+                            Err(_) => wg.fetch_show_info(&probe.pkg_id).await.ok()?,
+                        };
+                        let new_host = altair_pm::parse_winget_installer_url(&new_show)
+                            .as_deref()
+                            .and_then(altair_pm::extract_url_host)?;
+
+                        let old_host = if let Some(cached) = persisted {
+                            Some(cached)
+                        } else if !probe.installed_version.is_empty() {
+                            wg.fetch_show_info_version(
+                                &probe.pkg_id,
+                                Some(&probe.installed_version),
+                            )
+                            .await
+                            .ok()
+                            .and_then(|out| altair_pm::parse_winget_installer_url(&out))
+                            .as_deref()
+                            .and_then(altair_pm::extract_url_host)
+                        } else {
+                            None
+                        };
+
+                        let baseline = old_host
+                            .as_ref()
+                            .map(|h| (probe.pkg_lower.clone(), h.clone()));
+                        let change = old_host
+                            .filter(|old| !old.eq_ignore_ascii_case(&new_host))
+                            .map(|old| {
+                                (
+                                    probe.pkg_lower.clone(),
+                                    InstallerHostChange {
+                                        old_host: old,
+                                        new_host: new_host.clone(),
+                                    },
+                                )
+                            });
+                        Some((probe.pkg_lower, new_host, baseline, change))
+                    }));
+                }
+
+                for handle in tasks {
+                    if let Ok(Some((pkg_lower, new_host, baseline, change))) = handle.await {
+                        detected_new.push((pkg_lower, new_host));
+                        if let Some(b) = baseline {
+                            baseline_updates.push(b);
+                        }
+                        if let Some(c) = change {
+                            changes.push(c);
+                        }
+                    }
+                }
+            }
+
+            let _ = tx.send((changes, baseline_updates, detected_new));
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((changes, baselines, detected)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    let mut dirty = false;
+                    for (k, host) in baselines {
+                        if let std::collections::btree_map::Entry::Vacant(entry) =
+                            app.state.settings.installer_hosts.entry(k)
+                        {
+                            entry.insert(host);
+                            dirty = true;
+                        }
+                    }
+                    for (k, host) in detected {
+                        app.state.detected_installer_hosts.insert(k, host);
+                    }
+                    for (k, chg) in changes {
+                        app.state.installer_host_changes.insert(k, chg);
+                    }
+                    if dirty {
+                        app.state.save_settings();
+                    }
                     cx.notify();
                 });
             }
@@ -5022,6 +5205,28 @@ impl AltairApp {
                                         Ok(()) => {
                                             t.status = QueueTaskStatus::Completed;
                                             t.progress = 100.0;
+                                            if matches!(
+                                                t.kind,
+                                                QueueTaskKind::Install
+                                                    | QueueTaskKind::Update
+                                                    | QueueTaskKind::Adopt
+                                            ) {
+                                                let key = t.package_id.trim().to_ascii_lowercase();
+                                                app.state.installer_host_changes.remove(&key);
+                                                app.state.checked_host_versions.remove(&key);
+                                                if let Some(new_host) = app
+                                                    .state
+                                                    .detected_installer_hosts
+                                                    .get(&key)
+                                                    .cloned()
+                                                {
+                                                    app.state
+                                                        .settings
+                                                        .installer_hosts
+                                                        .insert(key, new_host);
+                                                    app.state.save_settings();
+                                                }
+                                            }
                                         }
                                         Err(e) => {
                                             t.status = QueueTaskStatus::Failed;
@@ -5494,6 +5699,29 @@ impl AltairApp {
                                                 ));
                                                 app.state.cleanup_preview =
                                                     Some((app_name.clone(), leftovers));
+                                            }
+                                            if matches!(
+                                                kind,
+                                                QueueTaskKind::Install
+                                                    | QueueTaskKind::Update
+                                                    | QueueTaskKind::Adopt
+                                            ) {
+                                                let host_key =
+                                                    pkg_id_ui.trim().to_ascii_lowercase();
+                                                app.state.installer_host_changes.remove(&host_key);
+                                                app.state.checked_host_versions.remove(&host_key);
+                                                if let Some(new_host) = app
+                                                    .state
+                                                    .detected_installer_hosts
+                                                    .get(&host_key)
+                                                    .cloned()
+                                                {
+                                                    app.state
+                                                        .settings
+                                                        .installer_hosts
+                                                        .insert(host_key, new_host);
+                                                    app.state.save_settings();
+                                                }
                                             }
                                             app.log_audit(
                                                 AuditCategory::Packages,

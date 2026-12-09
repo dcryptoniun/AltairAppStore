@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,10 +27,12 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     let v_toggle_suppressed = view.clone();
     let can_elevate = !altair_pm::is_running_elevated();
     let failed_count = state.failed_tasks().len();
-    let policy_label = match state.settings.update_mode {
-        UpdateMode::Manual => "Manual Only",
-        UpdateMode::Notify => "Notify Me",
-        UpdateMode::SilentAuto => "Silent Auto-Update",
+    let policy_label = if state.settings.update_mode == UpdateMode::Manual {
+        "Manual Only"
+    } else if state.settings.is_auto_update_enabled() {
+        "Silent Auto-Update"
+    } else {
+        "Notify Me"
     };
     let schedule_label = state.settings.update_schedule.display_label();
     let guards_clear = state.guard_status.is_clear();
@@ -427,6 +430,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 let expanded_notes = state.expanded_update_notes.contains(&pkg_id);
                 let notes_text = state.update_release_notes.get(&pkg_id).cloned();
                 let loading_notes = state.loading_update_notes.as_deref() == Some(&pkg_id);
+                let host_change = state.installer_host_change_for(&pkg_id).cloned();
                 let is_selected = state.selected_update_ids.contains(&pkg_id);
                 let pkg_chk = pkg_id.clone();
                 let v_chk = view.clone();
@@ -504,6 +508,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                 h_flex()
                                                     .gap_2()
                                                     .items_center()
+                                                    .flex_wrap()
                                                     .child(
                                                         div()
                                                             .text_sm()
@@ -523,6 +528,33 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                         cx.theme().accent,
                                                         cx.theme().accent.opacity(0.16),
                                                     ))
+                                                    .when_some(host_change, |this, hc| {
+                                                        let warn_color = cx.theme().warning;
+                                                        let tip = SharedString::from(format!(
+                                                            "Installer host changed since the installed version.\nOld: {}\nNew: {}\n\nThis is usually harmless (the publisher moved hosting), but can also indicate a hijacked package manifest. Verify the new source before upgrading.",
+                                                            hc.old_host, hc.new_host
+                                                        ));
+                                                        this.child(
+                                                            div()
+                                                                .id(SharedString::from(format!(
+                                                                    "upd-host-warn-{pkg_id}"
+                                                                )))
+                                                                .px_1p5()
+                                                                .py(px(2.0))
+                                                                .rounded(px(6.0))
+                                                                .bg(warn_color.opacity(0.22))
+                                                                .border_1()
+                                                                .border_color(warn_color.opacity(0.65))
+                                                                .text_color(warn_color)
+                                                                .text_xs()
+                                                                .font_bold()
+                                                                .tooltip(move |window, cx| {
+                                                                    Tooltip::new(tip.clone())
+                                                                        .build(window, cx)
+                                                                })
+                                                                .child("! Host Changed"),
+                                                        )
+                                                    })
                                                     .child(badge_pill(
                                                         app.installer_tech().display_label(),
                                                         cx.theme().muted_foreground,

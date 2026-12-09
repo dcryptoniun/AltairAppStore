@@ -78,8 +78,9 @@ pub use windows_startup::{
 };
 pub use winget::{
     WingetProvider, WingetSearchHit, classify_winget_status, extract_mb_downloaded,
-    parse_winget_list_table, parse_winget_search_table, parse_winget_upgrade_table,
-    parse_winget_versions_table, read_msi_failure_detail, run_install_hook,
+    extract_url_host, parse_winget_installer_url, parse_winget_list_table,
+    parse_winget_search_table, parse_winget_upgrade_table, parse_winget_versions_table,
+    read_msi_failure_detail, run_install_hook,
 };
 
 use altair_core::{CatalogApp, InstallScope, InstalledApp};
