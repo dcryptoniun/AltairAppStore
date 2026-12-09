@@ -271,7 +271,7 @@ jobs:
         run: |
           mkdir -p release-artifacts
           gh release download "$TAG" --dir release-artifacts --pattern "altair-*" --pattern "SHA256SUMS.txt"
-          (cd release-artifacts && sha256sum -c SHA256SUMS.txt)
+          (cd release-artifacts && tr -d '\r' < SHA256SUMS.txt | sha256sum -c -)
 
       - name: Generate GitHub Build Provenance Attestations
         uses: actions/attest-build-provenance@v2
@@ -309,7 +309,7 @@ jobs:
           if [ -z "$VERCEL_WEBSITE_DEPLOY_HOOK" ]; then
             echo "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping."
           else
-            curl -sS -X POST "$VERCEL_WEBSITE_DEPLOY_HOOK" > /dev/null
+            curl -fsS -X POST "$VERCEL_WEBSITE_DEPLOY_HOOK" > /dev/null
             echo "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.scan_tag }}"
           fi
 
@@ -322,7 +322,7 @@ jobs:
             echo "WEBSITE_SYNC_TOKEN secret is not configured; skipping repository_dispatch."
             exit 0
           fi
-          curl -sS -X POST \
+          curl -fsS -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer $WEBSITE_SYNC_TOKEN" \
             https://api.github.com/repos/dcryptoniun/altair-website/dispatches \
