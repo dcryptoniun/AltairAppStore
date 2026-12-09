@@ -103,6 +103,18 @@ pub fn render_sponsor(cx: &App) -> impl IntoElement {
                                         }),
                                 )
                                 .child(
+                                    Button::new("spon-star")
+                                        .outline()
+                                        .icon(IconName::Star)
+                                        .label("Star on GitHub")
+                                        .tooltip("Open dcryptoniun/AltairAppStore on GitHub to star the repo")
+                                        .on_click(|_, _, cx| {
+                                            cx.open_url(
+                                                "https://github.com/dcryptoniun/AltairAppStore",
+                                            )
+                                        }),
+                                )
+                                .child(
                                     Button::new("spon-bmc")
                                         .outline()
                                         .icon(IconName::Coffee)

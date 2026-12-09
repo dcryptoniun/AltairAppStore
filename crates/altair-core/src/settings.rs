@@ -107,8 +107,8 @@ impl SelfUpdateMode {
 #[serde(rename_all = "kebab-case")]
 pub enum UpdateMode {
     Manual,
-    #[default]
     Notify,
+    #[default]
     SilentAuto,
 }
 
@@ -510,6 +510,8 @@ pub struct AltairSettings {
 
     // Auto-Updates & Smart Guards
     pub update_mode: UpdateMode,
+    #[serde(default = "default_true")]
+    pub auto_update_on_detection: bool,
     pub update_schedule: UpdateSchedule,
     #[serde(default)]
     pub background_scheduler_enabled: bool,
@@ -592,6 +594,8 @@ pub struct AltairSettings {
     pub skipped_versions: Vec<(String, String)>,
     #[serde(default)]
     pub package_options: BTreeMap<String, PackageInstallOptions>,
+    #[serde(default)]
+    pub installer_hosts: BTreeMap<String, String>,
 }
 
 impl Default for AltairSettings {
@@ -624,7 +628,8 @@ impl Default for AltairSettings {
             raw_search_all_sources: false,
             tool_custom_paths: ToolCustomPaths::default(),
 
-            update_mode: UpdateMode::Notify,
+            update_mode: UpdateMode::SilentAuto,
+            auto_update_on_detection: true,
             update_schedule: UpdateSchedule::Every6Hours,
             background_scheduler_enabled: false,
             pause_on_gaming_fullscreen: true,
@@ -678,11 +683,18 @@ impl Default for AltairSettings {
             ignored_packages: Vec::new(),
             skipped_versions: Vec::new(),
             package_options: BTreeMap::new(),
+            installer_hosts: BTreeMap::new(),
         }
     }
 }
 
 impl AltairSettings {
+    /// Returns `true` when Altair should automatically install detected updates (respecting Smart Guards).
+    pub fn is_auto_update_enabled(&self) -> bool {
+        self.update_mode != UpdateMode::Manual
+            && (self.update_mode == UpdateMode::SilentAuto || self.auto_update_on_detection)
+    }
+
     /// Returns case-insensitive persisted install/update overrides for `package_id`.
     pub fn package_options_for(&self, package_id: &str) -> Option<&PackageInstallOptions> {
         let needle = package_id.trim().to_ascii_lowercase();

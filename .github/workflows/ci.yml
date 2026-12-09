@@ -113,3 +113,20 @@ jobs:
 
       - name: Build Windows binary
         run: cargo build --release --locked -p altair-app
+
+  security-audit:
+    name: RustSec Cargo Audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit Cargo.lock for known RustSec advisories
+        run: cargo-audit audit

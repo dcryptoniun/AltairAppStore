@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-09
+
+### Added
+- **Scoop & Chocolatey Live Update Discovery (`altair-pm/src/{scoop,choco,provider,lib}.rs`, `app/mod.rs`, `cli.rs`):** Implemented native Rust Scoop live update discovery by comparing `<root>/apps/<app>/current/{manifest,install}.json` against `<root>/buckets/<bucket>/bucket/<app>.json` (skipping held/nightly apps and supporting optional `ScoopProvider::refresh_buckets()` on manual Refresh and `altair sync`), implemented `ChocoProvider::list_updates()` via `choco outdated -r --ignore-unfound` (skipping pinned packages), added `PackageProvider::requires_elevation()` + `source_requires_elevation()`, and wired multi-provider inventory/updates across **Updates**, Tray counts, `altair check`, `altair update`, and `altair export`.
+- **Scoop Pre-Check, ANSI Log Cleaning & CLI Contract Tests (`altair-pm/src/{scoop,process}.rs`, `altair-app/src/cli.rs`):** Added `strip_ansi_escapes()` for clean Scoop/Chocolatey queue logs, avoided redundant `scoop bucket add` calls when bucket directories already exist locally, prevented non-global Scoop tasks from being queued under UAC elevation (including admin retries), and expanded CLI unit tests covering deterministic exit codes (`0`–`4`).
+- **Installer Host Change Warnings (`views/updates.rs`, `state.rs`, `app/mod.rs`, `altair-pm/src/{winget,scoop}.rs`, `settings.rs`):** Detects when a pending WinGet or Scoop update downloads from a different hostname than the currently installed version, surfacing a non-blocking amber **`! Host Changed`** badge and detailed hover warning tooltip (`Old` vs. `New` host).
+- **Auto-Update on Detection Toggle ON by Default (`settings.rs`, `views/settings/updates_packages.rs`, `app/mod.rs`):** Added a **Settings → Updates & Guards** toggle (**Automatically update apps as soon as updates are detected**, enabled by default alongside `UpdateMode::SilentAuto`), queuing detected non-running updates automatically as soon as scans finish (respecting Smart Guards, pinned/ignored apps, and Skip self-updating).
+- **In-App Star on GitHub Button (`app/chrome.rs`, `views/sponsor.rs`, `assets/locales/en-US/main.ftl`):** Added a TitleBar and Sponsor screen **Star on GitHub** quick-action button opening `dcryptoniun/AltairAppStore`.
+- **Release Antivirus, VirusTotal & SLSA Build Provenance Pipeline (`.github/workflows/{ci,release}.yml`, `.github/scripts/vt_scan.py`):** Added `security-audit` (`cargo-audit`) in CI and a post-release `security-scan-and-attest` job running GitHub SLSA Build Provenance (`actions/attest-build-provenance@v2`), ClamAV scanning, free-tier rate-limited (`<= 4 req/min`, 16s pacing, `429` backoff) VirusTotal API v3 artifact scanning with a Markdown detection table appended to GitHub Release notes, and `repository_dispatch` website sync triggers.
+
 ## [0.5.3] - 2026-12-08
 
 ### Added
@@ -193,7 +203,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.0...v0.5.1

@@ -298,6 +298,21 @@ impl AltairApp {
                                             });
                                         }),
                                 ),
+                            )
+                            .child(
+                                div().occlude().child(
+                                    Button::new("tb-star-github")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Star)
+                                        .label(self.state.t("tb-star-github"))
+                                        .tooltip("Star Altair App Store on GitHub")
+                                        .on_click(|_, _, cx| {
+                                            cx.open_url(
+                                                "https://github.com/dcryptoniun/AltairAppStore",
+                                            );
+                                        }),
+                                ),
                             ),
                     )
                     // Center: configurable search input width

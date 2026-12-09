@@ -110,6 +110,45 @@ pub fn validate_scoop_target(raw: &str) -> Result<(Option<&str>, &str), Provider
     }
 }
 
+/// Strips ANSI CSI/OSC escape sequences and trailing `\r` artifacts from provider console output.
+pub fn strip_ansi_escapes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+        } else if ch != '\r' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// Windows Job Object handle configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
 /// Dropping this guard terminates the attached child process tree automatically.
 #[cfg(windows)]
@@ -217,5 +256,14 @@ mod tests {
         }
         assert!(tail.total_bytes <= 1024);
         assert!(tail.last_line().unwrap().starts_with("line-0099"));
+    }
+
+    #[test]
+    fn strips_ansi_color_and_osc_sequences() {
+        let raw = "\x1b[32mUpdating\x1b[0m \x1b]0;Scoop\x07ripgrep (14.1.0 -> 14.1.1)\r\n";
+        assert_eq!(
+            strip_ansi_escapes(raw),
+            "Updating ripgrep (14.1.0 -> 14.1.1)\n"
+        );
     }
 }

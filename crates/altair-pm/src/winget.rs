@@ -242,7 +242,30 @@ impl WingetProvider {
 
     /// Fetches package metadata / release notes summary via `winget show --id <id>`.
     pub async fn fetch_show_info(&self, package_id: &str) -> Result<String> {
+        self.fetch_show_info_version(package_id, None).await
+    }
+
+    /// Fetches package metadata via `winget show --id <id> --exact [--version <ver>]`.
+    pub async fn fetch_show_info_version(
+        &self,
+        package_id: &str,
+        version: Option<&str>,
+    ) -> Result<String> {
         let id = validate_package_identifier(package_id, "package ID")?;
+        if let Some(raw_ver) = version {
+            let ver = validate_package_identifier(raw_ver, "version")?;
+            return Self::run_capture(&[
+                "show",
+                "--id",
+                &id,
+                "--exact",
+                "--version",
+                &ver,
+                "--accept-source-agreements",
+                "--disable-interactivity",
+            ])
+            .await;
+        }
         Self::run_capture(&[
             "show",
             "--id",
@@ -434,6 +457,14 @@ impl WingetProvider {
 impl PackageProvider for WingetProvider {
     fn kind(&self) -> PackageSourceKind {
         PackageSourceKind::Winget
+    }
+
+    fn requires_elevation(
+        &self,
+        _package_id: &str,
+        scope: Option<altair_core::InstallScope>,
+    ) -> bool {
+        matches!(scope, Some(altair_core::InstallScope::Machine))
     }
 
     async fn is_available(&self) -> bool {
@@ -938,6 +969,47 @@ fn parse_size_mb(segment: &str) -> Option<f32> {
     }
 }
 
+/// Extracts a normalized HTTP/HTTPS hostname (`example.com`) from a URL string.
+pub fn extract_url_host(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    let after_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()?
+        .rsplit('@')
+        .next()?
+        .trim();
+    let host = if authority.starts_with('[') {
+        authority.split(']').next()?.trim_start_matches('[')
+    } else {
+        authority.split(':').next()?
+    };
+    let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if normalized.is_empty() || (!normalized.contains('.') && normalized != "localhost") {
+        return None;
+    }
+    Some(normalized)
+}
+
+/// Extracts `Installer Url:` from `winget show --id ...` output when present.
+pub fn parse_winget_installer_url(show_output: &str) -> Option<String> {
+    for line in show_output.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some((_, val)) = trimmed.split_once(':')
+            && (lower.starts_with("installer url:") || lower.starts_with("installerurl:"))
+        {
+            let clean = val.trim();
+            if extract_url_host(clean).is_some() {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -972,5 +1044,26 @@ mod tests {
             err2.downcast_ref::<ProviderError>(),
             Some(ProviderError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn parses_winget_installer_url_and_host() {
+        let sample = "Found PowerShell [Microsoft.PowerShell]\nVersion: 7.7.1.0\nInstaller:\n  Installer Type: msi\n  Installer Url: https://download.microsoft.com/download/pwsh-7.7.1.msi\n";
+        let url = parse_winget_installer_url(sample).unwrap();
+        assert_eq!(
+            url,
+            "https://download.microsoft.com/download/pwsh-7.7.1.msi"
+        );
+        assert_eq!(
+            extract_url_host(&url).as_deref(),
+            Some("download.microsoft.com")
+        );
+        assert_eq!(
+            extract_url_host(
+                "https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/pwsh.msi"
+            )
+            .as_deref(),
+            Some("github.com")
+        );
     }
 }

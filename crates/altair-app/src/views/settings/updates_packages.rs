@@ -44,6 +44,35 @@ pub(super) fn render_updates_guards_tab(
         "Auto-Updates, Scheduler & Smart Guards",
         v_flex()
             .gap_3()
+            .child(toggle_row(
+                "upd-auto-on-detect",
+                "Automatically update apps as soon as updates are detected",
+                s.is_auto_update_enabled(),
+                Some("On by default. Queues non-running updates automatically as soon as detected (respects Smart Guards, pinned/ignored apps, and Skip self-updating)."),
+                cx,
+                {
+                    let v = view.clone();
+                    move |enabled, cx| {
+                        v.update(cx, |app, cx| {
+                            app.state.settings.auto_update_on_detection = enabled;
+                            if enabled {
+                                app.state.settings.update_mode = UpdateMode::SilentAuto;
+                            } else if app.state.settings.update_mode == UpdateMode::SilentAuto {
+                                app.state.settings.update_mode = UpdateMode::Notify;
+                            }
+                            app.state.save_settings();
+                            app.audit_setting_change(
+                                "Auto-Update on Detection",
+                                if enabled { "Enabled" } else { "Disabled" },
+                            );
+                            if enabled {
+                                app.maybe_apply_auto_update_policy(cx);
+                            }
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
             .child(
                 h_flex()
                     .gap_2()
@@ -54,23 +83,36 @@ pub(super) fn render_updates_guards_tab(
                         [
                             ("Manual Only", UpdateMode::Manual, "Never check or upgrade apps automatically"),
                             ("Notify Me", UpdateMode::Notify, "Alert when updates are available without auto-installing"),
-                            ("Silent Auto-Update", UpdateMode::SilentAuto, "Automatically upgrade non-running per-user apps when guards clear"),
+                            ("Silent Auto-Update", UpdateMode::SilentAuto, "Automatically upgrade non-running apps as soon as updates are detected"),
                         ]
                         .into_iter()
                         .map(|(lbl, mode, hint)| {
                             let v = view.clone();
+                            let active = match mode {
+                                UpdateMode::Manual => s.update_mode == UpdateMode::Manual,
+                                UpdateMode::Notify => {
+                                    s.update_mode == UpdateMode::Notify
+                                        && !s.auto_update_on_detection
+                                }
+                                UpdateMode::SilentAuto => s.is_auto_update_enabled(),
+                            };
                             filter_chip_with_hint(
                                 &format!("upd-mode-{lbl}"),
                                 lbl,
-                                s.update_mode == mode,
+                                active,
                                 None,
                                 Some(hint),
                                 cx,
                                 move |_, cx| {
                                     v.update(cx, |app, cx| {
                                         app.state.settings.update_mode = mode;
+                                        app.state.settings.auto_update_on_detection =
+                                            mode == UpdateMode::SilentAuto;
                                         app.state.save_settings();
                                         app.audit_setting_change("Update Policy", lbl);
+                                        if mode == UpdateMode::SilentAuto {
+                                            app.maybe_apply_auto_update_policy(cx);
+                                        }
                                         cx.notify();
                                     });
                                 },
