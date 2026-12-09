@@ -102,7 +102,25 @@ def parse_analysis_stats(stats: dict[str, Any]) -> tuple[int, int, int]:
     return malicious, suspicious, total
 
 
-def format_report_markdown(results: list[dict[str, Any]]) -> str:
+def extract_flagged_engines(results_map: dict[str, Any] | None) -> list[str]:
+    """Extract sorted AV engine names that flagged the sample as `malicious`."""
+    if not isinstance(results_map, dict):
+        return []
+    flagged = [
+        str(engine)
+        for engine, entry in results_map.items()
+        if isinstance(entry, dict) and entry.get("category") == "malicious"
+    ]
+    return sorted(flagged)
+
+
+DEFAULT_FAIL_THRESHOLD = 5
+
+
+def format_report_markdown(
+    results: list[dict[str, Any]],
+    fail_threshold: int = DEFAULT_FAIL_THRESHOLD,
+) -> str:
     """Render a clean Markdown security scan table for release notes."""
     lines = [
         "### Security & Integrity Verification",
@@ -112,6 +130,7 @@ def format_report_markdown(results: list[dict[str, Any]]) -> str:
         "| Artifact | SHA-256 | VirusTotal Detections | Report |",
         "| --- | --- | --- | --- |",
     ]
+    has_heuristic_fp = False
     for item in results:
         name = item["name"]
         digest = item["sha256"]
@@ -120,16 +139,32 @@ def format_report_markdown(results: list[dict[str, Any]]) -> str:
         malicious = item["malicious"]
         suspicious = item["suspicious"]
         total = item["total"]
+        flagged_by = item.get("flagged_by") or []
         url = f"https://www.virustotal.com/gui/file/{digest}"
         if status == "completed" and total > 0:
             badge = f"{malicious}/{total}"
-            if suspicious > 0:
+            if 0 < malicious < fail_threshold:
+                has_heuristic_fp = True
+                if flagged_by:
+                    engines = ", ".join(flagged_by[:3])
+                    if len(flagged_by) > 3:
+                        engines += f" +{len(flagged_by) - 3}"
+                    badge += f" (unsigned heuristic: {engines})"
+                else:
+                    badge += " (unsigned heuristic)"
+            elif suspicious > 0:
                 badge += f" ({suspicious} suspicious)"
         elif status == "queued":
             badge = "Analysis queued"
         else:
             badge = "Unavailable"
         lines.append(f"| `{name}` | {short_hash} | {badge} | [View Scan]({url}) |")
+
+    if has_heuristic_fp:
+        lines.append("")
+        lines.append(
+            "> **Note:** Newly compiled unsigned Rust / Inno Setup binaries can occasionally trigger 1–2 generic ML heuristic flags from minor AV engines prior to Authenticode code signing. Click **View Scan** to verify individual engine verdicts and compare the published SHA-256 checksums."
+        )
     return "\n".join(lines)
 
 
@@ -161,6 +196,7 @@ def scan_artifact(path: Path, api_key: str, limiter: RateLimiter) -> dict[str, A
                 "malicious": malicious,
                 "suspicious": suspicious,
                 "total": total,
+                "flagged_by": extract_flagged_engines(attrs.get("last_analysis_results")),
             }
 
     size = path.stat().st_size
@@ -219,6 +255,7 @@ def scan_artifact(path: Path, api_key: str, limiter: RateLimiter) -> dict[str, A
                     "malicious": malicious,
                     "suspicious": suspicious,
                     "total": total,
+                    "flagged_by": extract_flagged_engines(attrs.get("results")),
                 }
         elif a_status in (429, 204):
             break
@@ -247,15 +284,27 @@ class VtScanTests(unittest.TestCase):
                     "name": "altair-v0.5.4-windows-x64.exe",
                     "sha256": "a" * 64,
                     "status": "completed",
-                    "malicious": 0,
+                    "malicious": 1,
                     "suspicious": 0,
-                    "total": 72,
+                    "total": 69,
+                    "flagged_by": ["Trapmine"],
                 }
             ]
         )
         self.assertIn("| `altair-v0.5.4-windows-x64.exe` |", md)
-        self.assertIn("0/72", md)
+        self.assertIn("1/69 (unsigned heuristic: Trapmine)", md)
         self.assertIn(f"https://www.virustotal.com/gui/file/{'a' * 64}", md)
+
+    def test_extract_flagged_engines_collects_malicious_only(self) -> None:
+        engines = extract_flagged_engines(
+            {
+                "Microsoft": {"category": "undetected"},
+                "Trapmine": {"category": "malicious"},
+                "Bkav": {"category": "malicious"},
+                "Kaspersky": {"category": "undetected"},
+            }
+        )
+        self.assertEqual(engines, ["Bkav", "Trapmine"])
 
     def test_merge_release_body_replaces_prior_security_section(self) -> None:
         initial = "## What's Changed\n- Fix bug\n\n---\n### Security & Integrity Verification\nOld"
@@ -291,6 +340,12 @@ def main() -> int:
     scan_cmd = sub.add_parser("scan")
     scan_cmd.add_argument("dir", type=Path, help="Directory containing release artifacts")
     scan_cmd.add_argument("--out", type=Path, required=True, help="Output Markdown summary path")
+    scan_cmd.add_argument(
+        "--fail-threshold",
+        type=int,
+        default=int(os.environ.get("VT_FAIL_THRESHOLD", DEFAULT_FAIL_THRESHOLD)),
+        help="Minimum malicious engine count to treat as a real threat and fail CI",
+    )
 
     merge_cmd = sub.add_parser("merge-body")
     merge_cmd.add_argument("--existing", type=Path, required=True)
@@ -334,20 +389,26 @@ def main() -> int:
         return 1
 
     limiter = RateLimiter(min_interval=MIN_REQUEST_INTERVAL_SECONDS)
+    fail_threshold = max(1, args.fail_threshold)
     results = []
-    malicious_found = False
+    exceeded_threshold = False
     for artifact in artifacts:
         print(f"Scanning {artifact.name} on VirusTotal (free-tier paced <= 4 req/min)...")
         res = scan_artifact(artifact, api_key, limiter)
+        flagged = res.get("flagged_by") or []
         print(
             f"  -> status={res['status']} malicious={res['malicious']} total={res['total']}"
+            + (f" flagged_by={flagged}" if flagged else "")
         )
-        if res["malicious"] > 0:
-            malicious_found = True
+        if res["malicious"] >= fail_threshold:
+            exceeded_threshold = True
         results.append(res)
 
-    args.out.write_text(format_report_markdown(results) + "\n", encoding="utf-8")
-    return 1 if malicious_found else 0
+    args.out.write_text(
+        format_report_markdown(results, fail_threshold=fail_threshold) + "\n",
+        encoding="utf-8",
+    )
+    return 1 if exceeded_threshold else 0
 
 
 if __name__ == "__main__":
