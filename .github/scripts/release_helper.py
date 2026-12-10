@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import os
 import re
 import subprocess
@@ -12,11 +13,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
-WORKSPACE_VERSION_RE = re.compile(
-    r'\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"',
+WORKSPACE_SECTION_RE = re.compile(
+    r"^\[workspace\.package\]\s*$([\s\S]*?)(?=^\[|\Z)",
     re.MULTILINE,
 )
+VERSION_LINE_RE = re.compile(r'^\s*version\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
 CHANGELOG_HEADING_RE = re.compile(
     r"^## \[(Unreleased|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$",
     re.MULTILINE,
@@ -25,10 +32,24 @@ CHANGELOG_HEADING_RE = re.compile(
 
 def extract_workspace_version(cargo_toml: str) -> str:
     """Extracts `[workspace.package].version` from Cargo.toml and validates SemVer."""
-    match = WORKSPACE_VERSION_RE.search(cargo_toml)
-    if not match:
+    version: str | None = None
+    if tomllib is not None:
+        try:
+            parsed = tomllib.loads(cargo_toml)
+        except Exception as exc:
+            raise ValueError(f"Failed to parse Cargo.toml: {exc}") from exc
+        raw = parsed.get("workspace", {}).get("package", {}).get("version")
+        if isinstance(raw, str):
+            version = raw.strip()
+    else:
+        section_match = WORKSPACE_SECTION_RE.search(cargo_toml)
+        if section_match:
+            ver_match = VERSION_LINE_RE.search(section_match.group(1))
+            if ver_match:
+                version = ver_match.group(1).strip()
+
+    if not version:
         raise ValueError("Could not find [workspace.package].version in Cargo.toml")
-    version = match.group(1).strip()
     if not SEMVER_RE.match(version):
         raise ValueError(f"Invalid SemVer workspace version: '{version}'")
     return version
@@ -50,12 +71,18 @@ def validate_changelog(changelog: str, expected_released_version: str | None = N
     seen: set[str] = set()
     for m in matches:
         label = m.group(1)
-        date = m.group(2)
+        date_str = m.group(2)
         if label in seen:
             errors.append(f"Duplicate CHANGELOG.md heading for '[{label}]'")
         seen.add(label)
-        if label != "Unreleased" and not date:
-            errors.append(f"Released section '## [{label}]' must include a date ('## [{label}] - YYYY-MM-DD')")
+        if label != "Unreleased":
+            if not date_str:
+                errors.append(f"Released section '## [{label}]' must include a date ('## [{label}] - YYYY-MM-DD')")
+            else:
+                try:
+                    datetime.date.fromisoformat(date_str)
+                except ValueError:
+                    errors.append(f"Released section '## [{label}]' has invalid calendar date '{date_str}'")
 
     if expected_released_version is not None:
         if expected_released_version not in seen:
@@ -80,7 +107,6 @@ def extract_release_notes(changelog: str, version: str) -> str:
             start = m.end()
             end = matches[idx + 1].start() if idx + 1 < len(matches) else len(changelog)
             body = changelog[start:end]
-            # Strip trailing Keep-a-Changelog link reference definitions
             cleaned_lines = [
                 line
                 for line in body.splitlines()
@@ -92,16 +118,23 @@ def extract_release_notes(changelog: str, version: str) -> str:
 
 def validate_installer_script(iss_text: str) -> list[str]:
     """Validates required preprocessor macros and metadata in `altair-setup.iss`."""
-    required = [
+    required_macros = [
         "AppVersion",
         "NumericVersion",
         "SourceExe",
         "OutputDir",
         "OutputBaseFilename",
-        "PrivilegesRequired=lowest",
-        "PrivilegesRequiredOverridesAllowed=dialog",
     ]
-    return [f"packaging/windows/altair-setup.iss missing '{tok}'" for tok in required if tok not in iss_text]
+    errors = [
+        f"packaging/windows/altair-setup.iss missing '{tok}'"
+        for tok in required_macros
+        if tok not in iss_text
+    ]
+    if not re.search(r"^\s*PrivilegesRequired\s*=\s*lowest\b", iss_text, re.MULTILINE):
+        errors.append("packaging/windows/altair-setup.iss missing 'PrivilegesRequired=lowest'")
+    if not re.search(r"^\s*PrivilegesRequiredOverridesAllowed\s*=\s*dialog\b", iss_text, re.MULTILINE):
+        errors.append("packaging/windows/altair-setup.iss missing 'PrivilegesRequiredOverridesAllowed=dialog'")
+    return errors
 
 
 def write_github_output(values: dict[str, str]) -> None:
@@ -162,55 +195,59 @@ def main() -> int:
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         return 0 if result.wasSuccessful() else 1
 
-    if args.cmd == "check":
-        version = extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8"))
-        changelog_text = Path(args.changelog).read_text(encoding="utf-8")
-        expected = version if args.require_version_section else None
-        errors = validate_changelog(changelog_text, expected_released_version=expected)
-        installer_path = Path(args.installer)
-        if not installer_path.exists():
-            errors.append(f"Missing Windows installer script: {installer_path}")
-        else:
-            errors.extend(validate_installer_script(installer_path.read_text(encoding="utf-8")))
-        if errors:
-            for err in errors:
-                print(f"ERROR: {err}", file=sys.stderr)
-            return 1
-        print(f"OK: Cargo.toml version {version} and CHANGELOG.md are valid.")
-        return 0
+    try:
+        if args.cmd == "check":
+            version = extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8-sig"))
+            changelog_text = Path(args.changelog).read_text(encoding="utf-8-sig")
+            expected = version if args.require_version_section else None
+            errors = validate_changelog(changelog_text, expected_released_version=expected)
+            installer_path = Path(args.installer)
+            if not installer_path.exists():
+                errors.append(f"Missing Windows installer script: {installer_path}")
+            else:
+                errors.extend(validate_installer_script(installer_path.read_text(encoding="utf-8-sig")))
+            if errors:
+                for err in errors:
+                    print(f"ERROR: {err}", file=sys.stderr)
+                return 1
+            print(f"OK: Cargo.toml version {version} and CHANGELOG.md are valid.")
+            return 0
 
-    if args.cmd == "notes":
-        version = extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8"))
-        changelog_text = Path(args.changelog).read_text(encoding="utf-8")
-        try:
-            notes = extract_release_notes(changelog_text, version)
-        except ValueError:
-            if args.if_present:
-                print(f"INFO: No CHANGELOG.md section found for version {version}; skipping notes extraction.")
-                return 0
-            raise
-        if args.out:
-            Path(args.out).write_text(notes + "\n", encoding="utf-8")
-        write_github_output({"version": version, "tag": f"v{version}", "notes": notes})
-        print(notes)
-        return 0
+        if args.cmd == "notes":
+            version = extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8-sig"))
+            changelog_text = Path(args.changelog).read_text(encoding="utf-8-sig")
+            try:
+                notes = extract_release_notes(changelog_text, version)
+            except ValueError:
+                if args.if_present:
+                    print(f"INFO: No CHANGELOG.md section found for version {version}; skipping notes extraction.")
+                    return 0
+                raise
+            if args.out:
+                Path(args.out).write_text(notes + "\n", encoding="utf-8")
+            write_github_output({"version": version, "tag": f"v{version}", "notes": notes})
+            print(notes)
+            return 0
 
-    if args.cmd == "version-changed":
-        old_text = Path(args.old_cargo).read_text(encoding="utf-8")
-        new_text = Path(args.new_cargo).read_text(encoding="utf-8")
-        old_ver = extract_workspace_version(old_text)
-        new_ver = extract_workspace_version(new_text)
-        changed = old_ver != new_ver
-        write_github_output(
-            {
-                "old_version": old_ver,
-                "new_version": new_ver,
-                "changed": "true" if changed else "false",
-                "tag": f"v{new_ver}",
-            }
-        )
-        print(f"old={old_ver} new={new_ver} changed={changed}")
-        return 0
+        if args.cmd == "version-changed":
+            old_text = Path(args.old_cargo).read_text(encoding="utf-8-sig")
+            new_text = Path(args.new_cargo).read_text(encoding="utf-8-sig")
+            old_ver = extract_workspace_version(old_text)
+            new_ver = extract_workspace_version(new_text)
+            changed = old_ver != new_ver
+            write_github_output(
+                {
+                    "old_version": old_ver,
+                    "new_version": new_ver,
+                    "changed": "true" if changed else "false",
+                    "tag": f"v{new_ver}",
+                }
+            )
+            print(f"old={old_ver} new={new_ver} changed={changed}")
+            return 0
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     return 1
 
@@ -219,6 +256,11 @@ class ReleaseHelperTests(unittest.TestCase):
     def test_extract_workspace_version(self) -> None:
         sample = '[workspace]\nmembers = []\n\n[workspace.package]\nversion = "0.2.1"\nedition = "2024"\n'
         self.assertEqual(extract_workspace_version(sample), "0.2.1")
+
+    def test_extract_workspace_version_does_not_leak_across_sections(self) -> None:
+        sample = '[workspace.package]\nedition = "2024"\n\n[workspace.dependencies]\nserde = { version = "1.0.0" }\n'
+        with self.assertRaises(ValueError):
+            extract_workspace_version(sample)
 
     def test_validate_changelog_unreleased_and_release(self) -> None:
         sample = (
@@ -233,6 +275,11 @@ class ReleaseHelperTests(unittest.TestCase):
         self.assertIn("Initial release.", extract_release_notes(sample, "0.1.0"))
         self.assertNotIn("[Unreleased]:", extract_release_notes(sample, "0.1.0"))
 
+    def test_validate_changelog_rejects_invalid_calendar_date(self) -> None:
+        sample = "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-13-45\n\n### Added\n- Bad date.\n"
+        errs = validate_changelog(sample)
+        self.assertTrue(any("invalid calendar date" in e for e in errs))
+
     def test_missing_release_section_fails(self) -> None:
         sample = "# Changelog\n\n## [Unreleased]\n\n### Added\n- Work in progress\n"
         errs = validate_changelog(sample, "0.2.0")
@@ -241,8 +288,8 @@ class ReleaseHelperTests(unittest.TestCase):
     def test_validate_installer_script(self) -> None:
         sample = (
             "AppVersion\nNumericVersion\nSourceExe\nOutputDir\n"
-            "OutputBaseFilename\nPrivilegesRequired=lowest\n"
-            "PrivilegesRequiredOverridesAllowed=dialog\n"
+            "OutputBaseFilename\nPrivilegesRequired = lowest\n"
+            "PrivilegesRequiredOverridesAllowed = dialog\n"
         )
         self.assertEqual(validate_installer_script(sample), [])
         self.assertTrue(validate_installer_script("AppVersion"))
