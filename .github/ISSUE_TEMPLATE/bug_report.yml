@@ -20,6 +20,14 @@ body:
     validations:
       required: true
   - type: input
+    id: app-version
+    attributes:
+      label: Altair App Store Version
+      description: Found in the bottom-left sidebar (`Altair v...`), on the Support screen, or via `altair --help`.
+      placeholder: v0.5.4 (Setup / Portable)
+    validations:
+      required: true
+  - type: input
     id: windows-version
     attributes:
       label: Windows Version
