@@ -3,14 +3,26 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "screenshots/**"
+    paths:
+      - "**"
+      - "!**.md"
+      - "!screenshots/**"
+      - "CHANGELOG.md"
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
 
 jobs:
   governance-and-checks:
@@ -25,8 +37,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run release helper unit tests
-        run: python3 .github/scripts/release_helper.py test
+      - name: Run release helper & security script unit tests
+        run: |
+          python3 .github/scripts/release_helper.py test
+          python3 .github/scripts/vt_scan.py test
 
       - name: Validate Fluent locale files and coverage
         run: python3 .github/scripts/i18n_check.py --strict
@@ -37,39 +51,33 @@ jobs:
       - name: Enforce maintainer-only version bumps and changelog updates on PRs
         if: github.event_name == 'pull_request'
         env:
-          GH_TOKEN: ${{ github.token }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          REPO: ${{ github.repository }}
-          REPO_OWNER: ${{ github.repository_owner }}
+          # Space-separated GitHub usernames permitted to bump Cargo.toml version in PRs
+          ALLOWED_MAINTAINERS: ${{ github.repository_owner }}
           LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
-          git show "${BASE_SHA}:Cargo.toml" > /tmp/base_cargo.toml
-          python3 .github/scripts/release_helper.py version-changed --old-cargo /tmp/base_cargo.toml --new-cargo Cargo.toml
+          set -euo pipefail
 
-          OLD_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('/tmp/base_cargo.toml').read_text()))")
-          NEW_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('Cargo.toml').read_text()))")
+          git show "${BASE_SHA}:Cargo.toml" > /tmp/base_cargo.toml
+
+          OLD_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('/tmp/base_cargo.toml').read_text(encoding='utf-8')))")
+          NEW_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('Cargo.toml').read_text(encoding='utf-8')))")
 
           if [ "$OLD_VER" != "$NEW_VER" ]; then
             echo "Version bump detected in PR: $OLD_VER -> $NEW_VER"
-            PERM="none"
-            if [ "$PR_AUTHOR" = "$REPO_OWNER" ]; then
-              PERM="admin"
-            else
-              PERM=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${REPO}/collaborators/${PR_AUTHOR}/permission" | python3 -c "import sys,json; print(json.load(sys.stdin).get('permission','none'))" || echo "none")
-            fi
-            if [ "$PERM" != "admin" ] && [ "$PERM" != "maintain" ]; then
-              echo "::error::Only authorized maintainers (@dcryptoniun) may update the app version in Cargo.toml. Please revert the version change."
+            if [[ " ${ALLOWED_MAINTAINERS} " != *" ${PR_AUTHOR} "* ]]; then
+              echo "::error::Only authorized maintainers (${ALLOWED_MAINTAINERS}) may update the app version in Cargo.toml. Please revert the version change."
               exit 1
             fi
             python3 .github/scripts/release_helper.py check --require-version-section
           else
-            # For code/asset PRs (excluding dependabot and skip-changelog label), verify CHANGELOG.md was updated
-            if [ "$PR_AUTHOR" != "dependabot[bot]" ] && ! echo "$LABELS_JSON" | grep -q "skip-changelog"; then
-              CODE_CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- crates/ assets/ || true)
+            HAS_SKIP_LABEL=$(printf '%s' "$LABELS_JSON" | jq -r 'if index("skip-changelog") != null then "true" else "false" end')
+            if [ "$PR_AUTHOR" != "dependabot[bot]" ] && [ "$HAS_SKIP_LABEL" != "true" ]; then
+              CODE_CHANGED=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" -- crates/ assets/)
               if [ -n "$CODE_CHANGED" ]; then
-                CL_CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- CHANGELOG.md || true)
+                CL_CHANGED=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" -- CHANGELOG.md)
                 if [ -z "$CL_CHANGED" ]; then
                   echo "::error::Code or asset changes require an entry in CHANGELOG.md under '## [Unreleased]' (or the 'skip-changelog' label for internal refactors)."
                   exit 1
@@ -80,45 +88,66 @@ jobs:
 
   windows-check:
     name: Windows Build, Clippy & Tests
+    if: github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled')
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Verify release helper & note extraction on Windows
-        shell: pwsh
         run: |
-          python .github/scripts/release_helper.py test
-          python .github/scripts/release_helper.py check
-          python .github/scripts/release_helper.py notes --if-present --out dist_notes_ci.md
-          Remove-Item dist_notes_ci.md -ErrorAction SilentlyContinue
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            python .github/scripts/release_helper.py test
+            python .github/scripts/release_helper.py check
+            python .github/scripts/release_helper.py notes --if-present --out dist_notes_ci.md
+          } finally {
+            Remove-Item dist_notes_ci.md -ErrorAction SilentlyContinue
+          }
+
+      - name: Read pinned Rust toolchain from rust-toolchain.toml
+        id: toolchain
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $channel = python -c "import tomllib; from pathlib import Path; p = Path('rust-toolchain.toml'); print(tomllib.loads(p.read_text(encoding='utf-8')).get('toolchain', {}).get('channel', '1.100.1') if p.exists() else '1.100.1')"
+          "channel=$channel" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.100.1"
+          toolchain: ${{ steps.toolchain.outputs.channel }}
           components: rustfmt, clippy
 
       - name: Cache Cargo registry & build
         uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run workspace tests
-        run: cargo test --workspace --locked
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --workspace --locked
 
       - name: Build Windows binary
-        run: cargo build --release --locked -p altair-app
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release --locked -p altair-app
 
   security-audit:
     name: RustSec Cargo Audit
+    if: github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -127,6 +156,7 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
+          fallback: none
 
       - name: Audit Cargo.lock for known RustSec advisories
         run: cargo-audit audit

@@ -12,9 +12,13 @@ on:
         type: boolean
         default: false
       security_rescan_tag:
-        description: "Optional existing tag (e.g. v0.5.4) to re-run ClamAV, VirusTotal & Provenance checks without creating a new release"
+        description: "Optional existing tag (e.g. v0.5.4) to re-run ClamAV & VirusTotal checks without creating a new release"
         type: string
         default: ""
+
+concurrency:
+  group: release-pipeline
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -32,6 +36,8 @@ jobs:
       should_release: ${{ steps.eval.outputs.should_release }}
       version: ${{ steps.eval.outputs.version }}
       tag: ${{ steps.eval.outputs.tag }}
+      is_prerelease: ${{ steps.eval.outputs.is_prerelease }}
+      rust_toolchain: ${{ steps.eval.outputs.rust_toolchain }}
       rescan_tag: ${{ steps.eval.outputs.rescan_tag }}
       scan_tag: ${{ steps.eval.outputs.scan_tag }}
     steps:
@@ -52,8 +58,17 @@ jobs:
           FORCE_RELEASE: ${{ inputs.force_release }}
           INPUT_RESCAN_TAG: ${{ inputs.security_rescan_tag }}
         run: |
-          NEW_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('Cargo.toml').read_text()))")
+          set -euo pipefail
+
+          NEW_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('Cargo.toml').read_text(encoding='utf-8')))")
           TAG="v${NEW_VER}"
+
+          IS_PRERELEASE="false"
+          if [[ "$NEW_VER" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          RUST_TOOLCHAIN=$(python3 -c "import tomllib; from pathlib import Path; p = Path('rust-toolchain.toml'); print(tomllib.loads(p.read_text(encoding='utf-8')).get('toolchain', {}).get('channel', '1.100.1') if p.exists() else '1.100.1')")
 
           VERSION_CHANGED="false"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_RELEASE" = "true" ]; then
@@ -61,7 +76,7 @@ jobs:
           elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             if git cat-file -e "${BEFORE_SHA}:Cargo.toml" 2>/dev/null; then
               git show "${BEFORE_SHA}:Cargo.toml" > /tmp/old_cargo.toml
-              OLD_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('/tmp/old_cargo.toml').read_text()))")
+              OLD_VER=$(python3 -c "from pathlib import Path; import sys; sys.path.insert(0,'.github/scripts'); import release_helper as rh; print(rh.extract_workspace_version(Path('/tmp/old_cargo.toml').read_text(encoding='utf-8')))")
               if [ "$OLD_VER" != "$NEW_VER" ]; then
                 VERSION_CHANGED="true"
               fi
@@ -69,7 +84,7 @@ jobs:
           fi
 
           TAG_EXISTS="false"
-          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "${TAG}"; then
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
             TAG_EXISTS="true"
           fi
 
@@ -77,7 +92,7 @@ jobs:
           if [ "$ACTOR" = "$REPO_OWNER" ]; then
             AUTHORIZED="true"
           else
-            PERM=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${REPO}/collaborators/${ACTOR}/permission" | python3 -c "import sys,json; print(json.load(sys.stdin).get('permission','none'))" || echo "none")
+            PERM=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com/repos/${REPO}/collaborators/${ACTOR}/permission" | python3 -c "import sys,json; print(json.load(sys.stdin).get('permission','none'))" || echo "none")
             if [ "$PERM" = "admin" ] || [ "$PERM" = "maintain" ]; then
               AUTHORIZED="true"
             fi
@@ -92,6 +107,10 @@ jobs:
           SCAN_TAG="${TAG}"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RESCAN_TAG" ] && [ "$AUTHORIZED" = "true" ]; then
             if [[ "$INPUT_RESCAN_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              if ! gh release view "$INPUT_RESCAN_TAG" >/dev/null 2>&1; then
+                echo "::error::GitHub Release not found for security_rescan_tag: ${INPUT_RESCAN_TAG}"
+                exit 1
+              fi
               RESCAN_TAG="$INPUT_RESCAN_TAG"
               SCAN_TAG="$RESCAN_TAG"
               SHOULD_RELEASE="false"
@@ -101,18 +120,28 @@ jobs:
             fi
           fi
 
-          echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
-          echo "rescan_tag=${RESCAN_TAG}" >> "$GITHUB_OUTPUT"
-          echo "scan_tag=${SCAN_TAG}" >> "$GITHUB_OUTPUT"
-          echo "version_changed=${VERSION_CHANGED} tag_exists=${TAG_EXISTS} authorized=${AUTHORIZED} should_release=${SHOULD_RELEASE} rescan_tag=${RESCAN_TAG}"
+          {
+            echo "version=${NEW_VER}"
+            echo "tag=${TAG}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "rust_toolchain=${RUST_TOOLCHAIN}"
+            echo "should_release=${SHOULD_RELEASE}"
+            echo "rescan_tag=${RESCAN_TAG}"
+            echo "scan_tag=${SCAN_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "version=${NEW_VER} is_prerelease=${IS_PRERELEASE} rust_toolchain=${RUST_TOOLCHAIN} version_changed=${VERSION_CHANGED} tag_exists=${TAG_EXISTS} authorized=${AUTHORIZED} should_release=${SHOULD_RELEASE} rescan_tag=${RESCAN_TAG}"
 
   build-and-publish-release:
-    name: Build & Publish Windows x64 Release
+    name: Build & Draft Windows x64 Release
     needs: detect-version-change
     if: needs.detect-version-change.outputs.should_release == 'true'
     runs-on: windows-latest
+    outputs:
+      release_id: ${{ steps.create_release.outputs.id }}
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -122,42 +151,61 @@ jobs:
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.100.1"
+          toolchain: ${{ needs.detect-version-change.outputs.rust_toolchain }}
           components: rustfmt, clippy
 
       - name: Cache Cargo registry & build
         uses: Swatinem/rust-cache@v2
 
       - name: Verify Cargo.toml & CHANGELOG.md section for ${{ needs.detect-version-change.outputs.version }}
-        shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           python .github/scripts/release_helper.py test
           python .github/scripts/release_helper.py check --require-version-section
 
       - name: Extract release notes from CHANGELOG.md
-        shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           python .github/scripts/release_helper.py notes --out dist_notes.md
 
       - name: Run fmt, clippy, and tests before releasing
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
 
       - name: Build release binary
-        run: cargo build --release --locked -p altair-app
-
-      - name: Install or upgrade to latest Inno Setup 6
-        shell: pwsh
         run: |
-          choco upgrade innosetup -y --no-progress
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release --locked -p altair-app
+
+      - name: Ensure Inno Setup 6 is installed
+        run: |
+          $isccPaths = @(
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          if (-not $isccPaths) {
+            choco upgrade innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Chocolatey failed (exit $LASTEXITCODE); falling back to WinGet for Inno Setup 6..."
+              winget install --id JRSoftware.InnoSetup -e --silent --accept-package-agreements --accept-source-agreements
+              if ($LASTEXITCODE -ne 0) {
+                throw "Failed to install Inno Setup 6 via both Chocolatey and WinGet."
+              }
+            }
+          } else {
+            Write-Host "Found existing Inno Setup compiler at $($isccPaths[0])"
+          }
 
       - name: Package Setup Installer, Portable ZIP, Standalone EXE & SHA-256 checksums
-        shell: pwsh
         env:
           TAG: ${{ needs.detect-version-change.outputs.tag }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           & ./packaging/windows/build-installer.ps1 -SkipBuild -OutputDir "dist"
 
           $setupName = "altair-$env:TAG-windows-x64-setup.exe"
@@ -179,10 +227,10 @@ jobs:
           ($bodyLines -join "`n") | Set-Content -Encoding utf8 "dist/release_body.md"
 
       - name: Verify packaged artifacts, portable archive layout, and SHA256SUMS.txt
-        shell: pwsh
         env:
           TAG: ${{ needs.detect-version-change.outputs.tag }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $expected = @(
             "altair-$env:TAG-windows-x64-setup.exe",
             "altair-$env:TAG-windows-x64-portable.zip",
@@ -217,7 +265,7 @@ jobs:
           Write-Host "Verified all packaged release artifacts, checksums, and portable ZIP layout."
 
       - name: Upload release artifacts for security scanning & provenance attestation
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: |
@@ -228,15 +276,16 @@ jobs:
           retention-days: 5
           if-no-files-found: error
 
-      - name: Create annotated Git tag & GitHub Release
+      - name: Create Draft GitHub Release (published only after security scans pass)
+        id: create_release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.detect-version-change.outputs.tag }}
           name: Altair App Store ${{ needs.detect-version-change.outputs.tag }}
           body_path: dist/release_body.md
-          generate_release_notes: true
-          draft: false
-          prerelease: false
+          generate_release_notes: false
+          draft: true
+          prerelease: ${{ needs.detect-version-change.outputs.is_prerelease == 'true' }}
           files: |
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
@@ -244,9 +293,9 @@ jobs:
             dist/SHA256SUMS.txt
 
   security-scan-and-attest:
-    name: Antivirus Scan, SLSA Provenance & Website Sync
+    name: Antivirus Scan, SLSA Provenance, Publish & Website Sync
     needs: [detect-version-change, build-and-publish-release]
-    if: ${{ always() && ((needs.detect-version-change.outputs.should_release == 'true' && needs.build-and-publish-release.result == 'success') || (needs.detect-version-change.outputs.rescan_tag != '' && github.event_name == 'workflow_dispatch')) }}
+    if: ${{ !cancelled() && needs.detect-version-change.result == 'success' && ((needs.detect-version-change.outputs.should_release == 'true' && needs.build-and-publish-release.result == 'success') || (needs.detect-version-change.outputs.rescan_tag != '' && github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -258,7 +307,7 @@ jobs:
 
       - name: Download built release artifacts
         if: needs.build-and-publish-release.result == 'success'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: release-artifacts
@@ -269,61 +318,130 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
         run: |
+          set -euo pipefail
           mkdir -p release-artifacts
           gh release download "$TAG" --dir release-artifacts --pattern "altair-*" --pattern "SHA256SUMS.txt"
-          (cd release-artifacts && tr -d '\r' < SHA256SUMS.txt | sha256sum -c -)
+          (cd release-artifacts && tr -d '\r' < SHA256SUMS.txt | sed '1s/^\xEF\xBB\xBF//' | sha256sum -c -)
 
-      - name: Generate GitHub Build Provenance Attestations
-        uses: actions/attest-build-provenance@v2
+      - name: Cache ClamAV signature database
+        uses: actions/cache@v6
         with:
-          subject-path: release-artifacts/altair-*
+          path: ~/.cache/clamav
+          key: clamav-db-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            clamav-db-${{ runner.os }}-
 
       - name: Run ClamAV antivirus scan
         run: |
+          set -euo pipefail
+          mkdir -p ~/.cache/clamav
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clamav
+          sudo apt-get install -y --no-install-recommends clamav clamav-freshclam
           sudo systemctl stop clamav-freshclam || true
-          sudo freshclam --stdout || (sleep 5 && sudo freshclam --stdout)
-          clamscan -r --infected --no-summary release-artifacts
+          sudo pkill -x freshclam || true
+          sudo sed -i '/^NotifyClamd/d' /etc/clamav/freshclam.conf
+
+          # Seed /var/lib/clamav from cached signatures if present
+          if ls ~/.cache/clamav/*.c[vl]d >/dev/null 2>&1; then
+            sudo cp -f ~/.cache/clamav/*.c[vl]d /var/lib/clamav/
+          fi
+          if [ -f ~/.cache/clamav/freshclam.dat ]; then
+            sudo cp -f ~/.cache/clamav/freshclam.dat /var/lib/clamav/
+          fi
+          sudo chown -R clamav:clamav /var/lib/clamav
+
+          if ! sudo freshclam --stdout; then
+            echo "::warning::freshclam failed (likely CDN 403/429 rate limit); falling back to cached signatures."
+          fi
+
+          if ! ls /var/lib/clamav/*.c[vl]d >/dev/null 2>&1; then
+            echo "::error::No ClamAV signature database files found in /var/lib/clamav."
+            exit 1
+          fi
+
+          # Persist updated signatures into user-writable cache directory
+          sudo cp -f /var/lib/clamav/*.c[vl]d ~/.cache/clamav/
+          if [ -f /var/lib/clamav/freshclam.dat ]; then
+            sudo cp -f /var/lib/clamav/freshclam.dat ~/.cache/clamav/
+          fi
+          sudo chown -R "$(id -u):$(id -g)" ~/.cache/clamav
+
+          FILE_COUNT=$(find release-artifacts -type f | wc -l)
+          if [ "$FILE_COUNT" -eq 0 ]; then
+            echo "::error::No release artifacts found to scan."
+            exit 1
+          fi
+
+          clamscan -r --infected release-artifacts
 
       - name: Run VirusTotal v3 scan & render security summary
         env:
           VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
         run: |
+          set -euo pipefail
           python3 .github/scripts/vt_scan.py test
           python3 .github/scripts/vt_scan.py scan release-artifacts --out vt_report.md
 
-      - name: Append security & attestation verification report to GitHub Release
+      - name: Generate GitHub Build Provenance Attestations (new releases only)
+        if: needs.build-and-publish-release.result == 'success'
+        uses: actions/attest@v4
+        with:
+          subject-path: release-artifacts/altair-*
+
+      - name: Update release notes and publish draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
+          RELEASE_ID: ${{ needs.build-and-publish-release.outputs.release_id }}
+          IS_NEW_RELEASE: ${{ needs.build-and-publish-release.result == 'success' }}
         run: |
-          gh release view "$TAG" --json body --jq '.body' > existing_body.md
-          python3 .github/scripts/vt_scan.py merge-body --existing existing_body.md --section vt_report.md --out updated_body.md
-          gh release edit "$TAG" --notes-file updated_body.md
-
-      - name: Trigger Vercel website rebuild
-        env:
-          VERCEL_WEBSITE_DEPLOY_HOOK: ${{ secrets.VERCEL_WEBSITE_DEPLOY_HOOK }}
-        run: |
-          if [ -z "$VERCEL_WEBSITE_DEPLOY_HOOK" ]; then
-            echo "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping."
+          set -euo pipefail
+          if [ "$IS_NEW_RELEASE" = "true" ] && [ -n "$RELEASE_ID" ]; then
+            gh api "repos/${REPO}/releases/${RELEASE_ID}" --jq '.body // ""' > existing_body.md
+            python3 .github/scripts/vt_scan.py merge-body --existing existing_body.md --section vt_report.md --out updated_body.md
+            python3 -c "import json, pathlib; print(json.dumps({'body': pathlib.Path('updated_body.md').read_text(encoding='utf-8'), 'draft': False}))" \
+              | gh api -X PATCH "repos/${REPO}/releases/${RELEASE_ID}" --input - > /dev/null
+            echo "Published GitHub Release ${TAG} (id=${RELEASE_ID}) with verified security report."
           else
-            curl -fsS -X POST "$VERCEL_WEBSITE_DEPLOY_HOOK" > /dev/null
-            echo "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.scan_tag }}"
+            gh release view "$TAG" --json body --jq '.body' > existing_body.md
+            python3 .github/scripts/vt_scan.py merge-body --existing existing_body.md --section vt_report.md --out updated_body.md
+            if [ "$IS_NEW_RELEASE" = "true" ]; then
+              gh release edit "$TAG" --notes-file updated_body.md --draft=false
+              echo "Published GitHub Release ${TAG} with verified security report."
+            else
+              gh release edit "$TAG" --notes-file updated_body.md
+              echo "Updated security report on existing release ${TAG}."
+            fi
           fi
 
-      - name: Dispatch altair-website repository sync event
+      - name: Dispatch altair-website repository sync event (new releases only)
+        if: needs.build-and-publish-release.result == 'success'
         env:
           WEBSITE_SYNC_TOKEN: ${{ secrets.WEBSITE_SYNC_TOKEN }}
           TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
         run: |
+          set -euo pipefail
           if [ -z "$WEBSITE_SYNC_TOKEN" ]; then
             echo "WEBSITE_SYNC_TOKEN secret is not configured; skipping repository_dispatch."
             exit 0
           fi
-          curl -fsS -X POST \
+          curl --fail-with-body -sS -X POST \
             -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
             -H "Authorization: Bearer $WEBSITE_SYNC_TOKEN" \
             https://api.github.com/repos/dcryptoniun/altair-website/dispatches \
             -d "{\"event_type\":\"altair-release\",\"client_payload\":{\"tag\":\"$TAG\"}}"
+
+      - name: Trigger Vercel website rebuild (new releases only)
+        if: needs.build-and-publish-release.result == 'success'
+        env:
+          VERCEL_WEBSITE_DEPLOY_HOOK: ${{ secrets.VERCEL_WEBSITE_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+          if [ -z "$VERCEL_WEBSITE_DEPLOY_HOOK" ]; then
+            echo "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping."
+          else
+            curl --fail-with-body -sS -X POST "$VERCEL_WEBSITE_DEPLOY_HOOK" > /dev/null
+            echo "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.scan_tag }}"
+          fi

@@ -13,12 +13,15 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 VT_API_BASE = "https://www.virustotal.com/api/v3"
 DIRECT_UPLOAD_LIMIT = 32 * 1024 * 1024
@@ -28,6 +31,7 @@ INITIAL_ANALYSIS_WAIT_SECONDS = 30.0
 RATE_LIMIT_BACKOFF_SECONDS = 65.0
 MAX_POLL_ATTEMPTS = 8
 MAX_429_RETRIES = 2
+SCANNABLE_EXTENSIONS = {".exe", ".msi", ".msix", ".zip"}
 
 
 class RateLimiter:
@@ -70,7 +74,17 @@ def _curl_json(
         if limiter is not None:
             limiter.wait_slot(sleep_fn=sleep_fn)
         proc = subprocess.run(
-            ["curl", "-sS", "-w", "\n%{http_code}", *args],
+            [
+                "curl",
+                "-sS",
+                "--connect-timeout",
+                "30",
+                "--max-time",
+                "300",
+                "-w",
+                "\n%{http_code}",
+                *args,
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -171,19 +185,32 @@ def format_report_markdown(
 def merge_release_body(existing_body: str, security_section: str) -> str:
     """Append or replace the security verification section in existing release notes."""
     marker = "### Security & Integrity Verification"
-    base = existing_body.split(marker, 1)[0].rstrip() if marker in existing_body else existing_body.rstrip()
+    if marker in existing_body:
+        base = existing_body.split(marker, 1)[0].rstrip()
+        # Strip trailing horizontal rule so repeated rescans do not stack `---` lines
+        base = re.sub(r"(?:\r?\n)+---\s*$", "", base).rstrip()
+    else:
+        base = existing_body.rstrip()
+
     stripped_section = security_section.strip()
     if not base:
         return stripped_section + "\n"
     return f"{base}\n\n---\n{stripped_section}\n"
 
 
-def scan_artifact(path: Path, api_key: str, limiter: RateLimiter) -> dict[str, Any]:
+def scan_artifact(
+    path: Path,
+    api_key: str,
+    limiter: RateLimiter,
+    initial_wait: float = INITIAL_ANALYSIS_WAIT_SECONDS,
+) -> dict[str, Any]:
     """Query or upload an artifact to VirusTotal v3 within free-tier API rate limits."""
     digest = sha256_file(path)
     headers = ["-H", f"x-apikey: {api_key}"]
 
     status, existing = _curl_json([*headers, f"{VT_API_BASE}/files/{digest}"], limiter=limiter)
+    if status in (401, 403):
+        raise RuntimeError(f"VirusTotal API authentication/authorization failed (HTTP {status}): {existing}")
     if status == 200:
         attrs = existing.get("data", {}).get("attributes", {})
         stats = attrs.get("last_analysis_stats", {})
@@ -206,6 +233,8 @@ def scan_artifact(path: Path, api_key: str, limiter: RateLimiter) -> dict[str, A
         u_status, u_payload = _curl_json(
             [*headers, f"{VT_API_BASE}/files/upload_url"], limiter=limiter
         )
+        if u_status in (401, 403):
+            raise RuntimeError(f"VirusTotal API authentication/authorization failed (HTTP {u_status}): {u_payload}")
         if u_status in (429, 204):
             return {
                 "name": path.name,
@@ -222,6 +251,8 @@ def scan_artifact(path: Path, api_key: str, limiter: RateLimiter) -> dict[str, A
     up_status, up_payload = _curl_json(
         [*headers, "-F", f"file=@{path}", upload_url], limiter=limiter
     )
+    if up_status in (401, 403):
+        raise RuntimeError(f"VirusTotal API authentication/authorization failed (HTTP {up_status}): {up_payload}")
     if up_status in (429, 204):
         return {
             "name": path.name,
@@ -238,7 +269,9 @@ def scan_artifact(path: Path, api_key: str, limiter: RateLimiter) -> dict[str, A
         raise RuntimeError(f"Missing VirusTotal analysis ID for {path.name}")
 
     # Allow VirusTotal engines time to analyze before consuming poll quota.
-    time.sleep(INITIAL_ANALYSIS_WAIT_SECONDS)
+    if initial_wait > 0:
+        time.sleep(initial_wait)
+
     for _ in range(MAX_POLL_ATTEMPTS):
         a_status, a_payload = _curl_json(
             [*headers, f"{VT_API_BASE}/analyses/{analysis_id}"], limiter=limiter
@@ -248,15 +281,16 @@ def scan_artifact(path: Path, api_key: str, limiter: RateLimiter) -> dict[str, A
             state = attrs.get("status", "")
             if state == "completed":
                 malicious, suspicious, total = parse_analysis_stats(attrs.get("stats", {}))
-                return {
-                    "name": path.name,
-                    "sha256": digest,
-                    "status": "completed",
-                    "malicious": malicious,
-                    "suspicious": suspicious,
-                    "total": total,
-                    "flagged_by": extract_flagged_engines(attrs.get("results")),
-                }
+                if total > 0:
+                    return {
+                        "name": path.name,
+                        "sha256": digest,
+                        "status": "completed",
+                        "malicious": malicious,
+                        "suspicious": suspicious,
+                        "total": total,
+                        "flagged_by": extract_flagged_engines(attrs.get("results")),
+                    }
         elif a_status in (429, 204):
             break
 
@@ -306,11 +340,12 @@ class VtScanTests(unittest.TestCase):
         )
         self.assertEqual(engines, ["Bkav", "Trapmine"])
 
-    def test_merge_release_body_replaces_prior_security_section(self) -> None:
+    def test_merge_release_body_replaces_prior_security_section_without_duplicating_hr(self) -> None:
         initial = "## What's Changed\n- Fix bug\n\n---\n### Security & Integrity Verification\nOld"
         merged = merge_release_body(initial, "### Security & Integrity Verification\nNew")
         self.assertIn("## What's Changed\n- Fix bug", merged)
         self.assertEqual(merged.count("### Security & Integrity Verification"), 1)
+        self.assertEqual(merged.count("\n---\n"), 1)
         self.assertIn("New", merged)
         self.assertNotIn("Old", merged)
 
@@ -331,6 +366,21 @@ class VtScanTests(unittest.TestCase):
         waited = limiter.wait_slot(sleep_fn=fake_sleep, clock_fn=fake_clock)
         self.assertAlmostEqual(waited, 11.0)
         self.assertEqual(sleeps, [11.0])
+
+    def test_scan_artifact_fails_fast_on_unauthorized_api_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "altair.exe"
+            sample.write_bytes(b"MZtest")
+            limiter = RateLimiter(min_interval=0.0)
+            with mock.patch.object(
+                sys.modules[__name__],
+                "_curl_json",
+                return_value=(401, {"error": {"code": "WrongCredentialsError"}}),
+            ) as mocked_curl:
+                with self.assertRaises(RuntimeError) as ctx:
+                    scan_artifact(sample, "bad-key", limiter, initial_wait=0.0)
+                self.assertIn("401", str(ctx.exception))
+                self.assertEqual(mocked_curl.call_count, 1)
 
 
 def main() -> int:
@@ -382,10 +432,10 @@ def main() -> int:
     artifacts = sorted(
         p
         for p in args.dir.iterdir()
-        if p.is_file() and (p.suffix.lower() in {".exe", ".zip"})
+        if p.is_file() and (p.suffix.lower() in SCANNABLE_EXTENSIONS)
     )
     if not artifacts:
-        print(f"No .exe/.zip artifacts found in {args.dir}", file=sys.stderr)
+        print(f"No scannable artifacts found in {args.dir}", file=sys.stderr)
         return 1
 
     limiter = RateLimiter(min_interval=MIN_REQUEST_INTERVAL_SECONDS)
