@@ -189,20 +189,22 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     cx.theme().primary.opacity(0.14),
                                 ))
                                 .child(badge_pill(
-                                    &if guards_clear {
+                                    &if !state.is_effective_online() {
+                                        "Offline (Checks Paused)".to_string()
+                                    } else if guards_clear {
                                         "Smart Guards: Clear".to_string()
                                     } else {
                                         format!("Paused: {guard_summary}")
                                     },
-                                    if guards_clear {
-                                        cx.theme().accent
-                                    } else {
+                                    if !state.is_effective_online() || !guards_clear {
                                         cx.theme().warning
-                                    },
-                                    if guards_clear {
-                                        cx.theme().accent.opacity(0.14)
                                     } else {
+                                        cx.theme().accent
+                                    },
+                                    if !state.is_effective_online() || !guards_clear {
                                         cx.theme().warning.opacity(0.16)
+                                    } else {
+                                        cx.theme().accent.opacity(0.14)
                                     },
                                 ))
                                 .when(skipped_self_count > 0, |this| {

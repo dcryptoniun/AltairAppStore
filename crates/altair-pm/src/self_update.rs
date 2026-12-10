@@ -106,23 +106,11 @@ pub fn pick_self_update_asset(
             .assets
             .iter()
             .find(|a| a.name.to_ascii_lowercase().ends_with("-portable.zip"))
-            .or_else(|| {
-                release.assets.iter().find(|a| {
-                    let lower = a.name.to_ascii_lowercase();
-                    lower.ends_with("-windows-x64.exe") && !lower.ends_with("-setup.exe")
-                })
-            })
     } else {
         release
             .assets
             .iter()
             .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
-            .or_else(|| {
-                release
-                    .assets
-                    .iter()
-                    .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
-            })
     }
 }
 
@@ -667,36 +655,31 @@ mod tests {
     #[test]
     fn asset_picker_prefers_setup_or_portable() {
         let rel = GitHubReleaseInfo {
-            tag_name: "v0.5.1".into(),
+            tag_name: "v0.5.5".into(),
             name: None,
             body: None,
             html_url: String::new(),
             published_at: None,
             assets: vec![
                 GitHubReleaseAsset {
-                    name: "altair-v0.5.1-windows-x64.exe".into(),
+                    name: "altair-v0.5.5-windows-x64-portable.zip".into(),
                     size: 100,
-                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/raw.exe".into(),
+                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.5/portable.zip".into(),
                 },
                 GitHubReleaseAsset {
-                    name: "altair-v0.5.1-windows-x64-portable.zip".into(),
+                    name: "altair-v0.5.5-windows-x64-setup.exe".into(),
                     size: 100,
-                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/portable.zip".into(),
-                },
-                GitHubReleaseAsset {
-                    name: "altair-v0.5.1-windows-x64-setup.exe".into(),
-                    size: 100,
-                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.1/setup.exe".into(),
+                    browser_download_url: "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.5/setup.exe".into(),
                 },
             ],
         };
         assert_eq!(
             pick_self_update_asset(&rel, false).map(|a| a.name.as_str()),
-            Some("altair-v0.5.1-windows-x64-setup.exe")
+            Some("altair-v0.5.5-windows-x64-setup.exe")
         );
         assert_eq!(
             pick_self_update_asset(&rel, true).map(|a| a.name.as_str()),
-            Some("altair-v0.5.1-windows-x64-portable.zip")
+            Some("altair-v0.5.5-windows-x64-portable.zip")
         );
     }
 }

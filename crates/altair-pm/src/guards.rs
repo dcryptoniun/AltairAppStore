@@ -11,6 +11,30 @@ pub enum GuardBlock {
     QuietHours { start: String, end: String },
 }
 
+/// Live Windows internet connectivity level reported by `NetworkInformation`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectivityState {
+    #[default]
+    Online,
+    Constrained,
+    Offline,
+}
+
+impl ConnectivityState {
+    /// Returns `true` when general internet connectivity is available.
+    pub const fn is_online(self) -> bool {
+        matches!(self, Self::Online)
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Online => "Online",
+            Self::Constrained => "Limited / Captive Portal",
+            Self::Offline => "Offline",
+        }
+    }
+}
+
 impl GuardBlock {
     /// Human-readable description for UI banners and logs.
     pub fn label(&self) -> String {
@@ -25,7 +49,7 @@ impl GuardBlock {
 }
 
 /// Snapshot of Windows system signals and active Smart Guard blocks.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardStatus {
     pub is_gaming_or_fullscreen: bool,
     pub is_metered_network: bool,
@@ -33,7 +57,25 @@ pub struct GuardStatus {
     pub battery_percent: Option<u8>,
     pub on_ac_power: bool,
     pub in_quiet_hours: bool,
+    pub connectivity: ConnectivityState,
+    pub is_online: bool,
     pub active_blocks: Vec<GuardBlock>,
+}
+
+impl Default for GuardStatus {
+    fn default() -> Self {
+        Self {
+            is_gaming_or_fullscreen: false,
+            is_metered_network: false,
+            is_low_battery: false,
+            battery_percent: None,
+            on_ac_power: true,
+            in_quiet_hours: false,
+            connectivity: ConnectivityState::Online,
+            is_online: true,
+            active_blocks: Vec::new(),
+        }
+    }
 }
 
 impl GuardStatus {
@@ -58,15 +100,17 @@ pub fn evaluate_guards(settings: &AltairSettings) -> GuardStatus {
     let now_minutes = (now.hour() as u16) * 60 + (now.minute() as u16);
     let fullscreen = detect_fullscreen_or_busy();
     let metered = detect_metered_network();
+    let connectivity = detect_internet_connectivity();
     let (low_battery, battery_percent, on_ac_power) = detect_power_state();
 
-    evaluate_guards_with_signals(
+    evaluate_guards_with_connectivity(
         settings,
         fullscreen,
         metered,
         low_battery,
         battery_percent,
         on_ac_power,
+        connectivity,
         now_minutes,
     )
 }
@@ -79,6 +123,30 @@ pub fn evaluate_guards_with_signals(
     is_low_battery: bool,
     battery_percent: Option<u8>,
     on_ac_power: bool,
+    now_minutes: u16,
+) -> GuardStatus {
+    evaluate_guards_with_connectivity(
+        settings,
+        is_gaming_or_fullscreen,
+        is_metered_network,
+        is_low_battery,
+        battery_percent,
+        on_ac_power,
+        ConnectivityState::Online,
+        now_minutes,
+    )
+}
+
+/// Deterministic Smart Guard + internet connectivity evaluator.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_guards_with_connectivity(
+    settings: &AltairSettings,
+    is_gaming_or_fullscreen: bool,
+    is_metered_network: bool,
+    is_low_battery: bool,
+    battery_percent: Option<u8>,
+    on_ac_power: bool,
+    connectivity: ConnectivityState,
     now_minutes: u16,
 ) -> GuardStatus {
     let in_quiet_hours = is_in_quiet_hours(
@@ -111,8 +179,20 @@ pub fn evaluate_guards_with_signals(
         battery_percent,
         on_ac_power,
         in_quiet_hours,
+        connectivity,
+        is_online: connectivity.is_online(),
         active_blocks,
     }
+}
+
+/// Queries Windows NLA for current internet connectivity state.
+pub fn check_internet_connectivity() -> ConnectivityState {
+    detect_internet_connectivity()
+}
+
+/// Returns `true` when Windows reports active internet connectivity.
+pub fn is_internet_available() -> bool {
+    detect_internet_connectivity().is_online()
 }
 
 /// Parses `"HH:MM"` into minutes since midnight (`0..1440`).
@@ -331,6 +411,25 @@ fn detect_metered_network() -> bool {
     metered_type || approaching || over_limit
 }
 
+#[cfg(windows)]
+fn detect_internet_connectivity() -> ConnectivityState {
+    use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+
+    let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() else {
+        return ConnectivityState::Offline;
+    };
+    match profile.GetNetworkConnectivityLevel() {
+        Ok(NetworkConnectivityLevel::InternetAccess) => ConnectivityState::Online,
+        Ok(NetworkConnectivityLevel::ConstrainedInternetAccess) => ConnectivityState::Constrained,
+        _ => ConnectivityState::Offline,
+    }
+}
+
+#[cfg(not(windows))]
+fn detect_internet_connectivity() -> ConnectivityState {
+    ConnectivityState::Online
+}
+
 #[cfg(not(windows))]
 fn detect_metered_network() -> bool {
     false
@@ -429,5 +528,35 @@ mod tests {
 
         assert!(is_app_running(&vscode, &procs));
         assert!(!is_app_running(&firefox, &procs));
+    }
+
+    #[test]
+    fn connectivity_state_sets_is_online_flag() {
+        let settings = AltairSettings::default();
+        let offline = evaluate_guards_with_connectivity(
+            &settings,
+            false,
+            false,
+            false,
+            None,
+            true,
+            ConnectivityState::Offline,
+            12 * 60,
+        );
+        assert!(!offline.is_online);
+        assert_eq!(offline.connectivity, ConnectivityState::Offline);
+
+        let constrained = evaluate_guards_with_connectivity(
+            &settings,
+            false,
+            false,
+            false,
+            None,
+            true,
+            ConnectivityState::Constrained,
+            12 * 60,
+        );
+        assert!(!constrained.is_online);
+        assert_eq!(constrained.connectivity, ConnectivityState::Constrained);
     }
 }

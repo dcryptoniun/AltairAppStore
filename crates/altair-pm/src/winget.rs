@@ -452,6 +452,51 @@ impl WingetProvider {
         let _ = tx.send(ProgressEvent::bounded_progress(100.0, None)).await;
         Ok(())
     }
+
+    /// Lists WinGet pins (`winget pin list`) so pinned apps stay synchronized.
+    pub async fn list_pins(&self) -> Result<Vec<WingetPinEntry>> {
+        let output = Self::run_capture(&[
+            "pin",
+            "list",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ])
+        .await?;
+        Ok(parse_winget_pin_table(&output))
+    }
+
+    /// Resets and updates WinGet sources to recover from corrupted `source2.msix` / `msstore` caches.
+    pub async fn repair_sources(prefer_pwsh7: bool) -> Result<String> {
+        use crate::elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
+        let winget_exe = crate::tool_paths::resolve_winget_program();
+        if crate::startup::is_running_elevated() {
+            let _ = Self::run_capture(&["source", "reset", "--force"]).await?;
+        } else {
+            let spec = ElevatedCommandSpec {
+                display_cmd: "winget source reset --force".to_string(),
+                program: winget_exe,
+                args: vec!["source".into(), "reset".into(), "--force".into()],
+                machine_fallback_args: None,
+                follow_up_args: Some(vec![
+                    "source".into(),
+                    "update".into(),
+                    "--disable-interactivity".into(),
+                ]),
+                note: Some("[winget] Resetting and updating WinGet sources...".into()),
+            };
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            run_elevated_batch(vec![spec], prefer_pwsh7, tx).await;
+            while let Some(ev) = rx.recv().await {
+                if let ElevatedBatchEvent::Finished { result, .. } = ev {
+                    result?;
+                    return Ok("WinGet sources reset and updated.".to_string());
+                }
+            }
+            anyhow::bail!("WinGet source repair exited unexpectedly.");
+        }
+        Self::run_capture(&["source", "update", "--disable-interactivity"]).await?;
+        Ok("WinGet sources reset and updated.".to_string())
+    }
 }
 
 impl PackageProvider for WingetProvider {
@@ -736,12 +781,19 @@ pub(crate) fn is_winget_failure_line(line: &str) -> bool {
     lower.contains("failed with exit code")
         || lower.contains("install technology is different")
         || lower.contains("no applicable upgrade")
+        || lower.contains("no applicable installer")
         || lower.contains("hash does not match")
         || lower.contains("requires administrator")
         || lower.contains("must be run as administrator")
         || lower.contains("installer failed")
         || lower.contains("uninstall failed")
         || lower.contains("0x80072ee2")
+        || lower.contains("0x80072ee7")
+        || lower.contains("0x80072efd")
+        || lower.contains("0x8a15000f")
+        || lower.contains("0x8a150011")
+        || lower.contains("0x8a150014")
+        || lower.contains("0x8a15002b")
 }
 
 pub(crate) fn extract_installer_log_path(line: &str) -> Option<&str> {
@@ -789,6 +841,32 @@ pub fn read_msi_failure_detail(log_path: &str) -> Option<String> {
     None
 }
 
+/// Maps common WinGet HRESULT / exit codes into plain-English recovery advice.
+pub fn winget_hresult_hint(code: i32, hint: Option<&str>) -> Option<&'static str> {
+    let hex_code = format!("0x{:08x}", code as u32);
+    let combined = format!("{} {hex_code}", hint.unwrap_or("").to_ascii_lowercase());
+    if combined.contains("0x80072ee2")
+        || combined.contains("0x80072ee7")
+        || combined.contains("0x80072efd")
+    {
+        Some(
+            "network timeout or DNS failure reaching upstream CDN — check your internet connection / proxy and Retry.",
+        )
+    } else if combined.contains("0x8a15000f") {
+        Some("no compatible installer found for your Windows architecture or OS version.")
+    } else if combined.contains("0x8a150011") {
+        Some(
+            "installer SHA-256 hash mismatch — the vendor may have updated the download; retry shortly.",
+        )
+    } else if combined.contains("0x8a150014") {
+        Some("WinGet could not find an uninstaller or matched multiple packages.")
+    } else if combined.contains("0x8a15002b") {
+        Some("package is already installed at the target version.")
+    } else {
+        None
+    }
+}
+
 /// Formats a captured failure line, optional MSI log detail, and exit code into an actionable message.
 pub fn format_winget_error_message(
     code: i32,
@@ -796,6 +874,9 @@ pub fn format_winget_error_message(
     msi_detail: Option<&str>,
 ) -> String {
     let Some(msg) = hint else {
+        if let Some(advice) = winget_hresult_hint(code, None) {
+            return format!("winget exited with code 0x{:08X}: {advice}", code as u32);
+        }
         return match msi_detail {
             Some(detail) => format!("winget exited with code {code}: {detail}"),
             None => format!("winget exited with code {code}"),
@@ -817,10 +898,8 @@ pub fn format_winget_error_message(
         format!("{msg} — close the running app or click Retry as Admin.")
     } else if lower.contains("install technology is different") {
         format!("{msg} — click Clean Upgrade to replace the older installer format automatically.")
-    } else if lower.contains("0x80072ee2") {
-        format!(
-            "{msg} — network timeout reaching Microsoft Store / CDN; check connection and Retry."
-        )
+    } else if let Some(advice) = winget_hresult_hint(code, Some(msg)) {
+        format!("{msg} — {advice}")
     } else {
         format!("{msg} (exit code {code})")
     }
@@ -877,6 +956,27 @@ pub fn extract_mb_downloaded(line: &str) -> Option<f32> {
     let slash_pos = line.find('/')?;
     let left = line[..slash_pos].trim();
     parse_size_mb(left)
+}
+
+/// Entry returned by `winget pin list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WingetPinEntry {
+    pub id: String,
+    pub version: String,
+    pub pin_type: String,
+}
+
+/// Parses `winget pin list` fixed-width table output.
+pub fn parse_winget_pin_table(output: &str) -> Vec<WingetPinEntry> {
+    parse_fixed_width_table(output)
+        .into_iter()
+        .filter(|r| !r.id.is_empty())
+        .map(|r| WingetPinEntry {
+            id: r.id,
+            version: r.version,
+            pin_type: r.available,
+        })
+        .collect()
 }
 
 /// Parses `winget show --id <id> --versions` output into ordered version strings.
@@ -1065,5 +1165,22 @@ mod tests {
             .as_deref(),
             Some("github.com")
         );
+    }
+
+    #[test]
+    fn maps_common_winget_hresult_codes_and_parses_pins() {
+        let msg = format_winget_error_message(-1978335215, None, None); // 0x8A150011
+        assert!(msg.to_ascii_lowercase().contains("hash mismatch"));
+        let net = format_winget_error_message(1, Some("Installer failed: 0x80072EE7"), None);
+        assert!(net.to_ascii_lowercase().contains("dns failure"));
+
+        let pin_table = "\
+Name           Id                 Version Pin type Source
+---------------------------------------------------------
+Mozilla Firefox Mozilla.Firefox   130.*   Pinning  winget
+";
+        let pins = parse_winget_pin_table(pin_table);
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].id, "Mozilla.Firefox");
     }
 }

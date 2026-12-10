@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-10
+
+### Added
+- **In-House Admin Elevator Binary (`crates/altair-app/src/bin/altair_elevator.rs`, `altair-pm/src/elevated.rs`, `packaging/windows/`):** Replaced intermediate PowerShell UAC launches with a dedicated native Rust `altair-elevator.exe` companion invoked via Win32 `ShellExecuteExW("runas")`, displaying Altair's own icon and metadata in the Windows UAC dialog, validating elevated programs against an explicit package-manager allowlist, and streaming output live.
+- **Sticky Bottom Queue Terminal Drawer & Queue Filters (`components.rs`, `views/queue.rs`, `state.rs`):** Moved the **Power-User Terminal Stream** into a pinned bottom footer (`sticky_page_with_footer`) so logs never scroll out of view on long queues, added Compact/Expand height toggle, per-task log filtering, `All`/`Active`/`Failed` filter chips, non-admin **Retry Failed (N)**, and 1-click **Copy Diagnostics** across Queue & Support.
+- **Internet Connectivity Handling & Recovery (`altair-pm/src/{guards,winget}.rs`, `app/{chrome,sync_tasks,queue_runner}.rs`, `views/updates.rs`):** Added Windows NLA `ConnectivityState` detection (`Online`, `Constrained`, `Offline`), TitleBar & Updates **Offline** indicator with manual override/re-check, automatic pausing of background syncs/updates while offline with auto-refresh on reconnect, and extended WinGet HRESULT hints (`0x80072EE2`/`EE7`/`EFD`, `0x8A15000F`/`11`/`14`/`2B`).
+- **WinGet Source Repair, Pin Sync & Running-App Conflict Prompt (`altair-pm/src/winget.rs`, `views/settings/updates_packages.rs`, `app/{mod,queue_runner,sync_tasks}.rs`):** Added **Repair WinGet Sources** (`winget source reset --force && winget source update`), **Sync WinGet Pins** (`winget pin list`), and a pre-update prompt (**Close App & Continue / Continue Anyway / Cancel**) when manually updating an app whose process is running.
+- **Weekly Security Audit & WinGet/Scoop Manifest Prep (`.github/workflows/security-audit.yml`, `packaging/{winget,scoop,SUBMISSION.md}`):** Added scheduled weekly `cargo-audit` runs plus `Altair.Altair` WinGet 1.6+ and Scoop (`persist: ["data", "cache"]`) manifest templates for post-`v0.5.5` submission.
+
+### Changed
+- **Release Packaging Simplified to Setup Installer + Portable ZIP (`packaging/windows/`, `.github/workflows/release.yml`, `altair-pm/src/self_update.rs`):** Dropped the standalone `altair-vX.Y.Z-windows-x64.exe` artifact, keeping **Inno Setup Installer** and **Portable ZIP** (`altair.exe`, `altair.com`, `altair-elevator.exe`, `altair.portable`) + `SHA256SUMS.txt`.
+- **Architecture & Binary Size Optimization (`Cargo.toml`, `assets/icons/altair*.png`, `crates/altair-app/src/app/`):** Split the 280 KB `app/mod.rs` into focused submodules (`actions.rs`, `chrome.rs`, `queue_runner.rs`, `sync_tasks.rs`, `tray_bridge.rs`), resized/recompressed `altair.png` (`1.16 MB` → `210 KB`), and configured `[profile.release]` (`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`).
+- **CI/CD, Antivirus Rescan & Issue Templates (#23–#28):** Hardened ClamAV signature caching and `freshclam` execution, added VirusTotal unsigned-binary heuristic thresholds and `security_rescan_tag` release re-scanning, strengthened PR governance checks, and added an **Altair App Store Version** field to `.github/ISSUE_TEMPLATE/bug_report.yml`.
+
+### Fixed
+- **Updates Auto-Refresh Race on Queue Completion (`state.rs`, `app/{queue_runner,sync_tasks}.rs`):** Queued pending refreshes instead of dropping them when `scanning_inventory` is active, and cleared completed packages optimistically from pending updates immediately on task completion.
+
 ## [0.5.4] - 2026-12-09
 
 ### Added
@@ -203,7 +220,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.1...v0.5.2

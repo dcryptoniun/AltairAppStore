@@ -59,6 +59,16 @@ pub fn dev_build_badge(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 
 /// Layouts any screen with a pinned non-scrolling header/filter bar above an independently scrollable body.
 pub fn sticky_page(header: impl IntoElement, body: impl IntoElement, cx: &App) -> Div {
+    sticky_page_with_footer(header, body, None, cx)
+}
+
+/// Layouts any screen with a pinned header, an independently scrollable body, and an optional pinned footer.
+pub fn sticky_page_with_footer(
+    header: impl IntoElement,
+    body: impl IntoElement,
+    footer: Option<AnyElement>,
+    cx: &App,
+) -> Div {
     v_flex()
         .size_full()
         .min_h_0()
@@ -82,6 +92,17 @@ pub fn sticky_page(header: impl IntoElement, body: impl IntoElement, cx: &App) -
                 .gap_4()
                 .child(body),
         )
+        .when_some(footer, |this, footer_el| {
+            this.child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border.opacity(0.65))
+                    .child(footer_el),
+            )
+        })
 }
 
 /// Computes a crisp 1–2 uppercase character monogram and deterministic palette bucket for any app name.

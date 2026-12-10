@@ -201,7 +201,7 @@ jobs:
             Write-Host "Found existing Inno Setup compiler at $($isccPaths[0])"
           }
 
-      - name: Package Setup Installer, Portable ZIP, Standalone EXE & SHA-256 checksums
+      - name: Package Setup Installer, Portable ZIP & SHA-256 checksums
         env:
           TAG: ${{ needs.detect-version-change.outputs.tag }}
         run: |
@@ -210,7 +210,6 @@ jobs:
 
           $setupName = "altair-$env:TAG-windows-x64-setup.exe"
           $zipName = "altair-$env:TAG-windows-x64-portable.zip"
-          $exeName = "altair-$env:TAG-windows-x64.exe"
           $notes = Get-Content dist_notes.md -Raw
           $bodyLines = @(
             "## What's Changed in $env:TAG"
@@ -221,7 +220,6 @@ jobs:
             "### Downloads & Verification"
             "- **Windows Setup Installer (Recommended):** ``$setupName`` (Start Menu shortcut, optional auto-start, uninstaller)"
             "- **Portable ZIP:** ``$zipName`` (extract anywhere and run ``altair.exe``)"
-            "- **Standalone EXE:** ``$exeName``"
             "- **SHA-256 Checksums:** See ``SHA256SUMS.txt``"
           )
           ($bodyLines -join "`n") | Set-Content -Encoding utf8 "dist/release_body.md"
@@ -233,8 +231,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $expected = @(
             "altair-$env:TAG-windows-x64-setup.exe",
-            "altair-$env:TAG-windows-x64-portable.zip",
-            "altair-$env:TAG-windows-x64.exe"
+            "altair-$env:TAG-windows-x64-portable.zip"
           )
           $sums = @{}
           foreach ($line in (Get-Content "dist/SHA256SUMS.txt")) {
@@ -258,6 +255,7 @@ jobs:
             $entries = $zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/').ToLowerInvariant() }
             if (!($entries -contains "altair.exe")) { throw "Portable ZIP missing altair.exe" }
             if (!($entries -contains "altair.com")) { throw "Portable ZIP missing altair.com" }
+            if (!($entries -contains "altair-elevator.exe")) { throw "Portable ZIP missing altair-elevator.exe" }
             if (!($entries -contains "altair.portable")) { throw "Portable ZIP missing altair.portable marker" }
           } finally {
             $zip.Dispose()
@@ -271,7 +269,6 @@ jobs:
           path: |
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
-            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64.exe
             dist/SHA256SUMS.txt
           retention-days: 5
           if-no-files-found: error
@@ -289,7 +286,6 @@ jobs:
           files: |
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
-            dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64.exe
             dist/SHA256SUMS.txt
 
   security-scan-and-attest:

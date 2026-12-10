@@ -1,8 +1,9 @@
 use crate::app::AltairApp;
 use crate::components::{
-    badge_pill, format_task_status_label, installed_app_icon_with_cache, sticky_page,
+    badge_pill, filter_chip_with_hint, format_task_status_label, installed_app_icon_with_cache,
+    sticky_page_with_footer,
 };
-use crate::state::AltairState;
+use crate::state::{AltairState, QueueFilter};
 use crate::toasts::ToastLevel;
 use altair_core::{QueueTaskKind, QueueTaskStatus};
 use gpui_kit::assets::IconName;
@@ -13,18 +14,27 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// Screen 6: Activity Queue & Power-User Terminal Log Drawer.
+/// Screen 6: Activity Queue & Sticky Power-User Terminal Log Drawer.
 pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let v_drawer = view.clone();
     let v_clear = view.clone();
     let v_pause = view.clone();
     let v_admin_all = view.clone();
+    let v_retry_all = view.clone();
+    let v_diag = view.clone();
     let failed_count = state.failed_tasks().len();
+    let active_count = state.queue.iter().filter(|t| t.status.is_active()).count();
     let can_elevate = !altair_pm::is_running_elevated();
+    let diag_text = state.build_diagnostic_summary();
 
     let combined_logs: String = state
         .queue
         .iter()
+        .filter(|t| {
+            state
+                .terminal_task_filter
+                .is_none_or(|target_id| t.id == target_id)
+        })
         .flat_map(|t| {
             std::iter::once(format!(
                 "=== [{}] {} ({}) ===",
@@ -37,100 +47,207 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
         .collect::<Vec<_>>()
         .join("\n");
 
-    let header = h_flex()
-        .justify_between()
-        .items_center()
-        .flex_wrap()
-        .gap_2()
-        .child(
-            v_flex()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_xl()
-                        .font_bold()
-                        .text_color(cx.theme().foreground)
-                        .child("Activity Queue & Logs"),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Real-time package operations, live terminal stream, and auto-prune queue items."),
-                ),
-        )
+    let filtered_tasks: Vec<_> = state
+        .queue
+        .iter()
+        .filter(|t| match state.queue_filter {
+            QueueFilter::All => true,
+            QueueFilter::Active => t.status.is_active(),
+            QueueFilter::Failed => t.status == QueueTaskStatus::Failed,
+        })
+        .collect();
+
+    let header = v_flex()
+        .gap_2p5()
+        .w_full()
         .child(
             h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
                 .gap_2()
-                .when(can_elevate && failed_count > 0, |this| {
-                    this.child(
-                        Button::new("queue-retry-admin-all")
-                            .primary()
-                            .small()
-                            .icon(IconName::ShieldCheck)
-                            .label(format!("Retry Failed as Admin ({failed_count})"))
-                            .tooltip("Execute all failed operations sequentially under one UAC prompt")
-                            .on_click(move |_, window, cx| {
-                                v_admin_all.update(cx, |app, cx| {
-                                    app.retry_all_failed_as_admin(window, cx);
-                                });
-                            }),
-                    )
-                })
-                .child({
-                    let is_paused = state.queue_paused;
-                    Button::new("queue-pause-resume")
-                        .outline()
-                        .small()
-                        .label(if is_paused {
-                            "Resume Queue"
-                        } else {
-                            "Pause Queue"
-                        })
-                        .tooltip("Pause or resume dispatching newly queued package tasks")
-                        .on_click(move |_, _, cx| {
-                            v_pause.update(cx, |app, cx| {
-                                app.set_queue_paused(!is_paused, cx);
-                            });
-                        })
-                })
                 .child(
-                    Button::new("queue-toggle-logs")
-                        .outline()
-                        .small()
-                        .icon(IconName::Terminal)
-                        .label(if state.terminal_drawer_open {
-                            "Hide Terminal Drawer"
-                        } else {
-                            "Show Terminal Drawer"
-                        })
-                        .tooltip("Toggle raw WinGet / Scoop / Chocolatey command output stream")
-                        .on_click(move |_, _, cx| {
-                            v_drawer.update(cx, |app, cx| {
-                                app.state.terminal_drawer_open = !app.state.terminal_drawer_open;
-                                cx.notify();
-                            });
-                        }),
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_bold()
+                                .text_color(cx.theme().foreground)
+                                .child("Activity Queue & Logs"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Real-time package operations, sticky terminal stream, and auto-prune queue items."),
+                        ),
                 )
                 .child(
-                    Button::new("queue-clear-done")
-                        .ghost()
-                        .small()
-                        .label("Clear Completed")
-                        .tooltip("Remove all finished/failed/cancelled cards from the Activity Queue")
-                        .on_click(move |_, _, cx| {
-                            v_clear.update(cx, |app, cx| {
-                                app.state.queue.retain(|t| t.status.is_active());
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .when(failed_count > 0, |this| {
+                            this.child(
+                                Button::new("queue-retry-all")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::RotateCcw)
+                                    .label(format!("Retry Failed ({failed_count})"))
+                                    .tooltip("Re-queue all failed operations normally")
+                                    .on_click(move |_, window, cx| {
+                                        v_retry_all.update(cx, |app, cx| {
+                                            app.retry_all_failed(window, cx);
+                                        });
+                                    }),
+                            )
+                        })
+                        .when(can_elevate && failed_count > 0, |this| {
+                            this.child(
+                                Button::new("queue-retry-admin-all")
+                                    .primary()
+                                    .small()
+                                    .icon(IconName::ShieldCheck)
+                                    .label(format!("Retry Failed as Admin ({failed_count})"))
+                                    .tooltip("Execute all failed operations sequentially under one UAC prompt")
+                                    .on_click(move |_, window, cx| {
+                                        v_admin_all.update(cx, |app, cx| {
+                                            app.retry_all_failed_as_admin(window, cx);
+                                        });
+                                    }),
+                            )
+                        })
+                        .child({
+                            let is_paused = state.queue_paused;
+                            Button::new("queue-pause-resume")
+                                .outline()
+                                .small()
+                                .label(if is_paused {
+                                    "Resume Queue"
+                                } else {
+                                    "Pause Queue"
+                                })
+                                .tooltip("Pause or resume dispatching newly queued package tasks")
+                                .on_click(move |_, _, cx| {
+                                    v_pause.update(cx, |app, cx| {
+                                        app.set_queue_paused(!is_paused, cx);
+                                    });
+                                })
+                        })
+                        .child(
+                            Button::new("queue-toggle-logs")
+                                .outline()
+                                .small()
+                                .icon(IconName::Terminal)
+                                .label(if state.terminal_drawer_open {
+                                    "Hide Terminal Drawer"
+                                } else {
+                                    "Show Terminal Drawer"
+                                })
+                                .tooltip("Toggle sticky bottom WinGet / Scoop / Chocolatey output stream")
+                                .on_click(move |_, _, cx| {
+                                    v_drawer.update(cx, |app, cx| {
+                                        app.state.terminal_drawer_open = !app.state.terminal_drawer_open;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("queue-copy-diag")
+                                .ghost()
+                                .small()
+                                .icon(IconName::Copy)
+                                .label("Copy Diagnostics")
+                                .tooltip("Copy Altair version, PM status, and recent queue errors for GitHub issues")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(diag_text.clone()));
+                                    v_diag.update(cx, |app, cx| {
+                                        app.push_toast(
+                                            None,
+                                            "Copied diagnostic summary to clipboard",
+                                            Some(ToastLevel::Success),
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("queue-clear-done")
+                                .ghost()
+                                .small()
+                                .label("Clear Completed")
+                                .tooltip("Remove all finished/failed/cancelled cards from the Activity Queue")
+                                .on_click(move |_, _, cx| {
+                                    v_clear.update(cx, |app, cx| {
+                                        app.state.queue.retain(|t| t.status.is_active());
+                                        if let Some(tid) = app.state.terminal_task_filter
+                                            && !app.state.queue.iter().any(|t| t.id == tid)
+                                        {
+                                            app.state.terminal_task_filter = None;
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+        )
+        .when(!state.queue.is_empty(), |this| {
+            let v_all = view.clone();
+            let v_act = view.clone();
+            let v_fail = view.clone();
+            this.child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .child(filter_chip_with_hint(
+                        "qf-all",
+                        &format!("All ({})", state.queue.len()),
+                        state.queue_filter == QueueFilter::All,
+                        None,
+                        None,
+                        cx,
+                        move |_, cx| {
+                            v_all.update(cx, |app, cx| {
+                                app.state.queue_filter = QueueFilter::All;
                                 cx.notify();
                             });
-                        }),
-                ),
-        );
+                        },
+                    ))
+                    .child(filter_chip_with_hint(
+                        "qf-active",
+                        &format!("Active ({active_count})"),
+                        state.queue_filter == QueueFilter::Active,
+                        None,
+                        None,
+                        cx,
+                        move |_, cx| {
+                            v_act.update(cx, |app, cx| {
+                                app.state.queue_filter = QueueFilter::Active;
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(filter_chip_with_hint(
+                        "qf-failed",
+                        &format!("Failed ({failed_count})"),
+                        state.queue_filter == QueueFilter::Failed,
+                        None,
+                        None,
+                        cx,
+                        move |_, cx| {
+                            v_fail.update(cx, |app, cx| {
+                                app.state.queue_filter = QueueFilter::Failed;
+                                cx.notify();
+                            });
+                        },
+                    )),
+            )
+        });
 
     let body = v_flex()
         .gap_4()
         .w_full()
-        .child(if state.queue.is_empty() {
+        .child(if filtered_tasks.is_empty() {
             div()
                 .p_8()
                 .rounded(px(12.0))
@@ -139,12 +256,16 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                 .border_color(cx.theme().border)
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("Queue is idle. Install or update any app to watch live progress and command output here.")
+                .child(if state.queue.is_empty() {
+                    "Queue is idle. Install or update any app to watch live progress and command output here."
+                } else {
+                    "No queue tasks match the selected filter."
+                })
                 .into_any_element()
         } else {
             v_flex()
                 .gap_2()
-                .children(state.queue.iter().map(|task| {
+                .children(filtered_tasks.into_iter().map(|task| {
                     let status_color = match task.status {
                         QueueTaskStatus::Queued => cx.theme().muted_foreground,
                         QueueTaskStatus::Downloading | QueueTaskStatus::Installing => {
@@ -403,6 +524,31 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 })
                                             },
                                         )
+                                        .when(has_logs, |this| {
+                                            let v_log_focus = view.clone();
+                                            let focused = state.terminal_task_filter == Some(tid);
+                                            this.child(
+                                                Button::new(SharedString::from(format!(
+                                                    "q-logfocus-{tid}"
+                                                )))
+                                                .when(focused, |b| b.primary())
+                                                .when(!focused, |b| b.ghost())
+                                                .xsmall()
+                                                .icon(IconName::Terminal)
+                                                .tooltip("Show only this task's output in the sticky terminal drawer")
+                                                .on_click(move |_, _, cx| {
+                                                    v_log_focus.update(cx, |app, cx| {
+                                                        app.state.terminal_drawer_open = true;
+                                                        app.state.terminal_task_filter = if focused {
+                                                            None
+                                                        } else {
+                                                            Some(tid)
+                                                        };
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                            )
+                                        })
                                         .when(!task.status.is_active() && has_logs, |this| {
                                             let v_clr = view.clone();
                                             this.child(
@@ -474,89 +620,161 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                         )
                 }))
                 .into_any_element()
-        })
-        // Power-User Terminal Drawer
-        .when(state.terminal_drawer_open, |this| {
-            let logs_for_copy = combined_logs.clone();
-            this.child(
-                div()
-                    .p_4()
-                    .rounded(px(12.0))
-                    .bg(rgba(0x0909_0DFF))
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        v_flex()
-                            .gap_2()
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(cx.theme().accent)
-                                            .child("POWER-USER TERMINAL STREAM"),
-                                    )
-                                    .child({
-                                        let v_copy = view.clone();
-                                        let v_clr = view.clone();
-                                        h_flex()
-                                            .gap_1p5()
-                                            .child(
-                                                Button::new("clear-logs")
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .icon(IconName::Trash)
-                                                    .label("Clear Logs")
-                                                    .on_click(move |_, _, cx| {
-                                                        v_clr.update(cx, |app, cx| {
-                                                            app.clear_all_queue_logs(cx);
-                                                        });
-                                                    }),
-                                            )
-                                            .child(
-                                                Button::new("copy-logs")
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .icon(IconName::Copy)
-                                                    .label("Copy Log")
-                                                    .on_click(move |_, _, cx| {
-                                                        cx.write_to_clipboard(
-                                                            ClipboardItem::new_string(
-                                                                logs_for_copy.clone(),
-                                                            ),
-                                                        );
-                                                        v_copy.update(cx, |app, cx| {
-                                                            app.push_toast(
-                                                                None,
-                                                                "Copied logs to clipboard",
-                                                                Some(ToastLevel::Success),
-                                                                cx,
-                                                            );
-                                                        });
-                                                    }),
-                                            )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .max_h(px(260.0))
-                                    .overflow_y_scrollbar()
-                                    .text_xs()
-                                    .text_color(rgba(0xCBD5_E1FF))
-                                    .child(if combined_logs.is_empty() {
-                                        "No command output recorded yet.".to_string()
-                                    } else {
-                                        combined_logs
-                                    }),
-                            ),
-                    ),
-            )
         });
 
-    sticky_page(header, body, cx)
+    let footer = if state.terminal_drawer_open {
+        let logs_for_copy = combined_logs.clone();
+        let drawer_max_h = if state.terminal_drawer_expanded {
+            px(360.0)
+        } else {
+            px(200.0)
+        };
+        let v_copy = view.clone();
+        let v_clr = view.clone();
+        let v_exp = view.clone();
+        let v_unfilt = view.clone();
+        let v_close = view;
+        Some(
+            div()
+                .p_3()
+                .rounded(px(12.0))
+                .bg(rgba(0x0909_0DFF))
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().accent)
+                                                .child("POWER-USER TERMINAL STREAM"),
+                                        )
+                                        .when_some(state.terminal_task_filter, |this, tid| {
+                                            let label = state
+                                                .queue
+                                                .iter()
+                                                .find(|t| t.id == tid)
+                                                .map(|t| format!("Filtered: {}", t.app_name))
+                                                .unwrap_or_else(|| "Filtered Task".to_string());
+                                            this.child(
+                                                Button::new("drawer-clear-task-filter")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .icon(IconName::X)
+                                                    .label(label)
+                                                    .tooltip("Show logs across all queue tasks")
+                                                    .on_click(move |_, _, cx| {
+                                                        v_unfilt.update(cx, |app, cx| {
+                                                            app.state.terminal_task_filter = None;
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            Button::new("toggle-drawer-height")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::ArrowUpDown)
+                                                .label(if state.terminal_drawer_expanded {
+                                                    "Compact"
+                                                } else {
+                                                    "Expand"
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    v_exp.update(cx, |app, cx| {
+                                                        app.state.terminal_drawer_expanded =
+                                                            !app.state.terminal_drawer_expanded;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("clear-logs")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Trash)
+                                                .label("Clear Logs")
+                                                .on_click(move |_, _, cx| {
+                                                    v_clr.update(cx, |app, cx| {
+                                                        app.clear_all_queue_logs(cx);
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("copy-logs")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Copy)
+                                                .label("Copy Log")
+                                                .on_click(move |_, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(
+                                                            logs_for_copy.clone(),
+                                                        ),
+                                                    );
+                                                    v_copy.update(cx, |app, cx| {
+                                                        app.push_toast(
+                                                            None,
+                                                            "Copied logs to clipboard",
+                                                            Some(ToastLevel::Success),
+                                                            cx,
+                                                        );
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("close-drawer")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::X)
+                                                .tooltip("Hide Terminal Drawer")
+                                                .on_click(move |_, _, cx| {
+                                                    v_close.update(cx, |app, cx| {
+                                                        app.state.terminal_drawer_open = false;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("queue-terminal-scroll")
+                                .max_h(drawer_max_h)
+                                .overflow_y_scrollbar()
+                                .text_xs()
+                                .text_color(rgba(0xCBD5_E1FF))
+                                .child(if combined_logs.is_empty() {
+                                    "No command output recorded yet.".to_string()
+                                } else {
+                                    combined_logs
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
+    } else {
+        None
+    };
+
+    sticky_page_with_footer(header, body, footer, cx)
 }
 
 fn is_tech_mismatch_error(err: Option<&str>) -> bool {

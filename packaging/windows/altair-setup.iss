@@ -17,6 +17,10 @@
   #define CliSourceExe "..\..\target\release\altair-cli.exe"
 #endif
 
+#ifndef ElevatorSourceExe
+  #define ElevatorSourceExe "..\..\target\release\altair-elevator.exe"
+#endif
+
 #ifndef OutputDir
   #define OutputDir "..\..\dist"
 #endif
@@ -68,6 +72,7 @@ Name: "autostart"; Description: "Launch Altair automatically when signing in to 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "altair.exe"; Flags: ignoreversion
 Source: "{#CliSourceExe}"; DestDir: "{app}"; DestName: "altair.com"; Flags: ignoreversion
+Source: "{#ElevatorSourceExe}"; DestDir: "{app}"; DestName: "altair-elevator.exe"; Flags: ignoreversion
 Source: "..\..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion

@@ -500,22 +500,64 @@ pub(super) fn render_packages_hooks_tab(
                                 .child("Altair relies on WinGet for core storefront updates, with Scoop, Chocolatey, and Git supported cleanly."),
                         )
                         .child(
-                            Button::new("deps-recheck")
-                                .outline()
-                                .xsmall()
-                                .icon(IconName::RefreshCw)
-                                .loading(state.checking_pm_deps)
-                                .label(if state.checking_pm_deps {
-                                    "Checking..."
-                                } else {
-                                    "Check Dependencies"
+                            h_flex()
+                                .gap_1p5()
+                                .child({
+                                    let v_repair = view.clone();
+                                    Button::new("deps-repair-winget")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RotateCcw)
+                                        .loading(state.repairing_winget_sources)
+                                        .label(if state.repairing_winget_sources {
+                                            "Repairing..."
+                                        } else {
+                                            "Repair WinGet Sources"
+                                        })
+                                        .tooltip("Reset and update WinGet package sources (requires Admin UAC)")
+                                        .on_click(move |_, _, cx| {
+                                            v_repair.update(cx, |app, cx| {
+                                                app.repair_winget_sources(cx);
+                                            });
+                                        })
                                 })
-                                .tooltip("Scan WinGet, Scoop, Chocolatey, and Git installation & versions")
-                                .on_click(move |_, _, cx| {
-                                    v_check_deps.update(cx, |app, cx| {
-                                        app.refresh_pm_dependencies(cx);
-                                    });
-                                }),
+                                .child({
+                                    let v_pins = view.clone();
+                                    Button::new("deps-sync-pins")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::Bookmark)
+                                        .loading(state.syncing_winget_pins)
+                                        .label(if state.syncing_winget_pins {
+                                            "Syncing..."
+                                        } else {
+                                            "Sync WinGet Pins"
+                                        })
+                                        .tooltip("Import packages pinned in 'winget pin list' into Altair")
+                                        .on_click(move |_, _, cx| {
+                                            v_pins.update(cx, |app, cx| {
+                                                app.sync_winget_pins(cx);
+                                            });
+                                        })
+                                })
+                                .child(
+                                    Button::new("deps-recheck")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .loading(state.checking_pm_deps)
+                                        .label(if state.checking_pm_deps {
+                                            "Checking..."
+                                        } else {
+                                            "Check Dependencies"
+                                        })
+                                        .tooltip("Scan WinGet, Scoop, Chocolatey, and Git installation & versions")
+                                        .on_click(move |_, _, cx| {
+                                            v_check_deps.update(cx, |app, cx| {
+                                                app.refresh_pm_dependencies(cx);
+                                            });
+                                        }),
+                                ),
                         ),
                 )
                 .child(if state.pm_dependencies.is_empty() {
