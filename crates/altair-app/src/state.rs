@@ -249,6 +249,9 @@ pub struct AltairState {
     pub spotlight_index: usize,
     pub command_palette_open: bool,
     pub terminal_drawer_open: bool,
+    pub terminal_drawer_expanded: bool,
+    pub terminal_task_filter: Option<u64>,
+    pub queue_filter: QueueFilter,
 
     // Browse filters
     pub browse_category: Option<Category>,
@@ -296,6 +299,7 @@ pub struct AltairState {
     pub installed: Vec<InstalledApp>,
     pub updates: Vec<PackageUpdateInfo>,
     pub guard_status: GuardStatus,
+    pub offline_override: bool,
     pub running_processes: HashSet<String>,
     pub startup_apps: Vec<altair_pm::StartupAppEntry>,
     pub startup_filter: StartupFilter,
@@ -307,7 +311,12 @@ pub struct AltairState {
     pub selected_update_ids: HashSet<String>,
     pub selected_startup_ids: HashSet<String>,
     pub scanning_inventory: bool,
+    pub pending_inventory_refresh: Option<bool>,
+    pub recently_completed_updates: HashMap<String, Instant>,
     pub syncing_index: bool,
+    pub repairing_winget_sources: bool,
+    pub syncing_winget_pins: bool,
+    pub running_conflict_prompt: Option<RunningAppPrompt>,
     pub searching_winget: bool,
     pub live_winget_query: String,
     pub live_winget_results: Vec<CatalogApp>,
@@ -374,6 +383,26 @@ pub fn load_cached_icon_paths(icons_dir: &std::path::Path) -> HashMap<String, st
         }
     }
     map
+}
+
+/// Filter tabs inside the Activity Queue screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QueueFilter {
+    #[default]
+    All,
+    Active,
+    Failed,
+}
+
+/// Pending user decision when manually updating or uninstalling an app that is currently running.
+#[derive(Debug, Clone)]
+pub struct RunningAppPrompt {
+    pub app_slug: Option<String>,
+    pub app_name: String,
+    pub package_id: String,
+    pub source: PackageSourceKind,
+    pub kind: QueueTaskKind,
+    pub process_names: Vec<String>,
 }
 
 /// Image source for Detail gallery & Lightbox (distinguishes local files from remote URLs).
@@ -481,6 +510,9 @@ impl AltairState {
             spotlight_index: 0,
             command_palette_open: false,
             terminal_drawer_open: false,
+            terminal_drawer_expanded: false,
+            terminal_task_filter: None,
+            queue_filter: QueueFilter::All,
             browse_category: None,
             filter_foss: false,
             filter_portable: false,
@@ -522,6 +554,7 @@ impl AltairState {
             installed: initial_installed,
             updates: Vec::new(),
             guard_status,
+            offline_override: false,
             running_processes,
             startup_apps: altair_pm::list_startup_apps(),
             startup_filter: StartupFilter::All,
@@ -533,7 +566,12 @@ impl AltairState {
             selected_update_ids: HashSet::new(),
             selected_startup_ids: HashSet::new(),
             scanning_inventory: false,
+            pending_inventory_refresh: None,
+            recently_completed_updates: HashMap::new(),
             syncing_index: false,
+            repairing_winget_sources: false,
+            syncing_winget_pins: false,
+            running_conflict_prompt: None,
             searching_winget: false,
             live_winget_query: String::new(),
             live_winget_results: Vec::new(),
@@ -886,6 +924,9 @@ impl AltairState {
                     return false;
                 }
                 let id_key = app.winget_id.as_deref().unwrap_or(&app.id);
+                if self.is_recently_completed(id_key) {
+                    return false;
+                }
                 if self
                     .settings
                     .pinned_packages
@@ -998,9 +1039,110 @@ impl AltairState {
     }
 
     /// Applies user pin/ignore flags from `settings` onto `self.installed`.
+    /// Returns `true` when internet connectivity is present or manually overridden by the user.
+    pub fn is_effective_online(&self) -> bool {
+        self.guard_status.is_online || self.offline_override
+    }
+
+    /// Returns `true` if `pkg_id` recently completed an install/update within the 45s stale-scan guard window.
+    pub fn is_recently_completed(&self, pkg_id: &str) -> bool {
+        let now = Instant::now();
+        let key = pkg_id.trim().to_ascii_lowercase();
+        self.recently_completed_updates
+            .get(&key)
+            .is_some_and(|at| now.saturating_duration_since(*at) < Duration::from_secs(45))
+    }
+
+    /// Optimistically removes a completed package from pending updates so the Updates UI clears
+    /// immediately before the background WinGet/Scoop re-scan finishes.
+    pub fn mark_package_completed_for_updates(&mut self, package_id: &str, kind: QueueTaskKind) {
+        let key = package_id.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        self.recently_completed_updates
+            .insert(key.clone(), Instant::now());
+        self.selected_update_ids
+            .retain(|id| !id.eq_ignore_ascii_case(package_id));
+        self.updates
+            .retain(|u| !u.package_id.eq_ignore_ascii_case(package_id));
+        apply_completed_update_to_installed(&mut self.installed, package_id, kind);
+    }
+
+    /// Formats a sanitized Markdown diagnostic summary ready to paste into GitHub bug reports.
+    pub fn build_diagnostic_summary(&self) -> String {
+        let mode = if self.paths.is_portable {
+            "Portable"
+        } else {
+            "Setup"
+        };
+        let elevated = if altair_pm::is_running_elevated() {
+            "Yes (Administrator)"
+        } else {
+            "No (Standard User)"
+        };
+        let pms = if self.pm_dependencies.is_empty() {
+            "Not probed yet".to_string()
+        } else {
+            self.pm_dependencies
+                .iter()
+                .map(|pm| {
+                    format!(
+                        "{}: {}",
+                        pm.kind.short_name(),
+                        pm.version.as_deref().unwrap_or(if pm.installed {
+                            "installed"
+                        } else {
+                            "missing"
+                        })
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let recent_errors: Vec<String> = self
+            .queue
+            .iter()
+            .filter(|t| t.status == QueueTaskStatus::Failed)
+            .take(5)
+            .map(|t| {
+                format!(
+                    "- `{}` ({}): {}",
+                    t.package_id,
+                    t.kind.label(),
+                    t.error.as_deref().unwrap_or("unknown error")
+                )
+            })
+            .collect();
+        let errors_block = if recent_errors.is_empty() {
+            "- None".to_string()
+        } else {
+            recent_errors.join("\n")
+        };
+        format!(
+            "### Altair Diagnostics\n- **App Version:** v{} ({})\n- **Elevated:** {}\n- **Connectivity:** {} (override={})\n- **Package Managers:** {}\n- **Installed / Pending Updates:** {} / {}\n\n### Recent Queue Errors\n{}\n",
+            env!("CARGO_PKG_VERSION"),
+            mode,
+            elevated,
+            self.guard_status.connectivity.label(),
+            self.offline_override,
+            pms,
+            self.installed.len(),
+            self.actionable_updates().len(),
+            errors_block
+        )
+    }
+
     pub fn sync_installed_flags(&mut self) {
+        let now = Instant::now();
+        self.recently_completed_updates
+            .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(45));
+        let recently_completed = &self.recently_completed_updates;
         for app in &mut self.installed {
             let key = app.winget_id.as_deref().unwrap_or(&app.id);
+            if recently_completed.contains_key(&key.trim().to_ascii_lowercase()) {
+                app.available_version = None;
+            }
             app.is_pinned = self
                 .settings
                 .pinned_packages
@@ -1315,6 +1457,30 @@ pub fn prune_expired_queue_tasks(
     before.saturating_sub(queue.len())
 }
 
+/// Immediately updates `installed` entries for a completed queue item prior to full PM re-scan.
+pub fn apply_completed_update_to_installed(
+    installed: &mut [InstalledApp],
+    package_id: &str,
+    kind: QueueTaskKind,
+) {
+    for inst in installed {
+        let matches = inst
+            .winget_id
+            .as_deref()
+            .is_some_and(|w| w.eq_ignore_ascii_case(package_id))
+            || inst.id.eq_ignore_ascii_case(package_id);
+        if matches {
+            if kind == QueueTaskKind::Update
+                && let Some(new_ver) = inst.available_version.take()
+            {
+                inst.installed_version = new_ver;
+            } else {
+                inst.available_version = None;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1519,5 +1685,35 @@ mod tests {
             .skipped_versions
             .retain(|(p, v)| !(p.eq_ignore_ascii_case("Git.Git") && v == "2.48.0"));
         assert!(settings.skipped_versions.is_empty());
+    }
+
+    #[test]
+    fn completed_update_clears_pending_version_immediately() {
+        let mut installed = vec![InstalledApp {
+            id: "Adobe.Acrobat.Reader.64-bit".into(),
+            name: "Adobe Acrobat Reader".into(),
+            publisher: "Adobe".into(),
+            installed_version: "24.001".into(),
+            available_version: Some("24.002".into()),
+            source: PackageSourceKind::Winget,
+            winget_id: Some("Adobe.Acrobat.Reader.64-bit".into()),
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        }];
+        apply_completed_update_to_installed(
+            &mut installed,
+            "adobe.acrobat.reader.64-bit",
+            QueueTaskKind::Update,
+        );
+        assert_eq!(installed[0].installed_version, "24.002");
+        assert!(installed[0].available_version.is_none());
+        assert!(!installed[0].has_pending_update());
     }
 }

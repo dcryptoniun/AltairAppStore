@@ -12,6 +12,10 @@ path = "src/main.rs"
 name = "altair-cli"
 path = "src/bin/altair_cli.rs"
 
+[[bin]]
+name = "altair-elevator"
+path = "src/bin/altair_elevator.rs"
+
 [dependencies]
 altair-core.workspace = true
 altair-catalog.workspace = true

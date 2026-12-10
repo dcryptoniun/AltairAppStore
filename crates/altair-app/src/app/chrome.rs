@@ -410,6 +410,22 @@ impl AltairApp {
                                     )
                                 },
                             )
+                            .when(!self.state.is_effective_online(), |this| {
+                                let v_net = cx.entity();
+                                this.child(
+                                    Button::new("tb-offline")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::TriangleAlert)
+                                        .label("Offline")
+                                        .tooltip("No internet connection detected — click to re-check or override")
+                                        .on_click(move |_, _, cx| {
+                                            v_net.update(cx, |app, cx| {
+                                                app.recheck_or_override_connectivity(cx);
+                                            });
+                                        }),
+                                )
+                            })
                             .child(
                                 Button::new("tb-palette")
                                     .ghost()

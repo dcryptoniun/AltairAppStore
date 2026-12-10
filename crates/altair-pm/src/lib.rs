@@ -42,8 +42,9 @@ pub use github::{
     resolve_release_asset_sha256,
 };
 pub use guards::{
-    GuardBlock, GuardStatus, evaluate_guards, evaluate_guards_with_signals, is_app_running,
-    is_in_quiet_hours, running_process_names,
+    ConnectivityState, GuardBlock, GuardStatus, check_internet_connectivity, evaluate_guards,
+    evaluate_guards_with_connectivity, evaluate_guards_with_signals, is_app_running,
+    is_in_quiet_hours, is_internet_available, running_process_names,
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use process::{strip_ansi_escapes, validate_package_identifier, validate_scoop_target};
@@ -77,10 +78,11 @@ pub use windows_startup::{
     set_startup_app_enabled,
 };
 pub use winget::{
-    WingetProvider, WingetSearchHit, classify_winget_status, extract_mb_downloaded,
-    extract_url_host, parse_winget_installer_url, parse_winget_list_table,
-    parse_winget_search_table, parse_winget_upgrade_table, parse_winget_versions_table,
-    read_msi_failure_detail, run_install_hook,
+    WingetPinEntry, WingetProvider, WingetSearchHit, classify_winget_status, extract_mb_downloaded,
+    extract_url_host, format_winget_error_message, parse_winget_installer_url,
+    parse_winget_list_table, parse_winget_pin_table, parse_winget_search_table,
+    parse_winget_upgrade_table, parse_winget_versions_table, read_msi_failure_detail,
+    run_install_hook, winget_hresult_hint,
 };
 
 use altair_core::{CatalogApp, InstallScope, InstalledApp};

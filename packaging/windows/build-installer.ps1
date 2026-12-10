@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Packages Altair App Store release artifacts locally (Setup Installer EXE, Portable ZIP, Standalone EXE, SHA256SUMS).
+    Packages Altair App Store release artifacts locally (Setup Installer EXE, Portable ZIP, SHA256SUMS).
 #>
 param(
     [switch]$SkipBuild,
@@ -34,20 +34,23 @@ try {
     if (-not (Test-Path $CliExePath)) {
         throw "Release CLI binary not found at $CliExePath"
     }
+    $ElevatorExePath = Join-Path $RepoRoot "target\release\altair-elevator.exe"
+    if (-not (Test-Path $ElevatorExePath)) {
+        throw "Release Elevator binary not found at $ElevatorExePath"
+    }
 
     $DistAbs = Join-Path $RepoRoot $OutputDir
     $StageDir = Join-Path $DistAbs "altair-portable-win64"
     New-Item -ItemType Directory -Force -Path $DistAbs | Out-Null
     New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-    $StandaloneName = "altair-$Tag-windows-x64.exe"
     $PortableName = "altair-$Tag-windows-x64-portable.zip"
     $SetupBaseName = "altair-$Tag-windows-x64-setup"
     $SetupName = "$SetupBaseName.exe"
 
     Copy-Item $ExePath (Join-Path $StageDir "altair.exe") -Force
     Copy-Item $CliExePath (Join-Path $StageDir "altair.com") -Force
-    Copy-Item $ExePath (Join-Path $DistAbs $StandaloneName) -Force
+    Copy-Item $ElevatorExePath (Join-Path $StageDir "altair-elevator.exe") -Force
     New-Item -ItemType File -Force -Path (Join-Path $StageDir "altair.portable") | Out-Null
     Copy-Item "LICENSE-MIT" (Join-Path $StageDir "LICENSE-MIT") -Force
     Copy-Item "LICENSE-APACHE" (Join-Path $StageDir "LICENSE-APACHE") -Force
@@ -76,6 +79,7 @@ try {
         "/DNumericVersion=$NumericVersion" `
         "/DSourceExe=$ExePath" `
         "/DCliSourceExe=$CliExePath" `
+        "/DElevatorSourceExe=$ElevatorExePath" `
         "/DOutputDir=$DistAbs" `
         "/DOutputBaseFilename=$SetupBaseName" `
         $IssPath
@@ -84,14 +88,12 @@ try {
     $Hashes = @(
         "$((Get-FileHash (Join-Path $DistAbs $SetupName) -Algorithm SHA256).Hash.ToLower())  $SetupName"
         "$((Get-FileHash (Join-Path $DistAbs $PortableName) -Algorithm SHA256).Hash.ToLower())  $PortableName"
-        "$((Get-FileHash (Join-Path $DistAbs $StandaloneName) -Algorithm SHA256).Hash.ToLower())  $StandaloneName"
     )
     $Hashes | Out-File -Encoding ascii (Join-Path $DistAbs "SHA256SUMS.txt")
 
     Write-Host "Created artifacts in ${DistAbs}:" -ForegroundColor Green
     Write-Host "  - $SetupName"
     Write-Host "  - $PortableName"
-    Write-Host "  - $StandaloneName"
     Write-Host "  - SHA256SUMS.txt"
 }
 finally {

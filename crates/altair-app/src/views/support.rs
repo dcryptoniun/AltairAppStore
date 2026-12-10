@@ -1,5 +1,7 @@
+use crate::app::AltairApp;
 use crate::components::{altair_logo, badge_pill, sticky_page};
 use crate::state::AltairState;
+use crate::toasts::ToastLevel;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
@@ -14,9 +16,10 @@ const APP_SUBMISSION_URL: &str =
 const ALL_ISSUES_URL: &str = "https://github.com/dcryptoniun/AltairAppStore/issues";
 
 /// Dedicated Support, Bug Reporting & Feature Request Screen.
-pub fn render_support(state: &AltairState, cx: &App) -> impl IntoElement {
+pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let logs_dir = state.paths.logs_dir();
     let data_dir = state.paths.data_dir.clone();
+    let diag_text = state.build_diagnostic_summary();
 
     let header = div()
         .p_6()
@@ -145,6 +148,26 @@ pub fn render_support(state: &AltairState, cx: &App) -> impl IntoElement {
                             h_flex()
                                 .gap_2()
                                 .flex_wrap()
+                                .child(
+                                    Button::new("sup-copy-diag")
+                                        .outline()
+                                        .icon(IconName::Copy)
+                                        .label("Copy Diagnostics")
+                                        .tooltip("Copy Altair version, PM status, and recent errors for GitHub issues")
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                diag_text.clone(),
+                                            ));
+                                            view.update(cx, |app, cx| {
+                                                app.push_toast(
+                                                    None,
+                                                    "Copied diagnostic summary to clipboard",
+                                                    Some(ToastLevel::Success),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                )
                                 .child(
                                     Button::new("sup-open-logs")
                                         .outline()

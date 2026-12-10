@@ -5,11 +5,12 @@ use crate::winget::{
     format_winget_error_message, is_spinner_noise, is_winget_failure_line, read_msi_failure_detail,
 };
 use anyhow::{Result, anyhow};
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
 /// A single CLI command (plus optional step-2 follow-up on success) queued inside a UAC-elevated batch runner.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ElevatedCommandSpec {
     pub display_cmd: String,
     pub program: String,
@@ -19,6 +20,206 @@ pub struct ElevatedCommandSpec {
     /// Optional second command step (e.g. `winget install` after `winget uninstall` for Clean Upgrade), executed only if step 1 succeeds (`exit 0`).
     pub follow_up_args: Option<Vec<String>>,
     pub note: Option<String>,
+}
+
+/// Serialized job manifest passed to the in-house `altair-elevator.exe` helper binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ElevatedJobManifest {
+    pub version: u32,
+    pub log_path: PathBuf,
+    pub specs: Vec<ElevatedCommandSpec>,
+}
+
+/// Validates that `program` refers to an allowlisted Windows package manager or PowerShell host.
+pub fn validate_elevated_program(program: &str) -> Result<()> {
+    let trimmed = program.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '&' | '|' | ';' | '<' | '>' | '`'))
+    {
+        anyhow::bail!("Invalid elevated program path");
+    }
+    let stem = Path::new(trimmed)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        stem.as_str(),
+        "winget" | "choco" | "scoop" | "pwsh" | "powershell"
+    ) {
+        Ok(())
+    } else {
+        anyhow::bail!("Program '{trimmed}' is not permitted for elevated execution")
+    }
+}
+
+fn stream_elevated_pipe<R: std::io::Read>(
+    reader: R,
+    log: std::sync::Arc<std::sync::Mutex<std::fs::File>>,
+    msi_log_out: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+) {
+    use std::io::{BufReader, Read, Write};
+    let mut buf = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        let mut byte = [0u8; 1];
+        let mut hit_eof = false;
+        loop {
+            match buf.read(&mut byte) {
+                Ok(0) => {
+                    hit_eof = true;
+                    break;
+                }
+                Ok(_) => {
+                    if byte[0] == b'\n' || byte[0] == b'\r' {
+                        break;
+                    }
+                    bytes.push(byte[0]);
+                    if bytes.len() >= 16 * 1024 {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    hit_eof = true;
+                    break;
+                }
+            }
+        }
+        if !bytes.is_empty() {
+            let text = String::from_utf8_lossy(&bytes);
+            let clean = text.trim();
+            if !clean.is_empty() {
+                if let Some(p) = extract_installer_log_path(clean)
+                    && let Ok(mut m) = msi_log_out.lock()
+                {
+                    *m = Some(p.to_string());
+                }
+                if let Ok(mut guard) = log.lock() {
+                    let _ = writeln!(guard, "{clean}");
+                    let _ = guard.flush();
+                }
+            }
+        }
+        if hit_eof {
+            break;
+        }
+    }
+}
+
+/// Executes an [`ElevatedJobManifest`] directly inside `altair-elevator.exe` with zero shell interpolation.
+pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::sync::{Arc, Mutex};
+
+    let raw = match std::fs::read_to_string(manifest_path) {
+        Ok(s) => s,
+        Err(_) => return 2,
+    };
+    let manifest: ElevatedJobManifest = match serde_json::from_str::<ElevatedJobManifest>(&raw) {
+        Ok(m) if m.version == 1 => m,
+        _ => return 2,
+    };
+    let log_file = match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&manifest.log_path)
+    {
+        Ok(f) => Arc::new(Mutex::new(f)),
+        Err(_) => return 3,
+    };
+
+    let write_log = |log: &Arc<Mutex<std::fs::File>>, line: &str| {
+        if let Ok(mut guard) = log.lock() {
+            let _ = writeln!(guard, "{line}");
+            let _ = guard.flush();
+        }
+    };
+
+    let run_one = |program: &str, args: &[String]| -> (i32, Option<String>) {
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) => {
+                write_log(&log_file, &format!("Failed to start {program}: {err}"));
+                return (1, None);
+            }
+        };
+        let msi_log = Arc::new(Mutex::new(None));
+        let stdout_handle = child.stdout.take().map(|out| {
+            let log_c = Arc::clone(&log_file);
+            let msi_c = Arc::clone(&msi_log);
+            std::thread::spawn(move || stream_elevated_pipe(out, log_c, msi_c))
+        });
+        let stderr_handle = child.stderr.take().map(|err_p| {
+            let log_c = Arc::clone(&log_file);
+            let msi_c = Arc::clone(&msi_log);
+            std::thread::spawn(move || stream_elevated_pipe(err_p, log_c, msi_c))
+        });
+        let status = child.wait();
+        if let Some(h) = stdout_handle {
+            let _ = h.join();
+        }
+        if let Some(h) = stderr_handle {
+            let _ = h.join();
+        }
+        let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
+        let captured_msi = msi_log.lock().ok().and_then(|g| g.clone());
+        (code, captured_msi)
+    };
+
+    for (idx, spec) in manifest.specs.iter().enumerate() {
+        write_log(&log_file, &format!("@@ALTAIR_START:{idx}"));
+        if let Some(note) = &spec.note {
+            write_log(&log_file, note);
+        }
+        write_log(&log_file, &format!("> {}", spec.display_cmd));
+
+        if let Err(err) = validate_elevated_program(&spec.program) {
+            write_log(&log_file, &format!("[admin] Rejected command: {err}"));
+            write_log(&log_file, &format!("@@ALTAIR_DONE:{idx}:1"));
+            continue;
+        }
+
+        let (mut code, msi_log) = run_one(&spec.program, &spec.args);
+        if code != 0
+            && let Some(fb_args) = &spec.machine_fallback_args
+            && let Some(log_p) = msi_log.as_deref()
+            && read_msi_failure_detail(log_p).is_some_and(|d| {
+                let low = d.to_ascii_lowercase();
+                low.contains("already installed for everyone") || low.contains("allusers=1")
+            })
+        {
+            write_log(
+                &log_file,
+                "[admin] Retrying in Machine Scope (--scope machine --custom ALLUSERS=1)...",
+            );
+            (code, _) = run_one(&spec.program, fb_args);
+        }
+        if code == 0
+            && let Some(follow_args) = &spec.follow_up_args
+        {
+            write_log(
+                &log_file,
+                &format!("> {} {}", spec.program, follow_args.join(" ")),
+            );
+            (code, _) = run_one(&spec.program, follow_args);
+        }
+        write_log(&log_file, &format!("@@ALTAIR_DONE:{idx}:{code}"));
+    }
+    0
 }
 
 /// Real-time execution events streamed back per task index from `run_elevated_batch`.
@@ -153,6 +354,90 @@ pub(crate) fn build_elevated_script(specs: &[ElevatedCommandSpec], log_path: &Pa
     out
 }
 
+/// Resolves the companion `altair-elevator.exe` binary located next to `current_exe()`.
+pub fn find_elevator_executable() -> Option<PathBuf> {
+    let curr = std::env::current_exe().ok()?;
+    let candidate = curr.with_file_name("altair-elevator.exe");
+    candidate.is_file().then_some(candidate)
+}
+
+#[cfg(windows)]
+struct OwnedWinHandle(isize);
+
+#[cfg(windows)]
+impl OwnedWinHandle {
+    fn raw(&self) -> windows::Win32::Foundation::HANDLE {
+        windows::Win32::Foundation::HANDLE(self.0 as *mut std::ffi::c_void)
+    }
+
+    fn try_wait_exit(&self) -> Option<bool> {
+        use windows::Win32::Foundation::WAIT_OBJECT_0;
+        use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+
+        // SAFETY: Valid Win32 process handle owned exclusively by this wrapper.
+        unsafe {
+            if WaitForSingleObject(self.raw(), 0) == WAIT_OBJECT_0 {
+                let mut code = 1u32;
+                let _ = GetExitCodeProcess(self.raw(), &mut code);
+                Some(code == 0)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for OwnedWinHandle {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::CloseHandle;
+        if self.0 != 0 && self.0 != -1 {
+            // SAFETY: Valid Win32 handle owned exclusively by this wrapper.
+            unsafe {
+                let _ = CloseHandle(self.raw());
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Result<OwnedWinHandle> {
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_NO_CONSOLE, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    use windows::core::{PCWSTR, w};
+
+    let exe_wide: Vec<u16> = elevator_exe
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let params = format!("--job \"{}\"", manifest_path.to_string_lossy());
+    let params_wide: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
+
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe_wide.as_ptr()),
+        lpParameters: PCWSTR(params_wide.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+
+    // SAFETY: Valid null-terminated UTF-16 strings and properly initialized SHELLEXECUTEINFOW.
+    unsafe {
+        ShellExecuteExW(&mut sei)
+            .map_err(|e| anyhow!("Administrator elevation (UAC) was cancelled or failed: {e}"))?;
+    }
+    if sei.hProcess.is_invalid() {
+        anyhow::bail!("Elevated runner did not return a process handle.");
+    }
+    Ok(OwnedWinHandle(sei.hProcess.0 as isize))
+}
+
 /// Executes `specs` sequentially under a single UAC elevation prompt without elevating the GUI process.
 #[cfg(windows)]
 pub async fn run_elevated_batch(
@@ -183,55 +468,120 @@ pub async fn run_elevated_batch(
         return;
     }
 
-    let script_path = temp_dir.join("run.ps1");
     let log_path = temp_dir.join("output.log");
-    let script_body = build_elevated_script(&specs, &log_path);
-    if let Err(err) = std::fs::write(&script_path, script_body) {
-        for index in 0..specs.len() {
-            let _ = tx.send(ElevatedBatchEvent::Finished {
-                index,
-                result: Err(anyhow!("Could not write admin runner script: {err}")),
-            });
-        }
-        let _ = std::fs::remove_dir_all(&temp_dir);
-        return;
-    }
     let _ = std::fs::File::create(&log_path);
 
-    let script_esc = escape_ps_single(&script_path.to_string_lossy());
-    let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
-    let ps_esc = escape_ps_single(&ps_exe);
-    let launcher_cmd = format!(
-        "$p = Start-Process -FilePath '{ps_esc}' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{script_esc}' -Verb RunAs -Wait -PassThru; if ($p) {{ exit $p.ExitCode }} else {{ exit 1 }}"
-    );
+    enum RunnerHandle {
+        Native(OwnedWinHandle),
+        Fallback {
+            child: Box<tokio::process::Child>,
+            _job: Option<ChildJobGuard>,
+        },
+    }
 
-    let mut cmd = Command::new(&ps_exe);
-    cmd.args([
-        "-NoProfile",
-        "-WindowStyle",
-        "Hidden",
-        "-Command",
-        &launcher_cmd,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped())
-    .creation_flags(CREATE_NO_WINDOW);
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(err) => {
+    let mut runner = if let Some(elevator_exe) = find_elevator_executable() {
+        let manifest_path = temp_dir.join("job.json");
+        let manifest = ElevatedJobManifest {
+            version: 1,
+            log_path: log_path.clone(),
+            specs: specs.clone(),
+        };
+        let body = match serde_json::to_string_pretty(&manifest) {
+            Ok(s) => s,
+            Err(err) => {
+                for index in 0..specs.len() {
+                    let _ = tx.send(ElevatedBatchEvent::Finished {
+                        index,
+                        result: Err(anyhow!("Could not serialize admin job manifest: {err}")),
+                    });
+                }
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return;
+            }
+        };
+        if let Err(err) = std::fs::write(&manifest_path, body) {
             for index in 0..specs.len() {
                 let _ = tx.send(ElevatedBatchEvent::Finished {
                     index,
-                    result: Err(anyhow!("Failed to launch UAC elevation prompt: {err}")),
+                    result: Err(anyhow!("Could not write admin job manifest: {err}")),
                 });
             }
             let _ = std::fs::remove_dir_all(&temp_dir);
             return;
         }
+        match tokio::task::spawn_blocking(move || {
+            spawn_native_elevator_uac(&elevator_exe, &manifest_path)
+        })
+        .await
+        {
+            Ok(Ok(handle)) => RunnerHandle::Native(handle),
+            Ok(Err(_)) | Err(_) => {
+                for index in 0..specs.len() {
+                    let _ = tx.send(ElevatedBatchEvent::Finished {
+                        index,
+                        result: Err(ProviderError::Cancelled(
+                            "Administrator elevation (UAC) was cancelled.".into(),
+                        )
+                        .into()),
+                    });
+                }
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return;
+            }
+        }
+    } else {
+        let script_path = temp_dir.join("run.ps1");
+        let script_body = build_elevated_script(&specs, &log_path);
+        if let Err(err) = std::fs::write(&script_path, script_body) {
+            for index in 0..specs.len() {
+                let _ = tx.send(ElevatedBatchEvent::Finished {
+                    index,
+                    result: Err(anyhow!("Could not write admin runner script: {err}")),
+                });
+            }
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return;
+        }
+
+        let script_esc = escape_ps_single(&script_path.to_string_lossy());
+        let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
+        let ps_esc = escape_ps_single(&ps_exe);
+        let launcher_cmd = format!(
+            "$p = Start-Process -FilePath '{ps_esc}' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{script_esc}' -Verb RunAs -Wait -PassThru; if ($p) {{ exit $p.ExitCode }} else {{ exit 1 }}"
+        );
+
+        let mut cmd = Command::new(&ps_exe);
+        cmd.args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &launcher_cmd,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+
+        let child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) => {
+                for index in 0..specs.len() {
+                    let _ = tx.send(ElevatedBatchEvent::Finished {
+                        index,
+                        result: Err(anyhow!("Failed to launch UAC elevation prompt: {err}")),
+                    });
+                }
+                let _ = std::fs::remove_dir_all(&temp_dir);
+                return;
+            }
+        };
+        let job = ChildJobGuard::attach(&child);
+        RunnerHandle::Fallback {
+            child: Box::new(child),
+            _job: job,
+        }
     };
-    let _job = ChildJobGuard::attach(&child);
 
     let mut offset: u64 = 0;
     let mut active_idx: Option<usize> = None;
@@ -336,11 +686,18 @@ pub async fn run_elevated_batch(
             &mut hints,
             &mut msi_logs,
         );
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(120)).await,
-            Err(_) => break false,
+        let done_status = match &mut runner {
+            RunnerHandle::Native(handle) => handle.try_wait_exit(),
+            RunnerHandle::Fallback { child, .. } => match child.try_wait() {
+                Ok(Some(status)) => Some(status.success()),
+                Ok(None) => None,
+                Err(_) => Some(false),
+            },
+        };
+        if let Some(ok) = done_status {
+            break ok;
         }
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
     };
     drain_log(
         &mut offset,
@@ -418,5 +775,31 @@ mod tests {
         assert!(script.contains("'C:\\Temp\\it''s\\out.log'"));
         assert!(script.contains("'Foo''Bar'"));
         assert!(script.contains("$__followArgs = @('install', 'Foo''Bar')"));
+    }
+
+    #[test]
+    fn validates_elevated_program_allowlist_and_manifest_roundtrip() {
+        assert!(validate_elevated_program("winget").is_ok());
+        assert!(validate_elevated_program(r"C:\ProgramData\chocolatey\bin\choco.exe").is_ok());
+        assert!(validate_elevated_program("pwsh.exe").is_ok());
+        assert!(validate_elevated_program("cmd.exe").is_err());
+        assert!(validate_elevated_program("winget & calc.exe").is_err());
+        assert!(validate_elevated_program("").is_err());
+
+        let manifest = ElevatedJobManifest {
+            version: 1,
+            log_path: PathBuf::from(r"C:\Temp\out.log"),
+            specs: vec![ElevatedCommandSpec {
+                display_cmd: "winget upgrade --id Git.Git".into(),
+                program: "winget".into(),
+                args: vec!["upgrade".into(), "--id".into(), "Git.Git".into()],
+                machine_fallback_args: None,
+                follow_up_args: None,
+                note: None,
+            }],
+        };
+        let json = serde_json::to_string(&manifest).unwrap();
+        let decoded: ElevatedJobManifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(manifest, decoded);
     }
 }
