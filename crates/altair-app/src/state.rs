@@ -33,6 +33,14 @@ pub enum Screen {
     Sponsor,
 }
 
+/// Rich active-queue summary shown directly inside the TitleBar instead of an overlapping floating overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityChipSummary {
+    pub label: String,
+    pub tooltip: String,
+    pub active_count: usize,
+}
+
 /// Organizes Settings into focused tabs to prevent excessive vertical scrolling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
@@ -954,34 +962,9 @@ impl AltairState {
             .collect()
     }
 
-    /// Returns `(completed_or_active_index, total_active_batch, avg_progress_percent)` for the floating pill.
-    /// Tasks with indeterminate progress (`<= 0.5`) do not dilute measured percentage averages; returns `0.0` until at least one task reports real progress.
-    pub fn floating_queue_summary(&self) -> Option<(usize, usize, f32)> {
-        let active: Vec<&QueueTask> = self.queue.iter().filter(|t| t.status.is_active()).collect();
-        if active.is_empty() {
-            return None;
-        }
-        let total = active.len();
-        let measured: Vec<f32> = active
-            .iter()
-            .filter_map(|t| (t.progress >= 1.0).then_some(t.progress))
-            .collect();
-        let avg_pct = if measured.is_empty() {
-            0.0
-        } else {
-            (measured.iter().sum::<f32>() / measured.len() as f32).clamp(0.0, 100.0)
-        };
-        let running = active
-            .iter()
-            .filter(|t| {
-                matches!(
-                    t.status,
-                    QueueTaskStatus::Downloading | QueueTaskStatus::Installing
-                )
-            })
-            .count()
-            .max(1);
-        Some((running, total, avg_pct))
+    /// Returns a human-meaningful summary of active queue work for the TitleBar activity indicator.
+    pub fn titlebar_activity_summary(&self) -> Option<ActivityChipSummary> {
+        summarize_active_queue(&self.queue)
     }
 
     /// Returns installer host change metadata for a package when its pending update host differs from the installed version.
@@ -1457,6 +1440,101 @@ pub fn prune_expired_queue_tasks(
     before.saturating_sub(queue.len())
 }
 
+/// Formats an active-queue chip summary with the current app name, phase, progress, and multi-line tooltip.
+pub fn summarize_active_queue(queue: &[QueueTask]) -> Option<ActivityChipSummary> {
+    let active: Vec<&QueueTask> = queue.iter().filter(|t| t.status.is_active()).collect();
+    if active.is_empty() {
+        return None;
+    }
+    let primary = active
+        .iter()
+        .copied()
+        .find(|t| {
+            matches!(
+                t.status,
+                QueueTaskStatus::Downloading | QueueTaskStatus::Installing
+            )
+        })
+        .unwrap_or(active[0]);
+
+    let verb = match primary.status {
+        QueueTaskStatus::Downloading => "Downloading",
+        QueueTaskStatus::Installing => match primary.kind {
+            QueueTaskKind::Install | QueueTaskKind::Adopt => "Installing",
+            QueueTaskKind::Update => "Updating",
+            QueueTaskKind::Uninstall => "Uninstalling",
+        },
+        QueueTaskStatus::Queued => "Queued",
+        _ => "Running",
+    };
+    let total = active.len();
+    let short_name = truncate_chip_name(&primary.app_name, 20);
+    let pct_part = if primary.progress >= 1.0 {
+        format!(" {:.0}%", primary.progress.clamp(0.0, 100.0))
+    } else {
+        String::new()
+    };
+
+    let label = if total == 1 {
+        if primary.status == QueueTaskStatus::Queued {
+            format!("Queued: {short_name}")
+        } else {
+            format!("{verb} {short_name}{pct_part}")
+        }
+    } else {
+        let running = active
+            .iter()
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    QueueTaskStatus::Downloading | QueueTaskStatus::Installing
+                )
+            })
+            .count()
+            .max(1);
+        format!("{verb} {short_name} ({running}/{total}{pct_part})")
+    };
+
+    let mut tip_lines = vec![format!(
+        "Current: {verb} {} ({})",
+        primary.app_name,
+        primary.source.display_name()
+    )];
+    if let Some(detail) = primary
+        .logs
+        .last()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        tip_lines.push(detail.to_string());
+    }
+    if total > 1 {
+        let queued_n = active
+            .iter()
+            .filter(|t| t.status == QueueTaskStatus::Queued)
+            .count();
+        tip_lines.push(format!(
+            "{total} active queue item(s) total ({queued_n} waiting)"
+        ));
+    }
+    tip_lines.push("Click to open Activity Queue".to_string());
+
+    Some(ActivityChipSummary {
+        label,
+        tooltip: tip_lines.join("\n"),
+        active_count: total,
+    })
+}
+
+fn truncate_chip_name(name: &str, max_chars: usize) -> String {
+    let trimmed = name.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let prefix: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{prefix}…")
+}
+
 /// Immediately updates `installed` entries for a completed queue item prior to full PM re-scan.
 pub fn apply_completed_update_to_installed(
     installed: &mut [InstalledApp],
@@ -1715,5 +1793,32 @@ mod tests {
         assert_eq!(installed[0].installed_version, "24.002");
         assert!(installed[0].available_version.is_none());
         assert!(!installed[0].has_pending_update());
+    }
+
+    #[test]
+    fn summarize_active_queue_describes_app_phase_and_progress() {
+        assert!(super::summarize_active_queue(&[]).is_none());
+
+        let mut t1 = sample_task(
+            1,
+            None,
+            "Git.Git",
+            QueueTaskKind::Update,
+            QueueTaskStatus::Downloading,
+        );
+        t1.app_name = "Git for Windows".into();
+        t1.progress = 42.0;
+        let t2 = sample_task(
+            2,
+            None,
+            "VLC.VLC",
+            QueueTaskKind::Install,
+            QueueTaskStatus::Queued,
+        );
+        let summary = super::summarize_active_queue(&[t2, t1]).expect("active summary");
+        assert_eq!(summary.active_count, 2);
+        assert!(summary.label.contains("Downloading Git for Windows"));
+        assert!(summary.label.contains("42%"));
+        assert!(summary.tooltip.contains("2 active queue item(s) total"));
     }
 }

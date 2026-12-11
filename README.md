@@ -90,7 +90,7 @@ AltairAppStore/
 ├── assets/
 │   ├── catalog/           # Bundled curated.toml & starter_packs.toml
 │   ├── icons/             # Application icon (.png, .ico, .svg)
-│   ├── locales/           # Fluent (.ftl) UI translation bundles (en-US base)
+│   ├── locales/           # Fluent (.ftl) UI translation bundles (en-US, de-DE, es-ES, hi-IN)
 │   └── themes/            # Built-in .toml theme presets
 └── screenshots/           # README & release screenshots
 ```

@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, filter_chip_with_hint, sticky_page};
+use crate::components::{badge_pill, filter_chip_with_hint, hover_card_div, sticky_page};
 use crate::state::AuditLogFilter;
 use altair_core::{AuditCategory, AuditLevel};
 use chrono::Local;
@@ -183,68 +183,68 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                     .format("%Y-%m-%d %H:%M:%S")
                     .to_string();
 
-                div()
-                    .px_4()
-                    .py_2p5()
-                    .rounded(px(10.0))
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(
-                                        h_flex()
-                                            .gap_1p5()
-                                            .items_center()
-                                            .flex_wrap()
-                                            .child(badge_pill(
-                                                cat_label,
-                                                cx.theme().foreground,
-                                                cx.theme().secondary,
+                hover_card_div(
+                    SharedString::from(format!("log-row-{ts_local}-{}", entry.action)),
+                    cx,
+                )
+                .px_4()
+                .py_2p5()
+                .rounded(px(10.0))
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(badge_pill(
+                                            cat_label,
+                                            cx.theme().foreground,
+                                            cx.theme().secondary,
+                                        ))
+                                        .child(badge_pill(
+                                            entry.level.label(),
+                                            lvl_color,
+                                            lvl_color.opacity(0.16),
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(entry.action.clone()),
+                                        )
+                                        .when_some(entry.target.as_ref(), |this, tgt| {
+                                            this.child(badge_pill(
+                                                tgt,
+                                                cx.theme().accent,
+                                                cx.theme().accent.opacity(0.14),
                                             ))
-                                            .child(badge_pill(
-                                                entry.level.label(),
-                                                lvl_color,
-                                                lvl_color.opacity(0.16),
-                                            ))
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(entry.action.clone()),
-                                            )
-                                            .when_some(entry.target.as_ref(), |this, tgt| {
-                                                this.child(badge_pill(
-                                                    tgt,
-                                                    cx.theme().accent,
-                                                    cx.theme().accent.opacity(0.14),
-                                                ))
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(entry.details.clone()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .flex_shrink_0()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(ts_local),
-                            ),
-                    )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(entry.details.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .flex_shrink_0()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(ts_local),
+                        ),
+                )
             }))
             .into_any_element()
     };

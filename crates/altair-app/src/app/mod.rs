@@ -4,7 +4,9 @@ mod queue_runner;
 mod sync_tasks;
 mod tray_bridge;
 
-use crate::components::{altair_logo, animate_enter, animate_fade, dev_build_badge};
+use crate::components::{
+    altair_logo, animate_enter, animate_fade, animate_pop_in, dev_build_badge,
+};
 use crate::media::{
     cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
 };
@@ -43,7 +45,6 @@ use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarItem, SidebarMenuItem,
     SidebarToggleButton,
 };
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex, v_flex,
@@ -440,7 +441,6 @@ impl AltairApp {
 impl Render for AltairApp {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
-        let floating = self.state.floating_queue_summary();
         let banner = self.state.status_banner.clone();
         let missing_winget = self
             .state
@@ -938,55 +938,13 @@ impl Render for AltairApp {
                                         ))
                                     }),
                             )
-                            // Floating Queue Pill
-                            .when_some(floating, |this, (active_n, total_n, avg_pct)| {
-                                let v_q = view.clone();
-                                let reduced = self.state.effective_reduced_motion();
-                                let pill_label = if avg_pct >= 1.0 {
-                                    format!("Processing {active_n}/{total_n} ({avg_pct:.0}%)")
-                                } else {
-                                    format!("Processing {active_n}/{total_n}...")
-                                };
-                                let pill = div()
-                                    .id("floating-queue-pill")
-                                    .absolute()
-                                    .right_5()
-                                    .bottom_5()
-                                    .px_4()
-                                    .py_2p5()
-                                    .rounded_full()
-                                    .bg(cx.theme().primary)
-                                    .text_color(cx.theme().primary_foreground)
-                                    .shadow_lg()
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, cx| {
-                                        v_q.update(cx, |app, cx| {
-                                            app.navigate(Screen::Queue, cx);
-                                        });
-                                    })
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(
-                                                Spinner::new()
-                                                    .icon(IconName::LoaderCircle)
-                                                    .xsmall()
-                                                    .color(cx.theme().primary_foreground),
-                                            )
-                                            .child(
-                                                div().text_xs().font_semibold().child(pill_label),
-                                            ),
-                                    );
-                                this.child(animate_fade("floating-queue-anim", reduced, pill))
-                            })
                             // Smooth, configurable in-app toast overlay
                             .when_some(
                                 render_toast_overlay(
                                     &self.state.toasts,
                                     self.state.settings.notification_placement,
                                     self.state.effective_reduced_motion(),
-                                    floating.is_some(),
+                                    false,
                                     {
                                         let v_hover = view.clone();
                                         move |tid, hovered, cx| {
@@ -1054,7 +1012,9 @@ impl Render for AltairApp {
                                 app.resolve_running_app_prompt(false, false, cx);
                             });
                         })
-                        .child(
+                        .child(animate_pop_in(
+                            "running-conflict-anim",
+                            self.state.effective_reduced_motion(),
                             v_flex()
                                 .id("running-conflict-card")
                                 .w(px(480.0))
@@ -1133,7 +1093,7 @@ impl Render for AltairApp {
                                                 }),
                                         ),
                                 ),
-                        ),
+                        )),
                 )
             })
             // Global Screenshot Lightbox Modal
@@ -1161,7 +1121,9 @@ impl Render for AltairApp {
                                 app.sync_tray_status();
                             });
                         })
-                        .child(
+                        .child(animate_pop_in(
+                            "lightbox-card-anim",
+                            self.state.effective_reduced_motion(),
                             v_flex()
                                 .id("lightbox-card")
                                 .w(px(900.0))
@@ -1248,7 +1210,7 @@ impl Render for AltairApp {
                                             .child(img_el),
                                     )
                                 }),
-                        ),
+                        )),
                 )
             })
     }

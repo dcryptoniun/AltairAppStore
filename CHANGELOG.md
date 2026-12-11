@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-11
+
+### Added
+- **TitleBar Live Activity Indicator (`state.rs`, `app/chrome.rs`):** Moved the active-queue status indicator from the bottom-right overlay into a compact, clickable **TitleBar** activity pill (`summarize_active_queue`) displaying the active app name, phase (`Downloading`, `Installing`, `Updating`, `Uninstalling`, `Queued`), progress percentage, and multi-task tooltip details.
+- **Subtle Animations & Hover Transitions (`components.rs`, `app/{chrome,mod}.rs`, `views/*.rs`):** Added `animate_pop_in`, `hover_card_div`, and `selectable_hover_row` micro-interactions across storefront cards, Library/Updates/Startup/Queue/Audit rows, banners, detail tabs/screenshots, and confirmation modals, all respecting Windows/in-app Reduced Motion settings.
+- **Community Locales & Multi-Line Fluent Validator (`assets/locales/`, `.github/scripts/i18n_check.py`, `altair-core/src/i18n.rs`):** Added full-parity **German (`de-DE`)**, **Spanish (`es-ES`)**, and **Hindi (`hi-IN`)** Fluent UI translations and upgraded `i18n_check.py` with brace-depth tracking for multi-line Fluent select expressions plus built-in unit tests (`i18n_check.py test`).
+
+### Changed
+- **Sponsor Screen Attribution & Action Layout (`views/sponsor.rs`):** Replaced the header attribution with a direct clickable **Mayank Meena (`@dcryptoniun`)** GitHub profile button, removed the middle placeholder cards, centered the sponsor action buttons, and gave **Buy Me a Coffee** custom signature styling.
+- **View Modularization & WinGet Identifier Prep (`views/{updates,detail,settings/updates_packages}`, `packaging/winget/`):** Split large view modules (`updates/{mod,rows,suppressed}.rs`, `settings/updates_packages/{mod,packages_hooks}.rs`, `detail/options.rs`) into smaller focused files and updated pre-submission WinGet manifests to `Mayank.Altair`.
+
 ## [0.5.5] - 2026-12-10
 
 ### Added
@@ -220,7 +231,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.6...HEAD
+[0.5.6]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.2...v0.5.3

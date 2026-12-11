@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{altair_logo, badge_pill, sticky_page};
+use crate::components::{altair_logo, badge_pill, hover_card_div, sticky_page};
 use crate::state::{AltairState, SelfUpdateStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -224,16 +224,20 @@ pub fn render_changelog(state: &AltairState, view: Entity<AltairApp>, cx: &App) 
                         .unwrap_or_else(|| format!("v{}", sec.version));
                     let is_current = sec.version == env!("CARGO_PKG_VERSION");
 
-                    div()
+                    let card = if is_current {
+                        let primary = cx.theme().primary;
+                        div()
+                            .id(SharedString::from(format!("chg-sec-{}", sec.version)))
+                            .bg(cx.theme().popover)
+                            .border_1()
+                            .border_color(primary.opacity(0.45))
+                            .hover(move |s| s.border_color(primary.opacity(0.75)).shadow_sm())
+                    } else {
+                        hover_card_div(SharedString::from(format!("chg-sec-{}", sec.version)), cx)
+                    };
+                    card
                         .p_5()
                         .rounded(px(12.0))
-                        .bg(cx.theme().popover)
-                        .border_1()
-                        .border_color(if is_current {
-                            cx.theme().primary.opacity(0.45)
-                        } else {
-                            cx.theme().border
-                        })
                         .child(
                             v_flex()
                                 .gap_3()

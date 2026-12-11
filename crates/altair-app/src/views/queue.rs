@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    badge_pill, filter_chip_with_hint, format_task_status_label, installed_app_icon_with_cache,
-    sticky_page_with_footer,
+    animate_pop_in, badge_pill, filter_chip_with_hint, format_task_status_label, hover_card_div,
+    installed_app_icon_with_cache, sticky_page_with_footer,
 };
 use crate::state::{AltairState, QueueFilter};
 use crate::toasts::ToastLevel;
@@ -297,12 +297,9 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                         || task.status != QueueTaskStatus::Completed;
                     let has_logs = !task.logs.is_empty();
 
-                    div()
+                    hover_card_div(SharedString::from(format!("q-row-{tid}")), cx)
                         .p_4()
                         .rounded(px(12.0))
-                        .bg(cx.theme().popover)
-                        .border_1()
-                        .border_color(cx.theme().border)
                         .child(
                             v_flex()
                                 .gap_2()
@@ -634,7 +631,9 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
         let v_exp = view.clone();
         let v_unfilt = view.clone();
         let v_close = view;
-        Some(
+        Some(animate_pop_in(
+            "q-term-drawer-anim",
+            state.effective_reduced_motion(),
             div()
                 .p_3()
                 .rounded(px(12.0))
@@ -767,9 +766,8 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                     combined_logs
                                 }),
                         ),
-                )
-                .into_any_element(),
-        )
+                ),
+        ))
     } else {
         None
     };

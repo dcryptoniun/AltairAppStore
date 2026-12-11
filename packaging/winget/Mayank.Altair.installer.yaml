@@ -1,12 +1,12 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
-PackageIdentifier: Altair.Altair
-PackageVersion: 0.5.5
+PackageIdentifier: Mayank.Altair
+PackageVersion: 0.5.6
 InstallerLocale: en-US
 Installers:
   - Architecture: x64
     Scope: user
     InstallerType: inno
-    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.5/altair-v0.5.5-windows-x64-setup.exe
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.6/altair-v0.5.6-windows-x64-setup.exe
     InstallerSha256: REPLACE_WITH_SETUP_EXE_SHA256
     InstallerSwitches:
       Custom: /CURRENTUSER
@@ -17,7 +17,7 @@ Installers:
   - Architecture: x64
     Scope: machine
     InstallerType: inno
-    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.5/altair-v0.5.5-windows-x64-setup.exe
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.6/altair-v0.5.6-windows-x64-setup.exe
     InstallerSha256: REPLACE_WITH_SETUP_EXE_SHA256
     InstallerSwitches:
       Custom: /ALLUSERS
@@ -31,7 +31,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: altair.exe
         PortableCommandAlias: altair
-    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.5/altair-v0.5.5-windows-x64-portable.zip
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.6/altair-v0.5.6-windows-x64-portable.zip
     InstallerSha256: REPLACE_WITH_PORTABLE_ZIP_SHA256
 ManifestType: installer
 ManifestVersion: 1.6.0

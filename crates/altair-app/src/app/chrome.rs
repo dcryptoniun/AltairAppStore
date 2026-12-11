@@ -15,6 +15,7 @@ impl AltairApp {
         let nav_item = |label: String, icon: IconName, target: Screen, badge: Option<usize>| {
             let active = self.state.screen == target;
             let is_updates = target == Screen::Updates;
+            let is_queue = target == Screen::Queue;
             let v = view.clone();
             let mut item = SidebarMenuItem::new(label)
                 .icon(icon)
@@ -23,12 +24,14 @@ impl AltairApp {
                     let scr = target.clone();
                     v.update(cx, |app, cx| app.navigate(scr, cx));
                 });
-            let mut show_red_dot = false;
+            let mut collapsed_dot: Option<Hsla> = None;
             if let Some(count) = badge
                 && count > 0
             {
                 if is_updates {
-                    show_red_dot = true;
+                    collapsed_dot = Some(rgb(0xDC_26_26).into());
+                } else if is_queue {
+                    collapsed_dot = Some(cx.theme().primary);
                 }
                 if !collapsed {
                     item = item.suffix(move |_, cx| {
@@ -68,7 +71,7 @@ impl AltairApp {
             AltairSidebarItem {
                 item,
                 collapsed,
-                show_red_dot,
+                collapsed_dot,
             }
         };
 
@@ -410,21 +413,40 @@ impl AltairApp {
                                     )
                                 },
                             )
+                            // TitleBar live queue activity pill (replaces overlapping bottom-right overlay)
+                            .when_some(self.state.titlebar_activity_summary(), |this, summary| {
+                                let v_q = cx.entity();
+                                let tip = summary.tooltip;
+                                let reduced = self.state.effective_reduced_motion();
+                                let chip = Button::new("tb-queue-activity")
+                                    .outline()
+                                    .xsmall()
+                                    .icon(IconName::LoaderCircle)
+                                    .loading(true)
+                                    .label(summary.label)
+                                    .tooltip(tip)
+                                    .on_click(move |_, _, cx| {
+                                        v_q.update(cx, |app, cx| {
+                                            app.navigate(Screen::Queue, cx);
+                                        });
+                                    });
+                                this.child(animate_fade("tb-queue-activity-anim", reduced, chip))
+                            })
                             .when(!self.state.is_effective_online(), |this| {
                                 let v_net = cx.entity();
-                                this.child(
-                                    Button::new("tb-offline")
-                                        .outline()
-                                        .xsmall()
-                                        .icon(IconName::TriangleAlert)
-                                        .label("Offline")
-                                        .tooltip("No internet connection detected — click to re-check or override")
-                                        .on_click(move |_, _, cx| {
-                                            v_net.update(cx, |app, cx| {
-                                                app.recheck_or_override_connectivity(cx);
-                                            });
-                                        }),
-                                )
+                                let reduced = self.state.effective_reduced_motion();
+                                let chip = Button::new("tb-offline")
+                                    .outline()
+                                    .xsmall()
+                                    .icon(IconName::TriangleAlert)
+                                    .label("Offline")
+                                    .tooltip("No internet connection detected — click to re-check or override")
+                                    .on_click(move |_, _, cx| {
+                                        v_net.update(cx, |app, cx| {
+                                            app.recheck_or_override_connectivity(cx);
+                                        });
+                                    });
+                                this.child(animate_fade("tb-offline-anim", reduced, chip))
                             })
                             .child(
                                 Button::new("tb-palette")
@@ -478,55 +500,57 @@ impl AltairApp {
         };
         let v_inst = view.clone();
         let v_chg = view.clone();
-        Some(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .px_4()
-                .py_2p5()
-                .rounded(px(10.0))
-                .bg(cx.theme().success.opacity(0.14))
-                .border_1()
-                .border_color(cx.theme().success.opacity(0.4))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(cx.theme().foreground)
-                        .child(format!(
-                            "Altair {} is downloaded & SHA-256 verified. Restart now to apply the update.",
-                            release.tag_name
-                        )),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("su-banner-notes")
-                                .outline()
-                                .xsmall()
-                                .label("Changelog")
-                                .on_click(move |_, _, cx| {
-                                    v_chg.update(cx, |app, cx| {
-                                        app.navigate(Screen::Changelog, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("su-banner-restart")
-                                .primary()
-                                .xsmall()
-                                .icon(IconName::Rocket)
-                                .label(format!("Install {} & Restart", release.tag_name))
-                                .on_click(move |_, window, cx| {
-                                    v_inst.update(cx, |app, cx| {
-                                        app.apply_self_update_and_restart(window, cx);
-                                    });
-                                }),
-                        ),
-                )
-                .into_any_element(),
-        )
+        let banner = h_flex()
+            .justify_between()
+            .items_center()
+            .px_4()
+            .py_2p5()
+            .rounded(px(10.0))
+            .bg(cx.theme().success.opacity(0.14))
+            .border_1()
+            .border_color(cx.theme().success.opacity(0.4))
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(format!(
+                        "Altair {} is downloaded & SHA-256 verified. Restart now to apply the update.",
+                        release.tag_name
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("su-banner-notes")
+                            .outline()
+                            .xsmall()
+                            .label("Changelog")
+                            .on_click(move |_, _, cx| {
+                                v_chg.update(cx, |app, cx| {
+                                    app.navigate(Screen::Changelog, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("su-banner-restart")
+                            .primary()
+                            .xsmall()
+                            .icon(IconName::Rocket)
+                            .label(format!("Install {} & Restart", release.tag_name))
+                            .on_click(move |_, window, cx| {
+                                v_inst.update(cx, |app, cx| {
+                                    app.apply_self_update_and_restart(window, cx);
+                                });
+                            }),
+                    ),
+            );
+        Some(animate_pop_in(
+            "su-banner-anim",
+            self.state.effective_reduced_motion(),
+            banner,
+        ))
     }
 
     pub(super) fn render_cleanup_banner(
@@ -545,69 +569,71 @@ impl AltairApp {
         let v_del = view.clone();
         let v_lib = view.clone();
         let v_dis = view.clone();
-        Some(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .flex_wrap()
-                .gap_2()
-                .px_4()
-                .py_2p5()
-                .rounded(px(10.0))
-                .bg(cx.theme().warning.opacity(0.14))
-                .border_1()
-                .border_color(cx.theme().warning.opacity(0.45))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(cx.theme().foreground)
-                        .child(format!(
-                            "Clean Uninstall: {} leftover folder(s) found for {app_name} ({total_mb:.2} MB).",
-                            entries.len()
-                        )),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("gl-clean-dismiss")
-                                .ghost()
-                                .xsmall()
-                                .label("Dismiss")
-                                .on_click(move |_, _, cx| {
-                                    v_dis.update(cx, |app, cx| {
-                                        app.state.cleanup_preview = None;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("gl-clean-library")
-                                .outline()
-                                .xsmall()
-                                .label("Review in Library")
-                                .on_click(move |_, _, cx| {
-                                    v_lib.update(cx, |app, cx| {
-                                        app.navigate(Screen::Library, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("gl-clean-delete")
-                                .danger()
-                                .xsmall()
-                                .icon(IconName::Trash)
-                                .label("Delete Leftovers")
-                                .on_click(move |_, window, cx| {
-                                    v_del.update(cx, |app, cx| {
-                                        app.delete_previewed_leftovers(window, cx);
-                                    });
-                                }),
-                        ),
-                )
-                .into_any_element(),
-        )
+        let banner = h_flex()
+            .justify_between()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .px_4()
+            .py_2p5()
+            .rounded(px(10.0))
+            .bg(cx.theme().warning.opacity(0.14))
+            .border_1()
+            .border_color(cx.theme().warning.opacity(0.45))
+            .child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child(format!(
+                        "Clean Uninstall: {} leftover folder(s) found for {app_name} ({total_mb:.2} MB).",
+                        entries.len()
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("gl-clean-dismiss")
+                            .ghost()
+                            .xsmall()
+                            .label("Dismiss")
+                            .on_click(move |_, _, cx| {
+                                v_dis.update(cx, |app, cx| {
+                                    app.state.cleanup_preview = None;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("gl-clean-library")
+                            .outline()
+                            .xsmall()
+                            .label("Review in Library")
+                            .on_click(move |_, _, cx| {
+                                v_lib.update(cx, |app, cx| {
+                                    app.navigate(Screen::Library, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("gl-clean-delete")
+                            .danger()
+                            .xsmall()
+                            .icon(IconName::Trash)
+                            .label("Delete Leftovers")
+                            .on_click(move |_, window, cx| {
+                                v_del.update(cx, |app, cx| {
+                                    app.delete_previewed_leftovers(window, cx);
+                                });
+                            }),
+                    ),
+            );
+        Some(animate_pop_in(
+            "cleanup-banner-anim",
+            self.state.effective_reduced_motion(),
+            banner,
+        ))
     }
 }
 
@@ -615,7 +641,7 @@ impl AltairApp {
 struct AltairSidebarItem {
     item: SidebarMenuItem,
     collapsed: bool,
-    show_red_dot: bool,
+    collapsed_dot: Option<Hsla>,
 }
 
 impl gpui_kit::base::component_traits::Collapsible for AltairSidebarItem {
@@ -638,7 +664,9 @@ impl SidebarItem for AltairSidebarItem {
         cx: &mut App,
     ) -> impl IntoElement {
         let rendered = SidebarItem::render(self.item, id, window, cx).into_any_element();
-        if self.collapsed && self.show_red_dot {
+        if self.collapsed
+            && let Some(dot_color) = self.collapsed_dot
+        {
             div()
                 .relative()
                 .w_full()
@@ -650,7 +678,7 @@ impl SidebarItem for AltairSidebarItem {
                         .right(px(6.0))
                         .size(px(9.0))
                         .rounded_full()
-                        .bg(rgb(0xDC_26_26))
+                        .bg(dot_color)
                         .border_1()
                         .border_color(cx.theme().sidebar),
                 )

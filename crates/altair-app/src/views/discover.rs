@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, app_squircle_icon_with_cache, badge_pill, filter_chip_with_hint, loading_banner,
-    render_app_card_with_selection, section_header, sticky_page,
+    CardAction, animate_pop_in, app_squircle_icon_with_cache, badge_pill, filter_chip_with_hint,
+    loading_banner, render_app_card_with_selection, section_header, sticky_page,
 };
 use crate::state::{AltairState, Screen};
 use altair_core::{CardDensity, CatalogApp, Category};
@@ -173,7 +173,9 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             let v_inst = view.clone();
             let v_pack = view.clone();
             let v_clr = view.clone();
-            this.child(
+            this.child(animate_pop_in(
+                "disc-sel-bar-anim",
+                state.effective_reduced_motion(),
                 h_flex()
                     .gap_2()
                     .flex_wrap()
@@ -227,7 +229,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                 });
                             }),
                     ),
-            )
+            ))
         });
 
     let body = v_flex()
@@ -242,15 +244,19 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             let pack_slug = pack.slug.clone();
             let app_slugs = pack.app_slugs.clone();
 
-            this.child(
+            this.child({
+                let primary = cx.theme().primary;
+                let border = primary.opacity(0.35);
                 div()
+                    .id("disc-hero-banner")
                     .w_full()
                     .min_h(px(230.0))
                     .p_6()
                     .rounded(px(16.0))
                     .bg(cx.theme().secondary)
                     .border_1()
-                    .border_color(cx.theme().primary.opacity(0.35))
+                    .border_color(border)
+                    .hover(move |s| s.border_color(primary.opacity(0.6)).shadow_md())
                     .child(
                         v_flex()
                             .h_full()
@@ -380,8 +386,8 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                             ),
                                     ),
                             ),
-                    ),
-            )
+                    )
+            })
         })
         // Rail 1: Essential Windows Upgrades
         .child(render_rail(

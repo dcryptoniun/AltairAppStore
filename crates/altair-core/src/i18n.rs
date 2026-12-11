@@ -329,4 +329,25 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn embedded_community_locales_load_with_full_parity() {
+        let loc = Localizer::new(Some("en-US"), None, None);
+        for tag in ["en-US", "es-ES", "de-DE", "hi-IN"] {
+            let info = loc
+                .available_locales()
+                .iter()
+                .find(|l| l.tag == tag)
+                .unwrap_or_else(|| panic!("missing embedded locale {tag}"));
+            assert_eq!(info.coverage_percent, 100, "incomplete parity for {tag}");
+            assert!(!info.external_override);
+        }
+
+        let es = Localizer::new(Some("es-ES"), None, None);
+        assert_eq!(es.t("nav-discover"), "Descubrir");
+        let de = Localizer::new(Some("de-DE"), None, None);
+        assert_eq!(de.t("nav-discover"), "Entdecken");
+        let hi = Localizer::new(Some("hi-IN"), None, None);
+        assert_eq!(hi.t("nav-settings"), "सेटिंग्स");
+    }
 }
