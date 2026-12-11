@@ -86,12 +86,13 @@ impl PackageManagerKind {
     }
 }
 
-/// Detected runtime availability and version of a system package manager dependency.
+/// Detected runtime availability, installed version, and pending update of a system dependency.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageManagerStatus {
     pub kind: PackageManagerKind,
     pub installed: bool,
     pub version: Option<String>,
+    pub available_version: Option<String>,
     pub exe_path: Option<PathBuf>,
     pub note: String,
 }
@@ -263,6 +264,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Winget,
                 installed: true,
                 version,
+                available_version: None,
                 exe_path: path,
                 note: "Installed and ready.".to_string(),
             }
@@ -271,6 +273,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Winget,
                 installed: false,
                 version: None,
+                available_version: None,
                 exe_path: None,
                 note: "Missing! Click Install or Browse to locate winget.exe.".to_string(),
             }
@@ -286,6 +289,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Scoop,
                 installed: true,
                 version,
+                available_version: None,
                 exe_path: path,
                 note: "Installed (portable user-space apps).".to_string(),
             }
@@ -294,6 +298,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Scoop,
                 installed: false,
                 version: None,
+                available_version: None,
                 exe_path: None,
                 note: "Optional — install or Browse to scoop.ps1 / scoop.cmd.".to_string(),
             }
@@ -309,6 +314,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Chocolatey,
                 installed: true,
                 version,
+                available_version: None,
                 exe_path: path,
                 note: "Installed (system-level Chocolatey packages).".to_string(),
             }
@@ -317,6 +323,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Chocolatey,
                 installed: false,
                 version: None,
+                available_version: None,
                 exe_path: None,
                 note: "Optional — install or Browse to locate choco.exe.".to_string(),
             }
@@ -332,6 +339,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Git,
                 installed: true,
                 version,
+                available_version: None,
                 exe_path: path,
                 note: "Installed (supports Scoop buckets & Git tools).".to_string(),
             }
@@ -340,6 +348,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::Git,
                 installed: false,
                 version: None,
+                available_version: None,
                 exe_path: None,
                 note: "Optional — recommended if you use Scoop buckets.".to_string(),
             }
@@ -355,6 +364,7 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::PowerShell7,
                 installed: true,
                 version,
+                available_version: None,
                 exe_path: path,
                 note: "Installed (preferred over legacy Windows PowerShell 5.1).".to_string(),
             }
@@ -363,14 +373,181 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 kind: PackageManagerKind::PowerShell7,
                 installed: false,
                 version: None,
+                available_version: None,
                 exe_path: None,
                 note: "Optional — using built-in Windows PowerShell 5.1 fallback.".to_string(),
             }
         }
     };
 
-    let (w, pw, s, c, g) = tokio::join!(winget_fut, pwsh_fut, scoop_fut, choco_fut, git_fut);
+    let (mut w, mut pw, mut s, mut c, mut g) =
+        tokio::join!(winget_fut, pwsh_fut, scoop_fut, choco_fut, git_fut);
+    populate_dependency_updates(&mut [&mut w, &mut pw, &mut s, &mut c, &mut g]).await;
     vec![w, pw, s, c, g]
+}
+
+fn parse_tool_version_key(raw: &str) -> Option<(Vec<u64>, u64)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown") {
+        return None;
+    }
+    let (core, win_patch) = match trimmed.split_once(".windows.") {
+        Some((head, tail)) => (head, tail.trim().parse::<u64>().unwrap_or(0)),
+        None => (trimmed, 0),
+    };
+    let clean_core = core.split(['-', '+', ' ']).next().unwrap_or(core);
+    let mut nums = Vec::new();
+    for seg in clean_core.split('.') {
+        nums.push(seg.parse::<u64>().ok()?);
+    }
+    if nums.is_empty() {
+        return None;
+    }
+    Some((nums, win_patch))
+}
+
+/// Returns `true` strictly when `candidate` parses cleanly as a newer version than `installed`.
+pub fn is_newer_tool_version(installed: &str, candidate: &str) -> bool {
+    let Some((inst_nums, inst_win)) = parse_tool_version_key(installed) else {
+        return false;
+    };
+    let Some((cand_nums, cand_win)) = parse_tool_version_key(candidate) else {
+        return false;
+    };
+    let max_len = inst_nums.len().max(cand_nums.len());
+    for i in 0..max_len {
+        let a = *inst_nums.get(i).unwrap_or(&0);
+        let b = *cand_nums.get(i).unwrap_or(&0);
+        if b != a {
+            return b > a;
+        }
+    }
+    cand_win > inst_win
+}
+
+async fn fetch_scoop_latest_tag() -> Option<String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .user_agent("AltairAppStore/DepsCheck")
+        .build()
+        .ok()?;
+    let resp = client
+        .get("https://github.com/ScoopInstaller/Scoop/releases/latest")
+        .send()
+        .await
+        .ok()?;
+    let url = resp.url().as_str();
+    let tag = url
+        .rsplit('/')
+        .next()?
+        .trim()
+        .trim_start_matches(['v', 'V']);
+    (!tag.is_empty() && tag.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .then(|| tag.to_string())
+}
+
+async fn populate_dependency_updates(statuses: &mut [&mut PackageManagerStatus]) {
+    use crate::provider::PackageProvider as _;
+
+    let winget_installed = statuses
+        .iter()
+        .any(|d| d.kind == PackageManagerKind::Winget && d.installed);
+    let choco_installed = statuses
+        .iter()
+        .any(|d| d.kind == PackageManagerKind::Chocolatey && d.installed);
+    let scoop_installed = statuses
+        .iter()
+        .any(|d| d.kind == PackageManagerKind::Scoop && d.installed);
+    let is_online = crate::guards::detect_internet_connectivity().is_online();
+
+    let wg_fut = async {
+        if winget_installed && is_online {
+            crate::winget::WingetProvider::new()
+                .list_updates()
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    };
+    let choco_fut = async {
+        if choco_installed && is_online {
+            crate::choco::ChocoProvider::new()
+                .list_updates()
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    };
+    let scoop_pkgs_fut = async {
+        if scoop_installed {
+            crate::scoop::ScoopProvider::new()
+                .list_updates()
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    };
+    let scoop_core_fut = async {
+        if scoop_installed && is_online {
+            fetch_scoop_latest_tag().await
+        } else {
+            None
+        }
+    };
+
+    let (wg_updates, choco_updates, scoop_updates, scoop_latest) =
+        tokio::join!(wg_fut, choco_fut, scoop_pkgs_fut, scoop_core_fut);
+
+    for st in statuses.iter_mut() {
+        if !st.installed {
+            continue;
+        }
+        let installed_ver = st.version.as_deref().unwrap_or("");
+        let candidate: Option<String> = match st.kind {
+            PackageManagerKind::Winget => wg_updates
+                .iter()
+                .find(|u| u.package_id.eq_ignore_ascii_case("Microsoft.AppInstaller"))
+                .map(|u| u.available_version.clone()),
+            PackageManagerKind::PowerShell7 => wg_updates
+                .iter()
+                .find(|u| u.package_id.eq_ignore_ascii_case("Microsoft.PowerShell"))
+                .or_else(|| {
+                    scoop_updates
+                        .iter()
+                        .find(|u| u.package_id.eq_ignore_ascii_case("pwsh"))
+                })
+                .map(|u| u.available_version.clone()),
+            PackageManagerKind::Scoop => scoop_latest.clone(),
+            PackageManagerKind::Chocolatey => wg_updates
+                .iter()
+                .find(|u| u.package_id.eq_ignore_ascii_case("Chocolatey.Chocolatey"))
+                .or_else(|| {
+                    choco_updates
+                        .iter()
+                        .find(|u| u.package_id.eq_ignore_ascii_case("chocolatey"))
+                })
+                .map(|u| u.available_version.clone()),
+            PackageManagerKind::Git => wg_updates
+                .iter()
+                .find(|u| u.package_id.eq_ignore_ascii_case("Git.Git"))
+                .or_else(|| {
+                    scoop_updates
+                        .iter()
+                        .find(|u| u.package_id.eq_ignore_ascii_case("git"))
+                })
+                .map(|u| u.available_version.clone()),
+        };
+
+        if let Some(avail) = candidate {
+            let clean_avail = avail.trim().trim_start_matches(['v', 'V']).to_string();
+            if is_newer_tool_version(installed_ver, &clean_avail) {
+                st.available_version = Some(clean_avail);
+            }
+        }
+    }
 }
 
 async fn run_quiet_command(program: &str, args: &[&str]) -> Result<String> {
@@ -436,9 +613,10 @@ pub async fn install_or_update_package_manager(
 ) -> Result<String> {
     match kind {
         PackageManagerKind::Winget => {
+            let wg_exe = resolve_winget_program();
             if is_update
                 && run_quiet_command(
-                    "winget",
+                    &wg_exe,
                     &[
                         "upgrade",
                         "--id",
@@ -564,6 +742,8 @@ pub async fn install_or_update_package_manager(
                 machine_fallback_args: None,
                 follow_up_args: None,
                 note: None,
+                skip_desktop_shortcut: false,
+                skip_start_menu_shortcuts: false,
             };
             let (tx, mut rx) = mpsc::unbounded_channel();
             run_elevated_batch(vec![spec], true, tx).await;
@@ -617,7 +797,28 @@ pub async fn install_or_update_package_manager(
 
 #[cfg(test)]
 mod tests {
-    use super::{PackageManagerKind, parse_pm_version_output};
+    use super::{PackageManagerKind, is_newer_tool_version, parse_pm_version_output};
+
+    #[test]
+    fn compares_dependency_versions_without_false_positives() {
+        assert!(!is_newer_tool_version("1.30.320", "1.30.320"));
+        assert!(!is_newer_tool_version("1.30.320", "Unknown"));
+        assert!(is_newer_tool_version("1.30.320", "1.31.0"));
+        assert!(is_newer_tool_version("0.6.0", "0.6.1"));
+        assert!(!is_newer_tool_version("0.6.0", "v0.6.0"));
+        assert!(is_newer_tool_version(
+            "2.56.1.windows.2",
+            "2.56.1.windows.3"
+        ));
+        assert!(is_newer_tool_version(
+            "2.56.1.windows.2",
+            "2.57.0.windows.1"
+        ));
+        assert!(!is_newer_tool_version(
+            "2.56.1.windows.2",
+            "2.56.1.windows.2"
+        ));
+    }
 
     #[test]
     fn parses_package_manager_versions() {

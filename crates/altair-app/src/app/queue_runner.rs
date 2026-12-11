@@ -1140,6 +1140,8 @@ impl AltairApp {
                 arch,
                 custom_dir,
                 effective_opts.custom_args.clone(),
+                effective_opts.no_desktop_shortcut && task.kind != QueueTaskKind::Uninstall,
+                effective_opts.no_start_menu_shortcuts && task.kind != QueueTaskKind::Uninstall,
             );
             let new_id = self.state.push_task(
                 task.app_slug.clone(),
@@ -1623,6 +1625,7 @@ impl AltairApp {
                             }
                         }
                         if let Some(snap) = &shortcut_snap {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
                             let removed = altair_pm::prune_new_shortcuts(
                                 snap,
                                 skip_desktop_shortcut,
@@ -1836,6 +1839,7 @@ impl AltairApp {
 }
 
 /// Maps a queued package operation into CLI arguments for single-UAC elevated retry execution.
+#[allow(clippy::too_many_arguments)]
 fn build_elevated_command_spec(
     task: &QueueTask,
     settings_scope: altair_core::InstallScope,
@@ -1844,6 +1848,8 @@ fn build_elevated_command_spec(
     arch: altair_core::TargetArch,
     custom_location: Option<String>,
     custom_args: Option<String>,
+    skip_desktop_shortcut: bool,
+    skip_start_menu_shortcuts: bool,
 ) -> ElevatedCommandSpec {
     let effective_scope = detected_scope.unwrap_or(settings_scope);
     let choco_exe = altair_pm::resolve_choco_program();
@@ -1881,6 +1887,8 @@ fn build_elevated_command_spec(
                 machine_fallback_args: None,
                 follow_up_args: None,
                 note: None,
+                skip_desktop_shortcut,
+                skip_start_menu_shortcuts,
             }
         }
         _ => {
@@ -1903,6 +1911,8 @@ fn build_elevated_command_spec(
                         "[admin] Clean Upgrade removes the previous installer and installs the new release cleanly. Your app settings & %AppData% files are preserved (leftover deletion is skipped)."
                             .to_string(),
                     ),
+                    skip_desktop_shortcut,
+                    skip_start_menu_shortcuts,
                 };
             }
 
@@ -1947,6 +1957,8 @@ fn build_elevated_command_spec(
                 machine_fallback_args,
                 follow_up_args: None,
                 note: None,
+                skip_desktop_shortcut,
+                skip_start_menu_shortcuts,
             }
         }
     }

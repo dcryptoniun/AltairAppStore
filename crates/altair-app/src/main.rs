@@ -203,6 +203,7 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 continue;
             }
             let pkg_id = app.winget_id.as_deref().unwrap_or(&app.id);
+            let eff_opts = settings.effective_package_options(pkg_id);
             let needs_admin = !elevated
                 && app.likely_requires_admin()
                 && !matches!(app.source, PackageSourceKind::Scoop);
@@ -221,18 +222,29 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                         machine_fallback_args: None,
                         follow_up_args: None,
                         note: Some(format!("[background-auto-update] Updating {}", app.name)),
+                        skip_desktop_shortcut: eff_opts.no_desktop_shortcut,
+                        skip_start_menu_shortcuts: eff_opts.no_start_menu_shortcuts,
                     });
                 } else {
                     skipped_admin += 1;
                 }
                 continue;
             }
+            let shortcut_snap = (eff_opts.no_desktop_shortcut || eff_opts.no_start_menu_shortcuts)
+                .then(altair_pm::capture_shortcut_snapshot);
             let (tx, _rx) = tokio::sync::mpsc::channel(16);
             if winget
                 .upgrade_with_options(pkg_id, app.install_scope, false, false, tx)
                 .await
                 .is_ok()
             {
+                if let Some(snap) = &shortcut_snap {
+                    let _ = altair_pm::prune_new_shortcuts(
+                        snap,
+                        eff_opts.no_desktop_shortcut,
+                        eff_opts.no_start_menu_shortcuts,
+                    );
+                }
                 updated += 1;
             }
         }

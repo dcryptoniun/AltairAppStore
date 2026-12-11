@@ -412,7 +412,7 @@ fn detect_metered_network() -> bool {
 }
 
 #[cfg(windows)]
-fn detect_internet_connectivity() -> ConnectivityState {
+pub(crate) fn detect_internet_connectivity() -> ConnectivityState {
     use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
 
     let Ok(profile) = NetworkInformation::GetInternetConnectionProfile() else {
@@ -426,7 +426,7 @@ fn detect_internet_connectivity() -> ConnectivityState {
 }
 
 #[cfg(not(windows))]
-fn detect_internet_connectivity() -> ConnectivityState {
+pub(crate) fn detect_internet_connectivity() -> ConnectivityState {
     ConnectivityState::Online
 }
 

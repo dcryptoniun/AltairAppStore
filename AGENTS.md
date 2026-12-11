@@ -44,7 +44,7 @@ Follow these rules whenever modifying or extending this repository:
 ## Documentation & Governance Sync
 
 Always review and keep **all** repository documentation synchronized whenever user-facing features, dependencies, CLI flags, permissions, or workflows change:
-- `README.md`: Update features, architecture layout, CLI commands, keyboard shortcuts, and build prerequisites.
+- `README.md`: Keep `README.md` as an evergreen, comprehensive feature overview of **all** current app capabilities—whenever any new feature is added, or an existing feature, dependency, CLI flag, shortcut, or workflow is changed or removed, update `README.md` (features, architecture layout, CLI commands, keyboard shortcuts, and build prerequisites) rather than writing version-only notes.
 - `CONTRIBUTING.md`: Keep contributor setup, external `dcryptoniun/altair-catalog` & bundled catalog curation rules, PR/changelog checks, and **Contributor vs. Maintainer vs. Admin (`@dcryptoniun`)** rules accurate.
 - `SECURITY.md`: Keep elevation policy, SHA-256 catalog/self-update verification notes, and reporting channels accurate.
 - `CHANGELOG.md` & `Docs/roadmap.md`: Reconcile completed items, version history, and Milestone roadmaps (keep `Docs/` ignored and never committed).

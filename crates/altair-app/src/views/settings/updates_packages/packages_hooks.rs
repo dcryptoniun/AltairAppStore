@@ -181,6 +181,13 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                             status_color,
                                                             status_color.opacity(0.16),
                                                         ))
+                                                        .when_some(dep.available_version.as_deref(), |b, new_ver| {
+                                                            b.child(badge_pill(
+                                                                &format!("Update v{new_ver}"),
+                                                                cx.theme().primary,
+                                                                cx.theme().primary.opacity(0.16),
+                                                            ))
+                                                        })
                                                         .when(kind.is_core_dependency(), |b| {
                                                             b.child(badge_pill(
                                                                 "Core",
@@ -261,75 +268,96 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                         }),
                                                     )
                                                 })
-                                                .child(
-                                                    Button::new(SharedString::from(format!(
-                                                        "dep-act-{kind:?}"
-                                                    )))
-                                                    .when(!installed && kind.is_core_dependency(), |b| {
-                                                        b.primary()
-                                                    })
-                                                    .when(installed || !kind.is_core_dependency(), |b| {
-                                                        b.outline()
-                                                    })
-                                                    .xsmall()
-                                                    .loading(busy_this)
-                                                    .disabled(busy_any)
-                                                    .icon(if installed {
-                                                        IconName::RefreshCw
+                                                .when(!installed || busy_this || dep.available_version.is_some(), |this| {
+                                                    let avail_lbl = dep.available_version.clone();
+                                                    let act_tip = if let Some(new_ver) = avail_lbl {
+                                                        format!(
+                                                            "Update {} to v{new_ver}",
+                                                            kind.short_name()
+                                                        )
                                                     } else {
-                                                        IconName::Download
-                                                    })
-                                                    .label(if busy_this {
-                                                        if installed {
-                                                            "Updating..."
+                                                        match (kind, installed) {
+                                                            (PackageManagerKind::Winget, false) => {
+                                                                "Download & install Microsoft App Installer (WinGet)".to_string()
+                                                            }
+                                                            (PackageManagerKind::Winget, true) => {
+                                                                "Update WinGet / Microsoft.AppInstaller".to_string()
+                                                            }
+                                                            (PackageManagerKind::PowerShell7, false) => {
+                                                                "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop".to_string()
+                                                            }
+                                                            (PackageManagerKind::PowerShell7, true) => {
+                                                                "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop".to_string()
+                                                            }
+                                                            (PackageManagerKind::Scoop, false) => {
+                                                                "Install Scoop via official get.scoop.sh PowerShell script".to_string()
+                                                            }
+                                                            (PackageManagerKind::Scoop, true) => {
+                                                                "Run 'scoop update' to refresh Scoop and buckets".to_string()
+                                                            }
+                                                            (PackageManagerKind::Chocolatey, false) => {
+                                                                "Install Chocolatey via UAC-elevated official script".to_string()
+                                                            }
+                                                            (PackageManagerKind::Chocolatey, true) => {
+                                                                "Upgrade Chocolatey via UAC ('choco upgrade chocolatey')".to_string()
+                                                            }
+                                                            (PackageManagerKind::Git, false) => {
+                                                                "Install Git.Git via WinGet or Scoop".to_string()
+                                                            }
+                                                            (PackageManagerKind::Git, true) => {
+                                                                "Upgrade Git for Windows".to_string()
+                                                            }
+                                                        }
+                                                    };
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "dep-act-{kind:?}"
+                                                        )))
+                                                        .when(!installed && kind.is_core_dependency(), |b| {
+                                                            b.primary()
+                                                        })
+                                                        .when(installed && kind.is_core_dependency(), |b| {
+                                                            b.primary()
+                                                        })
+                                                        .when(!kind.is_core_dependency(), |b| {
+                                                            b.outline()
+                                                        })
+                                                        .xsmall()
+                                                        .loading(busy_this)
+                                                        .disabled(busy_any)
+                                                        .icon(if installed {
+                                                            IconName::RefreshCw
                                                         } else {
-                                                            "Installing..."
-                                                        }
-                                                    } else if installed {
-                                                        "Update"
-                                                    } else {
-                                                        "Install"
-                                                    })
-                                                    .tooltip(match (kind, installed) {
-                                                        (PackageManagerKind::Winget, false) => {
-                                                            "Download & install Microsoft App Installer (WinGet)"
-                                                        }
-                                                        (PackageManagerKind::Winget, true) => {
-                                                            "Check for WinGet / Microsoft.AppInstaller updates"
-                                                        }
-                                                        (PackageManagerKind::PowerShell7, false) => {
-                                                            "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop"
-                                                        }
-                                                        (PackageManagerKind::PowerShell7, true) => {
-                                                            "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop"
-                                                        }
-                                                        (PackageManagerKind::Scoop, false) => {
-                                                            "Install Scoop via official get.scoop.sh PowerShell script"
-                                                        }
-                                                        (PackageManagerKind::Scoop, true) => {
-                                                            "Run 'scoop update' to refresh Scoop and buckets"
-                                                        }
-                                                        (PackageManagerKind::Chocolatey, false) => {
-                                                            "Install Chocolatey via UAC-elevated official script"
-                                                        }
-                                                        (PackageManagerKind::Chocolatey, true) => {
-                                                            "Upgrade Chocolatey via UAC ('choco upgrade chocolatey')"
-                                                        }
-                                                        (PackageManagerKind::Git, false) => {
-                                                            "Install Git.Git via WinGet or Scoop"
-                                                        }
-                                                        (PackageManagerKind::Git, true) => {
-                                                            "Upgrade Git for Windows"
-                                                        }
-                                                    })
-                                                    .on_click(move |_, _, cx| {
-                                                        v_act.update(cx, |app, cx| {
-                                                            app.install_or_update_pm_dependency(
-                                                                kind, installed, cx,
-                                                            );
-                                                        });
-                                                    }),
-                                                ),
+                                                            IconName::Download
+                                                        })
+                                                        .label(if busy_this {
+                                                            if installed {
+                                                                "Updating..."
+                                                            } else {
+                                                                "Installing..."
+                                                            }
+                                                        } else if installed {
+                                                            "Update"
+                                                        } else {
+                                                            "Install"
+                                                        })
+                                                        .tooltip(act_tip)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_act.update(cx, |app, cx| {
+                                                                app.install_or_update_pm_dependency(
+                                                                    kind, installed, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                    )
+                                                })
+                                                .when(installed && !busy_this && dep.available_version.is_none(), |this| {
+                                                    this.child(badge_pill(
+                                                        "Up to date",
+                                                        cx.theme().success,
+                                                        cx.theme().success.opacity(0.12),
+                                                    ))
+                                                }),
                                         ),
                                 )
                         }))

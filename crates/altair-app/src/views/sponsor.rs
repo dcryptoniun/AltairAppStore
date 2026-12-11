@@ -9,73 +9,62 @@ use gpui_kit::*;
 pub fn render_sponsor(cx: &App) -> impl IntoElement {
     let primary = cx.theme().primary;
     let border = cx.theme().border;
-    let elevated = cx.theme().secondary;
 
     let header = div()
-        .id("spon-header-card")
         .p_6()
         .rounded(px(16.0))
         .bg(cx.theme().popover)
         .border_1()
         .border_color(primary.opacity(0.35))
-        .hover(move |s| s.border_color(primary.opacity(0.55)).shadow_sm())
         .child(
             v_flex()
+                .w_full()
+                .items_center()
+                .text_center()
                 .gap_3()
+                .child(altair_logo(56.0))
+                .child(badge_pill(
+                    "MIT / APACHE-2.0 • ZERO TELEMETRY",
+                    cx.theme().success,
+                    cx.theme().success.opacity(0.16),
+                ))
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_bold()
+                        .text_color(cx.theme().foreground)
+                        .child("Sponsor Altair App Store"),
+                )
                 .child(
                     h_flex()
-                        .gap_4()
+                        .w_full()
+                        .justify_center()
                         .items_center()
-                        .child(altair_logo(56.0))
+                        .flex_wrap()
+                        .gap_1p5()
                         .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(badge_pill(
-                                    "MIT / APACHE-2.0 • ZERO TELEMETRY",
-                                    cx.theme().success,
-                                    cx.theme().success.opacity(0.16),
-                                ))
-                                .child(
-                                    div()
-                                        .text_2xl()
-                                        .font_bold()
-                                        .text_color(cx.theme().foreground)
-                                        .child("Sponsor Altair App Store"),
-                                ),
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Altair is independent, open-source Windows software built in pure Rust with GPUI by"),
+                        )
+                        .child(
+                            Button::new("spon-author-github")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::Github)
+                                .label("Mayank Meena (@dcryptoniun)")
+                                .tooltip("Open Mayank Meena (@dcryptoniun) on GitHub")
+                                .on_click(|_, _, cx| {
+                                    cx.open_url("https://github.com/dcryptoniun")
+                                }),
                         ),
                 )
                 .child(
-                    v_flex()
-                        .gap_2()
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Altair is independent, open-source Windows software built in pure Rust with GPUI by"),
-                                )
-                                .child(
-                                    Button::new("spon-author-github")
-                                        .outline()
-                                        .xsmall()
-                                        .icon(IconName::Github)
-                                        .label("Mayank Meena (@dcryptoniun)")
-                                        .tooltip("Open Mayank Meena (@dcryptoniun) on GitHub")
-                                        .on_click(|_, _, cx| {
-                                            cx.open_url("https://github.com/dcryptoniun")
-                                        }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Every core feature stays free forever—no paywalls and zero telemetry."),
-                        ),
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Every core feature stays free forever—no paywalls and zero telemetry."),
                 ),
         );
 
@@ -86,17 +75,11 @@ pub fn render_sponsor(cx: &App) -> impl IntoElement {
 
     let body = v_flex().gap_5().w_full().child(
         div()
-            .id("spon-cta-card")
             .p_6()
             .rounded(px(14.0))
             .bg(cx.theme().popover)
             .border_1()
             .border_color(border)
-            .hover(move |s| {
-                s.bg(elevated.opacity(0.65))
-                    .border_color(primary.opacity(0.45))
-                    .shadow_sm()
-            })
             .child(
                 h_flex()
                     .w_full()
