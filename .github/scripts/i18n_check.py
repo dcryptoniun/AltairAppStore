@@ -6,12 +6,13 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 
-PLACEABLE_RE = re.compile(r"\{([^{}]*)\}")
-VAR_IN_PLACEABLE_RE = re.compile(r"\$([A-Za-z][A-Za-z0-9_-]*)")
 ENTRY_HEADER_RE = re.compile(r"^(-?[A-Za-z][A-Za-z0-9_-]*)\s*=(.*)$")
 ATTR_HEADER_RE = re.compile(r"^\s+\.([A-Za-z][A-Za-z0-9_-]*)\s*=(.*)$")
+IDENT_CONT = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 
 def configure_utf8_streams() -> None:
@@ -25,10 +26,43 @@ def configure_utf8_streams() -> None:
 
 
 def extract_vars_from_fragment(fragment: str) -> set[str]:
-    """Extract all `$variable` names referenced inside `{ ... }` Fluent placeables."""
+    """Extract all `$variable` names inside braced Fluent placeables, including multi-line select blocks."""
     found: set[str] = set()
-    for block in PLACEABLE_RE.findall(fragment):
-        found.update(VAR_IN_PLACEABLE_RE.findall(block))
+    brace_depth = 0
+    in_string = False
+    i = 0
+    n = len(fragment)
+    while i < n:
+        ch = fragment[i]
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == "{" :
+            brace_depth += 1
+            i += 1
+            continue
+        if ch == "}":
+            if brace_depth > 0:
+                brace_depth -= 1
+            i += 1
+            continue
+        if ch == '"' and brace_depth > 0:
+            in_string = True
+            i += 1
+            continue
+        if ch == "$" and brace_depth > 0 and i + 1 < n and fragment[i + 1].isalpha():
+            j = i + 2
+            while j < n and fragment[j] in IDENT_CONT:
+                j += 1
+            found.add(fragment[i + 1 : j])
+            i = j
+            continue
+        i += 1
     return found
 
 
@@ -39,7 +73,7 @@ def parse_ftl_file(path: Path) -> tuple[dict[str, set[str]], list[str]]:
         return {}, [f"{path}:1: file is not valid UTF-8 ({exc})"]
 
     errors: list[str] = []
-    entries: dict[str, set[str]] = {}
+    entry_chunks: dict[str, list[str]] = {}
     entry_has_content: dict[str, bool] = {}
 
     current_target: str | None = None
@@ -53,6 +87,13 @@ def parse_ftl_file(path: Path) -> tuple[dict[str, set[str]], list[str]]:
             continue
 
         if not line.startswith((" ", "\t")):
+            if brace_depth > 0 and stripped.startswith("}"):
+                errors.append(
+                    f"{path}:{lineno}: closing '}}' for multi-line Fluent expression '{current_target}' must be indented"
+                )
+                entry_chunks[current_target].append(line)
+                brace_depth = max(0, brace_depth + line.count("{") - line.count("}"))
+                continue
             if brace_depth != 0 and current_target is not None:
                 errors.append(
                     f"{path}:{entry_start_line}: unclosed Fluent '{{' in '{current_target}' before line {lineno}"
@@ -67,13 +108,13 @@ def parse_ftl_file(path: Path) -> tuple[dict[str, set[str]], list[str]]:
                 continue
 
             key, val = m.group(1), m.group(2)
-            if key in entries:
+            if key in entry_chunks:
                 errors.append(f"{path}:{lineno}: duplicate Fluent message key '{key}'")
 
             current_message = key
             current_target = key
             entry_start_line = lineno
-            entries[current_target] = extract_vars_from_fragment(val)
+            entry_chunks[current_target] = [val]
             entry_has_content[current_target] = bool(val.strip())
             brace_depth += val.count("{") - val.count("}")
             if brace_depth < 0:
@@ -91,11 +132,11 @@ def parse_ftl_file(path: Path) -> tuple[dict[str, set[str]], list[str]]:
             if attr_match:
                 attr_name, attr_val = attr_match.group(1), attr_match.group(2)
                 attr_key = f"{current_message}.{attr_name}"
-                if attr_key in entries:
+                if attr_key in entry_chunks:
                     errors.append(f"{path}:{lineno}: duplicate Fluent attribute '{attr_key}'")
                 current_target = attr_key
                 entry_start_line = lineno
-                entries[attr_key] = extract_vars_from_fragment(attr_val)
+                entry_chunks[attr_key] = [attr_val]
                 entry_has_content[attr_key] = bool(attr_val.strip())
                 entry_has_content[current_message] = True
                 brace_depth += attr_val.count("{") - attr_val.count("}")
@@ -105,7 +146,7 @@ def parse_ftl_file(path: Path) -> tuple[dict[str, set[str]], list[str]]:
                 continue
 
         if current_target is not None:
-            entries[current_target].update(extract_vars_from_fragment(line))
+            entry_chunks[current_target].append(line)
             entry_has_content[current_target] = True
             brace_depth += line.count("{") - line.count("}")
             if brace_depth < 0:
@@ -119,11 +160,50 @@ def parse_ftl_file(path: Path) -> tuple[dict[str, set[str]], list[str]]:
         if not has_content:
             errors.append(f"{path}: Fluent entry '{key}' has an empty value")
 
+    entries = {
+        key: extract_vars_from_fragment("\n".join(chunks))
+        for key, chunks in entry_chunks.items()
+    }
     return entries, errors
+
+
+class I18nCheckTests(unittest.TestCase):
+    def test_multiline_select_expression_extracts_selector_and_branch_vars(self) -> None:
+        sample = (
+            "updates-summary = { $count ->\n"
+            "    [one] One update ready for { $app }\n"
+            "   *[other] { $count } updates ready for { $app }\n"
+            "    }\n"
+            "escaped-literal = { \"$not_a_var\" } and { $real_var }\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "main.ftl"
+            p.write_text(sample, encoding="utf-8")
+            entries, errors = parse_ftl_file(p)
+        self.assertEqual(errors, [])
+        self.assertEqual(entries["updates-summary"], {"count", "app"})
+        self.assertEqual(entries["escaped-literal"], {"real_var"})
+
+    def test_unclosed_select_block_reports_error(self) -> None:
+        sample = (
+            "broken-key = { $count ->\n"
+            "    [one] One item\n"
+            "next-key = Valid\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "main.ftl"
+            p.write_text(sample, encoding="utf-8")
+            _, errors = parse_ftl_file(p)
+        self.assertTrue(any("unclosed Fluent '{'" in e for e in errors))
 
 
 def main() -> int:
     configure_utf8_streams()
+    if len(sys.argv) >= 2 and sys.argv[1] == "test":
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(I18nCheckTests)
+        res = unittest.TextTestRunner(verbosity=2).run(suite)
+        return 0 if res.wasSuccessful() else 1
+
     parser = argparse.ArgumentParser(description="Validate Altair Fluent locale files")
     parser.add_argument("--locales-dir", default="assets/locales")
     parser.add_argument("--strict", action="store_true", help="Fail on syntax or variable errors")

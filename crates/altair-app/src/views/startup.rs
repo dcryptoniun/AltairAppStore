@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, filter_chip_with_hint, sticky_page};
+use crate::components::{badge_pill, filter_chip_with_hint, selectable_hover_row, sticky_page};
 use crate::state::{AltairState, StartupFilter};
 use altair_pm::StartupAppEntry;
 use gpui_kit::assets::IconName;
@@ -211,21 +211,10 @@ pub fn render_startup_section(
                 let id_sel = entry.id.clone();
                 let v_sel = view.clone();
                 let v_toggle = view.clone();
-                div()
+                selectable_hover_row(SharedString::from(format!("st-row-{idx}")), is_selected, cx)
                     .px_4()
                     .py_3()
                     .rounded(px(10.0))
-                    .bg(if is_selected {
-                        cx.theme().secondary
-                    } else {
-                        cx.theme().popover
-                    })
-                    .border_1()
-                    .border_color(if is_selected {
-                        cx.theme().primary.opacity(0.6)
-                    } else {
-                        cx.theme().border
-                    })
                     .child(
                         h_flex()
                             .justify_between()

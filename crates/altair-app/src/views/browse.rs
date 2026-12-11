@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, badge_pill, filter_chip_with_hint, loading_banner, render_app_card_with_selection,
-    sticky_page,
+    CardAction, animate_pop_in, badge_pill, filter_chip_with_hint, loading_banner,
+    render_app_card_with_selection, sticky_page,
 };
 use crate::state::AltairState;
 use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
@@ -313,7 +313,9 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
             let v_inst = view.clone();
             let v_pack = view.clone();
             let v_clr = view.clone();
-            this.child(
+            this.child(animate_pop_in(
+                "browse-sel-bar-anim",
+                state.effective_reduced_motion(),
                 h_flex()
                     .gap_2()
                     .flex_wrap()
@@ -367,7 +369,7 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                                 });
                             }),
                     ),
-            )
+            ))
         });
 
     let body = if state.browse_results.is_empty() {

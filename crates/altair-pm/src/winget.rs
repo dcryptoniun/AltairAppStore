@@ -483,6 +483,8 @@ impl WingetProvider {
                     "--disable-interactivity".into(),
                 ]),
                 note: Some("[winget] Resetting and updating WinGet sources...".into()),
+                skip_desktop_shortcut: false,
+                skip_start_menu_shortcuts: false,
             };
             let (tx, mut rx) = mpsc::unbounded_channel();
             run_elevated_batch(vec![spec], prefer_pwsh7, tx).await;

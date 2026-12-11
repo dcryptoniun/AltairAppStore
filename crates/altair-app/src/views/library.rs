@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, badge_pill, filter_chip_with_hint, installed_app_icon_with_cache,
-    loading_banner, sticky_page,
+    active_task_pill, animate_pop_in, badge_pill, filter_chip_with_hint,
+    installed_app_icon_with_cache, loading_banner, selectable_hover_row, sticky_page,
 };
 use crate::state::{AltairState, LibraryFilter};
 use altair_core::{
@@ -198,7 +198,9 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     let v_bexp_ps1 = view.clone();
                     let v_bign = view.clone();
                     let v_buninst = view.clone();
-                    this.child(
+                    this.child(animate_pop_in(
+                        "lib-sel-bar-anim",
+                        state.effective_reduced_motion(),
                         h_flex()
                             .gap_1p5()
                             .flex_wrap()
@@ -294,7 +296,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         });
                                     }),
                             ),
-                    )
+                    ))
                 }),
         );
 
@@ -457,7 +459,7 @@ fn render_library_row(
     density: CardDensity,
     view: Entity<AltairApp>,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let key = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
     let inst_for_title = app.clone();
     let inst_for_btn = app.clone();
@@ -492,21 +494,10 @@ fn render_library_row(
         CardDensity::Spacious => px(14.0),
     };
 
-    div()
+    selectable_hover_row(SharedString::from(format!("lib-row-{key}")), selected, cx)
         .px_4()
         .py(row_pad_y)
         .rounded(px(10.0))
-        .bg(if selected {
-            cx.theme().secondary
-        } else {
-            cx.theme().popover
-        })
-        .border_1()
-        .border_color(if selected {
-            cx.theme().primary.opacity(0.6)
-        } else {
-            cx.theme().border
-        })
         .child(
             h_flex()
                 .justify_between()

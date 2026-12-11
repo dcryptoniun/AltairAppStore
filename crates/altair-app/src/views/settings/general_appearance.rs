@@ -7,6 +7,7 @@ use altair_core::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
@@ -24,14 +25,46 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
     let v_elev = view.clone();
     let v_hide = view.clone();
     let v_quit = view.clone();
-    let v_lang_auto = view.clone();
     let v_lang_reload = view.clone();
     let v_lang_open = view.clone();
+    let v_lang_menu = view.clone();
     let os_loc_lbl = state.os_locale.as_deref().unwrap_or("en-US");
     let auto_lbl = state.tf(
         "settings-language-auto",
         &[("resolved", altair_core::FluentValue::from(os_loc_lbl))],
     );
+    let locales = state.localizer.available_locales();
+    let format_locale_label = |display_name: &str, coverage_percent: u8| -> String {
+        if coverage_percent < 100 {
+            format!("{display_name} ({coverage_percent}%)")
+        } else {
+            display_name.to_string()
+        }
+    };
+    let current_lang_label = if let Some(chosen) = s.language.as_deref() {
+        locales
+            .iter()
+            .find(|l| l.tag.eq_ignore_ascii_case(chosen))
+            .map(|l| format_locale_label(&l.display_name, l.coverage_percent))
+            .unwrap_or_else(|| chosen.to_string())
+    } else {
+        auto_lbl.clone()
+    };
+    let menu_items: Vec<(String, String, bool)> = locales
+        .iter()
+        .map(|loc| {
+            let active = s
+                .language
+                .as_deref()
+                .is_some_and(|l| l.eq_ignore_ascii_case(&loc.tag));
+            (
+                loc.tag.clone(),
+                format_locale_label(&loc.display_name, loc.coverage_percent),
+                active,
+            )
+        })
+        .collect();
+    let is_auto_lang = s.language.is_none();
 
     v_flex()
         .gap_4()
@@ -42,62 +75,62 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 .gap_3()
                 .child(
                     h_flex()
-                        .gap_2()
-                        .items_center()
-                        .flex_wrap()
-                        .child(field_label(&state.t("settings-language-label"), cx))
-                        .child(filter_chip_with_hint(
-                            "lang-auto",
-                            &auto_lbl,
-                            s.language.is_none(),
-                            None,
-                            Some("Match Windows display language automatically with en-US fallback"),
-                            cx,
-                            move |_, cx| {
-                                v_lang_auto.update(cx, |app, cx| {
-                                    app.set_language(None, cx);
-                                });
-                            },
-                        ))
-                        .children(state.localizer.available_locales().iter().map(|loc| {
-                            let tag = loc.tag.clone();
-                            let active = s
-                                .language
-                                .as_deref()
-                                .is_some_and(|l| l.eq_ignore_ascii_case(&tag));
-                            let chip_text = format!("{} ({}%)", loc.display_name, loc.coverage_percent);
-                            let v = view.clone();
-                            filter_chip_with_hint(
-                                &format!("lang-{}", loc.tag),
-                                &chip_text,
-                                active,
-                                None,
-                                Some("Switch Altair interface language"),
-                                cx,
-                                move |_, cx| {
-                                    let chosen = tag.clone();
-                                    v.update(cx, |app, cx| {
-                                        app.set_language(Some(chosen.clone()), cx);
-                                    });
-                                },
-                            )
-                        })),
-                )
-                .child(
-                    h_flex()
                         .justify_between()
                         .items_center()
                         .flex_wrap()
-                        .gap_2()
+                        .gap_3()
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(state.t("settings-language-hint")),
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(field_label(&state.t("settings-language-label"), cx))
+                                .child(
+                                    Button::new("lang-dropdown")
+                                        .outline()
+                                        .small()
+                                        .icon(IconName::Globe)
+                                        .label(format!("{current_lang_label}  ▾"))
+                                        .tooltip("Choose Altair interface language")
+                                        .dropdown_menu(move |menu, _, _| {
+                                            let v_auto = v_lang_menu.clone();
+                                            let auto_text = auto_lbl.clone();
+                                            let mut m = menu
+                                                .max_h(px(280.0))
+                                                .scrollable(true)
+                                                .item(
+                                                    PopupMenuItem::new(auto_text)
+                                                        .checked(is_auto_lang)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_auto.update(cx, |app, cx| {
+                                                                app.set_language(None, cx);
+                                                            });
+                                                        }),
+                                                )
+                                                .separator();
+                                            for (tag, label, active) in &menu_items {
+                                                let chosen = tag.clone();
+                                                let v_pick = v_lang_menu.clone();
+                                                m = m.item(
+                                                    PopupMenuItem::new(label.clone())
+                                                        .checked(*active)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_pick.update(cx, |app, cx| {
+                                                                app.set_language(
+                                                                    Some(chosen.clone()),
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                );
+                                            }
+                                            m
+                                        }),
+                                ),
                         )
                         .child(
                             h_flex()
                                 .gap_2()
+                                .flex_wrap()
                                 .child(
                                     Button::new("lang-open-folder")
                                         .outline()
@@ -124,6 +157,37 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                             });
                                         }),
                                 ),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(260.0))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} Want to help translate Altair into your language or refine a translation? Contributions are warmly welcome on GitHub!",
+                                    state.t("settings-language-hint")
+                                )),
+                        )
+                        .child(
+                            Button::new("lang-help-translate")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Github)
+                                .label("Help Translate")
+                                .tooltip("Open translation submission guide on GitHub")
+                                .on_click(|_, _, cx| {
+                                    cx.open_url(
+                                        "https://github.com/dcryptoniun/AltairAppStore/issues/new?template=translation.yml",
+                                    );
+                                }),
                         ),
                 ),
             cx,

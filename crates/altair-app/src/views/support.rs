@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{altair_logo, badge_pill, sticky_page};
+use crate::components::{altair_logo, badge_pill, hover_card_div, sticky_page};
 use crate::state::AltairState;
 use crate::toasts::ToastLevel;
 use gpui_kit::assets::IconName;
@@ -205,7 +205,7 @@ fn action_card(
     primary_style: bool,
     target_url: &'static str,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let btn = Button::new(SharedString::from(format!("{id}-btn")))
         .icon(icon)
         .label(btn_label.to_string());
@@ -215,37 +215,31 @@ fn action_card(
         btn.outline()
     };
 
-    div()
-        .p_5()
-        .rounded(px(12.0))
-        .bg(cx.theme().popover)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(
-            v_flex()
-                .gap_3()
-                .justify_between()
-                .child(
-                    v_flex()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child(title.to_string()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(desc.to_string()),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .justify_start()
-                        .child(btn.on_click(move |_, _, cx| cx.open_url(target_url))),
-                ),
-        )
+    hover_card_div(id, cx).p_5().rounded(px(12.0)).child(
+        v_flex()
+            .gap_3()
+            .justify_between()
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(title.to_string()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc.to_string()),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .justify_start()
+                    .child(btn.on_click(move |_, _, cx| cx.open_url(target_url))),
+            ),
+    )
 }

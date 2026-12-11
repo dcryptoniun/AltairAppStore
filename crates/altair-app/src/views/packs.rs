@@ -1,5 +1,7 @@
 use crate::app::AltairApp;
-use crate::components::{app_squircle_icon_with_cache, badge_pill, sticky_page};
+use crate::components::{
+    animate_pop_in, app_squircle_icon_with_cache, badge_pill, hover_card_div, sticky_page,
+};
 use altair_core::{AltairBundle, BundleAppEntry};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -203,113 +205,111 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                             let slugs = pack.app_slugs.clone();
                             let v_install = view.clone();
 
-                            div()
-                                .p_5()
-                                .rounded(px(14.0))
-                                .bg(cx.theme().popover)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    v_flex()
-                                        .gap_4()
-                                        .child(
-                                            h_flex()
-                                                .justify_between()
-                                                .items_start()
+                            hover_card_div(
+                                SharedString::from(format!("pack-builtin-{}", pack.slug)),
+                                cx,
+                            )
+                            .p_5()
+                            .rounded(px(14.0))
+                            .child(
+                                v_flex()
+                                    .gap_4()
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_start()
+                                            .child(
+                                                v_flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_lg()
+                                                            .font_bold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(pack.name.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().accent)
+                                                            .font_medium()
+                                                            .child(pack.tagline.clone()),
+                                                    ),
+                                            )
+                                            .child(badge_pill(
+                                                &format!(
+                                                    "{installed_count}/{} installed",
+                                                    apps.len()
+                                                ),
+                                                cx.theme().muted_foreground,
+                                                cx.theme().secondary,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(pack.description.clone()),
+                                    )
+                                    .child(h_flex().gap_2().flex_wrap().children(apps.iter().map(
+                                        |app| {
+                                            let slug = app.slug.clone();
+                                            let v_det = view.clone();
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "pack-{}-{}",
+                                                    pack.slug, app.slug
+                                                )))
+                                                .px_2p5()
+                                                .py_1p5()
+                                                .rounded(px(10.0))
+                                                .bg(cx.theme().secondary)
+                                                .cursor_pointer()
+                                                .on_click(move |_, _, cx| {
+                                                    let s = slug.clone();
+                                                    v_det.update(cx, |this, cx| {
+                                                        this.open_app_detail(&s, cx)
+                                                    });
+                                                })
                                                 .child(
-                                                    v_flex()
-                                                        .gap_1()
-                                                        .child(
-                                                            div()
-                                                                .text_lg()
-                                                                .font_bold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child(pack.name.clone()),
-                                                        )
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .child(app_squircle_icon_with_cache(
+                                                            app,
+                                                            state
+                                                                .icon_paths
+                                                                .get(&app.slug)
+                                                                .map(|p| p.as_path()),
+                                                            22.0,
+                                                        ))
                                                         .child(
                                                             div()
                                                                 .text_xs()
-                                                                .text_color(cx.theme().accent)
-                                                                .font_medium()
-                                                                .child(pack.tagline.clone()),
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(app.name.clone()),
                                                         ),
                                                 )
-                                                .child(badge_pill(
-                                                    &format!(
-                                                        "{installed_count}/{} installed",
-                                                        apps.len()
-                                                    ),
-                                                    cx.theme().muted_foreground,
-                                                    cx.theme().secondary,
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(pack.description.clone()),
-                                        )
-                                        .child(h_flex().gap_2().flex_wrap().children(
-                                            apps.iter().map(|app| {
-                                                let slug = app.slug.clone();
-                                                let v_det = view.clone();
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "pack-{}-{}",
-                                                        pack.slug, app.slug
-                                                    )))
-                                                    .px_2p5()
-                                                    .py_1p5()
-                                                    .rounded(px(10.0))
-                                                    .bg(cx.theme().secondary)
-                                                    .cursor_pointer()
-                                                    .on_click(move |_, _, cx| {
-                                                        let s = slug.clone();
-                                                        v_det.update(cx, |this, cx| {
-                                                            this.open_app_detail(&s, cx)
-                                                        });
-                                                    })
-                                                    .child(
-                                                        h_flex()
-                                                            .gap_2()
-                                                            .items_center()
-                                                            .child(app_squircle_icon_with_cache(
-                                                                app,
-                                                                state
-                                                                    .icon_paths
-                                                                    .get(&app.slug)
-                                                                    .map(|p| p.as_path()),
-                                                                22.0,
-                                                            ))
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(
-                                                                        cx.theme().foreground,
-                                                                    )
-                                                                    .child(app.name.clone()),
-                                                            ),
-                                                    )
+                                        },
+                                    )))
+                                    .child(
+                                        h_flex().justify_end().child(
+                                            Button::new(SharedString::from(format!(
+                                                "pack-install-{}",
+                                                pack.slug
+                                            )))
+                                            .primary()
+                                            .icon(IconName::Download)
+                                            .label("Install Missing Apps")
+                                            .on_click(move |_, window, cx| {
+                                                let list = slugs.clone();
+                                                v_install.update(cx, |this, cx| {
+                                                    this.install_pack(&list, window, cx)
+                                                });
                                             }),
-                                        ))
-                                        .child(
-                                            h_flex().justify_end().child(
-                                                Button::new(SharedString::from(format!(
-                                                    "pack-install-{}",
-                                                    pack.slug
-                                                )))
-                                                .primary()
-                                                .icon(IconName::Download)
-                                                .label("Install Missing Apps")
-                                                .on_click(move |_, window, cx| {
-                                                    let list = slugs.clone();
-                                                    v_install.update(cx, |this, cx| {
-                                                        this.install_pack(&list, window, cx)
-                                                    });
-                                                }),
-                                            ),
                                         ),
-                                )
+                                    ),
+                            )
                         }),
                     )),
             );
@@ -452,7 +452,7 @@ fn render_imported_preview(
         )
 }
 
-fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {
+fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> AnyElement {
     let state = &app.state;
     let needle = state.pack_builder_query.trim().to_ascii_lowercase();
     let selected_ids: HashSet<String> = state
@@ -499,7 +499,7 @@ fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Di
     let v_cancel = view.clone();
     let v_add_raw = view.clone();
 
-    div()
+    let builder = div()
         .p_5()
         .rounded(px(14.0))
         .bg(cx.theme().popover)
@@ -722,7 +722,12 @@ fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Di
                                 }),
                         ),
                 ),
-        )
+        );
+    animate_pop_in(
+        "pack-builder-anim",
+        state.effective_reduced_motion(),
+        builder,
+    )
 }
 
 fn render_custom_packs_section(
@@ -767,11 +772,9 @@ fn render_custom_packs_section(
                     let v_edit = view.clone();
                     let v_del = view.clone();
 
-                    div()
+                    hover_card_div(SharedString::from(format!("pack-custom-{slug}")), cx)
                         .p_5()
                         .rounded(px(14.0))
-                        .bg(cx.theme().popover)
-                        .border_1()
                         .border_color(cx.theme().primary.opacity(0.35))
                         .child(
                             v_flex()

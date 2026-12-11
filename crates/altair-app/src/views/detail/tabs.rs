@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, loading_banner};
+use crate::components::{animate_fade, badge_pill, loading_banner};
 use crate::state::{AltairState, AppDetailTab, MediaSource};
 use crate::toasts::ToastLevel;
 use altair_core::{CatalogApp, PackageSourceKind};
@@ -15,7 +15,7 @@ pub(super) fn render_detail_tab_body(
     app: &CatalogApp,
     view: Entity<AltairApp>,
     cx: &App,
-) -> Div {
+) -> AnyElement {
     let card = div()
         .p_5()
         .rounded(px(12.0))
@@ -23,7 +23,7 @@ pub(super) fn render_detail_tab_body(
         .border_1()
         .border_color(cx.theme().border);
 
-    match state.detail_tab {
+    let tab_body = match state.detail_tab {
         AppDetailTab::Overview => card.child(
             v_flex()
                 .gap_3()
@@ -200,6 +200,7 @@ pub(super) fn render_detail_tab_body(
                                                 MediaSource::File(p) => img(p.clone()).size_full(),
                                                 MediaSource::Url(u) => img(u.clone()).size_full(),
                                             };
+                                            let primary = cx.theme().primary;
                                             div()
                                                 .id(SharedString::from(format!("shot-{idx}")))
                                                 .w(px(240.0))
@@ -210,6 +211,10 @@ pub(super) fn render_detail_tab_body(
                                                 .border_1()
                                                 .border_color(cx.theme().border)
                                                 .cursor_pointer()
+                                                .hover(move |s| {
+                                                    s.border_color(primary.opacity(0.65))
+                                                        .shadow_md()
+                                                })
                                                 .on_click(move |_, _, cx| {
                                                     let s = all_shots.clone();
                                                     v_lb.update(cx, |this, cx| {
@@ -361,7 +366,12 @@ pub(super) fn render_detail_tab_body(
                     cx,
                 )),
         ),
-    }
+    };
+    animate_fade(
+        format!("det-tab-{}-{:?}", app.slug, state.detail_tab),
+        state.effective_reduced_motion(),
+        tab_body,
+    )
 }
 
 fn source_row(
@@ -370,7 +380,7 @@ fn source_row(
     id: Option<&str>,
     view: Entity<AltairApp>,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let can_install = id.is_some()
         && matches!(
             kind,
@@ -379,12 +389,18 @@ fn source_row(
     let pkg_id = id.map(str::to_string);
     let app_clone = app.clone();
 
+    let primary = cx.theme().primary;
+    let elevated = cx.theme().secondary;
     h_flex()
+        .id(SharedString::from(format!("src-row-{kind:?}")))
         .justify_between()
         .items_center()
         .p_3()
         .rounded(px(8.0))
-        .bg(cx.theme().secondary)
+        .bg(elevated)
+        .border_1()
+        .border_color(cx.theme().border.opacity(0.6))
+        .hover(move |s| s.border_color(primary.opacity(0.45)).shadow_sm())
         .child(
             v_flex()
                 .gap_0p5()

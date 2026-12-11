@@ -20,6 +20,12 @@ pub struct ElevatedCommandSpec {
     /// Optional second command step (e.g. `winget install` after `winget uninstall` for Clean Upgrade), executed only if step 1 succeeds (`exit 0`).
     pub follow_up_args: Option<Vec<String>>,
     pub note: Option<String>,
+    /// Remove newly created `.lnk`/`.url` shortcuts from User/Public/OneDrive Desktop after step succeeds.
+    #[serde(default)]
+    pub skip_desktop_shortcut: bool,
+    /// Remove newly created `.lnk`/`.url` shortcuts from User/ProgramData Start Menu after step succeeds.
+    #[serde(default)]
+    pub skip_start_menu_shortcuts: bool,
 }
 
 /// Serialized job manifest passed to the in-house `altair-elevator.exe` helper binary.
@@ -193,6 +199,9 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             continue;
         }
 
+        let shortcut_snap = (spec.skip_desktop_shortcut || spec.skip_start_menu_shortcuts)
+            .then(crate::shortcuts_guard::capture_shortcut_snapshot);
+
         let (mut code, msi_log) = run_one(&spec.program, &spec.args);
         if code != 0
             && let Some(fb_args) = &spec.machine_fallback_args
@@ -216,6 +225,22 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                 &format!("> {} {}", spec.program, follow_args.join(" ")),
             );
             (code, _) = run_one(&spec.program, follow_args);
+        }
+        if code == 0
+            && let Some(snap) = &shortcut_snap
+        {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let removed = crate::shortcuts_guard::prune_new_shortcuts(
+                snap,
+                spec.skip_desktop_shortcut,
+                spec.skip_start_menu_shortcuts,
+            );
+            for path in removed {
+                write_log(
+                    &log_file,
+                    &format!("[shortcut-guard] Suppressed shortcut: {}", path.display()),
+                );
+            }
         }
         write_log(&log_file, &format!("@@ALTAIR_DONE:{idx}:{code}"));
     }
@@ -769,6 +794,8 @@ mod tests {
                 machine_fallback_args: None,
                 follow_up_args: Some(vec!["install".to_string(), "Foo'Bar".to_string()]),
                 note: Some("[admin] Preserving user settings".to_string()),
+                skip_desktop_shortcut: false,
+                skip_start_menu_shortcuts: false,
             }],
             Path::new(r"C:\Temp\it's\out.log"),
         );
@@ -796,6 +823,8 @@ mod tests {
                 machine_fallback_args: None,
                 follow_up_args: None,
                 note: None,
+                skip_desktop_shortcut: true,
+                skip_start_menu_shortcuts: false,
             }],
         };
         let json = serde_json::to_string(&manifest).unwrap();

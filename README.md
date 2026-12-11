@@ -18,9 +18,9 @@
 
 ---
 
-Altair replaces slow storefronts and raw package-manager tables with a curated, native Windows software center. Built on **GPUI + `gpui-kit`** with zero Electron or WebView2 overhead, Altair pairs canonical curated entries with direct **WinGet (`source2.msix` + CLI)**, **Scoop**, and **GitHub Releases** integration.
+Altair replaces slow storefronts and raw package-manager tables with a curated, native Windows software center. Built with **Rust + GPUI (`gpui-kit`)** and zero Electron or WebView2 overhead, Altair unifies curated app discovery with **WinGet (`source2.msix` + CLI)**, **Scoop**, **Chocolatey**, and **GitHub Releases**.
 
-> **Early Stage Notice:** Altair App Store is currently in early active development. While core browsing, WinGet/Scoop management, and theming already work, you may occasionally run into unexpected bugs or rough edges. If you encounter an issue or have a suggestion, please politely let us know by opening an [issue on GitHub](https://github.com/dcryptoniun/AltairAppStore/issues)—every report helps make Altair better!
+> **Early Stage Notice:** Altair App Store is in active development. If you run into a bug or have an idea, please open an [issue on GitHub](https://github.com/dcryptoniun/AltairAppStore/issues)—every report helps improve Altair.
 
 ## Screenshots
 
@@ -36,23 +36,45 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 | :---: | :---: |
 | <img src="screenshots/library.png" alt="Altair Installed Library" width="440" /> | <img src="screenshots/updates.png" alt="Altair Updates Center" width="440" /> |
 
-<p align="center">
-  <img src="screenshots/settings.png" alt="Altair Settings & Customization" width="440" />
-</p>
+| Windows Startup Apps | Settings & Customization |
+| :---: | :---: |
+| <img src="screenshots/startup-apps.png" alt="Altair Windows Startup Apps Manager" width="440" /> | <img src="screenshots/settings.png" alt="Altair Settings & Customization" width="440" /> |
 
-## Key Features
+---
 
-- **External Catalog & Nightly Feed (`dcryptoniun/altair-catalog`):** 152 bundled apps (expanding to **282+ verified Windows apps** via nightly `dcryptoniun/altair-catalog` feeds with live `winget show` enrichment) across 12 software categories with trust badges (`FOSS`, `Portable`, `Verified`, `No Telemetry`), SQLite **FTS5** + spaceless search over full `source2.msix` indexes, HTTPS + SHA-256 verified remote `catalog.sqlite.zst` sync with SQLite `PRAGMA integrity_check` & atomic rollback, live `winget search` discovery, cached real app icons, and App Detail screenshots + SHA-256 verification badges.
-- **True Native Performance & Batch Workflows:** Pure GPU-rendered Rust (`gpui` + `gpui-kit`) with Windows Mica/Acrylic/Solid backdrop support, multi-select checkboxes and bulk actions across **Discover**, **Browse**, **Library**, **Updates**, and **Startup Apps**, collapsible sidebar with live red **Updates** indicator dot, configurable shortcuts (`Ctrl+1`–`Ctrl+9`, `Esc` back), persistent window placement, `Ctrl+K` Command Palette, and unified synchronous Windows CLI (`altair ui | check | sync | update | export | restore`).
-- **Starter Packs, UniGetUI Bundles & Custom Install Rules:** Install 7 curated stacks with single-UAC batch elevation, import/export Altair `.toml` packs, UniGetUI `.ubundle` / `.json` lists, native `winget import` JSON manifests, or hardened standalone PowerShell (`.ps1`) scripts, customize **Default Installation Behavior** (suppress Desktop/Start Menu shortcuts, interactive mode, hash checks), and persist per-app install/update options across updates.
-- **Unified Library, Multi-Provider Updates, Startup Apps & Audit Logs:** Fast startup detection via Windows Registry ARP merged with **WinGet**, **Scoop** (native manifest vs. bucket version diffing), and **Chocolatey** (`choco outdated -r`), resilient Windows Registry `PATH` & custom executable path overrides for WinGet, **PowerShell 7 `pwsh`**, Scoop (user + global), Chocolatey, and Git, **Automatically update apps as soon as updates are detected** toggle ON by default (respecting Smart Guards & Windows NLA internet connectivity), non-blocking **`! Host Changed`** warning badges & tooltips when an update changes download domains, **Repair WinGet Sources** & **Sync WinGet Pins**, running-app close/continue prompts, sticky bottom Activity Queue terminal stream with **Copy Diagnostics**, **Settings** switches to show or hide installed apps on Discover & Browse and skip self-updating apps (on by default across GUI & CLI), explicit current vs. pending update versions across **Updates** & **Library**, **Windows Startup Apps Manager** (`Ctrl+9`) with single and batch toggles, `InstallerTech` & `Admin UAC` badges, live **CLI Command Preview + Copy**, automatic **Auto-Elevate Admin Packages** via the native in-house **`altair-elevator.exe`** helper (strictly preserving unprivileged Scoop), per-row & bulk **Ignore**, persistent **Audit Logs** (`Ctrl+8`), Smart Guards, and Clean Uninstall Leftovers preview.
-- **Fail-Closed Self-Updater & Changelog:** Automatically checks GitHub Releases (`Auto-Download & Prompt`, `Notify Only`, or `Manual`) with full SemVer prerelease comparison, mandatory `SHA256SUMS.txt` verification, trusted release host allowlists, Zip Slip protection, elevated Inno Setup or recoverable Portable `.exe` swap + `--open-window` relaunch, and a built-in **Changelog** screen.
-- **System Tray Status Dots, Background Scheduler & Clickable Notifications:** Renders UniGetUI-style dynamic colored status indicator dots (`Updates`, `Updating`, `Paused`, `Error`) directly on the System Tray icon with tray `Update All (N)` menu actions, isolates Debug (`[DEV]`) icons/settings/protocols cleanly from Release builds, stays strictly silent in the tray on `--minimized`, supports headless `--background-check` scheduled checks, and ensures clicking Windows Action Center toasts (`Activated` + `altair://open` / `altair://updates` protocol) always restores and foregrounds Altair.
-- **Tabbed Settings, Localization & Ethical Open Source:** Categorized 6-tab Settings UI including an interactive **Headless CLI & Automation Guide**, Fluent (`fluent-bundle`) localization base with OS locale detection & live external `.ftl` reload, 6 built-in `.toml` themes, curated + custom `#RRGGBB` Hex accent colors with auto-contrast, UI font scaling (`90%`–`115%`), Windows accent & OS animation preference sync, custom `.toml` theme loading, zero telemetry, zero ads, and zero paywalled features.
+## Features
+
+### Storefront, Search & Catalog
+- **Curated + Live Community Feed (`dcryptoniun/altair-catalog`):** Bundled storefront entries plus nightly SHA-256 verified remote `catalog.sqlite.zst` sync with SQLite `PRAGMA integrity_check` and atomic rollback.
+- **Instant Hybrid Search:** SQLite **FTS5** full-text + spaceless matching over curated apps and full `source2.msix` WinGet indexes, paired with live `winget search` discovery.
+- **Rich App Detail View:** Cached real icons, README / OpenGraph screenshot gallery with keyboard Lightbox, installer technology (`MSI`, `MSIX`, `Inno`, `NSIS`, `Portable`) and `Admin UAC` badges, published GitHub Release & WinGet SHA-256 verification badges, version picker, live CLI command preview, and custom install overrides (`--location`, `--override`, scope, architecture).
+- **Multi-Select Batch Actions:** Checkboxes and sticky batch toolbars across **Discover**, **Browse**, **Library**, **Updates**, and **Startup Apps** to bulk install, update, ignore, export, or save selections as custom packs.
+
+### Updates, Library & Reliability
+- **Unified Package Management:** Combines Windows Registry ARP scanning with **WinGet**, **Scoop** (native manifest vs. bucket version diffing), and **Chocolatey** (`choco outdated -r`) in one unified Library & Updates view.
+- **Smart Auto-Updates & Windows Guards:** Automatically checks and updates apps while respecting pinned packages, ignored apps, skipped versions, self-updating apps, Windows **Smart Guards** (Fullscreen/Gaming detection, Metered Network awareness, Battery Saver, Quiet Hours), and Windows NLA **Connectivity State** (`Online`, `Constrained`, `Offline`) with automatic resume on reconnect.
+- **Update Safety & Diagnostics:** Alerts with `! Host Changed` badges when an installer changes download domains, prompts **Close App & Continue / Continue Anyway** when updating running desktop apps, tracks WinGet source repairs and `winget pin` synchronization, and offers inline release notes.
+- **In-House Admin Elevator (`altair-elevator.exe`):** Dedicated native Rust UAC elevation helper with Altair branding, command allowlists, single-UAC batching across packs/updates, and strict non-elevation preservation for user-scoped Scoop packages.
+- **Activity Queue & Sticky Terminal Drawer:** TitleBar live activity chip showing the current app, phase, and percentage; pinned bottom terminal stream with compact/expand height toggle, per-task log filtering, `All` / `Active` / `Failed` filters, non-admin and admin Retry Failed, Task Rollback, and 1-click Markdown diagnostic export.
+- **Clean Uninstall & Shortcut Guard:** Preview and safely clean leftover AppData/ProgramData directories after uninstall (skipping symlinks/junctions), and automatically suppress newly created `.lnk`/`.url` shortcuts in Desktop (User, OneDrive, Public) or Start Menu folders after installs and updates.
+
+### Packs, Bundles & System Tools
+- **Starter Packs & PC Snapshots:** One-click provisioning for curated Starter Packs, custom `.toml` pack builder, **UniGetUI (`.ubundle` / `.json`)** & **`winget import` JSON** import, standalone `.toml` / JSON / hardened `.ps1` PC snapshot export, and GitHub Gist / raw URL bundle restore.
+- **Windows Startup Apps Manager (`Ctrl+9`):** Inspect and toggle `HKCU`/`HKLM Run` and Startup folder items safely via `StartupApproved` with single and batch controls.
+- **Persistent Audit Logs (`Ctrl+8`):** Filterable, searchable, exportable `audit.jsonl` history recording package installs, updates, errors, settings changes, and system events.
+- **Package Manager Dependency Manager:** Detects **WinGet**, **PowerShell 7 (`pwsh`)**, **Scoop**, **Chocolatey**, and **Git**, checks for actual dependency updates (showing update badges and `Update` buttons only when a newer version is available), refreshes Registry `PATH`, and supports custom executable path overrides.
+
+### Desktop Shell, Tray, Self-Update & Localization
+- **Customizable GPU UI:** Frameless Windows 10/11 shell with Mica, Acrylic, and Solid backdrops, 6 built-in `.toml` themes plus custom theme imports, curated + custom `#RRGGBB` Hex accent colors, UI font scaling (`90%`–`115%`), subtle hover and entrance animations respecting Windows Reduced Motion, collapsible sidebar, `Ctrl+K` Command Palette, persistent multi-monitor window bounds, and configurable keyboard shortcuts (`Ctrl+1`–`Ctrl+9`).
+- **System Tray, Scheduler & Notifications:** Dynamic Tray status dots (`Updates`, `Updating`, `Paused`, `Error`), tray `Update All`, silent `--minimized` startup, optional Windows Task Scheduler `--background-check` pass, clickable Windows Action Center toasts (`altair://` deep-links), and isolated `[DEV]` debug profiles.
+- **Fail-Closed Self-Updater:** SemVer GitHub Releases checks with mandatory `SHA256SUMS.txt` digest verification, Zip Slip protection, seamless Inno Setup or Portable upgrades, and built-in **Changelog** screen.
+- **Fluent Localization & Privacy:** Fluent (`.ftl`) multi-language UI (`en-US`, `de-DE`, `es-ES`, `hi-IN`) with dropdown picker, automatic OS locale detection, and live `%LocalAppData%` override reload—with zero telemetry and zero paywalls.
+
+---
 
 ## Headless CLI & Automation
 
-Run `altair` directly from PowerShell or Windows Task Scheduler via its dual-subsystem wrapper (`altair.com` + `altair.exe`) for synchronous terminal output and `$LASTEXITCODE` (the Windows Setup installer registers Altair in `PATH` by default, or click **Add to Windows PATH** inside **Settings → Shortcuts → Headless CLI & Automation Guide**):
+Run `altair` directly from PowerShell or Windows Task Scheduler via its dual-subsystem wrapper (`altair.com` + `altair.exe`) for synchronous terminal output and `$LASTEXITCODE` (registered on `PATH` by the Setup installer, or toggled inside **Settings → Shortcuts**):
 
 ```powershell
 # Launch or focus the Altair GUI desktop window
@@ -72,28 +94,39 @@ altair update --id Git.Git
 altair export --format toml --out apps.toml
 altair export --format winget-json --out apps.json
 altair export --format ps1 --out setup.ps1
+
+# Restore packages from an Altair .toml pack, UniGetUI .ubundle/.json, or winget JSON
+altair restore apps.toml
 ```
 
 **Deterministic CLI Exit Codes:** `0` = success / up to date, `1` = command failed, `2` = invalid arguments or package ID, `3` = provider unavailable or unsupported, `4` = partial batch update failure.
 
 **Window & Scheduler Flags:** `--minimized` (boot silently to System Tray), `--open-window` (force-show UI), `--background-check` (Task Scheduler headless pass), and `--open-uri altair://updates` (protocol deep-link activation).
 
+---
+
 ## Architecture
 
 ```text
 AltairAppStore/
 ├── crates/
-│   ├── altair-core/       # Domain models, settings, .toml themes, .toml PC bundles
+│   ├── altair-core/       # Domain models, settings, .toml themes, Fluent i18n, packs/bundles
 │   ├── altair-catalog/    # SQLite + FTS5 engine, source2.msix parser, zstd catalog sync
-│   ├── altair-pm/         # PackageProvider trait, WinGet, Scoop, Registry ARP, GitHub Releases
-│   └── altair-app/        # GPUI + gpui-kit desktop application
+│   ├── altair-pm/         # PackageProvider trait, WinGet, Scoop, Choco, elevation, guards, self-update
+│   └── altair-app/        # GPUI + gpui-kit desktop shell, CLI (altair.com/altair-cli), altair-elevator
 ├── assets/
 │   ├── catalog/           # Bundled curated.toml & starter_packs.toml
 │   ├── icons/             # Application icon (.png, .ico, .svg)
-│   ├── locales/           # Fluent (.ftl) UI translation bundles (en-US base)
+│   ├── locales/           # Fluent (.ftl) UI translation bundles (en-US, de-DE, es-ES, hi-IN)
 │   └── themes/            # Built-in .toml theme presets
+├── packaging/
+│   ├── windows/           # Inno Setup 6 installer script & Portable ZIP packager
+│   ├── winget/            # Pre-submission WinGet manifests (Mayank.Altair)
+│   └── scoop/             # Scoop bucket manifest (altair.json)
 └── screenshots/           # README & release screenshots
 ```
+
+---
 
 ## Building from Source (Windows 10 / 11)
 
@@ -115,7 +148,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 # Launch Altair in debug mode
 cargo run --locked -p altair-app
 
-# Build optimized release binary
+# Build optimized release binaries
 cargo build --release --locked -p altair-app
 
 # Package Setup Installer EXE (Inno Setup 6), Portable ZIP & SHA-256 checksums
@@ -123,6 +156,8 @@ cargo build --release --locked -p altair-app
 ```
 
 > **Install vs. Portable Mode:** Download the **Windows Setup Installer** (`altair-vX.Y.Z-windows-x64-setup.exe`) for Start Menu shortcuts, optional auto-start, and standard Windows uninstallation, or extract the **Portable ZIP** (`altair-vX.Y.Z-windows-x64-portable.zip`), which includes an `altair.portable` marker to store configuration, SQLite catalog, and cache in side-by-side `./data` and `./cache` folders instead of `%LocalAppData%\com.dc.Altair\`.
+
+---
 
 ## Star History
 
@@ -140,7 +175,7 @@ Contributions are warmly welcome! Whether you want to submit curated Windows app
 
 ## Sponsor
 
-Altair is 100% free and open source. If you find it useful and want to help cover Windows code signing certificates and infrastructure, consider supporting via [GitHub Sponsors (@dcryptoniun)](https://github.com/sponsors/dcryptoniun) or [Buy Me a Coffee](https://buymeacoffee.com/mayankmeena).
+Altair is 100% free and open source. If you find it useful, consider supporting development via [GitHub Sponsors (@dcryptoniun)](https://github.com/sponsors/dcryptoniun) or [Buy Me a Coffee](https://buymeacoffee.com/mayankmeena).
 
 ## License
 

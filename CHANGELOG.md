@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-11
+
+### Added
+- **TitleBar Live Activity Indicator (`state.rs`, `app/chrome.rs`):** Moved the active-queue status indicator from the bottom-right overlay into a compact, clickable **TitleBar** activity pill (`summarize_active_queue`) displaying the active app name, phase (`Downloading`, `Installing`, `Updating`, `Uninstalling`, `Queued`), progress percentage, and multi-task tooltip details.
+- **Subtle Animations & Hover Transitions (`components.rs`, `app/{chrome,mod}.rs`, `views/*.rs`):** Added `animate_pop_in`, `hover_card_div`, and `selectable_hover_row` micro-interactions across storefront cards, Library/Updates/Startup/Queue/Audit rows, banners, detail tabs/screenshots, and confirmation modals, all respecting Windows/in-app Reduced Motion settings.
+- **Community Locales & Language Dropdown (`assets/locales/`, `.github/scripts/i18n_check.py`, `views/settings/general_appearance.rs`, `altair-core/src/i18n.rs`):** Added full-parity **German (`de-DE`)**, **Spanish (`es-ES`)**, and **Hindi (`hi-IN`)** Fluent UI translations, replaced upfront locale chips in Settings with a clean dropdown selector hiding redundant `100%` tags and inviting community translators, and upgraded `i18n_check.py` with brace-depth tracking for multi-line Fluent select expressions plus built-in unit tests (`i18n_check.py test`).
+- **Live Package Manager Dependency Update Checks (`altair-pm/src/deps.rs`, `views/settings/updates_packages/packages_hooks.rs`):** Probes actual available updates for **WinGet**, **PowerShell 7**, **Scoop**, **Chocolatey**, and **Git**, displaying `Update vX.Y.Z` badges and surfacing **Update** action buttons only when a newer release exists.
+
+### Changed
+- **Sponsor Screen Attribution & Action Layout (`views/sponsor.rs`):** Centered header branding with a clickable **Mayank Meena (`@dcryptoniun`)** GitHub profile button, removed the middle placeholder cards, removed outer card hover outlines, centered the sponsor action buttons, and gave **Buy Me a Coffee** custom signature styling.
+- **Documentation, Screenshots & Governance (`README.md`, `screenshots/`, `AGENTS.md`):** Reorganized `README.md` into an evergreen feature showcase across all Altair capabilities, refreshed `screenshots/` (`home.png`, `browse.png`, `starter-packs.png`, `library.png`, and added `startup-apps.png`), and updated `AGENTS.md` to require evergreen `README.md` updates on future feature changes.
+- **View Modularization & WinGet Identifier Prep (`views/{updates,detail,settings/updates_packages}`, `packaging/winget/`):** Split large view modules (`updates/{mod,rows,suppressed}.rs`, `settings/updates_packages/{mod,packages_hooks}.rs`, `detail/options.rs`) into smaller focused files and updated pre-submission WinGet manifests to `Mayank.Altair`.
+
+### Fixed
+- **Desktop & Start Menu Shortcut Suppression (`altair-pm/src/{shortcuts_guard,elevated}.rs`, `app/queue_runner.rs`, `main.rs`):** Resolved `User Shell Folders` Registry paths (covering OneDrive Desktop redirects, Public Desktop, and ProgramData Start Menu), added empty Start Menu subfolder cleanup, and wired `shortcuts_guard` directly inside elevated `altair-elevator.exe` jobs and background scheduler runs so Desktop/Start Menu shortcut toggles reliably suppress admin-created shortcuts too.
+
 ## [0.5.5] - 2026-12-10
 
 ### Added
@@ -220,7 +236,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.6...HEAD
+[0.5.6]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.2...v0.5.3

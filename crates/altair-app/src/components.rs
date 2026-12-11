@@ -234,6 +234,61 @@ pub fn animate_enter(
     }
 }
 
+/// Applies a subtle fade + gentle vertical slide-in transition for dynamically appearing bars, banners, and modals.
+pub fn animate_pop_in(
+    id: impl Into<SharedString>,
+    reduced_motion: bool,
+    element: impl IntoElement + Styled + 'static,
+) -> AnyElement {
+    if reduced_motion {
+        element.into_any_element()
+    } else {
+        EffectTransition::new(Duration::from_millis(130))
+            .ease(ease_out_cubic)
+            .slide_y(px(4.0), px(0.0))
+            .fade(0.0, 1.0)
+            .apply(element, id.into())
+            .into_any_element()
+    }
+}
+
+/// Applies subtle hover border and surface elevation to an interactive card or list row.
+pub fn hover_card_div(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    selectable_hover_row(id, false, cx)
+}
+
+/// Applies subtle hover and selection styling uniformly to list rows and selectable cards.
+pub fn selectable_hover_row(
+    id: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let elevated = cx.theme().secondary;
+    let primary = cx.theme().primary;
+    div()
+        .id(id.into())
+        .bg(if selected {
+            elevated
+        } else {
+            cx.theme().popover
+        })
+        .border_1()
+        .border_color(if selected {
+            primary.opacity(0.6)
+        } else {
+            cx.theme().border
+        })
+        .hover(move |s| {
+            s.bg(if selected {
+                elevated
+            } else {
+                elevated.opacity(0.65)
+            })
+            .border_color(primary.opacity(if selected { 0.75 } else { 0.45 }))
+            .shadow_sm()
+        })
+}
+
 /// Applies a pure opacity fade-in transition without altering layout coordinates.
 pub fn animate_fade(
     id: impl Into<SharedString>,
