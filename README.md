@@ -36,9 +36,9 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 | :---: | :---: |
 | <img src="screenshots/library.png" alt="Altair Installed Library" width="440" /> | <img src="screenshots/updates.png" alt="Altair Updates Center" width="440" /> |
 
-<p align="center">
-  <img src="screenshots/settings.png" alt="Altair Settings & Customization" width="440" />
-</p>
+| Windows Startup Apps | Settings & Customization |
+| :---: | :---: |
+| <img src="screenshots/startup-apps.png" alt="Altair Windows Startup Apps Manager" width="440" /> | <img src="screenshots/settings.png" alt="Altair Settings & Customization" width="440" /> |
 
 ---
 

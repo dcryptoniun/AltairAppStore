@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Sponsor Screen Attribution & Action Layout (`views/sponsor.rs`):** Centered header branding with a clickable **Mayank Meena (`@dcryptoniun`)** GitHub profile button, removed the middle placeholder cards, removed outer card hover outlines, centered the sponsor action buttons, and gave **Buy Me a Coffee** custom signature styling.
-- **Documentation & Governance (`README.md`, `AGENTS.md`):** Reorganized `README.md` into an evergreen feature showcase across all Altair capabilities and updated `AGENTS.md` to require evergreen `README.md` updates on future feature changes.
+- **Documentation, Screenshots & Governance (`README.md`, `screenshots/`, `AGENTS.md`):** Reorganized `README.md` into an evergreen feature showcase across all Altair capabilities, refreshed `screenshots/` (`home.png`, `browse.png`, `starter-packs.png`, `library.png`, and added `startup-apps.png`), and updated `AGENTS.md` to require evergreen `README.md` updates on future feature changes.
 - **View Modularization & WinGet Identifier Prep (`views/{updates,detail,settings/updates_packages}`, `packaging/winget/`):** Split large view modules (`updates/{mod,rows,suppressed}.rs`, `settings/updates_packages/{mod,packages_hooks}.rs`, `detail/options.rs`) into smaller focused files and updated pre-submission WinGet manifests to `Mayank.Altair`.
 
 ### Fixed
