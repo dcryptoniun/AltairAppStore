@@ -118,7 +118,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     let v_sel_all = view.clone();
                                     let all_keys: Vec<String> = updates
                                         .iter()
-                                        .map(|a| a.winget_id.as_deref().unwrap_or(&a.id).to_string())
+                                        .map(|a| a.effective_package_id().to_string())
                                         .collect();
                                     this.child(
                                         Button::new("upd-sel-all")
@@ -247,6 +247,10 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         ),
                                     |this| {
                                         let v_self = view.clone();
+                                        let is_scoop_channel =
+                                            altair_pm::current_altair_install_channel(
+                                                state.paths.is_portable,
+                                            ) == altair_pm::AltairInstallChannel::Scoop;
                                         let (btn_lbl, tip, is_checking, is_ready) =
                                             match &state.self_update {
                                                 SelfUpdateStatus::Checking => (
@@ -255,6 +259,19 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                     true,
                                                     false,
                                                 ),
+                                                SelfUpdateStatus::Available(rel)
+                                                    if is_scoop_channel =>
+                                                {
+                                                    (
+                                                        format!(
+                                                            "Update Altair {} via Scoop",
+                                                            rel.tag_name
+                                                        ),
+                                                        "Close Altair, run `scoop update altair`, and relaunch cleanly",
+                                                        false,
+                                                        true,
+                                                    )
+                                                }
                                                 SelfUpdateStatus::Available(rel) => (
                                                     format!("Download Altair {}", rel.tag_name),
                                                     "Download and SHA-256 verify Altair's self-update package",
@@ -291,6 +308,15 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             .on_click(move |_, window, cx| {
                                                 v_self.update(cx, |app, cx| {
                                                     match app.state.self_update.clone() {
+                                                        SelfUpdateStatus::Available(_)
+                                                            if altair_pm::current_altair_install_channel(
+                                                                app.state.paths.is_portable,
+                                                            ) == altair_pm::AltairInstallChannel::Scoop =>
+                                                        {
+                                                            app.apply_self_update_and_restart(
+                                                                window, cx,
+                                                            );
+                                                        }
                                                         SelfUpdateStatus::Available(rel) => {
                                                             app.start_self_update_download(rel, cx);
                                                         }

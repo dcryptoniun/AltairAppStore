@@ -760,11 +760,16 @@ impl AltairApp {
                 let mut elevated_batch: Vec<QueueTask> = Vec::new();
                 let mut skipped_running = 0usize;
                 let mut skipped_admin = 0usize;
+                let mut saw_altair_update = false;
                 for app in pending {
+                    if app.is_altair_app() {
+                        saw_altair_update = true;
+                        continue;
+                    }
                     if self.state.active_task_for_installed(app).is_some() {
                         continue;
                     }
-                    let pkg_id = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
+                    let pkg_id = app.effective_package_id().to_string();
                     let stopped_previously = self
                         .state
                         .queue
@@ -843,6 +848,14 @@ impl AltairApp {
                 }
                 if !elevated_batch.is_empty() {
                     self.enqueue_tasks_elevated_cx(elevated_batch, cx);
+                }
+                if saw_altair_update
+                    && matches!(
+                        self.state.self_update,
+                        SelfUpdateStatus::Idle | SelfUpdateStatus::Failed(_)
+                    )
+                {
+                    self.check_for_self_update(false, cx);
                 }
                 if queued > 0 || skipped_running > 0 || skipped_admin > 0 {
                     let mut parts = Vec::new();
@@ -1058,8 +1071,28 @@ impl AltairApp {
         .detach();
     }
 
-    /// Launches the downloaded self-update helper and quits Altair so the replacement succeeds.
+    /// Launches the downloaded self-update helper (or Scoop detached updater) and quits Altair.
     pub fn apply_self_update_and_restart(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if altair_pm::current_altair_install_channel(self.state.paths.is_portable)
+            == altair_pm::AltairInstallChannel::Scoop
+        {
+            match altair_pm::launch_scoop_altair_update_and_relaunch(
+                self.state.settings.prefer_pwsh7,
+            ) {
+                Ok(()) => {
+                    self.quitting = true;
+                    cx.quit();
+                }
+                Err(err) => {
+                    let msg = format!("Could not launch Scoop updater: {err}");
+                    self.state.self_update = SelfUpdateStatus::Failed(msg.clone());
+                    self.push_toast(Some("Self-Update Error"), msg, Some(ToastLevel::Error), cx);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+
         let SelfUpdateStatus::ReadyToInstall {
             downloaded_path, ..
         } = &self.state.self_update
@@ -1080,6 +1113,114 @@ impl AltairApp {
                 self.state.self_update = SelfUpdateStatus::Failed(msg.clone());
                 self.push_toast(Some("Self-Update Error"), msg, Some(ToastLevel::Error), cx);
                 cx.notify();
+            }
+        }
+    }
+
+    /// Safely handles a user-initiated queue/Updates action targeting Altair App Store itself.
+    /// Never runs in-process `winget upgrade` / `scoop update` on the active Altair binary.
+    pub fn trigger_altair_self_update_from_queue(
+        &mut self,
+        allow_immediate_restart: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let channel = altair_pm::current_altair_install_channel(self.state.paths.is_portable);
+        if channel == altair_pm::AltairInstallChannel::Scoop {
+            if !allow_immediate_restart {
+                self.push_toast(
+                    Some("Altair Self-Update Deferred"),
+                    "Other queued updates were started first. Click Update on Altair once the queue finishes to run `scoop update altair` safely.",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+                return;
+            }
+            match altair_pm::launch_scoop_altair_update_and_relaunch(
+                self.state.settings.prefer_pwsh7,
+            ) {
+                Ok(()) => {
+                    self.quitting = true;
+                    cx.quit();
+                }
+                Err(err) => {
+                    self.push_toast(
+                        Some("Scoop Self-Update Error"),
+                        format!("Could not hand off to `scoop update altair`: {err}"),
+                        Some(ToastLevel::Error),
+                        cx,
+                    );
+                }
+            }
+            return;
+        }
+
+        match self.state.self_update.clone() {
+            SelfUpdateStatus::ReadyToInstall {
+                downloaded_path, ..
+            } => {
+                if !allow_immediate_restart {
+                    self.push_toast(
+                        Some("Altair Update Ready"),
+                        "Verified Altair update is ready — other queued updates are running first. Use Install & Restart when ready.",
+                        Some(ToastLevel::Info),
+                        cx,
+                    );
+                    return;
+                }
+                match altair_pm::install_downloaded_update_and_relaunch(
+                    &downloaded_path,
+                    self.state.paths.is_portable,
+                ) {
+                    Ok(()) => {
+                        self.quitting = true;
+                        cx.quit();
+                    }
+                    Err(err) => {
+                        let msg = format!("Could not launch updater: {err}");
+                        self.state.self_update = SelfUpdateStatus::Failed(msg.clone());
+                        self.push_toast(
+                            Some("Self-Update Error"),
+                            msg,
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
+                        cx.notify();
+                    }
+                }
+            }
+            SelfUpdateStatus::Available(rel) => {
+                self.start_self_update_download(rel, cx);
+                self.push_toast(
+                    Some("Self-Update Started"),
+                    "Downloading & SHA-256 verifying Altair's self-update package.",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+            }
+            SelfUpdateStatus::Downloading { .. } => {
+                self.push_toast(
+                    Some("Self-Update In Progress"),
+                    "Altair's verified update package is already downloading.",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+            }
+            SelfUpdateStatus::Checking => {
+                self.push_toast(
+                    Some("Checking for Update"),
+                    "Already checking GitHub Releases for Altair's latest verified installer.",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+            }
+            SelfUpdateStatus::Idle | SelfUpdateStatus::UpToDate | SelfUpdateStatus::Failed(_) => {
+                self.check_for_self_update(true, cx);
+                self.push_toast(
+                    Some("Altair Self-Update"),
+                    "Checking GitHub Releases directly to apply Altair's update safely without interrupting the process.",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
             }
         }
     }
@@ -1652,7 +1793,7 @@ impl AltairApp {
             let Some(avail) = app.available_version.clone() else {
                 continue;
             };
-            let pkg_id = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
+            let pkg_id = app.effective_package_id().to_string();
             let pkg_lower = pkg_id.trim().to_ascii_lowercase();
             if pkg_lower.is_empty()
                 || self.state.checked_host_versions.get(&pkg_lower) == Some(&avail)

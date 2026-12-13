@@ -433,6 +433,13 @@ where
                 let mut failed = 0usize;
                 let mut last_err_code = 1;
                 for (source, id) in targets {
+                    if altair_core::is_altair_target(Some(source), &id) {
+                        println!(
+                            "Skipping self-update for running Altair executable ({id}). \
+                             Run `winget upgrade Mayank.Altair` / `scoop update altair` directly or update from the Altair GUI."
+                        );
+                        continue;
+                    }
                     println!("Updating [{}] {id}...", source.display_name());
                     let eff = settings.effective_package_options(&id);
                     let snap = (eff.no_desktop_shortcut || eff.no_start_menu_shortcuts)
@@ -562,7 +569,8 @@ fn filter_actionable_updates(
                     .iter()
                     .any(|p| p.eq_ignore_ascii_case(&u.package_id))
                 && !(settings.auto_ignore_self_updaters
-                    && altair_pm::is_known_self_updating_id(&u.package_id))
+                    && (altair_pm::is_known_self_updating_id(&u.package_id)
+                        || altair_core::is_altair_target(Some(u.source), &u.package_id)))
         })
         .collect()
 }

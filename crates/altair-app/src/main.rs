@@ -18,7 +18,8 @@ use altair_core::{
     AltairSettings, AppPaths, PackageSourceKind, UpdateMode, WindowModeState, WindowPlacementState,
 };
 use altair_pm::{
-    ElevatedBatchEvent, ElevatedCommandSpec, PackageProvider, WingetProvider, run_elevated_batch,
+    ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, PackageProvider, ScoopProvider,
+    WingetProvider, run_elevated_batch,
 };
 use app::AltairApp;
 use gpui_kit::assets::AllAssets;
@@ -120,13 +121,39 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
     };
 
     rt.block_on(async {
+        let mut pm_installed = Vec::new();
+        let mut pm_updates = Vec::new();
         let winget = WingetProvider::new();
-        let Ok(winget_apps) = winget.list_installed().await else {
-            return;
-        };
-        let Ok(winget_updates) = winget.list_updates().await else {
-            return;
-        };
+        if settings.enable_winget && winget.is_available().await {
+            if let Ok(list) = winget.list_installed().await {
+                pm_installed.extend(list);
+            }
+            if let Ok(upd) = winget.list_updates().await {
+                pm_updates.extend(upd);
+            }
+        }
+        if settings.enable_scoop {
+            let scoop = ScoopProvider::new();
+            if scoop.is_available().await {
+                if let Ok(list) = scoop.list_installed().await {
+                    pm_installed.extend(list);
+                }
+                if let Ok(upd) = scoop.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_chocolatey {
+            let choco = ChocoProvider::new();
+            if choco.is_available().await {
+                if let Ok(list) = choco.list_installed().await {
+                    pm_installed.extend(list);
+                }
+                if let Ok(upd) = choco.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
         let curated = CatalogDb::open(&paths.catalog_db_path())
             .ok()
             .and_then(|db| {
@@ -139,18 +166,18 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             .unwrap_or_default();
         let reg_apps = altair_pm::scan_registry_installed_apps();
         let mut merged =
-            altair_pm::merge_installed_inventory(winget_apps, winget_updates, reg_apps, &curated);
+            altair_pm::merge_installed_inventory(pm_installed, pm_updates, reg_apps, &curated);
 
         for app in &mut merged {
-            let key = app.winget_id.as_deref().unwrap_or(&app.id);
+            let key = app.effective_package_id().to_string();
             app.is_pinned = settings
                 .pinned_packages
                 .iter()
-                .any(|p| p.eq_ignore_ascii_case(key));
+                .any(|p| p.eq_ignore_ascii_case(&key));
             app.is_ignored = settings
                 .ignored_packages
                 .iter()
-                .any(|p| p.eq_ignore_ascii_case(key));
+                .any(|p| p.eq_ignore_ascii_case(&key));
         }
 
         let actionable: Vec<_> = merged
@@ -165,7 +192,7 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 let Some(avail) = &a.available_version else {
                     return false;
                 };
-                let pkg_id = a.winget_id.as_deref().unwrap_or(&a.id);
+                let pkg_id = a.effective_package_id();
                 !settings
                     .skipped_versions
                     .iter()
@@ -196,28 +223,45 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
         let elevated = altair_pm::is_running_elevated();
         let mut updated = 0usize;
         let mut skipped_admin = 0usize;
+        let mut saw_altair = false;
         let mut elevated_specs: Vec<ElevatedCommandSpec> = Vec::new();
 
         for app in actionable {
+            if app.is_altair_app() {
+                saw_altair = true;
+                continue;
+            }
             if altair_pm::is_app_running(app, &running) {
                 continue;
             }
-            let pkg_id = app.winget_id.as_deref().unwrap_or(&app.id);
+            let pkg_id = app.effective_package_id();
             let eff_opts = settings.effective_package_options(pkg_id);
             let needs_admin = !elevated
-                && app.likely_requires_admin()
+                && (app.likely_requires_admin()
+                    || matches!(app.source, PackageSourceKind::Chocolatey))
                 && !matches!(app.source, PackageSourceKind::Scoop);
             if needs_admin {
                 if settings.auto_elevate_admin_packages {
-                    let args = WingetProvider::build_upgrade_args_with_options(
-                        pkg_id,
-                        app.install_scope,
-                        false,
-                        false,
-                    );
+                    let (program, args, display_cmd) = match app.source {
+                        PackageSourceKind::Chocolatey => {
+                            let a = vec!["upgrade".into(), pkg_id.into(), "-y".into()];
+                            let disp = format!("choco {}", a.join(" "));
+                            ("choco".to_string(), a, disp)
+                        }
+                        _ => {
+                            let a = WingetProvider::build_upgrade_args_with_options(
+                                pkg_id,
+                                app.install_scope,
+                                false,
+                                false,
+                            );
+                            let disp = format!("winget {}", a.join(" "));
+                            ("winget".to_string(), a, disp)
+                        }
+                    };
                     elevated_specs.push(ElevatedCommandSpec {
-                        display_cmd: format!("winget {}", args.join(" ")),
-                        program: "winget".to_string(),
+                        display_cmd,
+                        program,
                         args,
                         machine_fallback_args: None,
                         follow_up_args: None,
@@ -233,11 +277,16 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             let shortcut_snap = (eff_opts.no_desktop_shortcut || eff_opts.no_start_menu_shortcuts)
                 .then(altair_pm::capture_shortcut_snapshot);
             let (tx, _rx) = tokio::sync::mpsc::channel(16);
-            if winget
-                .upgrade_with_options(pkg_id, app.install_scope, false, false, tx)
-                .await
-                .is_ok()
-            {
+            let res = match app.source {
+                PackageSourceKind::Scoop => ScoopProvider::new().upgrade(pkg_id, tx).await,
+                PackageSourceKind::Chocolatey => ChocoProvider::new().upgrade(pkg_id, tx).await,
+                _ => {
+                    winget
+                        .upgrade_with_options(pkg_id, app.install_scope, false, false, tx)
+                        .await
+                }
+            };
+            if res.is_ok() {
                 if let Some(snap) = &shortcut_snap {
                     let _ = altair_pm::prune_new_shortcuts(
                         snap,
@@ -247,6 +296,13 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 }
                 updated += 1;
             }
+        }
+        if saw_altair && settings.toast_notifications {
+            let _ = notifications::show_windows_toast_for(
+                "Altair App Store Update Available",
+                "Open Altair App Store to apply its self-update safely.",
+                notifications::NotificationTarget::Updates,
+            );
         }
 
         if !elevated_specs.is_empty() {

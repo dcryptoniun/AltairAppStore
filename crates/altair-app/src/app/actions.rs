@@ -914,9 +914,8 @@ impl AltairApp {
         let mut items = Vec::new();
         for entry in &bundle.apps {
             let already_installed = self.state.installed.iter().any(|i| {
-                i.winget_id
-                    .as_deref()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(&entry.package_id))
+                i.effective_package_id()
+                    .eq_ignore_ascii_case(&entry.package_id)
                     || i.id.eq_ignore_ascii_case(&entry.package_id)
             });
             if include_installed || !already_installed {
@@ -967,7 +966,7 @@ impl AltairApp {
                 .installed
                 .iter()
                 .filter(|a| {
-                    let key = a.winget_id.as_deref().unwrap_or(&a.id);
+                    let key = a.effective_package_id();
                     self.state.selected_library_ids.contains(key)
                 })
                 .cloned()
@@ -1018,7 +1017,7 @@ impl AltairApp {
                 .installed
                 .iter()
                 .filter(|a| {
-                    let key = a.winget_id.as_deref().unwrap_or(&a.id);
+                    let key = a.effective_package_id();
                     self.state.selected_library_ids.contains(key)
                 })
                 .cloned()

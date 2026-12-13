@@ -439,6 +439,47 @@ impl InstalledApp {
         }
         false
     }
+
+    /// Returns the package identifier appropriate for this entry's native `source`.
+    ///
+    /// Scoop and Chocolatey must always use their native slug (`id`), never an adopted
+    /// `winget_id`. WinGet/Registry entries prefer `winget_id` when present.
+    pub fn effective_package_id(&self) -> &str {
+        match self.source {
+            PackageSourceKind::Scoop | PackageSourceKind::Chocolatey => &self.id,
+            PackageSourceKind::Winget | PackageSourceKind::GitHub | PackageSourceKind::Unknown => {
+                self.winget_id.as_deref().unwrap_or(&self.id)
+            }
+        }
+    }
+
+    /// Returns `true` when this installed record represents Altair App Store itself
+    /// across WinGet (`Mayank.Altair`, legacy `dcryptoniun.AltairAppStore`), Scoop (`altair`),
+    /// or Registry ARP entries (`Altair App Store`).
+    pub fn is_altair_app(&self) -> bool {
+        self.name.trim().eq_ignore_ascii_case("altair app store")
+            || is_altair_target(Some(self.source), &self.id)
+            || self.winget_id.as_deref().is_some_and(is_altair_package_id)
+    }
+}
+
+/// Returns `true` when an identifier belongs to Altair App Store (`Mayank.Altair` or legacy/bucket IDs).
+pub fn is_altair_package_id(package_id: &str) -> bool {
+    let lower = package_id.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "mayank.altair" | "dcryptoniun.altairappstore" | "altair.altair"
+    ) || lower.ends_with("/altair")
+        && (lower.starts_with("dcryptoniun") || lower.starts_with("altair"))
+}
+
+/// Source-aware variant of [`is_altair_package_id`] that also matches Scoop's short `"altair"` manifest.
+pub fn is_altair_target(source: Option<PackageSourceKind>, package_id: &str) -> bool {
+    if is_altair_package_id(package_id) {
+        return true;
+    }
+    matches!(source, Some(PackageSourceKind::Scoop))
+        && package_id.trim().eq_ignore_ascii_case("altair")
 }
 
 /// Type of package operation in the activity queue.

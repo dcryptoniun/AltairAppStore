@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 
 /// Scoop invocation mechanism separating direct PowerShell script execution from legacy shim fallback.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ScoopCommand {
+pub(crate) enum ScoopCommand {
     PowerShellScript { ps_exe: String, script: PathBuf },
     ShimCmd(PathBuf),
 }
@@ -30,7 +30,7 @@ impl ScoopProvider {
         Self
     }
 
-    fn resolve_command(prefer_pwsh7: bool) -> ScoopCommand {
+    pub(crate) fn resolve_command(prefer_pwsh7: bool) -> ScoopCommand {
         let custom = crate::tool_paths::get_tool_custom_paths();
         let env = crate::tool_paths::read_fresh_windows_env();
         for cand in crate::tool_paths::resolve_tool_candidates(

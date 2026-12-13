@@ -23,7 +23,7 @@ pub use i18n::{
 pub use models::{
     AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, Category, InstalledApp,
     InstallerTech, PackageSourceKind, PackageSources, QueueTask, QueueTaskKind, QueueTaskStatus,
-    StarterPack,
+    StarterPack, is_altair_package_id, is_altair_target,
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,

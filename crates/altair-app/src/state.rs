@@ -767,7 +767,7 @@ impl AltairState {
         {
             return slug.clone();
         }
-        let target_id = inst.winget_id.as_deref().unwrap_or(&inst.id);
+        let target_id = inst.effective_package_id();
         if let Some(curated) = self.curated_apps.iter().find(|a| {
             [
                 a.sources.winget.as_deref(),
@@ -823,13 +823,32 @@ impl AltairState {
             .find(|inst| catalog_app_matches_installed(app, inst))
     }
 
-    /// Finds an installed entry matching a package ID (`winget_id` or `id`).
+    /// Finds every installed entry matching `app` (supports side-by-side Scoop + WinGet installs).
+    pub fn find_all_installed_for_app(&self, app: &CatalogApp) -> Vec<&InstalledApp> {
+        self.installed
+            .iter()
+            .filter(|inst| catalog_app_matches_installed(app, inst))
+            .collect()
+    }
+
+    /// Finds an installed entry matching a package ID (`effective_package_id`, `winget_id`, or `id`).
     pub fn find_installed_by_package_id(&self, pkg_id: &str) -> Option<&InstalledApp> {
         self.installed.iter().find(|inst| {
-            inst.winget_id
-                .as_deref()
-                .is_some_and(|w| w.eq_ignore_ascii_case(pkg_id))
+            inst.effective_package_id().eq_ignore_ascii_case(pkg_id)
                 || inst.id.eq_ignore_ascii_case(pkg_id)
+        })
+    }
+
+    /// Finds an installed entry matching a specific `(source, pkg_id)` pair.
+    pub fn find_installed_by_source_and_id(
+        &self,
+        source: PackageSourceKind,
+        pkg_id: &str,
+    ) -> Option<&InstalledApp> {
+        self.installed.iter().find(|inst| {
+            inst.source == source
+                && (inst.effective_package_id().eq_ignore_ascii_case(pkg_id)
+                    || inst.id.eq_ignore_ascii_case(pkg_id))
         })
     }
 
@@ -883,19 +902,20 @@ impl AltairState {
 
     /// Finds an active queue task for an installed application row.
     pub fn active_task_for_installed(&self, inst: &InstalledApp) -> Option<&QueueTask> {
+        let eff_id = inst.effective_package_id();
         self.queue.iter().find(|t| {
             if !t.status.is_active() {
                 return false;
             }
-            if inst.catalog_slug.is_some() && t.app_slug == inst.catalog_slug {
-                return true;
-            }
-            if let Some(wg) = &inst.winget_id
-                && wg.eq_ignore_ascii_case(&t.package_id)
+            if t.source == inst.source
+                && (t.package_id.eq_ignore_ascii_case(eff_id)
+                    || t.package_id.eq_ignore_ascii_case(&inst.id))
             {
                 return true;
             }
-            inst.id.eq_ignore_ascii_case(&t.package_id)
+            inst.catalog_slug.is_some()
+                && t.app_slug == inst.catalog_slug
+                && t.source == inst.source
         })
     }
 
@@ -939,18 +959,16 @@ impl AltairState {
 
     /// Returns the newest matching queue task for `inst` if that newest task has `Failed` status.
     pub fn latest_failed_task_for_installed(&self, inst: &InstalledApp) -> Option<&QueueTask> {
+        let eff_id = inst.effective_package_id();
         self.queue
             .iter()
             .find(|t| {
-                if inst.catalog_slug.is_some() && t.app_slug == inst.catalog_slug {
-                    return true;
-                }
-                if let Some(wg) = &inst.winget_id
-                    && wg.eq_ignore_ascii_case(&t.package_id)
-                {
-                    return true;
-                }
-                inst.id.eq_ignore_ascii_case(&t.package_id)
+                (t.source == inst.source
+                    && (t.package_id.eq_ignore_ascii_case(eff_id)
+                        || t.package_id.eq_ignore_ascii_case(&inst.id)))
+                    || (inst.catalog_slug.is_some()
+                        && t.app_slug == inst.catalog_slug
+                        && t.source == inst.source)
             })
             .filter(|t| t.status == QueueTaskStatus::Failed)
     }
@@ -966,7 +984,7 @@ impl AltairState {
                 if self.settings.auto_ignore_self_updaters && app.is_self_updating {
                     return false;
                 }
-                let id_key = app.winget_id.as_deref().unwrap_or(&app.id);
+                let id_key = app.effective_package_id();
                 if self.is_recently_completed(id_key) {
                     return false;
                 }
@@ -1196,7 +1214,7 @@ impl AltairState {
             .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(45));
         let recently_completed = &self.recently_completed_updates;
         for app in &mut self.installed {
-            let key = app.winget_id.as_deref().unwrap_or(&app.id);
+            let key = app.effective_package_id().to_string();
             if recently_completed.contains_key(&key.trim().to_ascii_lowercase()) {
                 app.available_version = None;
             }
@@ -1204,12 +1222,12 @@ impl AltairState {
                 .settings
                 .pinned_packages
                 .iter()
-                .any(|p| p.eq_ignore_ascii_case(key));
+                .any(|p| p.eq_ignore_ascii_case(&key));
             app.is_ignored = self
                 .settings
                 .ignored_packages
                 .iter()
-                .any(|p| p.eq_ignore_ascii_case(key));
+                .any(|p| p.eq_ignore_ascii_case(&key));
         }
     }
 
@@ -1272,7 +1290,7 @@ pub fn catalog_app_matches_query(app: &CatalogApp, query: &str) -> bool {
 
 /// Deterministic detail slug for non-curated installed applications.
 pub fn installed_synthetic_slug(inst: &InstalledApp) -> String {
-    let raw_key = inst.winget_id.as_deref().unwrap_or(&inst.id);
+    let raw_key = inst.effective_package_id();
     let sanitized: String = raw_key
         .to_ascii_lowercase()
         .chars()
@@ -1283,7 +1301,7 @@ pub fn installed_synthetic_slug(inst: &InstalledApp) -> String {
 
 /// Converts an installed system/package-manager record into a rich `CatalogApp` for App Detail.
 pub fn installed_app_to_catalog_app(inst: &InstalledApp) -> CatalogApp {
-    let raw_key = inst.winget_id.as_deref().unwrap_or(&inst.id);
+    let raw_key = inst.effective_package_id();
     let slug = inst
         .catalog_slug
         .clone()
@@ -1437,15 +1455,24 @@ pub fn winget_hit_to_catalog_app(hit: WingetSearchHit) -> CatalogApp {
 
 fn catalog_app_matches_installed(app: &CatalogApp, inst: &InstalledApp) -> bool {
     let wg_lower = app.sources.winget.as_deref().map(str::to_ascii_lowercase);
+    let scoop_match = app.sources.scoop.as_deref().is_some_and(|sc| {
+        inst.source == PackageSourceKind::Scoop
+            && (inst.id.eq_ignore_ascii_case(sc)
+                || sc
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|bare| inst.id.eq_ignore_ascii_case(bare)))
+    });
+    let choco_match = app.sources.choco.as_deref().is_some_and(|ch| {
+        inst.source == PackageSourceKind::Chocolatey && inst.id.eq_ignore_ascii_case(ch)
+    });
     inst.catalog_slug.as_deref() == Some(app.slug.as_str())
         || (wg_lower.is_some()
+            && inst.source != PackageSourceKind::Scoop
+            && inst.source != PackageSourceKind::Chocolatey
             && inst.winget_id.as_deref().map(str::to_ascii_lowercase) == wg_lower)
-        || (app.sources.scoop.is_some()
-            && inst.source == PackageSourceKind::Scoop
-            && Some(inst.id.as_str()) == app.sources.scoop.as_deref())
-        || (app.sources.choco.is_some()
-            && inst.source == PackageSourceKind::Chocolatey
-            && Some(inst.id.as_str()) == app.sources.choco.as_deref())
+        || scoop_match
+        || choco_match
         || inst.id.eq_ignore_ascii_case(&app.slug)
         || installed_synthetic_slug(inst) == app.slug
 }
@@ -1616,10 +1643,7 @@ pub fn apply_completed_update_to_installed(
     kind: QueueTaskKind,
 ) {
     for inst in installed {
-        let matches = inst
-            .winget_id
-            .as_deref()
-            .is_some_and(|w| w.eq_ignore_ascii_case(package_id))
+        let matches = inst.effective_package_id().eq_ignore_ascii_case(package_id)
             || inst.id.eq_ignore_ascii_case(package_id);
         if matches {
             if kind == QueueTaskKind::Update

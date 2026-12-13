@@ -132,17 +132,17 @@ pub fn render_changelog(state: &AltairState, view: Entity<AltairApp>, cx: &App) 
                                                 .child(format!(
                                                     "Running Altair v{} ({})",
                                                     env!("CARGO_PKG_VERSION"),
-                                                    if state.paths.is_portable {
-                                                        "Portable Mode"
-                                                    } else {
-                                                        "Setup Install"
-                                                    }
+                                                    altair_pm::current_altair_install_channel(
+                                                        state.paths.is_portable,
+                                                    )
+                                                    .display_label(),
                                                 )),
                                         ),
                                 ),
                         )
                         .child(render_self_update_actions(
                             &state.self_update,
+                            altair_pm::current_altair_install_channel(state.paths.is_portable),
                             v_check,
                             v_dl,
                             v_inst,
@@ -313,11 +313,13 @@ pub fn render_changelog(state: &AltairState, view: Entity<AltairApp>, cx: &App) 
 
 fn render_self_update_actions(
     status: &SelfUpdateStatus,
+    channel: altair_pm::AltairInstallChannel,
     v_check: Entity<AltairApp>,
     v_dl: Entity<AltairApp>,
     v_inst: Entity<AltairApp>,
     cx: &App,
 ) -> Div {
+    let is_scoop = channel == altair_pm::AltairInstallChannel::Scoop;
     match status {
         SelfUpdateStatus::Checking => h_flex().gap_2().child(
             Button::new("self-upd-checking")
@@ -334,7 +336,18 @@ fn render_self_update_actions(
                     cx.theme().accent,
                     cx.theme().accent.opacity(0.16),
                 ))
-                .child(
+                .child(if is_scoop {
+                    Button::new("self-upd-scoop-relaunch")
+                        .primary()
+                        .icon(IconName::Rocket)
+                        .label("Update via Scoop & Restart")
+                        .tooltip("Exits Altair cleanly, runs `scoop update altair`, and relaunches")
+                        .on_click(move |_, window, cx| {
+                            v_inst.update(cx, |app, cx| {
+                                app.apply_self_update_and_restart(window, cx)
+                            });
+                        })
+                } else {
                     Button::new("self-upd-download")
                         .primary()
                         .icon(IconName::Download)
@@ -342,8 +355,8 @@ fn render_self_update_actions(
                         .on_click(move |_, _, cx| {
                             let r = rel_clone.clone();
                             v_dl.update(cx, |app, cx| app.start_self_update_download(r, cx));
-                        }),
-                )
+                        })
+                })
         }
         SelfUpdateStatus::Downloading { release, percent } => h_flex().gap_2().child(badge_pill(
             &format!("Downloading {} ({percent:.0}%)", release.tag_name),

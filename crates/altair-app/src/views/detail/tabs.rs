@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use crate::components::{animate_fade, badge_pill, loading_banner};
 use crate::state::{AltairState, AppDetailTab, MediaSource};
 use crate::toasts::ToastLevel;
-use altair_core::{CatalogApp, PackageSourceKind};
+use altair_core::{CatalogApp, InstalledApp, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -49,9 +49,15 @@ pub(super) fn render_detail_tab_body(
                     )
                 })
                 .when_some(
-                    app.sources.preferred(&state.settings.source_priority),
-                    |this, (src, id)| {
-                        let is_installed = state.find_installed_for_app(app).is_some();
+                    state
+                        .find_installed_for_app(app)
+                        .map(|inst| (inst.source, inst.effective_package_id().to_string(), true))
+                        .or_else(|| {
+                            app.sources
+                                .preferred(&state.settings.source_priority)
+                                .map(|(src, id)| (src, id.to_string(), false))
+                        }),
+                    |this, (src, id, is_installed)| {
                         let action = if is_installed {
                             match src {
                                 PackageSourceKind::Winget => format!(
@@ -302,38 +308,45 @@ pub(super) fn render_detail_tab_body(
                 card.child("No GitHub Releases repository linked for this package.")
             }
         }
-        AppDetailTab::Sources => card.child(
-            v_flex()
-                .gap_3()
-                .child(source_row(
-                    app,
-                    PackageSourceKind::Winget,
-                    app.sources.winget.as_deref(),
-                    view.clone(),
-                    cx,
-                ))
-                .child(source_row(
-                    app,
-                    PackageSourceKind::Scoop,
-                    app.sources.scoop.as_deref(),
-                    view.clone(),
-                    cx,
-                ))
-                .child(source_row(
-                    app,
-                    PackageSourceKind::Chocolatey,
-                    app.sources.choco.as_deref(),
-                    view.clone(),
-                    cx,
-                ))
-                .child(source_row(
-                    app,
-                    PackageSourceKind::GitHub,
-                    app.sources.github_repo.as_deref(),
-                    view,
-                    cx,
-                )),
-        ),
+        AppDetailTab::Sources => {
+            let installed_entries = state.find_all_installed_for_app(app);
+            card.child(
+                v_flex()
+                    .gap_3()
+                    .child(source_row(
+                        app,
+                        PackageSourceKind::Winget,
+                        app.sources.winget.as_deref(),
+                        &installed_entries,
+                        view.clone(),
+                        cx,
+                    ))
+                    .child(source_row(
+                        app,
+                        PackageSourceKind::Scoop,
+                        app.sources.scoop.as_deref(),
+                        &installed_entries,
+                        view.clone(),
+                        cx,
+                    ))
+                    .child(source_row(
+                        app,
+                        PackageSourceKind::Chocolatey,
+                        app.sources.choco.as_deref(),
+                        &installed_entries,
+                        view.clone(),
+                        cx,
+                    ))
+                    .child(source_row(
+                        app,
+                        PackageSourceKind::GitHub,
+                        app.sources.github_repo.as_deref(),
+                        &installed_entries,
+                        view,
+                        cx,
+                    )),
+            )
+        }
         AppDetailTab::Specs => card.child(
             v_flex()
                 .gap_2()
@@ -378,6 +391,7 @@ fn source_row(
     app: &CatalogApp,
     kind: PackageSourceKind,
     id: Option<&str>,
+    installed_entries: &[&InstalledApp],
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
@@ -386,6 +400,12 @@ fn source_row(
             kind,
             PackageSourceKind::Winget | PackageSourceKind::Scoop | PackageSourceKind::Chocolatey
         );
+    let installed_here = installed_entries.iter().find(|i| i.source == kind).copied();
+    let other_installed: Vec<&str> = installed_entries
+        .iter()
+        .filter(|i| i.source != kind)
+        .map(|i| i.source.display_name())
+        .collect();
     let pkg_id = id.map(str::to_string);
     let app_clone = app.clone();
 
@@ -399,17 +419,38 @@ fn source_row(
         .rounded(px(8.0))
         .bg(elevated)
         .border_1()
-        .border_color(cx.theme().border.opacity(0.6))
+        .border_color(if installed_here.is_some() {
+            cx.theme().success.opacity(0.45)
+        } else {
+            cx.theme().border.opacity(0.6)
+        })
         .hover(move |s| s.border_color(primary.opacity(0.45)).shadow_sm())
         .child(
             v_flex()
                 .gap_0p5()
                 .child(
-                    div()
-                        .text_sm()
-                        .font_medium()
-                        .text_color(cx.theme().foreground)
-                        .child(kind.display_name()),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .text_color(cx.theme().foreground)
+                                .child(kind.display_name()),
+                        )
+                        .when_some(installed_here, |this, inst| {
+                            let ver_lbl = if inst.installed_version.is_empty() {
+                                "Installed".to_string()
+                            } else {
+                                format!("Installed v{}", inst.installed_version)
+                            };
+                            this.child(badge_pill(
+                                &ver_lbl,
+                                cx.theme().success,
+                                cx.theme().success.opacity(0.16),
+                            ))
+                        }),
                 )
                 .child(
                     div()
@@ -421,12 +462,31 @@ fn source_row(
         .when(can_install, |this| {
             let pid = pkg_id.unwrap_or_default();
             let a = app_clone.clone();
+            let btn_label = if installed_here.is_some() {
+                format!("Reinstall via {}", kind.display_name())
+            } else if !other_installed.is_empty() {
+                format!("Install Side-by-Side ({})", kind.display_name())
+            } else {
+                format!("Install via {}", kind.display_name())
+            };
+            let tip = if installed_here.is_some() {
+                format!("Reinstall {} from this active source", kind.display_name())
+            } else if !other_installed.is_empty() {
+                format!(
+                    "Currently installed via {}; clicking installs an additional copy via {}",
+                    other_installed.join(", "),
+                    kind.display_name()
+                )
+            } else {
+                format!("Install {} using {}", app.name, kind.display_name())
+            };
             this.child(
                 Button::new(SharedString::from(format!("src-inst-{kind:?}")))
                     .outline()
                     .xsmall()
                     .icon(IconName::Download)
-                    .label(format!("Install via {}", kind.display_name()))
+                    .label(btn_label)
+                    .tooltip(tip)
                     .on_click(move |_, window, cx| {
                         let pkg = pid.clone();
                         let app_ref = a.clone();

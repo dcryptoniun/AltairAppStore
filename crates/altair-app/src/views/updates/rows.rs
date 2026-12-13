@@ -22,7 +22,8 @@ pub(super) fn render_update_rows(
     v_flex()
         .gap_2()
         .children(updates.iter().map(|&app| {
-            let pkg_id = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
+            let pkg_id = app.effective_package_id().to_string();
+            let is_self_altair = app.is_altair_app();
             let avail = app.available_version.clone().unwrap_or_default();
             let name = app.name.clone();
             let src = app.source;
@@ -33,7 +34,7 @@ pub(super) fn render_update_rows(
                 .map(|p| p.as_path());
             let active_task = state.active_task_for_installed(app);
             let failed_task_id = state.latest_failed_task_for_installed(app).map(|t| t.id);
-            let is_running = state.is_installed_app_running(app);
+            let is_running = !is_self_altair && state.is_installed_app_running(app);
             let v_upd = view.clone();
             let v_admin = view.clone();
             let v_skip = view.clone();
@@ -189,7 +190,14 @@ pub(super) fn render_update_rows(
                                                         ))
                                                     },
                                                 )
-                                                .when(app.is_self_updating, |this| {
+                                                .when(is_self_altair, |this| {
+                                                    this.child(badge_pill(
+                                                        "Self-Update Handoff",
+                                                        cx.theme().primary,
+                                                        cx.theme().primary.opacity(0.16),
+                                                    ))
+                                                })
+                                                .when(app.is_self_updating && !is_self_altair, |this| {
                                                     this.child(badge_pill(
                                                         "Self-Updater",
                                                         cx.theme().warning,
@@ -313,7 +321,16 @@ pub(super) fn render_update_rows(
                                             .primary()
                                             .small()
                                             .icon(IconName::ArrowUp)
-                                            .label("Update")
+                                            .label(if is_self_altair {
+                                                "Self-Update"
+                                            } else {
+                                                "Update"
+                                            })
+                                            .tooltip(if is_self_altair {
+                                                "Uses Altair's safe verified self-updater (or Scoop detached handoff) instead of an in-process overwrite"
+                                            } else {
+                                                "Queue update for this package"
+                                            })
                                             .on_click(move |_, window, cx| {
                                                 let p = pkg1.clone();
                                                 let n = name.clone();

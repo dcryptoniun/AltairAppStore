@@ -21,6 +21,52 @@ const TRUSTED_RELEASE_HOSTS: &[&str] = &[
 static SELF_UPDATE_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
 
+/// Distribution channel detected for the running Altair App Store executable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AltairInstallChannel {
+    InnoSetup,
+    PortableZip,
+    Scoop,
+}
+
+impl AltairInstallChannel {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::InnoSetup => "Setup / WinGet",
+            Self::PortableZip => "Portable ZIP",
+            Self::Scoop => "Scoop",
+        }
+    }
+}
+
+/// Detects whether an Altair executable lives inside Scoop, runs in portable mode, or uses Inno Setup.
+pub fn detect_altair_install_channel(exe_path: &Path, is_portable: bool) -> AltairInstallChannel {
+    let normalized = exe_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    if normalized.contains("/scoop/apps/altair/") || normalized.ends_with("/scoop/shims/altair.exe")
+    {
+        return AltairInstallChannel::Scoop;
+    }
+    if is_portable {
+        AltairInstallChannel::PortableZip
+    } else {
+        AltairInstallChannel::InnoSetup
+    }
+}
+
+/// Convenience helper detecting the install channel of the currently running executable.
+pub fn current_altair_install_channel(is_portable: bool) -> AltairInstallChannel {
+    std::env::current_exe()
+        .map(|p| detect_altair_install_channel(&p, is_portable))
+        .unwrap_or(if is_portable {
+            AltairInstallChannel::PortableZip
+        } else {
+            AltairInstallChannel::InnoSetup
+        })
+}
+
 /// Metadata for an available newer release of Altair App Store itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelfUpdateRelease {
@@ -430,6 +476,12 @@ pub fn install_downloaded_update_and_relaunch(
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let current_exe = std::env::current_exe().context("Could not resolve current altair.exe")?;
+    let channel = detect_altair_install_channel(&current_exe, is_portable);
+    if channel == AltairInstallChannel::Scoop {
+        anyhow::bail!(
+            "This Altair installation is managed by Scoop. Use Scoop update handoff instead of overwriting Scoop's app directory."
+        );
+    }
     let exe_dir = current_exe
         .parent()
         .context("Current executable has no parent directory")?;
@@ -445,13 +497,19 @@ pub fn install_downloaded_update_and_relaunch(
         let staged_old = exe_dir.join("altair.old.exe");
         extract_portable_exe_from_zip(downloaded_path, &staged_new)?;
 
-        for companion in ["altair.com", "altair-cli.exe"] {
+        for companion in ["altair.com", "altair-cli.exe", "altair-elevator.exe"] {
             let target_path = exe_dir.join(companion);
             let staged_companion = exe_dir.join(format!("{companion}.new"));
+            let old_companion = exe_dir.join(format!("{companion}.old"));
+            let _ = fs::remove_file(&old_companion);
             if extract_named_exe_from_zip(downloaded_path, companion, &staged_companion)
                 .unwrap_or(false)
+                && fs::rename(&staged_companion, &target_path).is_err()
+                && target_path.exists()
+                && fs::rename(&target_path, &old_companion).is_ok()
+                && fs::rename(&staged_companion, &target_path).is_err()
             {
-                let _ = fs::rename(&staged_companion, &target_path);
+                let _ = fs::rename(&old_companion, &target_path);
             }
         }
 
@@ -531,12 +589,73 @@ pub fn install_downloaded_update_and_relaunch(
     anyhow::bail!("Self-update installation is only supported on Windows")
 }
 
+/// Runs a detached `scoop update altair` helper after the current process exits, then relaunches Altair.
+#[cfg(windows)]
+pub fn launch_scoop_altair_update_and_relaunch(prefer_pwsh7: bool) -> Result<()> {
+    use crate::scoop::{ScoopCommand, ScoopProvider};
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let current_exe = std::env::current_exe().context("Could not resolve current altair.exe")?;
+    let pid = std::process::id();
+    let exe_escaped = current_exe.to_string_lossy().replace('\'', "''");
+    let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
+
+    let update_stmt = match ScoopProvider::resolve_command(prefer_pwsh7) {
+        ScoopCommand::PowerShellScript { script, .. } => {
+            let s = script.to_string_lossy().replace('\'', "''");
+            format!("& '{s}' update altair | Out-Null")
+        }
+        ScoopCommand::ShimCmd(cmd_path) => {
+            let s = cmd_path.to_string_lossy().replace('\'', "''");
+            format!("& '{s}' update altair | Out-Null")
+        }
+    };
+
+    let helper_path = std::env::temp_dir().join(format!("altair-scoop-update-{pid}.ps1"));
+    let script_body = format!(
+        "Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue\r\n\
+         Start-Sleep -Milliseconds 300\r\n\
+         {update_stmt}\r\n\
+         if (Test-Path '{exe_escaped}') {{ Start-Process -FilePath '{exe_escaped}' -ArgumentList '--open-window','--relaunch' }}\r\n\
+         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n"
+    );
+    fs::write(&helper_path, script_body).context("Failed to write detached Scoop update script")?;
+
+    Command::new(&ps_exe)
+        .args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&helper_path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .context("Failed to launch detached Scoop self-update helper")?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn launch_scoop_altair_update_and_relaunch(_prefer_pwsh7: bool) -> Result<()> {
+    anyhow::bail!("Scoop self-update handoff is only supported on Windows")
+}
+
 /// Removes leftover `altair.old.exe` and `.part` files from previous self-updates cleanly.
 pub fn cleanup_self_update_leftovers(self_update_dir: &Path) {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        for leftover in ["altair.old.exe", "altair.new.exe"] {
+        for leftover in [
+            "altair.old.exe",
+            "altair.new.exe",
+            "altair.com.old",
+            "altair-cli.exe.old",
+            "altair-elevator.exe.old",
+        ] {
             let candidate = dir.join(leftover);
             if candidate.exists() {
                 let _ = fs::remove_file(candidate);
@@ -680,6 +799,28 @@ mod tests {
         assert_eq!(
             pick_self_update_asset(&rel, true).map(|a| a.name.as_str()),
             Some("altair-v0.5.5-windows-x64-portable.zip")
+        );
+    }
+
+    #[test]
+    fn install_channel_detection_distinguishes_scoop_portable_and_setup() {
+        assert_eq!(
+            detect_altair_install_channel(
+                Path::new(r"C:\Users\demo\scoop\apps\altair\current\altair.exe"),
+                true,
+            ),
+            AltairInstallChannel::Scoop
+        );
+        assert_eq!(
+            detect_altair_install_channel(Path::new(r"D:\PortableApps\Altair\altair.exe"), true,),
+            AltairInstallChannel::PortableZip
+        );
+        assert_eq!(
+            detect_altair_install_channel(
+                Path::new(r"C:\Program Files\Altair App Store\altair.exe"),
+                false,
+            ),
+            AltairInstallChannel::InnoSetup
         );
     }
 }

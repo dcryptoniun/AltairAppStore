@@ -32,7 +32,7 @@ pub fn render_app_detail(
     };
 
     let installed = state.find_installed_for_app(&app);
-    let installed_key = installed.map(|i| i.winget_id.clone().unwrap_or_else(|| i.id.clone()));
+    let installed_key = installed.map(|i| i.effective_package_id().to_string());
     let skipped_versions = installed_key
         .as_deref()
         .map(|k| state.skipped_versions_for_key(k))
@@ -321,8 +321,7 @@ pub fn render_app_detail(
                                         .into_any_element()
                                 } else if let Some(inst) = installed {
                                     let has_upd = inst.has_pending_update();
-                                    let id_for_uninst =
-                                        inst.winget_id.clone().unwrap_or_else(|| inst.id.clone());
+                                    let id_for_uninst = inst.effective_package_id().to_string();
                                     let name_for_uninst = inst.name.clone();
                                     let name_for_launch = inst.name.clone();
                                     let loc_for_launch = inst.install_location.clone();

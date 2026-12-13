@@ -612,7 +612,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
             v_flex()
                 .gap_1p5()
                 .children(filtered.into_iter().take(visible_count).map(|app| {
-                    let key = app.winget_id.as_deref().unwrap_or(&app.id);
+                    let key = app.effective_package_id();
                     let selected = state.selected_library_ids.contains(key);
                     let active_task = if has_active_queue {
                         state.active_task_for_installed(app)
@@ -732,7 +732,7 @@ fn render_library_row(
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
-    let key = app.winget_id.clone().unwrap_or_else(|| app.id.clone());
+    let key = app.effective_package_id().to_string();
     let inst_for_title = app.clone();
     let inst_for_btn = app.clone();
     let v_sel = view.clone();
@@ -886,7 +886,7 @@ fn render_library_row(
                                     } else {
                                         &app.installed_version
                                     };
-                                    let id_str = app.winget_id.as_deref().unwrap_or(&app.id);
+                                    let id_str = app.effective_package_id();
                                     if has_upd {
                                         let avail_v =
                                             app.available_version.as_deref().unwrap_or("—");
