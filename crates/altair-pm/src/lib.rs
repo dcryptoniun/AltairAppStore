@@ -79,10 +79,10 @@ pub use windows_startup::{
 };
 pub use winget::{
     WingetPinEntry, WingetProvider, WingetSearchHit, classify_winget_status, extract_mb_downloaded,
-    extract_url_host, format_winget_error_message, parse_winget_installer_url,
-    parse_winget_list_table, parse_winget_pin_table, parse_winget_search_table,
-    parse_winget_upgrade_table, parse_winget_versions_table, read_msi_failure_detail,
-    run_install_hook, winget_hresult_hint,
+    extract_url_host, format_winget_error_message, is_clean_upgrade_error,
+    parse_winget_installer_url, parse_winget_list_table, parse_winget_pin_table,
+    parse_winget_search_table, parse_winget_upgrade_table, parse_winget_versions_table,
+    read_msi_failure_detail, run_install_hook, winget_hresult_hint,
 };
 
 use altair_core::{CatalogApp, InstallScope, InstalledApp};

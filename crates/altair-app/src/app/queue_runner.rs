@@ -988,10 +988,8 @@ impl AltairApp {
         let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
             return;
         };
-        let is_tech_mismatch = task.error.as_deref().is_some_and(|e| {
-            e.to_ascii_lowercase()
-                .contains("install technology is different")
-        });
+        let is_tech_mismatch =
+            altair_pm::is_clean_upgrade_error(task.error.as_deref(), &task.package_id);
         let inst = self.state.find_installed_by_package_id(&task.package_id);
         let detected_scope = inst.and_then(|a| a.install_scope);
         let is_elevated = altair_pm::is_running_elevated();
@@ -1612,7 +1610,7 @@ impl AltairApp {
                                                 &package_id,
                                                 effective_scope_override,
                                                 force_allusers,
-                                                effective_interactive,
+                                                false,
                                                 prog_tx.clone(),
                                             )
                                             .await?
@@ -1893,7 +1891,8 @@ fn build_elevated_command_spec(
         }
         _ => {
             let err_lower = task.error.as_deref().unwrap_or("").to_ascii_lowercase();
-            let is_tech_mismatch = err_lower.contains("install technology is different");
+            let is_tech_mismatch =
+                altair_pm::is_clean_upgrade_error(task.error.as_deref(), &task.package_id);
             if task.kind == QueueTaskKind::Update && is_tech_mismatch {
                 let uninstall_args = WingetProvider::build_uninstall_args(&task.package_id);
                 let install_args = WingetProvider::build_install_args(&req);

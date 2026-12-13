@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Non-English Windows WinGet Inventory & Update Detection (`altair-pm/src/winget.rs`, `app/sync_tasks.rs` — fixes #33):** Rewrote `parse_fixed_width_table` with UTF-8 character-offset column calculation, localized header dictionaries across Windows display languages (e.g. Spanish `Nombre / Id / Versión / Disponible / Origen`, French `ID`, German, Portuguese, Russian, CJK), multi-section `winget upgrade` sub-table parsing, language-agnostic prose/footer filtering, structural column-gap fallback, and `tracing::warn!` inventory failure logging.
+- **WinGet Upgrade Denied (`0x8A150114` / `-1978334956`) & Upgrade Flag Fix (`altair-pm/src/winget.rs`, `app/queue_runner.rs`, `views/queue.rs` — fixes #32):** Added `0x8A150114` (`UpgradeBehavior: deny`) diagnostics and `is_clean_upgrade_error` recovery (`Clean Upgrade` for general apps, and dedicated Chocolatey CLI + Pin/Ignore guidance for `Chocolatey.Chocolatey`), and fixed `upgrade_with_options` mistakenly forwarding `interactive` to `--uninstall-previous`.
+- **Live Carriage-Return (`\r`) Streaming for Large WinGet Downloads (`altair-pm/src/winget.rs` — helps #26):** Streamed non-elevated `winget` download progress and logs on every `\r` or `\n` boundary (`read_cr_or_lf_chunk`) and supported comma decimal separators in `parse_size_mb` so multi-hundred-MB installers show live progress & terminal logs instead of appearing stuck.
+
 ## [0.5.6] - 2026-12-11
 
 ### Added

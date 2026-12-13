@@ -1319,9 +1319,15 @@ impl AltairApp {
             if use_winget {
                 let wg = WingetProvider::new();
                 if wg.is_available().await {
-                    extra_installed.extend(wg.list_installed().await.unwrap_or_default());
+                    match wg.list_installed().await {
+                        Ok(apps) => extra_installed.extend(apps),
+                        Err(err) => tracing::warn!(error = %err, "winget list failed during inventory refresh"),
+                    }
                     if online {
-                        all_upds.extend(wg.list_updates().await.unwrap_or_default());
+                        match wg.list_updates().await {
+                            Ok(upds) => all_upds.extend(upds),
+                            Err(err) => tracing::warn!(error = %err, "winget upgrade failed during inventory refresh"),
+                        }
                     }
                 }
             }

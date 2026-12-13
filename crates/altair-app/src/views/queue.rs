@@ -476,9 +476,11 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                         let v_admin = view.clone();
                                                         let show_admin = can_elevate
                                                             && task.status == QueueTaskStatus::Failed;
-                                                        let is_tech_mismatch = is_tech_mismatch_error(
-                                                            task.error.as_deref(),
-                                                        );
+                                                        let is_tech_mismatch =
+                                                            altair_pm::is_clean_upgrade_error(
+                                                                task.error.as_deref(),
+                                                                &task.package_id,
+                                                            );
                                                         this.child(
                                                             Button::new(SharedString::from(format!(
                                                                 "q-retry-{tid}"
@@ -593,8 +595,10 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                     )
                                 })
                                 .when_some(task.error.as_ref(), |this, err| {
-                                    let is_tech_mismatch =
-                                        is_tech_mismatch_error(Some(err.as_str()));
+                                    let is_tech_mismatch = altair_pm::is_clean_upgrade_error(
+                                        Some(err.as_str()),
+                                        &task.package_id,
+                                    );
                                     this.child(
                                         v_flex()
                                             .gap_1()
@@ -773,11 +777,4 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
     };
 
     sticky_page_with_footer(header, body, footer, cx)
-}
-
-fn is_tech_mismatch_error(err: Option<&str>) -> bool {
-    err.is_some_and(|e| {
-        e.to_ascii_lowercase()
-            .contains("install technology is different")
-    })
 }
