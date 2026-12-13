@@ -39,12 +39,12 @@ pub(super) fn render_updates_guards_tab(
     let v_chk = view.clone();
 
     v_flex().gap_4().w_full().child(settings_section(
-        "Auto-Updates, Scheduler & Smart Guards",
+        &state.t("settings-updates-section"),
         v_flex()
             .gap_3()
             .child(toggle_row(
                 "upd-auto-on-detect",
-                "Automatically update apps as soon as updates are detected",
+                &state.t("settings-auto-update-detect"),
                 s.is_auto_update_enabled(),
                 Some("On by default. Queues non-running updates automatically as soon as detected (respects Smart Guards, pinned/ignored apps, and Skip self-updating)."),
                 cx,
@@ -76,16 +76,29 @@ pub(super) fn render_updates_guards_tab(
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(field_label("Update Policy", cx))
+                    .child(field_label(&state.t("settings-update-policy-label"), cx))
                     .children(
                         [
-                            ("Manual Only", UpdateMode::Manual, "Never check or upgrade apps automatically"),
-                            ("Notify Me", UpdateMode::Notify, "Alert when updates are available without auto-installing"),
-                            ("Silent Auto-Update", UpdateMode::SilentAuto, "Automatically upgrade non-running apps as soon as updates are detected"),
+                            (
+                                state.t("settings-policy-manual"),
+                                UpdateMode::Manual,
+                                "Never check or upgrade apps automatically",
+                            ),
+                            (
+                                state.t("settings-policy-notify"),
+                                UpdateMode::Notify,
+                                "Alert when updates are available without auto-installing",
+                            ),
+                            (
+                                state.t("settings-policy-silent"),
+                                UpdateMode::SilentAuto,
+                                "Automatically upgrade non-running apps as soon as updates are detected",
+                            ),
                         ]
                         .into_iter()
                         .map(|(lbl, mode, hint)| {
                             let v = view.clone();
+                            let audit_lbl = lbl.clone();
                             let active = match mode {
                                 UpdateMode::Manual => s.update_mode == UpdateMode::Manual,
                                 UpdateMode::Notify => {
@@ -95,19 +108,20 @@ pub(super) fn render_updates_guards_tab(
                                 UpdateMode::SilentAuto => s.is_auto_update_enabled(),
                             };
                             filter_chip_with_hint(
-                                &format!("upd-mode-{lbl}"),
-                                lbl,
+                                &format!("upd-mode-{mode:?}"),
+                                &lbl,
                                 active,
                                 None,
                                 Some(hint),
                                 cx,
                                 move |_, cx| {
+                                    let al = audit_lbl.clone();
                                     v.update(cx, |app, cx| {
                                         app.state.settings.update_mode = mode;
                                         app.state.settings.auto_update_on_detection =
                                             mode == UpdateMode::SilentAuto;
                                         app.state.save_settings();
-                                        app.audit_setting_change("Update Policy", lbl);
+                                        app.audit_setting_change("Update Policy", &al);
                                         if mode == UpdateMode::SilentAuto {
                                             app.maybe_apply_auto_update_policy(cx);
                                         }
@@ -123,7 +137,7 @@ pub(super) fn render_updates_guards_tab(
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(field_label("Check Schedule", cx))
+                    .child(field_label(&state.t("settings-check-schedule-label"), cx))
                     .children(
                         [
                             UpdateSchedule::OnStartup,
@@ -162,7 +176,7 @@ pub(super) fn render_updates_guards_tab(
             )
             .child(toggle_row(
                 "upd-bg-sched",
-                "Enable Windows Task Scheduler background update checks (runs headless even when Altair is closed)",
+                &state.t("settings-bg-scheduler"),
                 s.background_scheduler_enabled,
                 Some("Creates a Windows Task Scheduler job using --background-check"),
                 cx,
@@ -178,7 +192,7 @@ pub(super) fn render_updates_guards_tab(
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(field_label("Altair Self-Update", cx))
+                    .child(field_label(&state.t("settings-self-update-label"), cx))
                     .children(
                         [
                             SelfUpdateMode::AutoDownloadPrompt,
@@ -215,19 +229,20 @@ pub(super) fn render_updates_guards_tab(
                             .outline()
                             .xsmall()
                             .icon(IconName::RefreshCw)
-                            .label("Check Altair Update")
-                            .tooltip("Query GitHub Releases now and open Changelog")
+                            .label(state.t("settings-btn-check-altair"))
+                            .tooltip("Query GitHub Releases now and open About / Release Changelog")
                             .on_click(move |_, _, cx| {
                                 v_chk2.update(cx, |app, cx| {
+                                    app.state.about_changelog_expanded = true;
                                     app.check_for_self_update(true, cx);
-                                    app.navigate(Screen::Changelog, cx);
+                                    app.navigate(Screen::About, cx);
                                 });
                             })
                     }),
             )
             .child(toggle_row(
                 "gd-gaming",
-                "Pause updates while Gaming / Fullscreen app active",
+                &state.t("settings-guard-gaming"),
                 s.pause_on_gaming_fullscreen,
                 Some("Prevents background downloads or installer interruptions during fullscreen games"),
                 cx,
@@ -249,7 +264,7 @@ pub(super) fn render_updates_guards_tab(
             ))
             .child(toggle_row(
                 "gd-metered",
-                "Pause on Metered / Hotspot Wi-Fi",
+                &state.t("settings-guard-metered"),
                 s.pause_on_metered_network,
                 Some("Skip automatic updates on metered Windows network connections"),
                 cx,
@@ -271,7 +286,7 @@ pub(super) fn render_updates_guards_tab(
             ))
             .child(toggle_row(
                 "gd-battery",
-                "Pause on Battery Saver (<30%)",
+                &state.t("settings-guard-battery"),
                 s.pause_on_low_battery,
                 Some("Preserve laptop battery by deferring background upgrades"),
                 cx,
@@ -293,7 +308,13 @@ pub(super) fn render_updates_guards_tab(
             ))
             .child(toggle_row(
                 "gd-quiet",
-                &format!("Quiet Hours ({}–{})", s.quiet_hours_start, s.quiet_hours_end),
+                &state.tf(
+                    "settings-guard-quiet",
+                    &[
+                        ("start", altair_core::FluentValue::from(s.quiet_hours_start.as_str())),
+                        ("end", altair_core::FluentValue::from(s.quiet_hours_end.as_str())),
+                    ],
+                ),
                 s.quiet_hours_enabled,
                 Some("Pause silent auto-updates during configured Quiet Hours"),
                 cx,
@@ -318,7 +339,7 @@ pub(super) fn render_updates_guards_tab(
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(field_label("Quiet Window", cx))
+                    .child(field_label(&state.t("settings-quiet-window-label"), cx))
                     .children(
                         [
                             ("23:00", "08:00", "Night (23:00–08:00)"),
@@ -354,7 +375,7 @@ pub(super) fn render_updates_guards_tab(
             )
             .child(toggle_row(
                 "gd-auto-elev",
-                "Auto-Elevate Admin-Required Packages (Single & Batch UAC)",
+                &state.t("settings-auto-elevate"),
                 s.auto_elevate_admin_packages,
                 Some("Prompt once up front for Machine-scope / Chocolatey updates & installs instead of failing and retrying manually"),
                 cx,
@@ -375,7 +396,7 @@ pub(super) fn render_updates_guards_tab(
             ))
             .child(toggle_row(
                 "gd-self",
-                "Skip self-updating apps during update checks & auto-updates (Discord, VS Code, Chrome)",
+                &state.t("settings-skip-self-updaters"),
                 s.auto_ignore_self_updaters,
                 Some("Avoid redundant WinGet upgrades on apps that update themselves"),
                 cx,
@@ -450,7 +471,7 @@ pub(super) fn render_updates_guards_tab(
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::RefreshCw)
-                                    .label("Re-check Now")
+                                    .label(state.t("settings-recheck-now"))
                                     .tooltip("Re-evaluate battery, network, fullscreen, and process state")
                                     .on_click(move |_, _, cx| {
                                         v_chk.update(cx, |app, cx| {
@@ -463,7 +484,7 @@ pub(super) fn render_updates_guards_tab(
         cx,
     ))
     .child(settings_section(
-        "Ignored Updates & Skipped Versions",
+        &state.t("settings-ignored-section"),
         crate::views::updates::render_suppressed_updates_card(state, "set", view.clone(), cx),
         cx,
     ))

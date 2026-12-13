@@ -848,7 +848,14 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
         None
     };
 
-    sticky_page_with_footer(header, body, footer, cx)
+    sticky_page_with_footer(
+        "scroll-queue",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        footer,
+        cx,
+    )
 }
 
 fn format_task_elapsed(task: &QueueTask) -> String {

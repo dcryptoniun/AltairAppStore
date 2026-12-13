@@ -57,26 +57,30 @@ pub fn render_settings(
                                     b.child(dev_build_badge("set-dev-badge", cx))
                                 }),
                         )
-                        .child(
+                        .child({
+                            let cfg_path = state.paths.config_path().display().to_string();
+                            let stored_text = if state.paths.is_portable {
+                                state.tf(
+                                    "settings-stored-portable",
+                                    &[("path", altair_core::FluentValue::from(cfg_path.as_str()))],
+                                )
+                            } else {
+                                state.tf(
+                                    "settings-stored-at",
+                                    &[("path", altair_core::FluentValue::from(cfg_path.as_str()))],
+                                )
+                            };
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "Stored at {}{}",
-                                    state.paths.config_path().display(),
-                                    if state.paths.is_portable {
-                                        " (Portable Mode)"
-                                    } else {
-                                        ""
-                                    }
-                                )),
-                        ),
+                                .child(stored_text)
+                        }),
                 )
                 .child(badge_pill(
-                    if is_debug_build() {
-                        "Profile: Debug Isolated"
+                    &if is_debug_build() {
+                        state.t("settings-profile-debug")
                     } else {
-                        "Profile: Release"
+                        state.t("settings-profile-release")
                     },
                     if is_debug_build() {
                         cx.theme().warning
@@ -139,6 +143,8 @@ pub fn render_settings(
     };
 
     sticky_page(
+        "scroll-settings",
+        reduced,
         header,
         animate_fade(format!("set-pane-{active_tab:?}"), reduced, tab_body),
         cx,

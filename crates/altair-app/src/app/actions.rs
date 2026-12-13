@@ -9,7 +9,10 @@ impl AltairApp {
     }
 
     pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
-        if matches!(next, Screen::Changelog) && self.state.remote_changelog.is_none() {
+        if matches!(next, Screen::About)
+            && self.state.about_changelog_expanded
+            && self.state.remote_changelog.is_none()
+        {
             self.refresh_remote_changelog(cx);
         }
         if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {

@@ -27,10 +27,9 @@ pub enum Screen {
     Updates,
     Queue,
     Logs,
-    Changelog,
     Settings,
     Support,
-    Sponsor,
+    About,
 }
 
 /// Rich active-queue summary shown directly inside the TitleBar instead of an overlapping floating overlay.
@@ -375,6 +374,8 @@ pub struct AltairState {
     // Altair self-updater, catalog sync & smooth in-app toasts
     pub self_update: SelfUpdateStatus,
     pub remote_changelog: Option<String>,
+    pub about_changelog_expanded: bool,
+    pub about_libraries_expanded: bool,
     pub syncing_remote_catalog: bool,
     pub synthesized_detail_apps: HashMap<String, CatalogApp>,
     pub screen_anim_gen: u64,
@@ -637,6 +638,8 @@ impl AltairState {
             cli_install_dir: String::new(),
             self_update: SelfUpdateStatus::Idle,
             remote_changelog: None,
+            about_changelog_expanded: true,
+            about_libraries_expanded: false,
             syncing_remote_catalog: false,
             synthesized_detail_apps: HashMap::new(),
             screen_anim_gen: 1,

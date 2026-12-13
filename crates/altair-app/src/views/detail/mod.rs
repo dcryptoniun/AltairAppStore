@@ -639,5 +639,12 @@ pub fn render_app_detail(
         )
         .child(render_detail_tab_body(state, &app, view, cx));
 
-    sticky_page(header, body, cx).into_any_element()
+    sticky_page(
+        "scroll-detail",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
+    .into_any_element()
 }

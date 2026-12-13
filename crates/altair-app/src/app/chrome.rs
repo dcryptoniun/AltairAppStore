@@ -183,12 +183,6 @@ impl AltairApp {
                 SidebarGroup::new(self.state.t("nav-section-app")).child(
                     AltairSidebarMenu::new()
                         .child(nav_item(
-                            self.state.t("nav-changelog"),
-                            IconName::Sparkles,
-                            Screen::Changelog,
-                            self.state.has_ready_self_update_badge(),
-                        ))
-                        .child(nav_item(
                             self.state.t("nav-settings"),
                             IconName::Settings,
                             Screen::Settings,
@@ -201,10 +195,10 @@ impl AltairApp {
                             None,
                         ))
                         .child(nav_item(
-                            self.state.t("nav-sponsor"),
-                            IconName::Heart,
-                            Screen::Sponsor,
-                            None,
+                            self.state.t("nav-about"),
+                            IconName::Info,
+                            Screen::About,
+                            self.state.has_ready_self_update_badge(),
                         )),
                 ),
             )
@@ -297,7 +291,7 @@ impl AltairApp {
                                         .tooltip("Support open-source Altair App Store development")
                                         .on_click(move |_, _, cx| {
                                             v_sup.update(cx, |app, cx| {
-                                                app.navigate(Screen::Sponsor, cx);
+                                                app.navigate(Screen::About, cx);
                                             });
                                         }),
                                 ),
@@ -492,7 +486,7 @@ impl AltairApp {
         view: &Entity<Self>,
         cx: &App,
     ) -> Option<AnyElement> {
-        if self.state.screen == Screen::Changelog {
+        if self.state.screen == Screen::About {
             return None;
         }
         let SelfUpdateStatus::ReadyToInstall { release, .. } = &self.state.self_update else {
@@ -529,7 +523,8 @@ impl AltairApp {
                             .label("Changelog")
                             .on_click(move |_, _, cx| {
                                 v_chg.update(cx, |app, cx| {
-                                    app.navigate(Screen::Changelog, cx);
+                                    app.state.about_changelog_expanded = true;
+                                    app.navigate(Screen::About, cx);
                                 });
                             }),
                     )

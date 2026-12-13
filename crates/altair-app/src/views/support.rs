@@ -192,7 +192,13 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 ),
         );
 
-    sticky_page(header, body, cx)
+    sticky_page(
+        "scroll-support",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

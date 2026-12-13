@@ -691,7 +691,13 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 })
         });
 
-    sticky_page(header, body, cx)
+    sticky_page(
+        "scroll-library",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
 }
 
 fn lib_filter_chip(

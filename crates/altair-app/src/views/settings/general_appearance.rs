@@ -181,7 +181,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Github)
-                                .label("Help Translate")
+                                .label(state.t("settings-help-translate"))
                                 .tooltip("Open translation submission guide on GitHub")
                                 .on_click(|_, _, cx| {
                                     cx.open_url(
@@ -193,12 +193,12 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
             cx,
         ))
         .child(settings_section(
-            "Startup, Tray & Notifications",
+            &state.t("settings-startup-section"),
             v_flex()
                 .gap_3()
                 .child(toggle_row(
                     "sys-autostart",
-                    "Auto-start Altair when signing in to Windows",
+                    &state.t("settings-autostart"),
                     s.launch_at_login,
                     Some("Register Windows sign-in Run entry for the current profile"),
                     cx,
@@ -214,26 +214,36 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label("Startup Mode", cx))
+                        .child(field_label(&state.t("settings-startup-mode"), cx))
                         .children(
                             [
-                                ("Start in Window", false, "Open main window immediately on launch"),
-                                ("Start Minimized to Tray", true, "Boot silently in the System Tray until clicked"),
+                                (
+                                    state.t("settings-start-window"),
+                                    false,
+                                    "Open main window immediately on launch",
+                                ),
+                                (
+                                    state.t("settings-start-tray"),
+                                    true,
+                                    "Boot silently in the System Tray until clicked",
+                                ),
                             ]
                             .into_iter()
                             .map(|(lbl, minimized, hint)| {
                                 let v = view.clone();
+                                let audit_lbl = lbl.clone();
                                 filter_chip_with_hint(
                                     &format!("sys-start-min-{minimized}"),
-                                    lbl,
+                                    &lbl,
                                     s.start_minimized_to_tray == minimized,
                                     None,
                                     Some(hint),
                                     cx,
                                     move |_, cx| {
+                                        let al = audit_lbl.clone();
                                         v.update(cx, |app, cx| {
                                             app.set_start_minimized(minimized, cx);
-                                            app.audit_setting_change("Startup Mode", lbl);
+                                            app.audit_setting_change("Startup Mode", &al);
                                         });
                                     },
                                 )
@@ -242,7 +252,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 )
                 .child(toggle_row(
                     "sys-close-tray",
-                    "Minimize to System Tray when closing window (×)",
+                    &state.t("settings-close-tray"),
                     s.minimize_to_tray_on_close,
                     Some("Keep Altair running in the background tray when closing the window"),
                     cx,
@@ -263,7 +273,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "sys-tray-badges",
-                    "Show Status Indicator Dots on System Tray Icon",
+                    &state.t("settings-tray-dots"),
                     s.show_tray_status_badges,
                     Some("Draw colored circle indicators on the tray icon for updates, active installs, pauses, or errors"),
                     cx,
@@ -285,7 +295,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "sys-toasts",
-                    "Enable Desktop & In-App Notifications",
+                    &state.t("settings-enable-toasts"),
                     s.toast_notifications,
                     Some("Show in-app overlay toasts when open, or Windows notifications when hidden"),
                     cx,
@@ -309,7 +319,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label("Toast Placement", cx))
+                        .child(field_label(&state.t("settings-toast-placement"), cx))
                         .children(NotificationPlacement::all().into_iter().map(|pl| {
                             let v = view.clone();
                             filter_chip_with_hint(
@@ -332,7 +342,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label("Toast Duration", cx))
+                        .child(field_label(&state.t("settings-toast-duration"), cx))
                         .children([3u8, 5, 8, 12].into_iter().map(|secs| {
                             let v = view.clone();
                             filter_chip_with_hint(
@@ -358,37 +368,45 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label("Top Banner Timer", cx))
+                        .child(field_label(&state.t("settings-banner-timer"), cx))
                         .children(
-                            [(4u8, "4s"), (6, "6s"), (8, "8s"), (12, "12s"), (0, "Manual Only")]
-                                .into_iter()
-                                .map(|(secs, lbl)| {
-                                    let v = view.clone();
-                                    let active = if secs == 0 {
-                                        s.status_banner_duration_secs == 0
-                                    } else {
-                                        s.sanitized_status_banner_duration() == Some(u64::from(secs))
-                                    };
-                                    filter_chip_with_hint(
-                                        &format!("ban-dur-{secs}"),
-                                        lbl,
-                                        active,
-                                        None,
-                                        Some("Auto-dismiss timer for the top status banner with visual countdown"),
-                                        cx,
-                                        move |_, cx| {
-                                            v.update(cx, |app, cx| {
-                                                app.state.settings.status_banner_duration_secs = secs;
-                                                app.state.save_settings();
-                                                app.audit_setting_change("Top Banner Timer", lbl);
-                                                app.set_status_banner(
-                                                    format!("Top status banner timer set to {lbl}."),
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
-                                }),
+                            [
+                                (4u8, "4s".to_string()),
+                                (6, "6s".to_string()),
+                                (8, "8s".to_string()),
+                                (12, "12s".to_string()),
+                                (0, state.t("settings-manual-only")),
+                            ]
+                            .into_iter()
+                            .map(|(secs, lbl)| {
+                                let v = view.clone();
+                                let audit_lbl = lbl.clone();
+                                let active = if secs == 0 {
+                                    s.status_banner_duration_secs == 0
+                                } else {
+                                    s.sanitized_status_banner_duration() == Some(u64::from(secs))
+                                };
+                                filter_chip_with_hint(
+                                    &format!("ban-dur-{secs}"),
+                                    &lbl,
+                                    active,
+                                    None,
+                                    Some("Auto-dismiss timer for the top status banner with visual countdown"),
+                                    cx,
+                                    move |_, cx| {
+                                        let al = audit_lbl.clone();
+                                        v.update(cx, |app, cx| {
+                                            app.state.settings.status_banner_duration_secs = secs;
+                                            app.state.save_settings();
+                                            app.audit_setting_change("Top Banner Timer", &al);
+                                            app.set_status_banner(
+                                                format!("Top status banner timer set to {al}."),
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                            }),
                         ),
                 )
                 .child(
@@ -408,10 +426,10 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                         .gap_1p5()
                                         .flex_wrap()
                                         .child(badge_pill(
-                                            if startup_registered {
-                                                "Windows Startup: Registered"
+                                            &if startup_registered {
+                                                state.t("settings-startup-registered")
                                             } else {
-                                                "Windows Startup: Not Registered"
+                                                state.t("settings-startup-not-registered")
                                             },
                                             if startup_registered {
                                                 cx.theme().accent
@@ -425,10 +443,10 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                             },
                                         ))
                                         .child(badge_pill(
-                                            if is_elevated {
-                                                "Privileges: Administrator (UIPI active)"
+                                            &if is_elevated {
+                                                state.t("settings-priv-admin")
                                             } else {
-                                                "Privileges: Standard User"
+                                                state.t("settings-priv-user")
                                             },
                                             if is_elevated {
                                                 cx.theme().warning
@@ -460,7 +478,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                     .outline()
                                                     .xsmall()
                                                     .icon(IconName::ShieldCheck)
-                                                    .label("Relaunch as Admin")
+                                                    .label(state.t("settings-relaunch-admin"))
                                                     .tooltip("Restart Altair with full Windows Administrator privileges")
                                                     .on_click(move |_, window, cx| {
                                                         v_elev.update(cx, |app, cx| {
@@ -474,7 +492,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                 .outline()
                                                 .xsmall()
                                                 .icon(IconName::Bell)
-                                                .label("Test Notification")
+                                                .label(state.t("settings-test-notification"))
                                                 .tooltip("Preview both the top countdown banner and floating toast")
                                                 .on_click(move |_, _, cx| {
                                                     v_test.update(cx, |app, cx| {
@@ -490,7 +508,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                             Button::new("sys-hide-tray")
                                                 .ghost()
                                                 .xsmall()
-                                                .label("Hide to Tray")
+                                                .label(state.t("settings-hide-tray"))
                                                 .tooltip("Hide main window cleanly into the Windows System Tray")
                                                 .on_click(move |_, window, cx| {
                                                     v_hide.update(cx, |app, _cx| {
@@ -503,7 +521,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                 .danger()
                                                 .ghost()
                                                 .xsmall()
-                                                .label("Quit Altair")
+                                                .label(state.t("settings-quit-altair"))
                                                 .tooltip("Shut down Altair completely (including System Tray)")
                                                 .on_click(move |_, _, cx| {
                                                     v_quit.update(cx, |app, cx| {
@@ -517,12 +535,12 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
             cx,
         ))
         .child(settings_section(
-            "Catalog & Storefront Display",
+            &state.t("settings-storefront-section"),
             v_flex()
                 .gap_3()
                 .child(toggle_row(
                     "gen-show-installed-discover",
-                    "Show installed apps on Discover",
+                    &state.t("settings-show-installed-discover"),
                     s.show_installed_on_discover,
                     Some("Include already-installed apps inside Discover storefront rails"),
                     cx,
@@ -543,7 +561,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "gen-show-installed-browse",
-                    "Show installed apps on Browse",
+                    &state.t("settings-show-installed-browse"),
                     s.show_installed_on_browse,
                     Some("Include already-installed apps in Browse category and search grids"),
                     cx,
@@ -565,7 +583,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "gen-skip-self-updaters",
-                    "Skip self-updating apps during update checks & auto-updates (Discord, VS Code, Chrome)",
+                    &state.t("settings-skip-self-updaters"),
                     s.auto_ignore_self_updaters,
                     Some("Hide and skip apps that manage their own updates automatically"),
                     cx,
@@ -598,7 +616,7 @@ pub(super) fn render_appearance_tab(
     let s = &state.settings;
 
     v_flex().gap_4().w_full().child(settings_section(
-        "Appearance, Colors & Motion",
+        &state.t("settings-appearance-section"),
         v_flex()
             .gap_3()
             .child(
@@ -612,7 +630,7 @@ pub(super) fn render_appearance_tab(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Built-in & Custom .toml Themes"),
+                                    .child(state.t("settings-themes-label")),
                             )
                             .child({
                                 let v_imp_thm = view.clone();
@@ -620,7 +638,7 @@ pub(super) fn render_appearance_tab(
                                     .outline()
                                     .xsmall()
                                     .icon(IconName::Upload)
-                                    .label("Import .toml Theme")
+                                    .label(state.t("settings-import-theme"))
                                     .tooltip("Import a custom .toml color theme into Altair")
                                     .on_click(move |_, window, cx| {
                                         v_imp_thm.update(cx, |app, cx| {
@@ -657,19 +675,19 @@ pub(super) fn render_appearance_tab(
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(field_label("Window Backdrop", cx))
+                    .child(field_label(&state.t("settings-backdrop-label"), cx))
                     .children(
                         [
-                            ("Mica (Win11)", BackdropMode::Mica),
-                            ("Acrylic", BackdropMode::Acrylic),
-                            ("Solid", BackdropMode::Solid),
+                            (state.t("settings-backdrop-mica"), BackdropMode::Mica),
+                            (state.t("settings-backdrop-acrylic"), BackdropMode::Acrylic),
+                            (state.t("settings-backdrop-solid"), BackdropMode::Solid),
                         ]
                         .into_iter()
                         .map(|(lbl, mode)| {
                             let v = view.clone();
                             filter_chip_with_hint(
-                                &format!("bd-{lbl}"),
-                                lbl,
+                                &format!("bd-{mode:?}"),
+                                &lbl,
                                 s.backdrop == mode,
                                 None,
                                 Some("Switch window surface translucency style"),
@@ -685,28 +703,33 @@ pub(super) fn render_appearance_tab(
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(field_label("Card Density", cx))
+                    .child(field_label(&state.t("settings-density-label"), cx))
                     .children(
                         [
-                            ("Compact", CardDensity::Compact),
-                            ("Comfortable", CardDensity::Comfortable),
-                            ("Spacious", CardDensity::Spacious),
+                            (state.t("settings-density-compact"), CardDensity::Compact),
+                            (
+                                state.t("settings-density-comfortable"),
+                                CardDensity::Comfortable,
+                            ),
+                            (state.t("settings-density-spacious"), CardDensity::Spacious),
                         ]
                         .into_iter()
                         .map(|(lbl, d)| {
                             let v = view.clone();
+                            let audit_lbl = lbl.clone();
                             filter_chip_with_hint(
-                                &format!("dens-{lbl}"),
-                                lbl,
+                                &format!("dens-{d:?}"),
+                                &lbl,
                                 s.card_density == d,
                                 None,
                                 Some("Adjust card & row spacing across Browse and Library"),
                                 cx,
                                 move |_, cx| {
+                                    let al = audit_lbl.clone();
                                     v.update(cx, |app, cx| {
                                         app.state.settings.card_density = d;
                                         app.state.save_settings();
-                                        app.audit_setting_change("Card Density", lbl);
+                                        app.audit_setting_change("Card Density", &al);
                                         cx.notify();
                                     });
                                 },
@@ -719,7 +742,7 @@ pub(super) fn render_appearance_tab(
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(field_label("Top Search Bar", cx))
+                    .child(field_label(&state.t("settings-search-width-label"), cx))
                     .children(
                         [
                             SearchBarWidth::Compact,
@@ -756,7 +779,7 @@ pub(super) fn render_appearance_tab(
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(field_label("UI Font Scale", cx))
+                    .child(field_label(&state.t("settings-font-scale-label"), cx))
                     .children(
                         [
                             ("90%", 0.90_f32),
@@ -789,12 +812,12 @@ pub(super) fn render_appearance_tab(
                             .gap_2()
                             .items_center()
                             .flex_wrap()
-                            .child(field_label("Custom Accent", cx))
+                            .child(field_label(&state.t("settings-accent-label"), cx))
                             .child({
                                 let v_def = view.clone();
                                 filter_chip_with_hint(
                                     "acc-default",
-                                    "Theme Default",
+                                    &state.t("settings-accent-default"),
                                     s.custom_accent_hex.is_none() && !s.sync_windows_accent,
                                     None,
                                     Some("Use the active theme's built-in primary accent color"),
@@ -894,7 +917,7 @@ pub(super) fn render_appearance_tab(
                                 Button::new("set-apply-accent-hex")
                                     .outline()
                                     .xsmall()
-                                    .label("Apply Hex")
+                                    .label(state.t("settings-accent-apply"))
                                     .tooltip("Apply custom #RRGGBB hex accent with auto-contrast")
                                     .on_click(move |_, window, cx| {
                                         v_hex.update(cx, |app, cx| {
@@ -906,7 +929,7 @@ pub(super) fn render_appearance_tab(
             )
             .child(toggle_row(
                 "set-reduced-motion",
-                "Reduced Motion (disable transition effects)",
+                &state.t("settings-reduced-motion"),
                 s.reduced_motion,
                 Some("Turn off screen entrance and overlay animations"),
                 cx,
@@ -927,7 +950,7 @@ pub(super) fn render_appearance_tab(
             ))
             .child(toggle_row(
                 "set-os-motion",
-                "Respect Windows Visual Effects 'Animation effects' preference",
+                &state.t("settings-os-motion"),
                 s.respect_os_reduced_motion,
                 Some("Automatically follow Windows accessibility animation settings"),
                 cx,
@@ -947,7 +970,7 @@ pub(super) fn render_appearance_tab(
                         div()
                             .text_xs()
                             .text_color(cx.theme().foreground)
-                            .child("Sync Primary Accent with Windows Personalization"),
+                            .child(state.t("settings-sync-win-accent")),
                     )
                     .child(
                         Switch::new("set-win-accent")
@@ -965,7 +988,7 @@ pub(super) fn render_appearance_tab(
             )
             .child(toggle_row(
                 "set-fetch-icons",
-                "Automatically fetch & cache real app icons",
+                &state.t("settings-fetch-icons"),
                 s.auto_fetch_icons,
                 Some("Download curated app PNG icons locally for fast rendering"),
                 cx,
@@ -989,7 +1012,7 @@ pub(super) fn render_appearance_tab(
             ))
             .child(toggle_row(
                 "set-fetch-shots",
-                "Automatically fetch & cache app screenshots on Detail view",
+                &state.t("settings-fetch-shots"),
                 s.auto_fetch_screenshots,
                 Some("Lazily cache GitHub/website previews when opening App Detail"),
                 cx,

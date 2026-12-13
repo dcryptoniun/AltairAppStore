@@ -1,18 +1,22 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, animate_pop_in, badge_pill, filter_chip_with_hint, loading_banner,
-    render_app_card_with_selection, sticky_page,
+    CardAction, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
+    loading_banner, render_app_card_with_selection, sticky_page_viewport,
 };
-use crate::state::AltairState;
 use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex, v_virtual_list,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::rc::Rc;
 
 /// Screen 2: Categories & Browse with FTS5 search, multi-filter chips, and WinGet raw index toggle.
-pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let state = &app_root.state;
     let compact = state.settings.card_density == CardDensity::Compact;
     let title = state
         .browse_category
@@ -479,58 +483,134 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                 )
                 .into_any_element()
     } else {
+        let base_row_h: f32 = if compact { 156.0 } else { 174.0 };
+        let row_count = state.browse_results.len().div_ceil(3);
+        let item_sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
+            (0..row_count)
+                .map(|row_idx| {
+                    let start = row_idx * 3;
+                    let end = (start + 3).min(state.browse_results.len());
+                    let has_active = state.browse_results[start..end]
+                        .iter()
+                        .any(|app| state.active_task_for_app(app).is_some());
+                    let h = if has_active {
+                        base_row_h + 16.0
+                    } else {
+                        base_row_h
+                    };
+                    size(px(1.0), px(h))
+                })
+                .collect(),
+        );
+        let scroll_handle = app_root.browse_scroll_handle.clone();
+        let wheel_handle = scroll_handle.base_handle().clone();
+        let reduced_motion = state.effective_reduced_motion();
+
         div()
-            .grid()
-            .grid_cols(3)
-            .gap_3()
-            .children(state.browse_results.iter().map(|app| {
-                let installed = state.find_installed_for_app(app);
-                let active_task = state.active_task_for_app(app);
-                let is_selected = state.selected_catalog_slugs.contains(&app.slug);
-                let slug_sel = app.slug.clone();
-                let slug_open = app.slug.clone();
-                let slug_act = app.slug.clone();
-                let v_sel = view.clone();
-                let v_open = view.clone();
-                let v_act = view.clone();
-                render_app_card_with_selection(
-                    "browse",
-                    app,
-                    state.icon_paths.get(&app.slug).map(|p| p.as_path()),
-                    installed,
-                    active_task,
-                    compact,
-                    is_selected,
-                    move |_, cx| {
-                        let s = slug_sel.clone();
-                        v_sel.update(cx, |this, cx| {
-                            if !this.state.selected_catalog_slugs.remove(&s) {
-                                this.state.selected_catalog_slugs.insert(s);
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                v_virtual_list(
+                    view.clone(),
+                    "browse-vlist",
+                    item_sizes,
+                    move |app_view, range, window, cx| {
+                        let view_ent = cx.entity();
+                        let state = &app_view.state;
+                        let compact_row = state.settings.card_density == CardDensity::Compact;
+                        let results = &state.browse_results;
+                        let mut rows = Vec::with_capacity(range.len());
+
+                        for row_idx in range {
+                            let start = row_idx * 3;
+                            if start >= results.len() {
+                                break;
                             }
-                            cx.notify();
-                        });
-                    },
-                    cx,
-                    move |_, cx| {
-                        let s = slug_open.clone();
-                        v_open.update(cx, |this, cx| this.open_app_detail(&s, cx));
-                    },
-                    move |action, window, cx| {
-                        let s = slug_act.clone();
-                        v_act.update(cx, |this, cx| match action {
-                            CardAction::OpenDetail => this.open_app_detail(&s, cx),
-                            CardAction::Install => {
-                                this.enqueue_install_by_slug(&s, false, false, window, cx)
-                            }
-                            CardAction::Update => this.enqueue_upgrade_by_slug(&s, window, cx),
-                        });
+                            let end = (start + 3).min(results.len());
+                            let cards: Vec<AnyElement> = results[start..end]
+                                .iter()
+                                .map(|app| {
+                                    let installed = state.find_installed_for_app(app);
+                                    let active_task = state.active_task_for_app(app);
+                                    let is_selected =
+                                        state.selected_catalog_slugs.contains(&app.slug);
+                                    let slug_sel = app.slug.clone();
+                                    let slug_open = app.slug.clone();
+                                    let slug_act = app.slug.clone();
+                                    let v_sel = view_ent.clone();
+                                    let v_open = view_ent.clone();
+                                    let v_act = view_ent.clone();
+                                    render_app_card_with_selection(
+                                        "browse",
+                                        app,
+                                        state.icon_paths.get(&app.slug).map(|p| p.as_path()),
+                                        installed,
+                                        active_task,
+                                        compact_row,
+                                        is_selected,
+                                        move |_, cx| {
+                                            let s = slug_sel.clone();
+                                            v_sel.update(cx, |this, cx| {
+                                                if !this.state.selected_catalog_slugs.remove(&s) {
+                                                    this.state.selected_catalog_slugs.insert(s);
+                                                }
+                                                cx.notify();
+                                            });
+                                        },
+                                        cx,
+                                        move |_, cx| {
+                                            let s = slug_open.clone();
+                                            v_open.update(cx, |this, cx| {
+                                                this.open_app_detail(&s, cx)
+                                            });
+                                        },
+                                        move |action, window, cx| {
+                                            let s = slug_act.clone();
+                                            v_act.update(cx, |this, cx| match action {
+                                                CardAction::OpenDetail => {
+                                                    this.open_app_detail(&s, cx)
+                                                }
+                                                CardAction::Install => this
+                                                    .enqueue_install_by_slug(
+                                                        &s, false, false, window, cx,
+                                                    ),
+                                                CardAction::Update => {
+                                                    this.enqueue_upgrade_by_slug(&s, window, cx)
+                                                }
+                                            });
+                                        },
+                                    )
+                                    .into_any_element()
+                                })
+                                .collect();
+
+                            let row_el = div()
+                                .id(SharedString::from(format!("browse-row-{row_idx}")))
+                                .w_full()
+                                .pb_3()
+                                .child(div().grid().grid_cols(3).gap_3().children(cards));
+
+                            rows.push(attach_smooth_scroll(
+                                row_el,
+                                "browse-smooth-scroll",
+                                wheel_handle.clone(),
+                                reduced_motion,
+                                window,
+                                cx,
+                            ));
+                        }
+                        rows
                     },
                 )
-            }))
+                .track_scroll(&scroll_handle),
+            )
+            .vertical_scrollbar(&scroll_handle)
             .into_any_element()
     };
 
-    sticky_page(header, body, cx)
+    sticky_page_viewport(header, body, cx)
 }
 
 fn render_source_cycle_chip(

@@ -318,5 +318,11 @@ pub fn render_startup_section(
             .into_any_element()
     };
 
-    sticky_page(header, body, cx)
+    sticky_page(
+        "scroll-startup",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
 }

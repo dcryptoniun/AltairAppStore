@@ -548,7 +548,13 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             cx,
         ));
 
-    sticky_page(header, body, cx)
+    sticky_page(
+        "scroll-discover",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

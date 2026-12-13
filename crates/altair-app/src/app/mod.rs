@@ -78,6 +78,7 @@ pub struct AltairApp {
     pub accent_hex_input: Entity<InputState>,
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
+    pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
@@ -389,6 +390,7 @@ impl AltairApp {
             accent_hex_input,
             catalog_url_input,
             audit_search_input,
+            browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
@@ -839,7 +841,7 @@ impl Render for AltairApp {
                                             Screen::Browse => (
                                                 format!("scr-browse-{anim_gen}"),
                                                 views::browse::render_browse(
-                                                    &self.state,
+                                                    self,
                                                     view.clone(),
                                                     cx,
                                                 )
@@ -901,15 +903,6 @@ impl Render for AltairApp {
                                                 views::logs::render_logs(self, view.clone(), cx)
                                                     .into_any_element(),
                                             ),
-                                            Screen::Changelog => (
-                                                format!("scr-changelog-{anim_gen}"),
-                                                views::changelog::render_changelog(
-                                                    &self.state,
-                                                    view.clone(),
-                                                    cx,
-                                                )
-                                                .into_any_element(),
-                                            ),
                                             Screen::Settings => (
                                                 format!("scr-settings-{anim_gen}"),
                                                 views::settings::render_settings(
@@ -928,10 +921,14 @@ impl Render for AltairApp {
                                                 )
                                                 .into_any_element(),
                                             ),
-                                            Screen::Sponsor => (
-                                                format!("scr-sponsor-{anim_gen}"),
-                                                views::sponsor::render_sponsor(cx)
-                                                    .into_any_element(),
+                                            Screen::About => (
+                                                format!("scr-about-{anim_gen}"),
+                                                views::about::render_about(
+                                                    &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
                                             ),
                                         };
                                         div().flex_1().min_h_0().w_full().child(animate_enter(

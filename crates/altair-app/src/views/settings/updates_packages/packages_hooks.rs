@@ -23,75 +23,118 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
         .iter()
         .any(|d| d.kind == PackageManagerKind::PowerShell7 && d.installed);
     let scan_providers = &state.scan_report.providers;
+    let v_scan = view.clone();
+    let v_logs = view.clone();
 
     v_flex()
         .gap_4()
         .w_full()
-        .when(!scan_providers.is_empty(), |this| {
-            let v_scan = view.clone();
-            let v_logs = view.clone();
-            let v_rep = view.clone();
-            this.child(settings_section(
-                "Provider Scan Health",
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Live inventory & update scan status per backend so partial failures are never mistaken for zero updates."),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1p5()
-                                    .child(
-                                        Button::new("health-recheck")
-                                            .outline()
-                                            .xsmall()
-                                            .icon(IconName::RefreshCw)
-                                            .loading(state.scanning_inventory)
-                                            .label("Rescan Now")
-                                            .on_click(move |_, _, cx| {
-                                                v_scan.update(cx, |app, cx| {
-                                                    app.refresh_installed_inventory(true, cx);
-                                                });
-                                            }),
-                                    )
-                                    .when(state.scan_report.has_failures(), |b| {
-                                        b.child(
-                                            Button::new("health-repair")
-                                                .outline()
-                                                .xsmall()
-                                                .icon(IconName::RotateCcw)
-                                                .label("Repair WinGet")
-                                                .on_click(move |_, _, cx| {
-                                                    v_rep.update(cx, |app, cx| {
-                                                        app.repair_winget_sources(cx);
-                                                    });
-                                                }),
-                                        )
-                                    })
-                                    .child(
-                                        Button::new("health-logs")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::ScrollText)
-                                            .label("Open Logs")
-                                            .on_click(move |_, _, cx| {
-                                                v_logs.update(cx, |app, cx| {
-                                                    app.navigate(crate::state::Screen::Logs, cx);
-                                                });
-                                            }),
-                                    ),
-                            ),
-                    )
-                    .child(
+        .child(settings_section(
+            &state.t("settings-providers-deps-section"),
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(state.t("settings-providers-deps-subtitle")),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .flex_wrap()
+                                .child(
+                                    Button::new("health-recheck")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .loading(state.scanning_inventory)
+                                        .label(state.t("settings-btn-rescan-inventory"))
+                                        .tooltip("Refresh inventory & live provider scan health now")
+                                        .on_click(move |_, _, cx| {
+                                            v_scan.update(cx, |app, cx| {
+                                                app.refresh_installed_inventory(true, cx);
+                                            });
+                                        }),
+                                )
+                                .child({
+                                    let v_repair = view.clone();
+                                    Button::new("deps-repair-winget")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RotateCcw)
+                                        .loading(state.repairing_winget_sources)
+                                        .label(if state.repairing_winget_sources {
+                                            state.t("settings-btn-repairing")
+                                        } else {
+                                            state.t("settings-btn-repair-winget")
+                                        })
+                                        .tooltip("Reset and update WinGet package sources (requires Admin UAC)")
+                                        .on_click(move |_, _, cx| {
+                                            v_repair.update(cx, |app, cx| {
+                                                app.repair_winget_sources(cx);
+                                            });
+                                        })
+                                })
+                                .child({
+                                    let v_pins = view.clone();
+                                    Button::new("deps-sync-pins")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::Bookmark)
+                                        .loading(state.syncing_winget_pins)
+                                        .label(if state.syncing_winget_pins {
+                                            state.t("settings-btn-syncing")
+                                        } else {
+                                            state.t("settings-btn-sync-pins")
+                                        })
+                                        .tooltip("Import packages pinned in 'winget pin list' into Altair")
+                                        .on_click(move |_, _, cx| {
+                                            v_pins.update(cx, |app, cx| {
+                                                app.sync_winget_pins(cx);
+                                            });
+                                        })
+                                })
+                                .child(
+                                    Button::new("deps-recheck")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .loading(state.checking_pm_deps)
+                                        .label(if state.checking_pm_deps {
+                                            state.t("settings-btn-checking")
+                                        } else {
+                                            state.t("settings-btn-check-deps")
+                                        })
+                                        .tooltip("Scan WinGet, PowerShell, Scoop, Chocolatey, and Git installation & versions")
+                                        .on_click(move |_, _, cx| {
+                                            v_check_deps.update(cx, |app, cx| {
+                                                app.refresh_pm_dependencies(cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("health-logs")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::ScrollText)
+                                        .label(state.t("settings-btn-open-logs"))
+                                        .on_click(move |_, _, cx| {
+                                            v_logs.update(cx, |app, cx| {
+                                                app.navigate(crate::state::Screen::Logs, cx);
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
+                .when(!scan_providers.is_empty(), |this| {
+                    this.child(
                         div()
                             .grid()
                             .grid_cols(2)
@@ -123,6 +166,8 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                     .p_2p5()
                                     .rounded(px(8.0))
                                     .bg(cx.theme().secondary)
+                                    .border_1()
+                                    .border_color(cx.theme().border.opacity(0.45))
                                     .child(
                                         v_flex()
                                             .gap_1()
@@ -163,87 +208,8 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                             ),
                                     )
                             })),
-                    ),
-                cx,
-            ))
-        })
-        .child(settings_section(
-            "System Package Manager Dependencies",
-            v_flex()
-                .gap_2p5()
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .items_center()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Altair relies on WinGet for core storefront updates, with Scoop, Chocolatey, and Git supported cleanly."),
-                        )
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .child({
-                                    let v_repair = view.clone();
-                                    Button::new("deps-repair-winget")
-                                        .outline()
-                                        .xsmall()
-                                        .icon(IconName::RotateCcw)
-                                        .loading(state.repairing_winget_sources)
-                                        .label(if state.repairing_winget_sources {
-                                            "Repairing..."
-                                        } else {
-                                            "Repair WinGet Sources"
-                                        })
-                                        .tooltip("Reset and update WinGet package sources (requires Admin UAC)")
-                                        .on_click(move |_, _, cx| {
-                                            v_repair.update(cx, |app, cx| {
-                                                app.repair_winget_sources(cx);
-                                            });
-                                        })
-                                })
-                                .child({
-                                    let v_pins = view.clone();
-                                    Button::new("deps-sync-pins")
-                                        .outline()
-                                        .xsmall()
-                                        .icon(IconName::Bookmark)
-                                        .loading(state.syncing_winget_pins)
-                                        .label(if state.syncing_winget_pins {
-                                            "Syncing..."
-                                        } else {
-                                            "Sync WinGet Pins"
-                                        })
-                                        .tooltip("Import packages pinned in 'winget pin list' into Altair")
-                                        .on_click(move |_, _, cx| {
-                                            v_pins.update(cx, |app, cx| {
-                                                app.sync_winget_pins(cx);
-                                            });
-                                        })
-                                })
-                                .child(
-                                    Button::new("deps-recheck")
-                                        .outline()
-                                        .xsmall()
-                                        .icon(IconName::RefreshCw)
-                                        .loading(state.checking_pm_deps)
-                                        .label(if state.checking_pm_deps {
-                                            "Checking..."
-                                        } else {
-                                            "Check Dependencies"
-                                        })
-                                        .tooltip("Scan WinGet, Scoop, Chocolatey, and Git installation & versions")
-                                        .on_click(move |_, _, cx| {
-                                            v_check_deps.update(cx, |app, cx| {
-                                                app.refresh_pm_dependencies(cx);
-                                            });
-                                        }),
-                                ),
-                        ),
-                )
+                    )
+                })
                 .child(if state.pm_dependencies.is_empty() {
                     div()
                         .text_xs()
@@ -530,12 +496,12 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
             cx,
         ))
         .child(settings_section(
-            "Enabled Package Sources",
+            &state.t("settings-sources-section"),
             v_flex()
                 .gap_3()
                 .child(toggle_row(
                     "pm-winget",
-                    "WinGet (Microsoft Official Source & source2.msix)",
+                    &state.t("settings-source-winget"),
                     s.enable_winget,
                     Some("Include WinGet catalog results and manage WinGet apps"),
                     cx,
@@ -556,7 +522,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "pm-scoop",
-                    "Scoop (Portable user-space apps, zero UAC)",
+                    &state.t("settings-source-scoop"),
                     s.enable_scoop,
                     Some("Support installing and updating Scoop manifests"),
                     cx,
@@ -577,7 +543,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "pm-choco",
-                    "Chocolatey (Legacy / Enterprise packages)",
+                    &state.t("settings-source-choco"),
                     s.enable_chocolatey,
                     Some("Enable Chocolatey packages as an optional source"),
                     cx,
@@ -598,7 +564,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "pm-gh",
-                    "Direct GitHub Releases (Release notes & indie FOSS)",
+                    &state.t("settings-source-github"),
                     s.enable_github_releases,
                     Some("Fetch release notes and portable GitHub release assets"),
                     cx,
@@ -620,34 +586,36 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
             cx,
         ))
         .child(settings_section(
-            "Install Defaults, Network, Cache & Hooks",
+            &state.t("settings-install-defaults-section"),
             v_flex()
                 .gap_3()
                 .child(
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(field_label("Default Scope", cx))
+                        .child(field_label(&state.t("settings-scope-label"), cx))
                         .children(
                             [
-                                ("User (No UAC when possible)", InstallScope::User),
-                                ("Machine (All Users)", InstallScope::Machine),
+                                (state.t("settings-scope-user"), InstallScope::User),
+                                (state.t("settings-scope-machine"), InstallScope::Machine),
                             ]
                             .into_iter()
                             .map(|(lbl, sc)| {
                                 let v = view.clone();
+                                let audit_lbl = lbl.clone();
                                 filter_chip_with_hint(
-                                    &format!("scope-{lbl}"),
-                                    lbl,
+                                    &format!("scope-{sc:?}"),
+                                    &lbl,
                                     s.install_scope == sc,
                                     None,
                                     Some("Default --scope passed when installing new applications"),
                                     cx,
                                     move |_, cx| {
+                                        let al = audit_lbl.clone();
                                         v.update(cx, |app, cx| {
                                             app.state.settings.install_scope = sc;
                                             app.state.save_settings();
-                                            app.audit_setting_change("Default Install Scope", lbl);
+                                            app.audit_setting_change("Default Install Scope", &al);
                                             cx.notify();
                                         });
                                     },
@@ -659,28 +627,30 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(field_label("Architecture", cx))
+                        .child(field_label(&state.t("settings-arch-label"), cx))
                         .children(
                             [
-                                ("Auto", TargetArch::Auto),
-                                ("x64", TargetArch::X64),
-                                ("arm64", TargetArch::Arm64),
+                                (state.t("settings-arch-auto"), TargetArch::Auto),
+                                ("x64".to_string(), TargetArch::X64),
+                                ("arm64".to_string(), TargetArch::Arm64),
                             ]
                             .into_iter()
                             .map(|(lbl, arch)| {
                                 let v = view.clone();
+                                let audit_lbl = lbl.clone();
                                 filter_chip_with_hint(
-                                    &format!("arch-{lbl}"),
-                                    lbl,
+                                    &format!("arch-{arch:?}"),
+                                    &lbl,
                                     s.target_arch == arch,
                                     None,
                                     Some("Preferred installer CPU architecture"),
                                     cx,
                                     move |_, cx| {
+                                        let al = audit_lbl.clone();
                                         v.update(cx, |app, cx| {
                                             app.state.settings.target_arch = arch;
                                             app.state.save_settings();
-                                            app.audit_setting_change("Target Architecture", lbl);
+                                            app.audit_setting_change("Target Architecture", &al);
                                             cx.notify();
                                         });
                                     },
@@ -690,7 +660,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 )
                 .child(toggle_row(
                     "inst-portable",
-                    "Prefer Portable (Scoop) when available",
+                    &state.t("settings-prefer-scoop"),
                     s.prefer_portable_scoop,
                     Some("Favor zero-install portable builds whenever offered"),
                     cx,
@@ -711,7 +681,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "inst-no-desktop",
-                    "Do not add Desktop shortcuts after install",
+                    &state.t("settings-no-desktop-lnk"),
                     s.no_desktop_shortcut,
                     Some("Automatically suppress newly created .lnk/.url icons added to User or Public Desktop"),
                     cx,
@@ -732,7 +702,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "inst-no-startmenu",
-                    "Do not add Start Menu shortcuts after install",
+                    &state.t("settings-no-startmenu-lnk"),
                     s.no_start_menu_shortcuts,
                     Some("Suppress newly created Start Menu program shortcuts added by installers"),
                     cx,
@@ -753,7 +723,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "inst-interactive",
-                    "Run installers interactively by default",
+                    &state.t("settings-interactive-installs"),
                     s.default_interactive_installs,
                     Some("Pass --interactive instead of --silent when installing apps (can be overridden per app)"),
                     cx,
@@ -774,7 +744,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "inst-skip-hash",
-                    "Skip SHA-256 hash verification for custom/direct assets",
+                    &state.t("settings-skip-hash"),
                     s.default_skip_hash_check,
                     Some("Not recommended — disables checksum failure blocks unless overridden per app"),
                     cx,
@@ -795,7 +765,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "inst-clean",
-                    "Offer Clean Uninstall Leftover Scan after uninstalling",
+                    &state.t("settings-clean-uninstall"),
                     s.clean_uninstall_scan,
                     Some("Scan AppData/ProgramData folders for leftovers after uninstalling an app"),
                     cx,
@@ -819,7 +789,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label("Parallel Queue", cx))
+                        .child(field_label(&state.t("settings-parallel-queue-label"), cx))
                         .children([1u8, 2, 3, 4, 5].into_iter().map(|n| {
                             let v = view.clone();
                             filter_chip_with_hint(
@@ -846,7 +816,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 .outline()
                                 .xsmall()
                                 .icon(IconName::Trash)
-                                .label("Clear Cache")
+                                .label(state.t("settings-btn-clear-cache"))
                                 .tooltip("Delete cached app icons, screenshots, and temp download files")
                                 .on_click(move |_, window, cx| {
                                     v_clr.update(cx, |app, cx| app.clear_app_cache(window, cx));
@@ -858,7 +828,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label("Cache Limit", cx))
+                        .child(field_label(&state.t("settings-cache-limit-label"), cx))
                         .children([256u32, 512, 1024, 2048].into_iter().map(|mb| {
                             let v = view.clone();
                             filter_chip_with_hint(
@@ -882,13 +852,13 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(field_label("HTTP Proxy URL", cx))
+                        .child(field_label(&state.t("settings-proxy-label"), cx))
                         .child(div().flex_1().child(Input::new(&app_root.proxy_url_input).cleanable(true)))
                         .child(
                             Button::new("set-apply-proxy")
                                 .outline()
                                 .xsmall()
-                                .label("Apply Proxy")
+                                .label(state.t("settings-btn-apply-proxy"))
                                 .tooltip("Route Altair HTTP downloads and API checks via this proxy")
                                 .on_click(move |_, window, cx| {
                                     v_prx.update(cx, |app, cx| app.apply_proxy_setting(window, cx));
@@ -901,7 +871,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label("Catalog Feed URL", cx))
+                        .child(field_label(&state.t("settings-catalog-url-label"), cx))
                         .child(
                             div()
                                 .flex_1()
@@ -914,9 +884,9 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 .xsmall()
                                 .icon(IconName::RefreshCw)
                                 .label(if state.syncing_remote_catalog {
-                                    "Checking..."
+                                    state.t("settings-btn-checking")
                                 } else {
-                                    "Check Catalog Updates"
+                                    state.t("settings-btn-check-catalog")
                                 })
                                 .tooltip("Check & apply remote .zst catalog updates without updating Altair")
                                 .on_click(move |_, _, cx| {
@@ -928,7 +898,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 })
                 .child(toggle_row(
                     "inst-pwsh7",
-                    "Prefer PowerShell 7 (pwsh.exe) for Elevated Runners & Hooks",
+                    &state.t("settings-prefer-pwsh7"),
                     s.prefer_pwsh7,
                     Some("Use installed PowerShell 7.x automatically for faster UAC execution and UTF-8 logging, with automatic 5.1 fallback"),
                     cx,
@@ -949,7 +919,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "cat-auto-sync",
-                    "Auto-Sync External Remote Catalog (altair-catalog) on Startup",
+                    &state.t("settings-auto-sync-catalog"),
                     s.auto_sync_remote_catalog,
                     Some("Automatically check dcryptoniun/altair-catalog for nightly SHA-256 verified catalog updates"),
                     cx,
@@ -970,7 +940,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                 ))
                 .child(toggle_row(
                     "inst-hooks-enable",
-                    "Enable Pre/Post-Install PowerShell Hooks (runs on Install & Update)",
+                    &state.t("settings-enable-hooks"),
                     s.enable_install_hooks,
                     Some("Execute custom PowerShell commands before or after package operations"),
                     cx,
@@ -1007,7 +977,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                     Button::new("set-save-hooks")
                                         .outline()
                                         .xsmall()
-                                        .label("Save Install Hooks")
+                                        .label(state.t("settings-btn-save-hooks"))
                                         .tooltip("Persist pre/post PowerShell hooks")
                                         .on_click(move |_, window, cx| {
                                             v_hk.update(cx, |app, cx| {

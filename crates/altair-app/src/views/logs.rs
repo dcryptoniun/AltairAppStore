@@ -296,7 +296,13 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
             .into_any_element()
     };
 
-    sticky_page(header, body, cx)
+    sticky_page(
+        "scroll-logs",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
 }
 
 fn audit_filter_chip(

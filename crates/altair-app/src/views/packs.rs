@@ -314,7 +314,13 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                     )),
             );
 
-    sticky_page(header, body, cx)
+    sticky_page(
+        "scroll-packs",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
 }
 
 fn render_imported_preview(

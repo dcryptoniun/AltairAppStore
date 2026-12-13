@@ -1225,7 +1225,7 @@ impl AltairApp {
         }
     }
 
-    pub(super) fn refresh_remote_changelog(&self, cx: &mut Context<Self>) {
+    pub fn refresh_remote_changelog(&self, cx: &mut Context<Self>) {
         let http = self.state.http.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.state.runtime.spawn(async move {

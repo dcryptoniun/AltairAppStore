@@ -546,5 +546,11 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
         })
         .child(update_list);
 
-    sticky_page(header, body, cx)
+    sticky_page(
+        "scroll-updates",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
 }

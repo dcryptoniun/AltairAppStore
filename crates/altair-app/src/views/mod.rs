@@ -1,3 +1,4 @@
+pub mod about;
 pub mod browse;
 pub mod changelog;
 pub mod detail;
@@ -8,7 +9,6 @@ pub mod packs;
 pub mod palette;
 pub mod queue;
 pub mod settings;
-pub mod sponsor;
 pub mod startup;
 pub mod support;
 pub mod updates;
