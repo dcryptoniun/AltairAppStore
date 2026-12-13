@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,6 +139,156 @@ def validate_installer_script(iss_text: str) -> list[str]:
     return errors
 
 
+def parse_sha256sums(sums_text: str) -> dict[str, str]:
+    """Parses SHA256SUMS.txt lines (`<hash> [*]<filename>`) into `{filename: lowercase_sha256}`."""
+    digests: dict[str, str] = {}
+    for raw_line in sums_text.splitlines():
+        line = raw_line.lstrip("\ufeff").strip()
+        if not line:
+            continue
+        match = re.match(r"^([a-fA-F0-9]{64})\s+\*?(.+)$", line)
+        if not match:
+            raise ValueError(f"Unrecognized SHA256SUMS.txt line: '{line}'")
+        name = Path(match.group(2).strip()).name
+        digests[name] = match.group(1).lower()
+    if not digests:
+        raise ValueError("SHA256SUMS.txt contains no SHA-256 entries")
+    return digests
+
+
+def _replace_yaml_scalar(text: str, key: str, value: str, *, required: bool = True) -> str:
+    pattern = re.compile(rf"^(\s*{re.escape(key)}:\s*).*$", re.MULTILINE)
+    updated, count = pattern.subn(rf"\g<1>{value}", text)
+    if required and count == 0:
+        raise ValueError(f"Expected YAML key '{key}:' not found")
+    return updated
+
+
+def _update_winget_installer_yaml(
+    text: str, version: str, setup_sha256: str, portable_sha256: str
+) -> str:
+    tag = f"v{version}"
+    setup_url = (
+        f"https://github.com/dcryptoniun/AltairAppStore/releases/download/"
+        f"{tag}/altair-{tag}-windows-x64-setup.exe"
+    )
+    portable_url = (
+        f"https://github.com/dcryptoniun/AltairAppStore/releases/download/"
+        f"{tag}/altair-{tag}-windows-x64-portable.zip"
+    )
+    setup_sha = setup_sha256.upper()
+    portable_sha = portable_sha256.upper()
+
+    out_lines: list[str] = []
+    current_kind: str | None = None
+    updated_urls = 0
+    updated_shas = 0
+
+    for line in text.splitlines():
+        pkg_match = re.match(r"^(\s*PackageVersion:\s*).*$", line)
+        if pkg_match:
+            out_lines.append(f"{pkg_match.group(1)}{version}")
+            continue
+
+        disp_match = re.match(r"^(\s*DisplayVersion:\s*).*$", line)
+        if disp_match:
+            out_lines.append(f"{disp_match.group(1)}{version}")
+            continue
+
+        url_match = re.match(r"^(\s*InstallerUrl:\s*)(.+)$", line)
+        if url_match:
+            raw_url = url_match.group(2).strip()
+            if raw_url.endswith("-setup.exe"):
+                current_kind = "setup"
+                out_lines.append(f"{url_match.group(1)}{setup_url}")
+                updated_urls += 1
+            elif raw_url.endswith("-portable.zip"):
+                current_kind = "portable"
+                out_lines.append(f"{url_match.group(1)}{portable_url}")
+                updated_urls += 1
+            else:
+                raise ValueError(f"Unexpected WinGet InstallerUrl: '{raw_url}'")
+            continue
+
+        sha_match = re.match(r"^(\s*InstallerSha256:\s*).*$", line)
+        if sha_match:
+            if current_kind == "setup":
+                out_lines.append(f"{sha_match.group(1)}{setup_sha}")
+            elif current_kind == "portable":
+                out_lines.append(f"{sha_match.group(1)}{portable_sha}")
+            else:
+                raise ValueError("Found InstallerSha256 before a recognized InstallerUrl")
+            updated_shas += 1
+            continue
+
+        out_lines.append(line)
+
+    if updated_urls < 2 or updated_shas != updated_urls:
+        raise ValueError(
+            f"WinGet installer manifest mismatch (urls={updated_urls}, shas={updated_shas})"
+        )
+    return "\n".join(out_lines) + "\n"
+
+
+def update_packaging_manifests(
+    version: str,
+    setup_sha256: str,
+    portable_sha256: str,
+    winget_dir: Path,
+    scoop_manifest: Path,
+) -> list[Path]:
+    """Updates WinGet and Scoop packaging manifests for the given release version & SHA-256 digests."""
+    if not SEMVER_RE.match(version):
+        raise ValueError(f"Invalid SemVer version: '{version}'")
+    for label, digest in (("setup", setup_sha256), ("portable", portable_sha256)):
+        if not re.match(r"^[a-fA-F0-9]{64}$", digest):
+            raise ValueError(f"Invalid {label} SHA-256 digest: '{digest}'")
+
+    tag = f"v{version}"
+    updated_files: list[Path] = []
+
+    version_yaml = winget_dir / "Mayank.Altair.yaml"
+    new_version_yaml = _replace_yaml_scalar(
+        version_yaml.read_text(encoding="utf-8-sig"), "PackageVersion", version
+    )
+    version_yaml.write_text(new_version_yaml.rstrip() + "\n", encoding="utf-8")
+    updated_files.append(version_yaml)
+
+    locale_yaml = winget_dir / "Mayank.Altair.locale.en-US.yaml"
+    locale_text = locale_yaml.read_text(encoding="utf-8-sig")
+    locale_text = _replace_yaml_scalar(locale_text, "PackageVersion", version)
+    locale_text = _replace_yaml_scalar(
+        locale_text,
+        "ReleaseNotesUrl",
+        f"https://github.com/dcryptoniun/AltairAppStore/releases/tag/{tag}",
+    )
+    locale_yaml.write_text(locale_text.rstrip() + "\n", encoding="utf-8")
+    updated_files.append(locale_yaml)
+
+    installer_yaml = winget_dir / "Mayank.Altair.installer.yaml"
+    new_installer_yaml = _update_winget_installer_yaml(
+        installer_yaml.read_text(encoding="utf-8-sig"),
+        version,
+        setup_sha256,
+        portable_sha256,
+    )
+    installer_yaml.write_text(new_installer_yaml, encoding="utf-8")
+    updated_files.append(installer_yaml)
+
+    scoop_data = json.loads(scoop_manifest.read_text(encoding="utf-8-sig"))
+    scoop_data["version"] = version
+    arch64 = scoop_data.setdefault("architecture", {}).setdefault("64bit", {})
+    arch64["url"] = (
+        f"https://github.com/dcryptoniun/AltairAppStore/releases/download/"
+        f"{tag}/altair-{tag}-windows-x64-portable.zip"
+    )
+    arch64["hash"] = portable_sha256.lower()
+    scoop_manifest.write_text(json.dumps(scoop_data, indent=2) + "\n", encoding="utf-8")
+    updated_files.append(scoop_manifest)
+
+    return updated_files
+
+
 def write_github_output(values: dict[str, str]) -> None:
     """Writes key=value pairs to GITHUB_OUTPUT if running inside GitHub Actions."""
     output_path = os.environ.get("GITHUB_OUTPUT")
@@ -185,6 +337,16 @@ def main() -> int:
     p_changed = sub.add_parser("version-changed", help="Compare old vs new Cargo.toml versions")
     p_changed.add_argument("--old-cargo", required=True)
     p_changed.add_argument("--new-cargo", default="Cargo.toml")
+
+    p_manifests = sub.add_parser(
+        "update-manifests",
+        help="Populate WinGet & Scoop manifests from a release SHA256SUMS.txt file",
+    )
+    p_manifests.add_argument("--version", default=None, help="Release SemVer (defaults to Cargo.toml)")
+    p_manifests.add_argument("--cargo", default="Cargo.toml")
+    p_manifests.add_argument("--sums", required=True, help="Path to SHA256SUMS.txt")
+    p_manifests.add_argument("--winget-dir", default="packaging/winget")
+    p_manifests.add_argument("--scoop-manifest", default="packaging/scoop/altair.json")
 
     sub.add_parser("test", help="Run internal unit tests")
 
@@ -244,6 +406,30 @@ def main() -> int:
                 }
             )
             print(f"old={old_ver} new={new_ver} changed={changed}")
+            return 0
+
+        if args.cmd == "update-manifests":
+            version = (
+                args.version.strip()
+                if args.version
+                else extract_workspace_version(Path(args.cargo).read_text(encoding="utf-8-sig"))
+            )
+            digests = parse_sha256sums(Path(args.sums).read_text(encoding="utf-8-sig"))
+            setup_name = f"altair-v{version}-windows-x64-setup.exe"
+            portable_name = f"altair-v{version}-windows-x64-portable.zip"
+            if setup_name not in digests:
+                raise ValueError(f"Missing setup installer digest for '{setup_name}' in {args.sums}")
+            if portable_name not in digests:
+                raise ValueError(f"Missing portable archive digest for '{portable_name}' in {args.sums}")
+            modified = update_packaging_manifests(
+                version=version,
+                setup_sha256=digests[setup_name],
+                portable_sha256=digests[portable_name],
+                winget_dir=Path(args.winget_dir),
+                scoop_manifest=Path(args.scoop_manifest),
+            )
+            for path in modified:
+                print(f"Updated {path}")
             return 0
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -365,6 +551,57 @@ class ReleaseHelperTests(unittest.TestCase):
             0,
             msg=f"workspace notes failed under cp1252 stdout: {proc.stderr.decode('utf-8', errors='replace')}",
         )
+
+    def test_parse_sha256sums_and_update_manifests(self) -> None:
+        setup_sha = "a" * 64
+        portable_sha = "b" * 64
+        sums_text = (
+            f"\ufeff{setup_sha}  altair-v0.6.0-windows-x64-setup.exe\r\n"
+            f"{portable_sha} *altair-v0.6.0-windows-x64-portable.zip\r\n"
+        )
+        digests = parse_sha256sums(sums_text)
+        self.assertEqual(digests["altair-v0.6.0-windows-x64-setup.exe"], setup_sha)
+        self.assertEqual(digests["altair-v0.6.0-windows-x64-portable.zip"], portable_sha)
+
+        repo_root = Path(__file__).resolve().parents[2]
+        src_winget = repo_root / "packaging" / "winget"
+        src_scoop = repo_root / "packaging" / "scoop" / "altair.json"
+        if not src_winget.exists() or not src_scoop.exists():
+            return
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            dst_winget = tmp_root / "winget"
+            shutil.copytree(src_winget, dst_winget)
+            dst_scoop = tmp_root / "altair.json"
+            shutil.copy2(src_scoop, dst_scoop)
+
+            update_packaging_manifests(
+                version="0.6.0",
+                setup_sha256=setup_sha,
+                portable_sha256=portable_sha,
+                winget_dir=dst_winget,
+                scoop_manifest=dst_scoop,
+            )
+
+            version_text = (dst_winget / "Mayank.Altair.yaml").read_text(encoding="utf-8")
+            locale_text = (dst_winget / "Mayank.Altair.locale.en-US.yaml").read_text(encoding="utf-8")
+            installer_text = (dst_winget / "Mayank.Altair.installer.yaml").read_text(encoding="utf-8")
+            scoop_data = json.loads(dst_scoop.read_text(encoding="utf-8"))
+
+            self.assertIn("PackageVersion: 0.6.0", version_text)
+            self.assertIn("PackageVersion: 0.6.0", locale_text)
+            self.assertIn("releases/tag/v0.6.0", locale_text)
+            self.assertIn("altair-v0.6.0-windows-x64-setup.exe", installer_text)
+            self.assertIn("altair-v0.6.0-windows-x64-portable.zip", installer_text)
+            self.assertEqual(installer_text.count(f"InstallerSha256: {setup_sha.upper()}"), 2)
+            self.assertEqual(installer_text.count(f"InstallerSha256: {portable_sha.upper()}"), 1)
+            self.assertEqual(scoop_data["version"], "0.6.0")
+            self.assertEqual(scoop_data["architecture"]["64bit"]["hash"], portable_sha)
+            self.assertEqual(
+                scoop_data["autoupdate"]["architecture"]["64bit"]["url"],
+                "https://github.com/dcryptoniun/AltairAppStore/releases/download/v$version/altair-v$version-windows-x64-portable.zip",
+            )
 
 
 if __name__ == "__main__":
