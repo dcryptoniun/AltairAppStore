@@ -66,6 +66,8 @@ pub fn dev_build_badge(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 #[derive(Default)]
 struct SmoothScrollAnimState {
     target_y: Option<f32>,
+    last_step_y: Option<f32>,
+    last_frame_at: Option<std::time::Instant>,
     animating: bool,
 }
 
@@ -74,25 +76,71 @@ fn step_smooth_scroll_frame(
     state: std::rc::Rc<std::cell::RefCell<SmoothScrollAnimState>>,
     window: &mut Window,
 ) {
-    let Some(target) = state.borrow().target_y else {
-        state.borrow_mut().animating = false;
-        return;
-    };
     let max_scroll = handle.max_offset().y.as_f32().max(0.0);
-    let clamped_target = target.clamp(-max_scroll, 0.0);
+    if max_scroll <= 0.0 {
+        let mut st = state.borrow_mut();
+        st.target_y = None;
+        st.last_step_y = None;
+        st.last_frame_at = None;
+        st.animating = false;
+        return;
+    }
+
     let current = handle.offset();
     let cur_y = current.y.as_f32().clamp(-max_scroll, 0.0);
+
+    let (clamped_target, last_step_y, last_frame_at) = {
+        let st = state.borrow();
+        let Some(target) = st.target_y else {
+            drop(st);
+            state.borrow_mut().animating = false;
+            return;
+        };
+        (
+            target.clamp(-max_scroll, 0.0),
+            st.last_step_y,
+            st.last_frame_at,
+        )
+    };
+
+    // If the user dragged the scrollbar thumb or jumped elsewhere mid-glide, yield immediately.
+    if let Some(prev_y) = last_step_y
+        && (cur_y - prev_y).abs() > 3.0
+    {
+        let mut st = state.borrow_mut();
+        st.target_y = None;
+        st.last_step_y = None;
+        st.last_frame_at = None;
+        st.animating = false;
+        return;
+    }
+
+    let now = std::time::Instant::now();
+    let dt = last_frame_at
+        .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
+        .unwrap_or(1.0 / 60.0)
+        .clamp(0.001, 0.05);
+    let alpha = 1.0 - (-22.0 * dt).exp();
+
     let diff = clamped_target - cur_y;
-    if diff.abs() < 0.6 {
+    if diff.abs() < 0.5 {
         handle.set_offset(point(current.x, px(clamped_target)));
         let mut st = state.borrow_mut();
         st.target_y = None;
+        st.last_step_y = None;
+        st.last_frame_at = None;
         st.animating = false;
         window.refresh();
         return;
     }
-    let next_y = (cur_y + diff * 0.28).clamp(-max_scroll, 0.0);
+
+    let next_y = (cur_y + diff * alpha).clamp(-max_scroll, 0.0);
     handle.set_offset(point(current.x, px(next_y)));
+    {
+        let mut st = state.borrow_mut();
+        st.last_step_y = Some(next_y);
+        st.last_frame_at = Some(now);
+    }
     window.refresh();
     window.on_next_frame(move |window, _cx| {
         step_smooth_scroll_frame(handle, state, window);
@@ -117,7 +165,10 @@ pub fn attach_smooth_scroll<E: StatefulInteractiveElement>(
 
     element.on_scroll(move |event: &ScrollEvent, window, cx| {
         if reduced_motion || event.delta.precise() || event.modifiers.control {
-            smooth_state.borrow_mut().target_y = None;
+            let mut st = smooth_state.borrow_mut();
+            st.target_y = None;
+            st.last_step_y = None;
+            st.last_frame_at = None;
             return;
         }
         let delta_px = event.delta.pixel_delta(px(36.0));
@@ -134,12 +185,16 @@ pub fn attach_smooth_scroll<E: StatefulInteractiveElement>(
         let new_target = (base_y + delta_px.y.as_f32()).clamp(-max_scroll, 0.0);
         if (new_target - cur_y).abs() < 0.2 && !st.animating {
             st.target_y = None;
+            st.last_step_y = None;
+            st.last_frame_at = None;
             return;
         }
         st.target_y = Some(new_target);
         let start_loop = !st.animating;
         if start_loop {
             st.animating = true;
+            st.last_step_y = Some(cur_y);
+            st.last_frame_at = Some(std::time::Instant::now());
         }
         drop(st);
         cx.stop_propagation();
@@ -169,10 +224,13 @@ impl RenderOnce for SmoothVerticalContainer {
             .read(cx)
             .clone();
 
+        // Keep `flex_none` + `h_auto` + `min_h_full` so Taffy measures natural height and overflows `scroll_area`.
         let content = attach_smooth_scroll(
             v_flex()
                 .id((self.id.clone(), "content"))
+                .flex_none()
                 .w_full()
+                .h_auto()
                 .min_h_full()
                 .pt_4()
                 .gap_4()
@@ -195,7 +253,7 @@ impl RenderOnce for SmoothVerticalContainer {
             .child(content);
 
         div()
-            .id(self.id)
+            .id(self.id.clone())
             .relative()
             .flex_1()
             .min_h_0()
@@ -203,7 +261,11 @@ impl RenderOnce for SmoothVerticalContainer {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(scroll_area)
+            .child(gpui_kit::base::ScrollBounce::new(
+                (self.id, "bounce"),
+                &scroll_handle,
+                scroll_area,
+            ))
             .vertical_scrollbar(&scroll_handle)
     }
 }
@@ -401,7 +463,7 @@ pub fn badge_pill(label: &str, text_color: Hsla, bg_color: Hsla) -> Div {
         .child(label.to_string())
 }
 
-/// Applies a subtle fade + gentle vertical slide-in entrance transition unless reduced motion is active.
+/// Applies a crisp opacity settle on screen switches without delaying layout or blocking interaction.
 pub fn animate_enter(
     id: impl Into<SharedString>,
     reduced_motion: bool,
@@ -410,10 +472,9 @@ pub fn animate_enter(
     if reduced_motion {
         element.into_any_element()
     } else {
-        EffectTransition::new(Duration::from_millis(170))
+        EffectTransition::new(Duration::from_millis(65))
             .ease(ease_out_cubic)
-            .slide_y(px(6.0), px(0.0))
-            .fade(0.0, 1.0)
+            .fade(0.85, 1.0)
             .apply(element, id.into())
             .into_any_element()
     }

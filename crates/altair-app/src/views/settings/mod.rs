@@ -1,7 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{
-    animate_fade, badge_pill, dev_build_badge, filter_chip_with_hint, sticky_page,
-};
+use crate::components::{badge_pill, dev_build_badge, filter_chip_with_hint, sticky_page};
 use crate::state::{SettingsTab, ShortcutAction};
 use altair_core::{KeyboardShortcuts, is_debug_build};
 use gpui_kit::assets::IconName;
@@ -142,13 +140,7 @@ pub fn render_settings(
         SettingsTab::Shortcuts => render_shortcuts_tab(app_root, view, cx),
     };
 
-    sticky_page(
-        "scroll-settings",
-        reduced,
-        header,
-        animate_fade(format!("set-pane-{active_tab:?}"), reduced, tab_body),
-        cx,
-    )
+    sticky_page("scroll-settings", reduced, header, tab_body, cx)
 }
 
 pub(super) fn field_label(label: &str, cx: &App) -> Div {

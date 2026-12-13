@@ -931,11 +931,22 @@ impl Render for AltairApp {
                                                 .into_any_element(),
                                             ),
                                         };
-                                        div().flex_1().min_h_0().w_full().child(animate_enter(
-                                            anim_id,
-                                            reduced,
-                                            div().size_full().min_h_0().child(content),
-                                        ))
+                                        div()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .w_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child(animate_enter(
+                                                anim_id,
+                                                reduced,
+                                                div()
+                                                    .size_full()
+                                                    .min_h_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(content),
+                                            ))
                                     }),
                             )
                             // Smooth, configurable in-app toast overlay

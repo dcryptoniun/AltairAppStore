@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{animate_fade, badge_pill, loading_banner};
+use crate::components::{badge_pill, loading_banner};
 use crate::state::{AltairState, AppDetailTab, MediaSource};
 use crate::toasts::ToastLevel;
 use altair_core::{CatalogApp, InstalledApp, PackageSourceKind};
@@ -380,11 +380,7 @@ pub(super) fn render_detail_tab_body(
                 )),
         ),
     };
-    animate_fade(
-        format!("det-tab-{}-{:?}", app.slug, state.detail_tab),
-        state.effective_reduced_motion(),
-        tab_body,
-    )
+    tab_body.into_any_element()
 }
 
 fn source_row(
