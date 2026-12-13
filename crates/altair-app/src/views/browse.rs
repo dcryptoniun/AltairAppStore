@@ -17,7 +17,7 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
     let title = state
         .browse_category
         .map(|c| c.display_name().to_string())
-        .unwrap_or_else(|| "All Applications".to_string());
+        .unwrap_or_else(|| state.t("browse-title-all"));
 
     let v_foss = view.clone();
     let v_port = view.clone();
@@ -76,11 +76,28 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "{} matching apps ({} curated • {} total indexed)",
-                                    state.browse_results.len(),
-                                    state.catalog_stats.curated_count,
-                                    state.catalog_stats.total_count
+                                .child(state.tf(
+                                    "browse-summary",
+                                    &[
+                                        (
+                                            "matched",
+                                            altair_core::FluentValue::from(
+                                                state.browse_results.len() as i64,
+                                            ),
+                                        ),
+                                        (
+                                            "curated",
+                                            altair_core::FluentValue::from(
+                                                state.catalog_stats.curated_count as i64,
+                                            ),
+                                        ),
+                                        (
+                                            "total",
+                                            altair_core::FluentValue::from(
+                                                state.catalog_stats.total_count as i64,
+                                            ),
+                                        ),
+                                    ],
                                 )),
                         ),
                 )
@@ -94,9 +111,9 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                                 .icon(IconName::RefreshCw)
                                 .loading(state.scanning_inventory)
                                 .label(if state.scanning_inventory {
-                                    "Refreshing..."
+                                    state.t("library-rescanning")
                                 } else {
-                                    "Refresh"
+                                    state.t("action-refresh")
                                 })
                                 .tooltip("Rescan installed Windows apps & update states")
                                 .on_click(move |_, _, cx| {
@@ -112,9 +129,9 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                                 .icon(IconName::RefreshCw)
                                 .loading(state.syncing_index)
                                 .label(if state.syncing_index {
-                                    "Syncing WinGet Index..."
+                                    "Syncing WinGet Index...".to_string()
                                 } else {
-                                    "Sync WinGet Index (source2)"
+                                    state.t("browse-sync-index")
                                 })
                                 .tooltip("Download & index the full WinGet source2.msix SQLite repository")
                                 .on_click(move |_, window, cx| {
@@ -374,7 +391,15 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
 
     let body = if state.browse_results.is_empty() {
         let live_q = state.search_text.trim().to_string();
+        let has_active_filters = state.browse_category.is_some()
+            || state.filter_foss
+            || state.filter_portable
+            || state.filter_no_admin
+            || state.filter_verified
+            || state.browse_source.is_some()
+            || !live_q.is_empty();
         let v_live = view.clone();
+        let v_reset = view.clone();
         div()
                 .p_10()
                 .rounded(px(12.0))
@@ -404,22 +429,54 @@ pub fn render_browse(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> 
                             "Searches curated apps and live WinGet packages automatically. Clear restrictive filters or search live WinGet below.",
                         ),
                 )
-                .when(live_q.len() >= 2, |this| {
-                    this.child(
-                        Button::new("browse-live-search")
-                            .outline()
-                            .small()
-                            .icon(IconName::Search)
-                            .loading(state.searching_winget)
-                            .label(format!("Search WinGet for \"{live_q}\""))
-                            .on_click(move |_, _, cx| {
-                                let q = live_q.clone();
-                                v_live.update(cx, |app, cx| {
-                                    app.trigger_live_winget_search(&q, 0, cx);
-                                });
-                            }),
-                    )
-                })
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .justify_center()
+                        .when(has_active_filters, |this| {
+                            this.child(
+                                Button::new("browse-reset-filters")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::RotateCcw)
+                                    .label("Reset All Filters")
+                                    .tooltip("Clear category, search, source, and attribute filters")
+                                    .on_click(move |_, window, cx| {
+                                        v_reset.update(cx, |app, cx| {
+                                            app.state.browse_category = None;
+                                            app.state.filter_foss = false;
+                                            app.state.filter_portable = false;
+                                            app.state.filter_no_admin = false;
+                                            app.state.filter_verified = false;
+                                            app.state.browse_source = None;
+                                            app.state.search_text.clear();
+                                            app.search_input.update(cx, |inp, cx| {
+                                                inp.set_value("", window, cx);
+                                            });
+                                            app.state.refresh_browse_results();
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
+                        .when(live_q.len() >= 2, |this| {
+                            this.child(
+                                Button::new("browse-live-search")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Search)
+                                    .loading(state.searching_winget)
+                                    .label(format!("Search WinGet for \"{live_q}\""))
+                                    .on_click(move |_, _, cx| {
+                                        let q = live_q.clone();
+                                        v_live.update(cx, |app, cx| {
+                                            app.trigger_live_winget_search(&q, 0, cx);
+                                        });
+                                    }),
+                            )
+                        }),
+                )
                 .into_any_element()
     } else {
         div()

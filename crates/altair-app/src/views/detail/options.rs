@@ -282,6 +282,10 @@ pub(super) fn render_detail_options_panel(
                         }),
                 )
                 .when(!is_installed && !versions.is_empty(), |b| {
+                    let total_versions = versions.len();
+                    let show_all_vers = state.detail_versions_show_all;
+                    let ver_limit = if show_all_vers { total_versions } else { 10 };
+                    let v_more_vers = view.clone();
                     b.child(
                         h_flex()
                             .gap_1p5()
@@ -300,7 +304,7 @@ pub(super) fn render_detail_options_panel(
                                     });
                                 },
                             ))
-                            .children(versions.into_iter().take(10).map(|ver| {
+                            .children(versions.into_iter().take(ver_limit).map(|ver| {
                                 let v_pick = view.clone();
                                 let ver_click = ver.clone();
                                 let active =
@@ -319,7 +323,26 @@ pub(super) fn render_detail_options_panel(
                                         });
                                     },
                                 )
-                            })),
+                            }))
+                            .when(total_versions > 10, |this| {
+                                this.child(
+                                    Button::new("det-ver-toggle-all")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(if show_all_vers {
+                                            "Show Top 10".to_string()
+                                        } else {
+                                            format!("All {total_versions} versions")
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            v_more_vers.update(cx, |this, cx| {
+                                                this.state.detail_versions_show_all =
+                                                    !this.state.detail_versions_show_all;
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                            }),
                     )
                 })
                 .child(

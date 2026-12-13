@@ -79,3 +79,39 @@ settings-language-auto = Automatique (système : { $resolved })
 settings-language-hint = Utilise les traductions Fluent (.ftl) avec repli automatique en anglais. Déposez vos fichiers .ftl dans %LocalAppData% pour tester directement.
 settings-language-open-folder = Ouvrir le dossier des langues
 settings-language-reload = Recharger les traductions
+
+
+## Bibliothèque
+library-title = Applications installées
+library-summary = { $shown } affichées ({ $total } détectées sur ce PC)
+library-rescan = Actualiser l'inventaire
+library-rescanning = Actualisation...
+library-export-bundle = Exporter le pack
+library-show-all = Tout afficher ({ $count })
+library-collapse = Réduire aux 150 premières
+library-cleanup-title = Assistant de nettoyage — { $count } dossier(s) restant(s) pour { $app } ({ $mb } Mo au total)
+
+## File d'activité
+queue-title = File d'activité et journaux
+queue-subtitle = Suivi des installations en direct, terminal épinglé et nettoyage automatique.
+queue-empty = La file est vide. Installez ou mettez à jour une app pour suivre sa progression ici.
+queue-clear-completed = Effacer terminées
+queue-copy-diag = Copier le diagnostic
+queue-terminal-title = FLUX TERMINAL EN DIRECT
+
+## Démarrage Windows
+startup-title = Applications au démarrage
+startup-rescan = Réanalyser le démarrage
+
+## Journaux d'audit
+logs-title = Journaux d'audit et historique
+logs-export = Exporter le journal
+logs-clear = Vider l'historique
+logs-empty = Aucun événement ne correspond au filtre choisi.
+
+## Packs, Assistance et Nouveautés
+packs-title = Packs de démarrage et sélections perso
+packs-subtitle = Créez vos propres packs d'apps, partagez des fichiers .toml ou installez tout en un clic.
+support-title = Aide, bugs et suggestions
+support-subtitle = Un souci ou une idée pour Altair ? Ouvrez un ticket sur GitHub : chaque retour est lu attentivement.
+changelog-title = Mise à jour d'Altair et nouveautés

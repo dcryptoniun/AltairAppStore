@@ -14,7 +14,7 @@ use gpui_kit::*;
 pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let state = &app_root.state;
     let query = state.audit_search.trim().to_ascii_lowercase();
-    let filtered: Vec<_> = state
+    let all_filtered: Vec<_> = state
         .audit_logs
         .iter()
         .filter(|e| state.audit_filter.matches(e.category, e.level))
@@ -26,8 +26,16 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                     .as_deref()
                     .is_some_and(|t| t.to_ascii_lowercase().contains(&query))
         })
-        .take(300)
         .collect();
+    let total_filtered = all_filtered.len();
+    let show_all = state.logs_show_all;
+    let visible_count = if show_all {
+        total_filtered
+    } else {
+        total_filtered.min(300)
+    };
+    let filtered: Vec<_> = all_filtered.into_iter().take(visible_count).collect();
+    let v_show_all = view.clone();
 
     let v_export = view.clone();
     let v_clear = view.clone();
@@ -49,7 +57,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                                 .text_xl()
                                 .font_bold()
                                 .text_color(cx.theme().foreground)
-                                .child("Audit Logs & History"),
+                                .child(state.t("logs-title")),
                         )
                         .child(
                             div()
@@ -70,7 +78,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                                 .outline()
                                 .small()
                                 .icon(IconName::Download)
-                                .label("Export Log")
+                                .label(state.t("logs-export"))
                                 .tooltip("Save audit log history to a .txt or .jsonl file")
                                 .on_click(move |_, window, cx| {
                                     v_export.update(cx, |app, cx| app.export_audit_logs(window, cx));
@@ -82,7 +90,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                                 .ghost()
                                 .small()
                                 .icon(IconName::Trash)
-                                .label("Clear History")
+                                .label(state.t("logs-clear"))
                                 .tooltip("Clear persistent audit history on disk")
                                 .on_click(move |_, _, cx| {
                                     v_clear.update(cx, |app, cx| app.clear_audit_logs(cx));
@@ -158,7 +166,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
             .border_color(cx.theme().border)
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child("No audit log events match the selected filter.")
+            .child(state.t("logs-empty"))
             .into_any_element()
     } else {
         v_flex()
@@ -246,6 +254,45 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                         ),
                 )
             }))
+            .when(total_filtered > 300, |this| {
+                this.child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .px_4()
+                        .py_2p5()
+                        .mt_1()
+                        .rounded(px(10.0))
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "Showing {visible_count} of {total_filtered} matching audit events"
+                                )),
+                        )
+                        .child(
+                            Button::new("logs-toggle-show-all")
+                                .outline()
+                                .xsmall()
+                                .label(if show_all {
+                                    "Collapse to Latest 300".to_string()
+                                } else {
+                                    format!("Show All ({total_filtered})")
+                                })
+                                .tooltip("Toggle showing all matching audit log entries")
+                                .on_click(move |_, _, cx| {
+                                    v_show_all.update(cx, |app, cx| {
+                                        app.state.logs_show_all = !app.state.logs_show_all;
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                )
+            })
             .into_any_element()
     };
 

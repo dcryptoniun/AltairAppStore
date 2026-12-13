@@ -123,7 +123,7 @@ pub fn render_changelog(state: &AltairState, view: Entity<AltairApp>, cx: &App) 
                                                 .text_xl()
                                                 .font_bold()
                                                 .text_color(cx.theme().foreground)
-                                                .child("Altair Self-Update & Changelog"),
+                                                .child(state.t("changelog-title")),
                                         )
                                         .child(
                                             div()

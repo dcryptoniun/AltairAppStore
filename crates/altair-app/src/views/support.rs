@@ -48,7 +48,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .text_2xl()
                                         .font_bold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Help, Issues & Feature Requests"),
+                                        .child(state.t("support-title")),
                                 ),
                         ),
                 )
@@ -57,7 +57,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .max_w(px(720.0))
-                        .child("Found a bug, installer hiccup, or have an idea to make Altair better? Open a structured ticket directly on GitHub—every report is read and tracked."),
+                        .child(state.t("support-subtitle")),
                 ),
         );
 

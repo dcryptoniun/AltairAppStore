@@ -297,6 +297,7 @@ pub struct AltairState {
     pub available_versions: HashMap<String, Vec<String>>,
     pub loading_versions: Option<String>,
     pub detail_options_open: bool,
+    pub detail_versions_show_all: bool,
     pub selected_install_version: Option<String>,
     pub expanded_update_notes: HashSet<String>,
     pub update_release_notes: HashMap<String, String>,
@@ -313,6 +314,7 @@ pub struct AltairState {
     pub custom_packs: Vec<AltairBundle>,
     pub imported_pack_preview: Option<AltairBundle>,
     pub pack_builder_open: bool,
+    pub pack_picker_show_all: bool,
     pub pack_draft_id: Option<String>,
     pub pack_draft_apps: Vec<BundleAppEntry>,
     pub pack_builder_query: String,
@@ -363,6 +365,7 @@ pub struct AltairState {
     pub next_audit_id: u64,
     pub audit_filter: AuditLogFilter,
     pub audit_search: String,
+    pub logs_show_all: bool,
     pub pm_dependencies: Vec<altair_pm::PackageManagerStatus>,
     pub checking_pm_deps: bool,
     pub installing_pm_dep: Option<altair_pm::PackageManagerKind>,
@@ -388,7 +391,8 @@ pub struct AltairState {
 
 /// Builds a shared `reqwest::Client`, honoring optional user HTTP(S)/SOCKS proxy configuration.
 pub fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder().user_agent("Altair-App-Store/0.3");
+    let mut builder = reqwest::Client::builder()
+        .user_agent(concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")));
     if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty())
         && let Ok(proxy) = reqwest::Proxy::all(raw)
     {
@@ -561,6 +565,7 @@ impl AltairState {
             available_versions: HashMap::new(),
             loading_versions: None,
             detail_options_open: false,
+            detail_versions_show_all: false,
             selected_install_version: None,
             expanded_update_notes: HashSet::new(),
             update_release_notes: HashMap::new(),
@@ -575,6 +580,7 @@ impl AltairState {
             custom_packs,
             imported_pack_preview: None,
             pack_builder_open: false,
+            pack_picker_show_all: false,
             pack_draft_id: None,
             pack_draft_apps: Vec::new(),
             pack_builder_query: String::new(),
@@ -623,6 +629,7 @@ impl AltairState {
             next_audit_id,
             audit_filter: AuditLogFilter::All,
             audit_search: String::new(),
+            logs_show_all: false,
             pm_dependencies: Vec::new(),
             checking_pm_deps: false,
             installing_pm_dep: None,

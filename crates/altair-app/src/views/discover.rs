@@ -192,10 +192,22 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "{} curated apps • {} installed on PC",
-                                    state.catalog_stats.curated_count,
-                                    state.installed.len()
+                                .child(state.tf(
+                                    "discover-stats",
+                                    &[
+                                        (
+                                            "curated",
+                                            altair_core::FluentValue::from(
+                                                state.catalog_stats.curated_count as i64,
+                                            ),
+                                        ),
+                                        (
+                                            "installed",
+                                            altair_core::FluentValue::from(
+                                                state.installed.len() as i64
+                                            ),
+                                        ),
+                                    ],
                                 )),
                         )
                         .when(pending_updates > 0, |this| {
@@ -204,7 +216,13 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                     .outline()
                                     .xsmall()
                                     .icon(IconName::ArrowUp)
-                                    .label(format!("{pending_updates} update(s) ready"))
+                                    .label(state.tf(
+                                        "discover-updates-pill",
+                                        &[(
+                                            "count",
+                                            altair_core::FluentValue::from(pending_updates as i64),
+                                        )],
+                                    ))
                                     .tooltip("Jump to Updates & Auto-Update Center")
                                     .on_click(move |_, _, cx| {
                                         v_go_upd.update(cx, |app, cx| {
@@ -221,9 +239,9 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         .icon(IconName::RefreshCw)
                         .loading(state.scanning_inventory)
                         .label(if state.scanning_inventory {
-                            "Refreshing..."
+                            state.t("library-rescanning")
                         } else {
-                            "Refresh"
+                            state.t("action-refresh")
                         })
                         .tooltip("Rescan installed Windows apps & check updates (F5)")
                         .on_click(move |_, _, cx| {

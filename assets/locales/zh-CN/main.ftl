@@ -79,3 +79,39 @@ settings-language-auto = 跟随系统 ({ $resolved })
 settings-language-hint = 采用 Fluent (.ftl) 本地化文件，缺失词条会自动回退为英文。将自定义 .ftl 放入 %LocalAppData% 即可实时生效。
 settings-language-open-folder = 打开语言目录
 settings-language-reload = 重新加载语言包
+
+
+## 已装应用库
+library-title = 已安装应用
+library-summary = 当前显示 { $shown } 项（本机共检测到 { $total } 个应用）
+library-rescan = 刷新应用列表
+library-rescanning = 正在刷新...
+library-export-bundle = 导出应用包
+library-show-all = 显示全部 ({ $count })
+library-collapse = 仅显示前 150 项
+library-cleanup-title = 干净卸载助手 — 发现 { $app } 的 { $count } 个残留目录（共 { $mb } MB）
+
+## 任务队列
+queue-title = 任务队列与日志
+queue-subtitle = 实时安装更新进度、底部常驻终端输出流以及自动清理设置。
+queue-empty = 当前队列空闲。安装或更新任意应用即可在此查看实时进度与命令行输出。
+queue-clear-completed = 清除已完成
+queue-copy-diag = 复制诊断信息
+queue-terminal-title = 实时终端输出流
+
+## 开机自启
+startup-title = Windows 开机启动项
+startup-rescan = 重新扫描启动项
+
+## 审计日志
+logs-title = 审计日志与操作历史
+logs-export = 导出日志
+logs-clear = 清空历史
+logs-empty = 当前筛选条件下没有匹配的审计记录。
+
+## 合集包、支持与更新日志
+packs-title = 装机必备与自定义合集包
+packs-subtitle = 自由创建专属装机包、分享 .toml 配置文件，或一键导入并补全缺失应用。
+support-title = 帮助、问题反馈与功能建议
+support-subtitle = 遇到报错或有好点子？欢迎直接在 GitHub 提交反馈，每条建议都会认真查看与跟进。
+changelog-title = Altair 在线更新与更新日志

@@ -26,6 +26,7 @@ impl AltairApp {
     pub fn open_app_detail(&mut self, slug: &str, cx: &mut Context<Self>) {
         self.state.detail_tab = crate::state::AppDetailTab::Overview;
         self.state.detail_options_open = false;
+        self.state.detail_versions_show_all = false;
         self.state.selected_install_version = None;
         if let Some(app) = self.state.resolve_catalog_app(slug) {
             if let Some(winget_id) = &app.sources.winget {

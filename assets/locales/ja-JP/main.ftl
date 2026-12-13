@@ -79,3 +79,39 @@ settings-language-auto = システム自動 ({ $resolved })
 settings-language-hint = Fluent (.ftl) 翻訳を使用し、未翻訳の項目は英語にフォールバックします。%LocalAppData% に独自の .ftl を置くと再ビルドなしで反映されます。
 settings-language-open-folder = 言語フォルダを開く
 settings-language-reload = 翻訳を再読み込み
+
+
+## ライブラリ
+library-title = インストール済みアプリ
+library-summary = { $shown }件表示中（Windows上で合計{ $total }件検出）
+library-rescan = 一覧を再読み込み
+library-rescanning = 更新中...
+library-export-bundle = バンドルを書き出す
+library-show-all = すべて表示 ({ $count })
+library-collapse = 上位150件に戻す
+library-cleanup-title = クリーンアンインストール — { $app } の残留フォルダ { $count }件（合計 { $mb } MB）
+
+## 実行キュー
+queue-title = 実行キュー・ログ
+queue-subtitle = パッケージ処理のリアルタイム進捗、下部固定ターミナル、完了項目の自動整理。
+queue-empty = キューは空です。アプリをインストールまたは更新すると、ここに進捗とコマンド出力が表示されます。
+queue-clear-completed = 完了済みを消去
+queue-copy-diag = 診断情報をコピー
+queue-terminal-title = リアルタイム端末ログ
+
+## スタートアップ
+startup-title = Windowsスタートアップアプリ
+startup-rescan = スタートアップ再スキャン
+
+## 操作ログ
+logs-title = 監査ログと履歴
+logs-export = ログを書き出す
+logs-clear = 履歴を消去
+logs-empty = 条件に一致する監査ログはありません。
+
+## パック・サポート・更新履歴
+packs-title = スターターパック・カスタムバンドル
+packs-subtitle = よく使うアプリをまとめて .toml で保存・共有したり、ワンクリックで一括導入できます。
+support-title = ヘルプ・不具合報告・機能リクエスト
+support-subtitle = 不具合や改善アイデアがあればGitHubからお気軽にお知らせください。すべての報告に目を通しています。
+changelog-title = Altair 本体アップデート・変更履歴

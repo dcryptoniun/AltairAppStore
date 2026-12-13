@@ -74,16 +74,24 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .font_bold()
                                         .text_color(cx.theme().foreground)
                                         .child(if updates.is_empty() {
-                                            "All apps are up to date".to_string()
+                                            state.t("updates-all-up-to-date")
                                         } else {
-                                            format!("{} update(s) available", updates.len())
+                                            state.tf(
+                                                "updates-available-heading",
+                                                &[(
+                                                    "count",
+                                                    altair_core::FluentValue::from(
+                                                        updates.len() as i64,
+                                                    ),
+                                                )],
+                                            )
                                         }),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Respects pinned versions, ignored packages, skipped versions, and self-updating apps."),
+                                        .child(state.t("updates-subtitle")),
                                 ),
                         )
                         .child(
@@ -95,9 +103,9 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .icon(IconName::RefreshCw)
                                         .loading(state.scanning_inventory)
                                         .label(if state.scanning_inventory {
-                                            "Checking..."
+                                            state.t("updates-checking")
                                         } else {
-                                            "Check Now"
+                                            state.t("updates-check-now")
                                         })
                                         .tooltip("Refresh WinGet & Scoop upgrade lists right now")
                                         .on_click(move |_, _, cx| {
@@ -117,7 +125,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             .ghost()
                                             .xsmall()
                                             .icon(IconName::Check)
-                                            .label("Select All")
+                                            .label(state.t("action-select-all"))
                                             .tooltip("Select all pending updates for batch update or ignore")
                                             .on_click(move |_, _, cx| {
                                                 let keys = all_keys.clone();
@@ -133,7 +141,15 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         Button::new("upd-all")
                                             .primary()
                                             .icon(IconName::ArrowUp)
-                                            .label(format!("Update All ({})", updates.len()))
+                                            .label(state.tf(
+                                                "updates-update-all",
+                                                &[(
+                                                    "count",
+                                                    altair_core::FluentValue::from(
+                                                        updates.len() as i64,
+                                                    ),
+                                                )],
+                                            ))
                                             .tooltip("Preview all pending updates (scope, UAC, conflicts) before queueing")
                                             .on_click(move |_, _, cx| {
                                                 v_all.update(cx, |app, cx| {

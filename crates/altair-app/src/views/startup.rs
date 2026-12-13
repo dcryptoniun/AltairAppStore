@@ -55,7 +55,7 @@ pub fn render_startup_section(
                                 .text_xl()
                                 .font_bold()
                                 .text_color(cx.theme().foreground)
-                                .child("Windows Startup Apps"),
+                                .child(state.t("startup-title")),
                         )
                         .child(
                             div()
@@ -72,7 +72,7 @@ pub fn render_startup_section(
                         .outline()
                         .small()
                         .icon(IconName::RefreshCw)
-                        .label("Rescan Startup")
+                        .label(state.t("startup-rescan"))
                         .tooltip("Re-scan Windows Registry Run keys and Startup folders")
                         .on_click(move |_, _, cx| {
                             v_refresh.update(cx, |app, cx| app.refresh_startup_apps(cx));

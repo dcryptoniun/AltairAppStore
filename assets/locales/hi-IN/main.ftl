@@ -79,3 +79,39 @@ settings-language-auto = सिस्टम ऑटो ({ $resolved })
 settings-language-hint = स्वचालित अंग्रेज़ी फ़ॉलबैक के साथ Fluent (.ftl) अनुवाद उपयोग करता है। बिना रीबिल्ड पूर्वावलोकन के लिए %LocalAppData% में .ftl फ़ाइलें रखें।
 settings-language-open-folder = लोकल्स फ़ोल्डर खोलें
 settings-language-reload = अनुवाद पुनः लोड करें
+
+
+## लाइब्रेरी
+library-title = इंस्टॉल किए गए ऐप्स
+library-summary = { $shown } दिखाए गए (Windows पर कुल { $total } मिले)
+library-rescan = सूची रीफ्रेश करें
+library-rescanning = रीफ्रेश हो रहा है...
+library-export-bundle = बंडल एक्सपोर्ट करें
+library-show-all = सभी दिखाएं ({ $count })
+library-collapse = शीर्ष 150 तक सीमित करें
+library-cleanup-title = क्लीन अनइंस्टॉल सहायक — { $app } के { $count } बचे फ़ोल्डर (कुल { $mb } MB)
+
+## गतिविधि कतार
+queue-title = गतिविधि कतार और लॉग
+queue-subtitle = लाइव पैकेज कार्य, पिन किया गया टर्मिनल और ऑटो-क्लीन कतार।
+queue-empty = कतार खाली है। लाइव प्रोग्रेस और कमांड आउटपुट देखने के लिए कोई ऐप इंस्टॉल या अपडेट करें।
+queue-clear-completed = पूर्ण हटाएं
+queue-copy-diag = डायग्नोस्टिक्स कॉपी करें
+queue-terminal-title = लाइव टर्मिनल आउटपुट
+
+## स्टार्टअप ऐप्स
+startup-title = Windows स्टार्टअप ऐप्स
+startup-rescan = स्टार्टअप फिर स्कैन करें
+
+## ऑडिट लॉग
+logs-title = ऑडिट लॉग और इतिहास
+logs-export = लॉग एक्सपोर्ट करें
+logs-clear = इतिहास साफ़ करें
+logs-empty = चुने गए फ़िल्टर से कोई लॉग मेल नहीं खाता।
+
+## पैक, सहायता और बदलाव
+packs-title = स्टार्टर पैक और कस्टम बंडल
+packs-subtitle = अपने कस्टम ऐप पैक बनाएं, .toml फ़ाइलें साझा करें या एक क्लिक में सभी ऐप्स इंस्टॉल करें।
+support-title = सहायता, बग रिपोर्ट और सुझाव
+support-subtitle = कोई बग मिला या नया आइडिया है? GitHub पर टिकट खोलें — हर रिपोर्ट पढ़ी और ट्रैक की जाती है।
+changelog-title = Altair सेल्फ़-अपडेट और बदलाव

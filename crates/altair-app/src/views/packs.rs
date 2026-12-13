@@ -38,13 +38,13 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                 .text_xl()
                                 .font_bold()
                                 .text_color(cx.theme().foreground)
-                                .child("Starter Packs & Custom Bundles"),
+                                .child(state.t("packs-title")),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Create custom app packs, save/share .toml files, or import & install all apps in one click."),
+                                .child(state.t("packs-subtitle")),
                         ),
                 )
                 .child(
@@ -595,80 +595,122 @@ fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> An
                             )
                         }),
                 )
-                .child(div().grid().grid_cols(3).gap_2().children(
-                    candidate_entries.into_iter().take(24).map(|entry| {
-                        let already = selected_ids.contains(&entry.package_id.to_ascii_lowercase());
-                        let entry_clone = entry.clone();
-                        let v_pick = view.clone();
-                        div()
-                            .id(SharedString::from(format!(
-                                "pack-pick-{}",
-                                entry.package_id
-                            )))
-                            .px_3()
-                            .py_2()
-                            .rounded(px(8.0))
-                            .bg(if already {
-                                cx.theme().primary.opacity(0.18)
-                            } else {
-                                cx.theme().secondary
-                            })
-                            .border_1()
-                            .border_color(if already {
-                                cx.theme().primary.opacity(0.6)
-                            } else {
-                                cx.theme().border
-                            })
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                let e = entry_clone.clone();
-                                v_pick.update(cx, |this, cx| {
-                                    if already {
-                                        this.remove_app_from_pack_draft(&e.package_id, cx);
+                .child({
+                    let total_candidates = candidate_entries.len();
+                    let show_all_picks = state.pack_picker_show_all;
+                    let pick_limit = if show_all_picks { total_candidates } else { 24 };
+                    let v_more_picks = view.clone();
+                    v_flex()
+                        .gap_2()
+                        .child(div().grid().grid_cols(3).gap_2().children(
+                            candidate_entries.into_iter().take(pick_limit).map(|entry| {
+                                let already =
+                                    selected_ids.contains(&entry.package_id.to_ascii_lowercase());
+                                let entry_clone = entry.clone();
+                                let v_pick = view.clone();
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "pack-pick-{}",
+                                        entry.package_id
+                                    )))
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(8.0))
+                                    .bg(if already {
+                                        cx.theme().primary.opacity(0.18)
                                     } else {
-                                        this.add_app_to_pack_draft(e, cx);
-                                    }
-                                });
-                            })
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .gap_2()
+                                        cx.theme().secondary
+                                    })
+                                    .border_1()
+                                    .border_color(if already {
+                                        cx.theme().primary.opacity(0.6)
+                                    } else {
+                                        cx.theme().border
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| {
+                                        let e = entry_clone.clone();
+                                        v_pick.update(cx, |this, cx| {
+                                            if already {
+                                                this.remove_app_from_pack_draft(&e.package_id, cx);
+                                            } else {
+                                                this.add_app_to_pack_draft(e, cx);
+                                            }
+                                        });
+                                    })
                                     .child(
-                                        v_flex()
-                                            .min_w_0()
-                                            .flex_1()
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .gap_2()
                                             .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_semibold()
-                                                    .truncate()
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(entry.name),
+                                                v_flex()
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .truncate()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(entry.name),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .truncate()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(entry.package_id),
+                                                    ),
                                             )
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .truncate()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(entry.package_id),
+                                                    .font_semibold()
+                                                    .text_color(if already {
+                                                        cx.theme().accent
+                                                    } else {
+                                                        cx.theme().muted_foreground
+                                                    })
+                                                    .child(if already { "Added" } else { "+ Add" }),
                                             ),
                                     )
+                            }),
+                        ))
+                        .when(total_candidates > 24, |this| {
+                            this.child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
                                     .child(
                                         div()
                                             .text_xs()
-                                            .font_semibold()
-                                            .text_color(if already {
-                                                cx.theme().accent
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "Showing {} of {total_candidates} matching apps",
+                                                total_candidates.min(pick_limit)
+                                            )),
+                                    )
+                                    .child(
+                                        Button::new("draft-toggle-picks")
+                                            .ghost()
+                                            .xsmall()
+                                            .label(if show_all_picks {
+                                                "Show Top 24".to_string()
                                             } else {
-                                                cx.theme().muted_foreground
+                                                format!("Show All ({total_candidates})")
                                             })
-                                            .child(if already { "Added" } else { "+ Add" }),
+                                            .on_click(move |_, _, cx| {
+                                                v_more_picks.update(cx, |this, cx| {
+                                                    this.state.pack_picker_show_all =
+                                                        !this.state.pack_picker_show_all;
+                                                    cx.notify();
+                                                });
+                                            }),
                                     ),
                             )
-                    }),
-                ))
+                        })
+                })
                 .child(
                     h_flex()
                         .justify_end()

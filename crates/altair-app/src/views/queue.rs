@@ -75,13 +75,13 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                 .text_xl()
                                 .font_bold()
                                 .text_color(cx.theme().foreground)
-                                .child("Activity Queue & Logs"),
+                                .child(state.t("queue-title")),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Real-time package operations, sticky terminal stream, and auto-prune queue items."),
+                                .child(state.t("queue-subtitle")),
                         ),
                 )
                 .child(
@@ -158,7 +158,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                 .ghost()
                                 .small()
                                 .icon(IconName::Copy)
-                                .label("Copy Diagnostics")
+                                .label(state.t("queue-copy-diag"))
                                 .tooltip("Copy Altair version, PM status, and recent queue errors for GitHub issues")
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(diag_text.clone()));
@@ -176,7 +176,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                             Button::new("queue-clear-done")
                                 .ghost()
                                 .small()
-                                .label("Clear Completed")
+                                .label(state.t("queue-clear-completed"))
                                 .tooltip("Remove all finished/failed/cancelled cards from the Activity Queue")
                                 .on_click(move |_, _, cx| {
                                     v_clear.update(cx, |app, cx| {
@@ -258,9 +258,9 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(if state.queue.is_empty() {
-                    "Queue is idle. Install or update any app to watch live progress and command output here."
+                    state.t("queue-empty")
                 } else {
-                    "No queue tasks match the selected filter."
+                    "No queue tasks match the selected filter.".to_string()
                 })
                 .into_any_element()
         } else {
@@ -733,7 +733,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 .text_xs()
                                                 .font_semibold()
                                                 .text_color(cx.theme().accent)
-                                                .child("POWER-USER TERMINAL STREAM"),
+                                                .child(state.t("queue-terminal-title")),
                                         )
                                         .when_some(state.terminal_task_filter, |this, tid| {
                                             let label = state

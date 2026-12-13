@@ -79,3 +79,39 @@ settings-language-auto = Systemautomatisch ({ $resolved })
 settings-language-hint = Verwendet Fluent-Übersetzungen (.ftl) mit englischem Fallback. Eigene .ftl-Dateien in %LocalAppData% werden ohne Neubau geladen.
 settings-language-open-folder = Sprachordner öffnen
 settings-language-reload = Übersetzungen neu laden
+
+
+## Bibliothek
+library-title = Installierte Bibliothek
+library-summary = { $shown } angezeigt ({ $total } insgesamt unter Windows erkannt)
+library-rescan = Bestand aktualisieren
+library-rescanning = Wird aktualisiert...
+library-export-bundle = Paket exportieren
+library-show-all = Alle anzeigen ({ $count })
+library-collapse = Auf Top 150 reduzieren
+library-cleanup-title = Bereinigungsassistent — { $count } Restordner für { $app } ({ $mb } MB gesamt)
+
+## Aktivitätswarteschlange
+queue-title = Aktivitätswarteschlange & Protokolle
+queue-subtitle = Live-Paketvorgänge, angehefteter Terminal-Stream und automatisches Bereinigen.
+queue-empty = Die Warteschlange ist leer. Installiere oder aktualisiere eine App, um hier den Live-Fortschritt zu verfolgen.
+queue-clear-completed = Abgeschlossene leeren
+queue-copy-diag = Diagnose kopieren
+queue-terminal-title = LIVE-TERMINALAUSGABE
+
+## Autostart-Apps
+startup-title = Windows-Autostart-Apps
+startup-rescan = Autostart neu scannen
+
+## Prüfprotokolle
+logs-title = Prüfprotokolle & Verlauf
+logs-export = Protokoll exportieren
+logs-clear = Verlauf leeren
+logs-empty = Keine Einträge für den gewählten Filter gefunden.
+
+## Pakete, Support & Neuigkeiten
+packs-title = Starter-Pakete & Eigene Bundles
+packs-subtitle = Erstelle eigene App-Pakete, teile .toml-Dateien oder installiere alles mit einem Klick.
+support-title = Hilfe, Probleme & Funktionswünsche
+support-subtitle = Fehler gefunden oder eine Idee für Altair? Öffne direkt ein Ticket auf GitHub – jede Meldung hilft weiter.
+changelog-title = Altair Self-Update & Änderungsprotokoll

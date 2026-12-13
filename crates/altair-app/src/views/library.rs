@@ -47,16 +47,31 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .text_xl()
                                 .font_bold()
                                 .text_color(cx.theme().foreground)
-                                .child("Installed Library"),
+                                .child(state.t("library-title")),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(format!(
-                                    "{} shown ({} total detected on Windows){}",
-                                    filtered.len(),
-                                    state.installed.len(),
+                                    "{}{}",
+                                    state.tf(
+                                        "library-summary",
+                                        &[
+                                            (
+                                                "shown",
+                                                altair_core::FluentValue::from(
+                                                    filtered.len() as i64,
+                                                ),
+                                            ),
+                                            (
+                                                "total",
+                                                altair_core::FluentValue::from(
+                                                    state.installed.len() as i64,
+                                                ),
+                                            ),
+                                        ],
+                                    ),
                                     state
                                         .last_refresh_at
                                         .as_deref()
@@ -74,7 +89,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .outline()
                                 .small()
                                 .icon(IconName::Download)
-                                .label("Export Bundle")
+                                .label(state.t("library-export-bundle"))
                                 .tooltip("Save your installed apps as a shareable .toml snapshot")
                                 .on_click(move |_, window, cx| {
                                     v_export.update(cx, |app, cx| {
@@ -115,9 +130,9 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .icon(IconName::RefreshCw)
                                 .loading(state.scanning_inventory)
                                 .label(if state.scanning_inventory {
-                                    "Refreshing..."
+                                    state.t("library-rescanning")
                                 } else {
-                                    "Refresh Inventory"
+                                    state.t("library-rescan")
                                 })
                                 .tooltip(
                                     "Rescan Windows Registry, WinGet, Scoop, and Chocolatey (F5)",
@@ -345,9 +360,28 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                     .text_sm()
                                                     .font_semibold()
                                                     .text_color(cx.theme().foreground)
-                                                    .child(format!(
-                                                        "Clean Uninstall Assistant — {} leftover folder(s) for {app_name} ({total_mb:.2} MB total)",
-                                                        entries.len()
+                                                    .child(state.tf(
+                                                        "library-cleanup-title",
+                                                        &[
+                                                            (
+                                                                "count",
+                                                                altair_core::FluentValue::from(
+                                                                    entries.len() as i64,
+                                                                ),
+                                                            ),
+                                                            (
+                                                                "app",
+                                                                altair_core::FluentValue::from(
+                                                                    app_name.as_str(),
+                                                                ),
+                                                            ),
+                                                            (
+                                                                "mb",
+                                                                altair_core::FluentValue::from(
+                                                                    format!("{total_mb:.2}"),
+                                                                ),
+                                                            ),
+                                                        ],
                                                     )),
                                             )
                                             .child(
@@ -635,9 +669,15 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     .outline()
                                     .xsmall()
                                     .label(if show_all {
-                                        "Collapse to Top 150".to_string()
+                                        state.t("library-collapse")
                                     } else {
-                                        format!("Show All ({total_filtered})")
+                                        state.tf(
+                                            "library-show-all",
+                                            &[(
+                                                "count",
+                                                altair_core::FluentValue::from(total_filtered as i64),
+                                            )],
+                                        )
                                     })
                                     .tooltip("Toggle showing all installed applications beyond the initial 150 rows")
                                     .on_click(move |_, _, cx| {

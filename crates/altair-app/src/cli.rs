@@ -16,7 +16,8 @@ fn is_altair_protocol_uri(raw: &str) -> bool {
 }
 
 fn build_cli_http_client(proxy_url: Option<&str>) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder().user_agent("Altair-App-Store/0.3");
+    let mut builder = reqwest::Client::builder()
+        .user_agent(concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")));
     if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty())
         && let Ok(proxy) = reqwest::Proxy::all(raw)
     {

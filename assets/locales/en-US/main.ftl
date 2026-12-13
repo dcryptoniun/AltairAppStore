@@ -84,3 +84,39 @@ settings-language-auto = System Auto ({ $resolved })
 settings-language-hint = Uses Fluent (.ftl) translations with automatic English fallback. Drop custom .ftl files into %LocalAppData% to preview without rebuilding.
 settings-language-open-folder = Open Locales Folder
 settings-language-reload = Reload Translations
+
+
+## Library
+library-title = Installed Library
+library-summary = { $shown } shown ({ $total } total detected on Windows)
+library-rescan = Refresh Inventory
+library-rescanning = Refreshing...
+library-export-bundle = Export Bundle
+library-show-all = Show All ({ $count })
+library-collapse = Collapse to Top 150
+library-cleanup-title = Clean Uninstall Assistant — { $count } leftover folder(s) for { $app } ({ $mb } MB total)
+
+## Activity Queue
+queue-title = Activity Queue & Logs
+queue-subtitle = Real-time package operations, sticky terminal stream, and auto-prune queue items.
+queue-empty = Queue is idle. Install or update any app to watch live progress and command output here.
+queue-clear-completed = Clear Completed
+queue-copy-diag = Copy Diagnostics
+queue-terminal-title = POWER-USER TERMINAL STREAM
+
+## Startup Apps
+startup-title = Windows Startup Apps
+startup-rescan = Rescan Startup
+
+## Audit Logs
+logs-title = Audit Logs & History
+logs-export = Export Log
+logs-clear = Clear History
+logs-empty = No audit log events match the selected filter.
+
+## Starter Packs, Support & Changelog
+packs-title = Starter Packs & Custom Bundles
+packs-subtitle = Create custom app packs, save/share .toml files, or import & install all apps in one click.
+support-title = Help, Issues & Feature Requests
+support-subtitle = Found a bug, installer hiccup, or have an idea to make Altair better? Open a structured ticket directly on GitHub—every report is read and tracked.
+changelog-title = Altair Self-Update & Changelog

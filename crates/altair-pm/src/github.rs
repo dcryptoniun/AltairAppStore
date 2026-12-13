@@ -28,7 +28,10 @@ pub async fn fetch_latest_release(
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let info = client
         .get(&url)
-        .header("User-Agent", "Altair-App-Store/0.1")
+        .header(
+            "User-Agent",
+            concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
+        )
         .header("Accept", "application/vnd.github+json")
         .send()
         .await?
@@ -124,7 +127,10 @@ pub async fn resolve_release_asset_sha256(
         && crate::self_update::validate_release_asset_url(&sum_asset.browser_download_url).is_ok()
         && let Ok(resp) = client
             .get(&sum_asset.browser_download_url)
-            .header("User-Agent", "Altair-App-Store/0.5")
+            .header(
+                "User-Agent",
+                concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
+            )
             .send()
             .await
         && let Ok(ok_resp) = resp.error_for_status()
