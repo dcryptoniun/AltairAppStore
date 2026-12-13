@@ -567,9 +567,17 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     .queue
                     .iter()
                     .any(|t| t.status == QueueTaskStatus::Failed);
+            let total_filtered = filtered.len();
+            let show_all = state.library_show_all;
+            let visible_count = if show_all {
+                total_filtered
+            } else {
+                total_filtered.min(150)
+            };
+            let v_show_more = view.clone();
             v_flex()
                 .gap_1p5()
-                .children(filtered.into_iter().take(150).map(|app| {
+                .children(filtered.into_iter().take(visible_count).map(|app| {
                     let key = app.winget_id.as_deref().unwrap_or(&app.id);
                     let selected = state.selected_library_ids.contains(key);
                     let active_task = if has_active_queue {
@@ -602,6 +610,45 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         cx,
                     )
                 }))
+                .when(total_filtered > 150, |this| {
+                    this.child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .px_4()
+                            .py_2p5()
+                            .mt_1()
+                            .rounded(px(10.0))
+                            .bg(cx.theme().popover)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "Showing {visible_count} of {total_filtered} matching installed apps"
+                                    )),
+                            )
+                            .child(
+                                Button::new("lib-toggle-show-all")
+                                    .outline()
+                                    .xsmall()
+                                    .label(if show_all {
+                                        "Collapse to Top 150".to_string()
+                                    } else {
+                                        format!("Show All ({total_filtered})")
+                                    })
+                                    .tooltip("Toggle showing all installed applications beyond the initial 150 rows")
+                                    .on_click(move |_, _, cx| {
+                                        v_show_more.update(cx, |app, cx| {
+                                            app.state.library_show_all = !app.state.library_show_all;
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                    )
+                })
         });
 
     sticky_page(header, body, cx)

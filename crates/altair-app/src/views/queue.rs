@@ -5,7 +5,8 @@ use crate::components::{
 };
 use crate::state::{AltairState, QueueFilter};
 use crate::toasts::ToastLevel;
-use altair_core::{QueueTaskKind, QueueTaskStatus};
+use altair_core::{QueueTask, QueueTaskKind, QueueTaskStatus};
+use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -282,6 +283,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                         QueueTaskStatus::Cancelled => cx.theme().warning,
                     };
                     let status_text = format_task_status_label(task);
+                    let elapsed_text = format_task_elapsed(task);
                     let installed_match = state.find_installed_by_package_id(&task.package_id);
                     let icon_path = task
                         .app_slug
@@ -365,9 +367,9 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 .child(badge_pill(
                                                     &match task.speed_mbps {
                                                         Some(spd) if task.status.is_active() => {
-                                                            format!("{status_text} • {spd:.1} MB/s")
+                                                            format!("{status_text} • {spd:.1} MB/s • {elapsed_text}")
                                                         }
-                                                        _ => status_text,
+                                                        _ => format!("{status_text} • {elapsed_text}"),
                                                     },
                                                     status_color,
                                                     status_color.opacity(0.16),
@@ -472,6 +474,62 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                             | QueueTaskStatus::Cancelled
                                                     ),
                                                     |this| {
+                                                        let is_choco_conflict =
+                                                            altair_pm::is_chocolatey_winget_conflict(
+                                                                task.error.as_deref(),
+                                                                &task.package_id,
+                                                            );
+                                                        if is_choco_conflict {
+                                                            let v_choco = view.clone();
+                                                            let v_ign = view.clone();
+                                                            let pkg_for_ign =
+                                                                task.package_id.clone();
+                                                            return this
+                                                                .child(
+                                                                    Button::new(SharedString::from(
+                                                                        format!("q-choco-{tid}"),
+                                                                    ))
+                                                                    .primary()
+                                                                    .xsmall()
+                                                                    .icon(IconName::Terminal)
+                                                                    .label("Upgrade via Choco")
+                                                                    .tooltip("Upgrade Chocolatey natively via `choco upgrade chocolatey` instead of WinGet")
+                                                                    .on_click(move |_, window, cx| {
+                                                                        v_choco.update(
+                                                                            cx,
+                                                                            |app, cx| {
+                                                                                app.upgrade_chocolatey_via_choco(
+                                                                                    tid,
+                                                                                    window,
+                                                                                    cx,
+                                                                                );
+                                                                            },
+                                                                        );
+                                                                    }),
+                                                                )
+                                                                .child(
+                                                                    Button::new(SharedString::from(
+                                                                        format!("q-ign-{tid}"),
+                                                                    ))
+                                                                    .outline()
+                                                                    .xsmall()
+                                                                    .icon(IconName::EyeOff)
+                                                                    .label("Ignore in WinGet")
+                                                                    .tooltip("Hide future Chocolatey.Chocolatey WinGet update prompts")
+                                                                    .on_click(move |_, _, cx| {
+                                                                        let pid = pkg_for_ign.clone();
+                                                                        v_ign.update(cx, |app, cx| {
+                                                                            app.ignore_package(
+                                                                                &pid, cx,
+                                                                            );
+                                                                            app.remove_queue_task(
+                                                                                tid, cx,
+                                                                            );
+                                                                        });
+                                                                    }),
+                                                                );
+                                                        }
+
                                                         let v_retry = view.clone();
                                                         let v_admin = view.clone();
                                                         let show_admin = can_elevate
@@ -519,10 +577,10 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                                 );
                                                             });
                                                         }),
-                                                    )
-                                                })
-                                            },
-                                        )
+                                                            )
+                                                        })
+                                                    },
+                                                )
                                         .when(has_logs, |this| {
                                             let v_log_focus = view.clone();
                                             let focused = state.terminal_task_filter == Some(tid);
@@ -595,6 +653,11 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                     )
                                 })
                                 .when_some(task.error.as_ref(), |this, err| {
+                                    let is_choco_conflict =
+                                        altair_pm::is_chocolatey_winget_conflict(
+                                            Some(err.as_str()),
+                                            &task.package_id,
+                                        );
                                     let is_tech_mismatch = altair_pm::is_clean_upgrade_error(
                                         Some(err.as_str()),
                                         &task.package_id,
@@ -608,6 +671,14 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                     .text_color(cx.theme().danger)
                                                     .child(err.clone()),
                                             )
+                                            .when(is_choco_conflict, |b| {
+                                                b.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child("Chocolatey.Chocolatey disables WinGet in-place upgrades (0x8A150114). Click 'Upgrade via Choco' to update safely using Chocolatey itself, or 'Ignore in WinGet' to mute this WinGet prompt."),
+                                                )
+                                            })
                                             .when(is_tech_mismatch, |b| {
                                                 b.child(
                                                     div()
@@ -762,6 +833,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                 .id("queue-terminal-scroll")
                                 .max_h(drawer_max_h)
                                 .overflow_y_scrollbar()
+                                .font_family("Consolas")
                                 .text_xs()
                                 .text_color(rgba(0xCBD5_E1FF))
                                 .child(if combined_logs.is_empty() {
@@ -777,4 +849,41 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
     };
 
     sticky_page_with_footer(header, body, footer, cx)
+}
+
+fn format_task_elapsed(task: &QueueTask) -> String {
+    let end = if task.status.is_active() {
+        Utc::now()
+    } else {
+        task.finished_at.unwrap_or(task.created_at)
+    };
+    format_elapsed_seconds(
+        end.signed_duration_since(task.created_at)
+            .num_seconds()
+            .max(0),
+    )
+}
+
+fn format_elapsed_seconds(total_secs: i64) -> String {
+    let s = total_secs.max(0);
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m {:02}s", s / 60, s % 60)
+    } else {
+        format!("{}h {:02}m", s / 3600, (s % 3600) / 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_elapsed_seconds;
+
+    #[test]
+    fn elapsed_seconds_formats_compactly() {
+        assert_eq!(format_elapsed_seconds(-3), "0s");
+        assert_eq!(format_elapsed_seconds(9), "9s");
+        assert_eq!(format_elapsed_seconds(84), "1m 24s");
+        assert_eq!(format_elapsed_seconds(3905), "1h 05m");
+    }
 }

@@ -1141,6 +1141,22 @@ pub fn winget_hresult_hint(code: i32, hint: Option<&str>) -> Option<&'static str
     }
 }
 
+/// Returns `true` when `Chocolatey.Chocolatey` failed under WinGet with `0x8A150114` (`-1978334956`)
+/// or an unsupported-upgrade error where `choco upgrade chocolatey` / WinGet Ignore is safer than uninstalling.
+pub fn is_chocolatey_winget_conflict(err: Option<&str>, package_id: &str) -> bool {
+    if !package_id.eq_ignore_ascii_case("chocolatey.chocolatey") {
+        return false;
+    }
+    let Some(raw) = err else {
+        return false;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("0x8a150114")
+        || lower.contains("-1978334956")
+        || lower.contains("does not support upgrading")
+        || lower.contains("upgrade is not supported")
+}
+
 /// Returns `true` when an upgrade failed for a recoverable installer-mismatch / deny error
 /// (`install technology is different` or `0x8A150114` on non-Chocolatey packages) where Clean Upgrade
 /// (`winget uninstall` + `winget install`, preserving `%AppData%`) applies cleanly.
@@ -1154,7 +1170,7 @@ pub fn is_clean_upgrade_error(err: Option<&str>, package_id: &str) -> bool {
     }
     if package_id.eq_ignore_ascii_case("chocolatey.chocolatey") {
         // Never silently uninstall Chocolatey.Chocolatey MSI cleanly; users should upgrade via
-        // `choco upgrade chocolatey` in Settings -> Dependencies and Pin/Ignore the WinGet entry.
+        // `choco upgrade chocolatey` and Pin/Ignore the WinGet entry.
         return false;
     }
     lower.contains("0x8a150114")
@@ -1486,6 +1502,14 @@ Mozilla Firefox Mozilla.Firefox   130.*   Pinning  winget
         assert!(!is_clean_upgrade_error(
             Some(&denied),
             "Chocolatey.Chocolatey"
+        ));
+        assert!(is_chocolatey_winget_conflict(
+            Some(&denied),
+            "Chocolatey.Chocolatey"
+        ));
+        assert!(!is_chocolatey_winget_conflict(
+            Some(&denied),
+            "Vendor.SomeApp"
         ));
     }
 

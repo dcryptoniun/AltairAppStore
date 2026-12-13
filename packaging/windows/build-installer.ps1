@@ -59,6 +59,26 @@ try {
 
     Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath (Join-Path $DistAbs $PortableName) -Force
 
+    function Get-InnoDetectedMajorAndLabel([string]$isccPath) {
+        $dir = Split-Path $isccPath -Parent
+        $hasX64Stub = Test-Path (Join-Path $dir "Setup.e64")
+        $unins = Join-Path $dir "unins000.exe"
+        $uninsVer = if (Test-Path $unins) {
+            (Get-Item $unins).VersionInfo.ProductVersion.Trim()
+        } else {
+            ""
+        }
+        $isInno7 = $uninsVer.StartsWith("7.") -or $hasX64Stub -or ($dir -match 'Inno Setup 7')
+        $label = if ($uninsVer) {
+            "v$uninsVer"
+        } elseif ($isInno7) {
+            "Inno Setup 7"
+        } else {
+            "Inno Setup 6"
+        }
+        return @{ IsInno7 = $isInno7; Label = $label }
+    }
+
     $Inno7Candidates = @(
         $env:ALTAIR_ISCC_PATH,
         "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
@@ -70,8 +90,8 @@ try {
     if (-not $IsccCmd) {
         $PathIscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
         if ($PathIscc) {
-            $pathVer = (Get-Item $PathIscc).VersionInfo.ProductVersion
-            if (-not $RequireInno7 -or ($pathVer -and $pathVer.StartsWith("7."))) {
+            $pathInfo = Get-InnoDetectedMajorAndLabel $PathIscc
+            if (-not $RequireInno7 -or $pathInfo.IsInno7) {
                 $IsccCmd = $PathIscc
             }
         }
@@ -93,12 +113,12 @@ try {
         throw "Inno Setup 7 (64-bit ISCC.exe) not found. Install via: winget install --id JRSoftware.InnoSetup.7 --version 7.1.1 --architecture x64 -e"
     }
 
-    $IsccVersion = (Get-Item $IsccCmd).VersionInfo.ProductVersion
-    if ($RequireInno7 -and (-not ($IsccVersion -and $IsccVersion.StartsWith("7.")))) {
-        throw "Inno Setup 7.x is required when -RequireInno7 is set, found '$IsccVersion' at $IsccCmd"
+    $IsccInfo = Get-InnoDetectedMajorAndLabel $IsccCmd
+    if ($RequireInno7 -and -not $IsccInfo.IsInno7) {
+        throw "Inno Setup 7.x is required when -RequireInno7 is set, found '$($IsccInfo.Label)' at $IsccCmd"
     }
 
-    Write-Host "Compiling Windows Setup Installer with $IsccCmd (v$IsccVersion)..." -ForegroundColor Cyan
+    Write-Host "Compiling Windows Setup Installer with $IsccCmd ($($IsccInfo.Label))..." -ForegroundColor Cyan
     $IssPath = Join-Path $RepoRoot "packaging\windows\altair-setup.iss"
     & $IsccCmd `
         "/DAppVersion=$Version" `

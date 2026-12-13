@@ -1,6 +1,6 @@
 use crate::app::AltairApp;
 use crate::components::{animate_pop_in, badge_pill, loading_banner, sticky_page};
-use crate::state::{AltairState, Screen, SettingsTab};
+use crate::state::{AltairState, Screen, SelfUpdateStatus, SettingsTab};
 use altair_core::UpdateMode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -221,6 +221,75 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         cx.theme().secondary,
                                     ))
                                 })
+                                .when(
+                                    skipped_self_count > 0
+                                        || matches!(
+                                            state.self_update,
+                                            SelfUpdateStatus::Available(_)
+                                                | SelfUpdateStatus::Downloading { .. }
+                                                | SelfUpdateStatus::ReadyToInstall { .. }
+                                        ),
+                                    |this| {
+                                        let v_self = view.clone();
+                                        let (btn_lbl, tip, is_checking, is_ready) =
+                                            match &state.self_update {
+                                                SelfUpdateStatus::Checking => (
+                                                    "Checking Altair...".to_string(),
+                                                    "Checking GitHub Releases for a newer Altair version",
+                                                    true,
+                                                    false,
+                                                ),
+                                                SelfUpdateStatus::Available(rel) => (
+                                                    format!("Download Altair {}", rel.tag_name),
+                                                    "Download and SHA-256 verify Altair's self-update package",
+                                                    false,
+                                                    true,
+                                                ),
+                                                SelfUpdateStatus::Downloading { percent, .. } => (
+                                                    format!("Updating Altair ({percent:.0}%)"),
+                                                    "Downloading & verifying Altair update",
+                                                    true,
+                                                    false,
+                                                ),
+                                                SelfUpdateStatus::ReadyToInstall { release, .. } => (
+                                                    format!("Install Altair v{}", release.version),
+                                                    "Install verified Altair update and relaunch",
+                                                    false,
+                                                    true,
+                                                ),
+                                                SelfUpdateStatus::UpToDate
+                                                | SelfUpdateStatus::Idle
+                                                | SelfUpdateStatus::Failed(_) => (
+                                                    "Check Altair Update".to_string(),
+                                                    "Check GitHub Releases directly via Altair's SHA-256 self-updater",
+                                                    false,
+                                                    false,
+                                                ),
+                                            };
+                                        let btn = Button::new("upd-self-update-btn")
+                                            .xsmall()
+                                            .icon(IconName::Download)
+                                            .loading(is_checking)
+                                            .label(btn_lbl)
+                                            .tooltip(tip)
+                                            .on_click(move |_, window, cx| {
+                                                v_self.update(cx, |app, cx| {
+                                                    match app.state.self_update.clone() {
+                                                        SelfUpdateStatus::Available(rel) => {
+                                                            app.start_self_update_download(rel, cx);
+                                                        }
+                                                        SelfUpdateStatus::ReadyToInstall { .. } => {
+                                                            app.apply_self_update_and_restart(window, cx);
+                                                        }
+                                                        _ => {
+                                                            app.check_for_self_update(true, cx);
+                                                        }
+                                                    }
+                                                });
+                                            });
+                                        this.child(if is_ready { btn.primary() } else { btn.outline() })
+                                    },
+                                )
                                 .child(
                                     h_flex()
                                         .gap_1p5()

@@ -1074,6 +1074,46 @@ impl AltairApp {
         );
     }
 
+    /// Replaces a failed `Chocolatey.Chocolatey` WinGet upgrade with a native `choco upgrade chocolatey` job.
+    pub fn upgrade_chocolatey_via_choco(
+        &mut self,
+        failed_task_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.remove_queue_task(failed_task_id, cx);
+        let choco_task = QueueTask {
+            id: 0,
+            app_slug: None,
+            app_name: "Chocolatey".to_string(),
+            package_id: "chocolatey".to_string(),
+            source: PackageSourceKind::Chocolatey,
+            kind: QueueTaskKind::Update,
+            status: QueueTaskStatus::Queued,
+            progress: 0.0,
+            speed_mbps: None,
+            previous_version: None,
+            logs: Vec::new(),
+            error: None,
+            created_at: Utc::now(),
+            finished_at: None,
+        };
+        if !altair_pm::is_running_elevated() {
+            self.enqueue_tasks_elevated(vec![choco_task], window, cx);
+        } else {
+            self.enqueue_package_op_with_options(
+                None,
+                "Chocolatey".to_string(),
+                "chocolatey".to_string(),
+                PackageSourceKind::Chocolatey,
+                QueueTaskKind::Update,
+                false,
+                PackageOpOptions::default(),
+                cx,
+            );
+        }
+    }
+
     /// Retries a single failed/cancelled task in a one-shot UAC-elevated runner.
     pub fn retry_task_as_admin(
         &mut self,
@@ -1770,6 +1810,7 @@ impl AltairApp {
 
         cx.spawn(async move |this, cx| {
             let mut done_rx = Some(done_rx);
+            let mut last_elapsed_tick = std::time::Instant::now();
             loop {
                 let events: Vec<ProgressEvent> =
                     std::iter::from_fn(|| rx.try_recv().ok()).collect();
@@ -1779,6 +1820,19 @@ impl AltairApp {
                             for ev in events {
                                 apply_progress_event_to_task(t, ev);
                             }
+                            cx.notify();
+                        }
+                    });
+                } else if last_elapsed_tick.elapsed() >= Duration::from_secs(1) {
+                    last_elapsed_tick = std::time::Instant::now();
+                    let _ = this.update(cx, |app, cx| {
+                        if app.state.screen == Screen::Queue
+                            && app
+                                .state
+                                .queue
+                                .iter()
+                                .any(|q| q.id == task_id && q.status.is_active())
+                        {
                             cx.notify();
                         }
                     });
