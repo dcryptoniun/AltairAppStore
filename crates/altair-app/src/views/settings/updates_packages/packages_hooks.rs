@@ -491,23 +491,15 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                                 .on_change(move |val, _, cx| {
                                                                     let enabled = *val;
                                                                     v_src.update(cx, |app, cx| {
-                                                                        match kind {
-                                                                            PackageManagerKind::Winget => {
-                                                                                app.state.settings.enable_winget = enabled;
-                                                                                app.audit_setting_change("Source: WinGet", if enabled { "Enabled" } else { "Disabled" });
-                                                                            }
-                                                                            PackageManagerKind::Scoop => {
-                                                                                app.state.settings.enable_scoop = enabled;
-                                                                                app.audit_setting_change("Source: Scoop", if enabled { "Enabled" } else { "Disabled" });
-                                                                            }
-                                                                            PackageManagerKind::Chocolatey => {
-                                                                                app.state.settings.enable_chocolatey = enabled;
-                                                                                app.audit_setting_change("Source: Chocolatey", if enabled { "Enabled" } else { "Disabled" });
-                                                                            }
-                                                                            _ => {}
+                                                                        let source = match kind {
+                                                                            PackageManagerKind::Winget => Some(PackageSourceKind::Winget),
+                                                                            PackageManagerKind::Scoop => Some(PackageSourceKind::Scoop),
+                                                                            PackageManagerKind::Chocolatey => Some(PackageSourceKind::Chocolatey),
+                                                                            _ => None,
+                                                                        };
+                                                                        if let Some(src) = source {
+                                                                            app.set_package_source_enabled(src, enabled, cx);
                                                                         }
-                                                                        app.state.save_settings();
-                                                                        cx.notify();
                                                                     });
                                                                 }),
                                                         )
@@ -584,13 +576,11 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                 .on_change(move |c, _, cx| {
                                                     let enabled = *c;
                                                     v_gh.update(cx, |app, cx| {
-                                                        app.state.settings.enable_github_releases = enabled;
-                                                        app.state.save_settings();
-                                                        app.audit_setting_change(
-                                                            "Source: GitHub Releases",
-                                                            if enabled { "Enabled" } else { "Disabled" },
+                                                        app.set_package_source_enabled(
+                                                            PackageSourceKind::GitHub,
+                                                            enabled,
+                                                            cx,
                                                         );
-                                                        cx.notify();
                                                     });
                                                 })
                                         }),

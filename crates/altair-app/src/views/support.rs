@@ -218,6 +218,8 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         .gap_3()
                         .child(
                             v_flex()
+                                .flex_1()
+                                .min_w(px(260.0))
                                 .gap_0p5()
                                 .child(
                                     div()
@@ -244,6 +246,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .child(
                                     Button::new("sup-copy-diag")
                                         .outline()
+                                        .small()
                                         .icon(IconName::Copy)
                                         .label("Copy Diagnostics")
                                         .tooltip("Copy Altair version, PM status, and recent errors for GitHub issues")
@@ -264,6 +267,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .child(
                                     Button::new("sup-open-logs")
                                         .outline()
+                                        .small()
                                         .icon(IconName::FolderOpen)
                                         .label("Open Logs Folder")
                                         .tooltip("Open local Altair logs directory in File Explorer")
@@ -272,11 +276,23 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         }),
                                 )
                                 .child(
-                                    Button::new("sup-open-docs")
+                                    Button::new("sup-open-website")
                                         .outline()
+                                        .small()
                                         .icon(IconName::Globe)
-                                        .label("Website & Docs (altair.gerstudio.com)")
-                                        .tooltip("Open online documentation in your browser")
+                                        .label("Website (altair.gerstudio.com)")
+                                        .tooltip("Open Altair App Store website in your browser")
+                                        .on_click(|_, _, cx| {
+                                            cx.open_url("https://altair.gerstudio.com");
+                                        }),
+                                )
+                                .child(
+                                    Button::new("sup-open-docs")
+                                        .primary()
+                                        .small()
+                                        .icon(IconName::BookOpen)
+                                        .label("Documentation")
+                                        .tooltip("Open online documentation at altair.gerstudio.com/docs")
                                         .on_click(|_, _, cx| {
                                             cx.open_url("https://altair.gerstudio.com/docs");
                                         }),
@@ -314,31 +330,39 @@ fn action_card(
         btn.outline()
     };
 
-    hover_card_div(id, cx).p_5().rounded(px(12.0)).child(
-        v_flex()
-            .gap_3()
-            .justify_between()
-            .child(
-                v_flex()
-                    .gap_1p5()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(title.to_string()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(desc.to_string()),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .justify_start()
-                    .child(btn.on_click(move |_, _, cx| cx.open_url(target_url))),
-            ),
-    )
+    hover_card_div(id, cx)
+        .p_5()
+        .rounded(px(12.0))
+        .cursor_pointer()
+        .on_click(move |_, _, cx| cx.open_url(target_url))
+        .child(
+            v_flex()
+                .gap_3()
+                .justify_between()
+                .child(
+                    v_flex()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(title.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(desc.to_string()),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .justify_start()
+                        .child(btn.on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_url(target_url);
+                        })),
+                ),
+        )
 }

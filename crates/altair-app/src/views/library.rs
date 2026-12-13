@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, animate_pop_in, badge_pill, filter_chip_with_hint,
-    installed_app_icon_with_cache, loading_banner, selectable_hover_row, sticky_page,
+    active_task_pill, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
+    installed_app_icon_with_cache, loading_banner, selectable_hover_row, sticky_page_viewport,
 };
 use crate::state::{AltairState, LibraryFilter};
 use altair_core::{
@@ -11,13 +11,18 @@ use altair_pm::LeftoverSafety;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex, v_virtual_list,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::Path;
+use std::rc::Rc;
 
 /// Screen 4: Library (Installed Apps, Adoption, Pinning, and Clean Uninstall Preview).
-pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let state = &app_root.state;
     let filtered = filtered_installed(state);
     let v_rescan = view.clone();
     let v_export = view.clone();
@@ -316,28 +321,24 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 }),
         );
 
-    let body = v_flex()
-        .gap_3()
-        .w_full()
-        // Leftover Cleanup Preview Banner if active (post-uninstall safety review)
-        .when_some(state.cleanup_preview.as_ref(), |this, (app_name, entries)| {
-            let v_close = view.clone();
-            let v_clean = view.clone();
-            let v_safe = view.clone();
-            let v_all = view.clone();
-            let v_none = view.clone();
-            let total_mb = entries.iter().map(|e| e.size_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
-            let selected_count = entries.iter().filter(|e| e.can_delete()).count();
-            let selected_mb = entries
-                .iter()
-                .filter(|e| e.can_delete())
-                .map(|e| e.size_bytes)
-                .sum::<u64>() as f64
-                / (1024.0 * 1024.0);
-            this.child(animate_pop_in(
-                "lib-cleanup-panel",
-                state.effective_reduced_motion(),
-                div()
+    let cleanup_panel: Option<AnyElement> = state.cleanup_preview.as_ref().map(|(app_name, entries)| {
+        let v_close = view.clone();
+        let v_clean = view.clone();
+        let v_safe = view.clone();
+        let v_all = view.clone();
+        let v_none = view.clone();
+        let total_mb = entries.iter().map(|e| e.size_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
+        let selected_count = entries.iter().filter(|e| e.can_delete()).count();
+        let selected_mb = entries
+            .iter()
+            .filter(|e| e.can_delete())
+            .map(|e| e.size_bytes)
+            .sum::<u64>() as f64
+            / (1024.0 * 1024.0);
+        animate_pop_in(
+            "lib-cleanup-panel",
+            state.effective_reduced_motion(),
+            div()
                     .p_4()
                     .rounded(px(12.0))
                     .bg(cx.theme().secondary)
@@ -590,114 +591,238 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     )
                             })),
                     ),
-            ))
-        })
-        // Rows
-        .child({
-            let can_elevate = !altair_pm::is_running_elevated();
-            let has_active_queue = state.queue.iter().any(|t| t.status.is_active());
-            let has_failed_queue = can_elevate
-                && state
-                    .queue
-                    .iter()
-                    .any(|t| t.status == QueueTaskStatus::Failed);
-            let total_filtered = filtered.len();
-            let show_all = state.library_show_all;
-            let visible_count = if show_all {
-                total_filtered
-            } else {
-                total_filtered.min(150)
-            };
-            let v_show_more = view.clone();
-            v_flex()
-                .gap_1p5()
-                .children(filtered.into_iter().take(visible_count).map(|app| {
-                    let key = app.effective_package_id();
-                    let selected = state.selected_library_ids.contains(key);
-                    let active_task = if has_active_queue {
-                        state.active_task_for_installed(app)
-                    } else {
-                        None
-                    };
-                    let failed_task_id = if has_failed_queue {
-                        state.latest_failed_task_for_installed(app).map(|t| t.id)
-                    } else {
-                        None
-                    };
-                    let icon_path = app
-                        .catalog_slug
-                        .as_deref()
-                        .and_then(|slug| state.icon_paths.get(slug))
-                        .map(|p| p.as_path());
-                    let is_running = state.is_installed_app_running(app);
-                    let unmanaged_tip = state.unmanaged_explanation();
-                    render_library_row(
-                        app,
-                        icon_path,
-                        selected,
-                        active_task,
-                        failed_task_id,
-                        is_running,
-                        unmanaged_tip,
-                        state.settings.card_density,
-                        view.clone(),
-                        cx,
-                    )
-                }))
-                .when(total_filtered > 150, |this| {
-                    this.child(
-                        h_flex()
-                            .justify_between()
+            )
+    });
+
+    let total_filtered = filtered.len();
+    let show_all = state.library_show_all;
+    let visible_count = if show_all {
+        total_filtered
+    } else {
+        total_filtered.min(150)
+    };
+    let has_footer = total_filtered > 150;
+    let has_active_queue = state.queue.iter().any(|t| t.status.is_active());
+    let has_failed_queue = state
+        .queue
+        .iter()
+        .any(|t| t.status == QueueTaskStatus::Failed);
+    let can_elevate = has_failed_queue && !altair_pm::is_running_elevated();
+    let base_row_h: f32 = match state.settings.card_density {
+        CardDensity::Compact => 62.0,
+        CardDensity::Comfortable => 70.0,
+        CardDensity::Spacious => 78.0,
+    };
+
+    let list_viewport: AnyElement = if total_filtered == 0 {
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                div()
+                    .p_8()
+                    .rounded(px(14.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        v_flex()
                             .items_center()
-                            .px_4()
-                            .py_2p5()
-                            .mt_1()
-                            .rounded(px(10.0))
-                            .bg(cx.theme().popover)
-                            .border_1()
-                            .border_color(cx.theme().border)
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(if state.scanning_inventory {
+                                        "Scanning installed Windows apps..."
+                                    } else {
+                                        "No installed apps match the current filter."
+                                    }),
+                            )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "Showing {visible_count} of {total_filtered} matching installed apps"
-                                    )),
-                            )
-                            .child(
-                                Button::new("lib-toggle-show-all")
-                                    .outline()
-                                    .xsmall()
-                                    .label(if show_all {
-                                        state.t("library-collapse")
-                                    } else {
-                                        state.tf(
-                                            "library-show-all",
-                                            &[(
-                                                "count",
-                                                altair_core::FluentValue::from(total_filtered as i64),
-                                            )],
-                                        )
-                                    })
-                                    .tooltip("Toggle showing all installed applications beyond the initial 150 rows")
-                                    .on_click(move |_, _, cx| {
-                                        v_show_more.update(cx, |app, cx| {
-                                            app.state.library_show_all = !app.state.library_show_all;
-                                            cx.notify();
-                                        });
-                                    }),
+                                    .child("Try switching Library filter chips or clearing the search box."),
                             ),
-                    )
-                })
-        });
+                    ),
+            )
+            .into_any_element()
+    } else {
+        let mut item_sizes: Vec<Size<Pixels>> =
+            Vec::with_capacity(visible_count + usize::from(has_footer));
+        for app in filtered.iter().take(visible_count) {
+            let active = has_active_queue && state.active_task_for_installed(app).is_some();
+            let h = if active {
+                base_row_h + 20.0
+            } else {
+                base_row_h
+            };
+            item_sizes.push(size(px(1.0), px(h)));
+        }
+        if has_footer {
+            item_sizes.push(size(px(1.0), px(54.0)));
+        }
+        let item_sizes = Rc::new(item_sizes);
+        let scroll_handle = app_root.library_scroll_handle.clone();
+        let wheel_handle = scroll_handle.base_handle().clone();
+        let reduced_motion = state.effective_reduced_motion();
+        let unmanaged_tip = state.unmanaged_explanation();
 
-    sticky_page(
-        "scroll-library",
-        state.effective_reduced_motion(),
-        header,
-        body,
-        cx,
-    )
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(
+                v_virtual_list(
+                    view,
+                    "library-vlist",
+                    item_sizes,
+                    move |app_view, range, window, cx| {
+                        let view_ent = cx.entity();
+                        let state = &app_view.state;
+                        let rows_filtered = filtered_installed(state);
+                        let row_total = rows_filtered.len();
+                        let row_show_all = state.library_show_all;
+                        let row_visible = if row_show_all {
+                            row_total
+                        } else {
+                            row_total.min(150)
+                        };
+                        let row_has_footer = row_total > 150;
+                        let density = state.settings.card_density;
+                        let mut rows = Vec::with_capacity(range.len());
+
+                        for row_idx in range {
+                            if row_idx < row_visible {
+                                let app = rows_filtered[row_idx];
+                                let key = app.effective_package_id();
+                                let selected = state.selected_library_ids.contains(key);
+                                let active_task = if has_active_queue {
+                                    state.active_task_for_installed(app)
+                                } else {
+                                    None
+                                };
+                                let failed_task_id = if can_elevate {
+                                    state.latest_failed_task_for_installed(app).map(|t| t.id)
+                                } else {
+                                    None
+                                };
+                                let icon_path = app
+                                    .catalog_slug
+                                    .as_deref()
+                                    .and_then(|slug| state.icon_paths.get(slug))
+                                    .map(|p| p.as_path());
+                                let is_running = state.is_installed_app_running(app);
+
+                                let row_el = div()
+                                    .id(SharedString::from(format!("lib-vrow-{row_idx}")))
+                                    .w_full()
+                                    .pb_1p5()
+                                    .child(render_library_row(
+                                        app,
+                                        icon_path,
+                                        selected,
+                                        active_task,
+                                        failed_task_id,
+                                        is_running,
+                                        unmanaged_tip,
+                                        density,
+                                        view_ent.clone(),
+                                        cx,
+                                    ));
+
+                                rows.push(attach_smooth_scroll(
+                                    row_el,
+                                    "lib-smooth-scroll",
+                                    wheel_handle.clone(),
+                                    reduced_motion,
+                                    window,
+                                    cx,
+                                ));
+                            } else if row_has_footer && row_idx == row_visible {
+                                let v_show_more = view_ent.clone();
+                                let footer_el = div()
+                                    .id("lib-vrow-footer")
+                                    .w_full()
+                                    .pt_1()
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .px_4()
+                                            .py_2p5()
+                                            .rounded(px(10.0))
+                                            .bg(cx.theme().popover)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(format!(
+                                                        "Showing {row_visible} of {row_total} matching installed apps"
+                                                    )),
+                                            )
+                                            .child(
+                                                Button::new("lib-toggle-show-all")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .label(if row_show_all {
+                                                        state.t("library-collapse")
+                                                    } else {
+                                                        state.tf(
+                                                            "library-show-all",
+                                                            &[(
+                                                                "count",
+                                                                altair_core::FluentValue::from(
+                                                                    row_total as i64,
+                                                                ),
+                                                            )],
+                                                        )
+                                                    })
+                                                    .tooltip("Toggle showing all installed applications beyond the initial 150 rows")
+                                                    .on_click(move |_, _, cx| {
+                                                        v_show_more.update(cx, |app, cx| {
+                                                            app.state.library_show_all =
+                                                                !app.state.library_show_all;
+                                                            cx.notify();
+                                                        });
+                                                    }),
+                                            ),
+                                    );
+                                rows.push(attach_smooth_scroll(
+                                    footer_el,
+                                    "lib-smooth-scroll",
+                                    wheel_handle.clone(),
+                                    reduced_motion,
+                                    window,
+                                    cx,
+                                ));
+                            }
+                        }
+                        rows
+                    },
+                )
+                .track_scroll(&scroll_handle),
+            )
+            .vertical_scrollbar(&scroll_handle)
+            .into_any_element()
+    };
+
+    let body = v_flex()
+        .size_full()
+        .min_h_0()
+        .gap_3()
+        .when_some(cleanup_panel, |this, el| {
+            this.child(div().flex_shrink_0().w_full().child(el))
+        })
+        .child(list_viewport);
+
+    sticky_page_viewport(header, body, cx)
 }
 
 fn lib_filter_chip(
@@ -1083,17 +1208,32 @@ fn render_library_row(
         })
 }
 
+fn contains_ascii_icase(haystack: &str, needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let hay = haystack.as_bytes();
+    if hay.len() < needle.len() {
+        return false;
+    }
+    hay.windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
-    let needle = state.search_text.trim().to_ascii_lowercase();
+    let trimmed = state.search_text.trim();
+    let has_needle = !trimmed.is_empty();
+    let needle_bytes = trimmed.as_bytes();
     state
         .installed
         .iter()
         .filter(|app| {
-            if !needle.is_empty() {
-                let hay = format!("{} {} {}", app.name, app.publisher, app.id).to_ascii_lowercase();
-                if !hay.contains(&needle) {
-                    return false;
-                }
+            if has_needle
+                && !contains_ascii_icase(&app.name, needle_bytes)
+                && !contains_ascii_icase(&app.publisher, needle_bytes)
+                && !contains_ascii_icase(&app.id, needle_bytes)
+            {
+                return false;
             }
             match state.library_filter {
                 LibraryFilter::All => true,

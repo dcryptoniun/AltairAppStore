@@ -505,12 +505,50 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                     "Zero Telemetry • Open Source",
                     cx,
                 ))
-                .child(info_tile(
-                    &state.t("about-tile-catalog"),
-                    "altair.gerstudio.com",
-                    "SHA-256 Verified Releases",
-                    cx,
-                ))
+                .child(
+                    hover_card_div("about-open-website", cx)
+                        .p_3()
+                        .rounded(px(12.0))
+                        .cursor_pointer()
+                        .tooltip(|window, cx| {
+                            Tooltip::new("Open https://altair.gerstudio.com in your browser")
+                                .build(window, cx)
+                        })
+                        .on_click(|_, _, cx| cx.open_url("https://altair.gerstudio.com"))
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(state.t("about-tile-catalog")),
+                                        )
+                                        .child(
+                                            Icon::new(IconName::ExternalLink)
+                                                .xsmall()
+                                                .text_color(cx.theme().muted_foreground),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(primary)
+                                        .child("altair.gerstudio.com"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("SHA-256 Verified Releases"),
+                                ),
+                        ),
+                )
                 .child(
                     hover_card_div("about-open-support", cx)
                         .p_3()

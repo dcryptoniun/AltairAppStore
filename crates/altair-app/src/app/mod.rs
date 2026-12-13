@@ -79,6 +79,7 @@ pub struct AltairApp {
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
+    pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
@@ -391,6 +392,7 @@ impl AltairApp {
             catalog_url_input,
             audit_search_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
+            library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
@@ -865,7 +867,7 @@ impl Render for AltairApp {
                                             Screen::Library => (
                                                 format!("scr-library-{anim_gen}"),
                                                 views::library::render_library(
-                                                    &self.state,
+                                                    self,
                                                     view.clone(),
                                                     cx,
                                                 )

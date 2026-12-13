@@ -497,6 +497,98 @@ impl AltairApp {
         cx.notify();
     }
 
+    pub fn set_package_source_enabled(
+        &mut self,
+        source: PackageSourceKind,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (audit_label, source_name) = match source {
+            PackageSourceKind::Winget => {
+                if self.state.settings.enable_winget == enabled {
+                    return;
+                }
+                self.state.settings.enable_winget = enabled;
+                ("Source: WinGet", "WinGet")
+            }
+            PackageSourceKind::Scoop => {
+                if self.state.settings.enable_scoop == enabled {
+                    return;
+                }
+                self.state.settings.enable_scoop = enabled;
+                ("Source: Scoop", "Scoop")
+            }
+            PackageSourceKind::Chocolatey => {
+                if self.state.settings.enable_chocolatey == enabled {
+                    return;
+                }
+                self.state.settings.enable_chocolatey = enabled;
+                ("Source: Chocolatey", "Chocolatey")
+            }
+            PackageSourceKind::GitHub => {
+                if self.state.settings.enable_github_releases == enabled {
+                    return;
+                }
+                self.state.settings.enable_github_releases = enabled;
+                ("Source: GitHub Releases", "GitHub Releases")
+            }
+            PackageSourceKind::Unknown => return,
+        };
+
+        self.state.save_settings();
+        self.audit_setting_change(audit_label, if enabled { "Enabled" } else { "Disabled" });
+
+        if source != PackageSourceKind::GitHub {
+            let new_state = if enabled {
+                altair_pm::ProviderHealthState::NotScanned
+            } else {
+                altair_pm::ProviderHealthState::Disabled
+            };
+            if let Some(entry) = self
+                .state
+                .scan_report
+                .providers
+                .iter_mut()
+                .find(|p| p.source == source)
+            {
+                entry.inventory_state = new_state;
+                entry.update_state = new_state;
+                entry.error_summary = None;
+                if !enabled {
+                    entry.inventory_count = 0;
+                    entry.update_count = 0;
+                }
+            }
+
+            if !enabled {
+                self.state.updates.retain(|u| u.source != source);
+                self.state.installed.retain(|inst| inst.source != source);
+            }
+            self.state.sync_installed_flags();
+            self.state.refresh_browse_results();
+            self.sync_tray_status();
+            self.set_status_banner(
+                format!(
+                    "{source_name} source {} — refreshing inventory.",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+                cx,
+            );
+            cx.notify();
+            self.refresh_installed_inventory(false, cx);
+        } else {
+            self.state.refresh_browse_results();
+            self.set_status_banner(
+                format!(
+                    "{source_name} source {}.",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+                cx,
+            );
+            cx.notify();
+        }
+    }
+
     pub fn toggle_leftover_selection(&mut self, idx: usize, cx: &mut Context<Self>) {
         if let Some((_, entries)) = &mut self.state.cleanup_preview
             && let Some(entry) = entries.get_mut(idx)
