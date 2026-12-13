@@ -1225,6 +1225,9 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if kind.tool_id().is_none() {
+            return;
+        }
         let prompt = format!("Select executable or script for {}", kind.display_name());
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -1243,6 +1246,7 @@ impl AltairApp {
                     PackageManagerKind::PowerShell7 => {
                         &mut app.state.settings.tool_custom_paths.pwsh7
                     }
+                    PackageManagerKind::WindowsPowerShell => return,
                     PackageManagerKind::Scoop => &mut app.state.settings.tool_custom_paths.scoop,
                     PackageManagerKind::Chocolatey => {
                         &mut app.state.settings.tool_custom_paths.chocolatey
@@ -1271,6 +1275,7 @@ impl AltairApp {
         let target = match kind {
             PackageManagerKind::Winget => &mut self.state.settings.tool_custom_paths.winget,
             PackageManagerKind::PowerShell7 => &mut self.state.settings.tool_custom_paths.pwsh7,
+            PackageManagerKind::WindowsPowerShell => return,
             PackageManagerKind::Scoop => &mut self.state.settings.tool_custom_paths.scoop,
             PackageManagerKind::Chocolatey => &mut self.state.settings.tool_custom_paths.chocolatey,
             PackageManagerKind::Git => &mut self.state.settings.tool_custom_paths.git,
@@ -1313,41 +1318,223 @@ impl AltairApp {
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         rt.spawn(async move {
+            use altair_pm::{
+                InventoryScanReport, ProviderDiagnosticEntry, ProviderHealthState, concise_error,
+            };
+            let checked_hms = Local::now().format("%H:%M:%S").to_string();
             let mut extra_installed = Vec::new();
             let mut all_upds = Vec::new();
+            let mut provider_entries = Vec::new();
 
-            if use_winget {
+            if !use_winget {
+                provider_entries.push(ProviderDiagnosticEntry {
+                    source: PackageSourceKind::Winget,
+                    label: "WinGet".to_string(),
+                    inventory_state: ProviderHealthState::Disabled,
+                    update_state: ProviderHealthState::Disabled,
+                    inventory_count: 0,
+                    update_count: 0,
+                    error_summary: None,
+                    last_checked_hms: Some(checked_hms.clone()),
+                });
+            } else {
                 let wg = WingetProvider::new();
-                if wg.is_available().await {
-                    match wg.list_installed().await {
-                        Ok(apps) => extra_installed.extend(apps),
-                        Err(err) => tracing::warn!(error = %err, "winget list failed during inventory refresh"),
-                    }
-                    if online {
-                        match wg.list_updates().await {
-                            Ok(upds) => all_upds.extend(upds),
-                            Err(err) => tracing::warn!(error = %err, "winget upgrade failed during inventory refresh"),
+                if !wg.is_available().await {
+                    provider_entries.push(ProviderDiagnosticEntry {
+                        source: PackageSourceKind::Winget,
+                        label: "WinGet".to_string(),
+                        inventory_state: ProviderHealthState::Unavailable,
+                        update_state: ProviderHealthState::Unavailable,
+                        inventory_count: 0,
+                        update_count: 0,
+                        error_summary: Some("winget executable did not respond".to_string()),
+                        last_checked_hms: Some(checked_hms.clone()),
+                    });
+                } else {
+                    let mut wg_err: Option<String> = None;
+                    let (inv_state, inv_count) = match wg.list_installed().await {
+                        Ok(apps) => {
+                            let c = apps.len();
+                            extra_installed.extend(apps);
+                            (ProviderHealthState::Ready, c)
                         }
-                    }
+                        Err(err) => {
+                            let msg = concise_error(&err);
+                            tracing::warn!(error = %err, "winget list failed during inventory refresh");
+                            wg_err = Some(msg);
+                            (ProviderHealthState::ScanFailed, 0)
+                        }
+                    };
+                    let (upd_state, upd_count) = if !online {
+                        (ProviderHealthState::OfflineSkipped, 0)
+                    } else {
+                        match wg.list_updates().await {
+                            Ok(upds) => {
+                                let c = upds.len();
+                                all_upds.extend(upds);
+                                (ProviderHealthState::Ready, c)
+                            }
+                            Err(err) => {
+                                let msg = concise_error(&err);
+                                tracing::warn!(error = %err, "winget upgrade failed during inventory refresh");
+                                if wg_err.is_none() {
+                                    wg_err = Some(msg);
+                                }
+                                (ProviderHealthState::ScanFailed, 0)
+                            }
+                        }
+                    };
+                    provider_entries.push(ProviderDiagnosticEntry {
+                        source: PackageSourceKind::Winget,
+                        label: "WinGet".to_string(),
+                        inventory_state: inv_state,
+                        update_state: upd_state,
+                        inventory_count: inv_count,
+                        update_count: upd_count,
+                        error_summary: wg_err,
+                        last_checked_hms: Some(checked_hms.clone()),
+                    });
                 }
             }
-            if use_scoop {
+
+            if !use_scoop {
+                provider_entries.push(ProviderDiagnosticEntry {
+                    source: PackageSourceKind::Scoop,
+                    label: "Scoop".to_string(),
+                    inventory_state: ProviderHealthState::Disabled,
+                    update_state: ProviderHealthState::Disabled,
+                    inventory_count: 0,
+                    update_count: 0,
+                    error_summary: None,
+                    last_checked_hms: Some(checked_hms.clone()),
+                });
+            } else {
                 let scoop = ScoopProvider::new();
-                if scoop.is_available().await {
+                if !scoop.is_available().await {
+                    provider_entries.push(ProviderDiagnosticEntry {
+                        source: PackageSourceKind::Scoop,
+                        label: "Scoop".to_string(),
+                        inventory_state: ProviderHealthState::Unavailable,
+                        update_state: ProviderHealthState::Unavailable,
+                        inventory_count: 0,
+                        update_count: 0,
+                        error_summary: None,
+                        last_checked_hms: Some(checked_hms.clone()),
+                    });
+                } else {
                     if manual && online {
                         let _ = ScoopProvider::refresh_buckets().await;
                     }
-                    extra_installed.extend(scoop.list_installed().await.unwrap_or_default());
-                    all_upds.extend(scoop.list_updates().await.unwrap_or_default());
+                    let mut scoop_err: Option<String> = None;
+                    let (inv_state, inv_count) = match scoop.list_installed().await {
+                        Ok(apps) => {
+                            let c = apps.len();
+                            extra_installed.extend(apps);
+                            (ProviderHealthState::Ready, c)
+                        }
+                        Err(err) => {
+                            let msg = concise_error(&err);
+                            tracing::warn!(error = %err, "scoop list failed during inventory refresh");
+                            scoop_err = Some(msg);
+                            (ProviderHealthState::ScanFailed, 0)
+                        }
+                    };
+                    let (upd_state, upd_count) = match scoop.list_updates().await {
+                        Ok(upds) => {
+                            let c = upds.len();
+                            all_upds.extend(upds);
+                            (ProviderHealthState::Ready, c)
+                        }
+                        Err(err) => {
+                            let msg = concise_error(&err);
+                            tracing::warn!(error = %err, "scoop updates check failed during inventory refresh");
+                            if scoop_err.is_none() {
+                                scoop_err = Some(msg);
+                            }
+                            (ProviderHealthState::ScanFailed, 0)
+                        }
+                    };
+                    provider_entries.push(ProviderDiagnosticEntry {
+                        source: PackageSourceKind::Scoop,
+                        label: "Scoop".to_string(),
+                        inventory_state: inv_state,
+                        update_state: upd_state,
+                        inventory_count: inv_count,
+                        update_count: upd_count,
+                        error_summary: scoop_err,
+                        last_checked_hms: Some(checked_hms.clone()),
+                    });
                 }
             }
-            if use_choco {
+
+            if !use_choco {
+                provider_entries.push(ProviderDiagnosticEntry {
+                    source: PackageSourceKind::Chocolatey,
+                    label: "Chocolatey".to_string(),
+                    inventory_state: ProviderHealthState::Disabled,
+                    update_state: ProviderHealthState::Disabled,
+                    inventory_count: 0,
+                    update_count: 0,
+                    error_summary: None,
+                    last_checked_hms: Some(checked_hms.clone()),
+                });
+            } else {
                 let choco = ChocoProvider::new();
-                if choco.is_available().await {
-                    extra_installed.extend(choco.list_installed().await.unwrap_or_default());
-                    if online {
-                        all_upds.extend(choco.list_updates().await.unwrap_or_default());
-                    }
+                if !choco.is_available().await {
+                    provider_entries.push(ProviderDiagnosticEntry {
+                        source: PackageSourceKind::Chocolatey,
+                        label: "Chocolatey".to_string(),
+                        inventory_state: ProviderHealthState::Unavailable,
+                        update_state: ProviderHealthState::Unavailable,
+                        inventory_count: 0,
+                        update_count: 0,
+                        error_summary: None,
+                        last_checked_hms: Some(checked_hms.clone()),
+                    });
+                } else {
+                    let mut choco_err: Option<String> = None;
+                    let (inv_state, inv_count) = match choco.list_installed().await {
+                        Ok(apps) => {
+                            let c = apps.len();
+                            extra_installed.extend(apps);
+                            (ProviderHealthState::Ready, c)
+                        }
+                        Err(err) => {
+                            let msg = concise_error(&err);
+                            tracing::warn!(error = %err, "choco list failed during inventory refresh");
+                            choco_err = Some(msg);
+                            (ProviderHealthState::ScanFailed, 0)
+                        }
+                    };
+                    let (upd_state, upd_count) = if !online {
+                        (ProviderHealthState::OfflineSkipped, 0)
+                    } else {
+                        match choco.list_updates().await {
+                            Ok(upds) => {
+                                let c = upds.len();
+                                all_upds.extend(upds);
+                                (ProviderHealthState::Ready, c)
+                            }
+                            Err(err) => {
+                                let msg = concise_error(&err);
+                                tracing::warn!(error = %err, "choco outdated failed during inventory refresh");
+                                if choco_err.is_none() {
+                                    choco_err = Some(msg);
+                                }
+                                (ProviderHealthState::ScanFailed, 0)
+                            }
+                        }
+                    };
+                    provider_entries.push(ProviderDiagnosticEntry {
+                        source: PackageSourceKind::Chocolatey,
+                        label: "Chocolatey".to_string(),
+                        inventory_state: inv_state,
+                        update_state: upd_state,
+                        inventory_count: inv_count,
+                        update_count: upd_count,
+                        error_summary: choco_err,
+                        last_checked_hms: Some(checked_hms.clone()),
+                    });
                 }
             }
 
@@ -1360,29 +1547,59 @@ impl AltairApp {
             })
             .await
             .unwrap_or_default();
+            provider_entries.push(ProviderDiagnosticEntry {
+                source: PackageSourceKind::Unknown,
+                label: "Windows Registry (ARP)".to_string(),
+                inventory_state: ProviderHealthState::Ready,
+                update_state: ProviderHealthState::Ready,
+                inventory_count: reg.len(),
+                update_count: 0,
+                error_summary: None,
+                last_checked_hms: Some(checked_hms),
+            });
+            let scan_report = InventoryScanReport {
+                providers: provider_entries,
+            };
             let merged = altair_pm::merge_installed_inventory(
                 extra_installed,
                 all_upds.clone(),
                 reg,
                 &curated,
             );
-            let _ = tx.send((merged, all_upds, guards, procs));
+            let _ = tx.send((merged, all_upds, guards, procs, scan_report));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((merged, wg_upds, guards, procs)) = rx.await {
+            if let Ok((merged, wg_upds, guards, procs, scan_report)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.installed = merged;
                     app.state.updates = wg_upds;
+                    app.state.scan_report = scan_report;
                     app.state.guard_status = guards;
                     app.state.running_processes = procs;
+                    app.state.discover_refresh_seed =
+                        app.state.discover_refresh_seed.wrapping_add(1).max(1);
                     app.state.sync_installed_flags();
                     app.state.scanning_inventory = false;
                     app.state.last_refresh_at = Some(Local::now().format("%H:%M:%S").to_string());
                     app.state.last_auto_check_at = Some(Utc::now());
                     let upd_count = app.state.actionable_updates().len();
                     app.sync_tray_status();
-                    if manual {
+                    if let Some(fail_msg) = app.state.scan_report.failed_summary() {
+                        app.log_audit(
+                            AuditCategory::System,
+                            AuditLevel::Warning,
+                            "Provider Scan Incomplete",
+                            None,
+                            &fail_msg,
+                        );
+                        if manual {
+                            app.set_status_banner(
+                                format!("Partial scan completed with errors: {fail_msg}"),
+                                cx,
+                            );
+                        }
+                    } else if manual {
                         app.state.checked_host_versions.clear();
                         app.set_status_banner(
                             format!(

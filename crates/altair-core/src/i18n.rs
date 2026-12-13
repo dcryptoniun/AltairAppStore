@@ -333,7 +333,9 @@ mod tests {
     #[test]
     fn embedded_community_locales_load_with_full_parity() {
         let loc = Localizer::new(Some("en-US"), None, None);
-        for tag in ["en-US", "es-ES", "de-DE", "hi-IN"] {
+        for tag in [
+            "en-US", "de-DE", "es-ES", "fr-FR", "hi-IN", "ja-JP", "pt-BR", "zh-CN",
+        ] {
             let info = loc
                 .available_locales()
                 .iter()
@@ -349,5 +351,13 @@ mod tests {
         assert_eq!(de.t("nav-discover"), "Entdecken");
         let hi = Localizer::new(Some("hi-IN"), None, None);
         assert_eq!(hi.t("nav-settings"), "सेटिंग्स");
+        let fr = Localizer::new(Some("fr-FR"), None, None);
+        assert_eq!(fr.t("nav-discover"), "Découvrir");
+        let pt = Localizer::new(Some("pt-BR"), None, None);
+        assert_eq!(pt.t("nav-updates"), "Atualizações");
+        let ja = Localizer::new(Some("ja-JP"), None, None);
+        assert_eq!(ja.t("nav-settings"), "設定");
+        let zh = Localizer::new(Some("zh-CN"), None, None);
+        assert_eq!(zh.t("nav-updates"), "应用更新");
     }
 }

@@ -36,7 +36,7 @@ impl AltairApp {
     }
 
     pub fn enqueue_selected_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets: Vec<_> = self
+        let targets: Vec<altair_core::InstalledApp> = self
             .state
             .installed
             .iter()
@@ -44,25 +44,115 @@ impl AltairApp {
                 let key = app.winget_id.as_deref().unwrap_or(&app.id);
                 self.state.selected_library_ids.contains(key) && app.has_pending_update()
             })
-            .map(|a| PendingUpgradeItem {
-                app_slug: a.catalog_slug.clone(),
-                app_name: a.name.clone(),
-                package_id: a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
-                source: a.source,
-                previous_version: (!a.installed_version.is_empty())
-                    .then(|| a.installed_version.clone()),
+            .cloned()
+            .collect();
+        let _ = window;
+        self.open_update_plan_from_apps(targets, cx);
+    }
+
+    pub fn open_update_plan_all(&mut self, cx: &mut Context<Self>) {
+        let apps: Vec<altair_core::InstalledApp> = self
+            .state
+            .actionable_updates()
+            .into_iter()
+            .cloned()
+            .collect();
+        self.open_update_plan_from_apps(apps, cx);
+    }
+
+    pub fn open_update_plan_selected(&mut self, cx: &mut Context<Self>) {
+        let apps: Vec<altair_core::InstalledApp> = self
+            .state
+            .actionable_updates()
+            .into_iter()
+            .filter(|app| {
+                let key = app.winget_id.as_deref().unwrap_or(&app.id);
+                self.state.selected_update_ids.contains(key)
+            })
+            .cloned()
+            .collect();
+        self.open_update_plan_from_apps(apps, cx);
+    }
+
+    fn open_update_plan_from_apps(
+        &mut self,
+        apps: Vec<altair_core::InstalledApp>,
+        cx: &mut Context<Self>,
+    ) {
+        if apps.is_empty() {
+            return;
+        }
+        let is_elevated = altair_pm::is_running_elevated();
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
+        let entries: Vec<crate::state::UpdatePlanEntry> = apps
+            .into_iter()
+            .map(|a| {
+                let pkg_id = a.winget_id.clone().unwrap_or_else(|| a.id.clone());
+                let pkg_lower = pkg_id.trim().to_ascii_lowercase();
+                let is_choco_msi = pkg_lower == "chocolatey.chocolatey";
+                let expects_uac = auto_elevate
+                    && !is_elevated
+                    && a.likely_requires_admin()
+                    && !matches!(a.source, PackageSourceKind::Scoop);
+                let host_change = self.state.installer_host_changes.get(&pkg_lower).cloned();
+                let is_running = self.state.is_installed_app_running(&a);
+                let special_note = if is_choco_msi {
+                    Some("WinGet marks Chocolatey.Chocolatey as UpgradeBehavior: deny — update via Settings → Dependencies (choco upgrade chocolatey) and Pin/Ignore here.".to_string())
+                } else {
+                    None
+                };
+                crate::state::UpdatePlanEntry {
+                    app_slug: a.catalog_slug.clone(),
+                    app_name: a.name.clone(),
+                    package_id: pkg_id,
+                    source: a.source,
+                    installed_version: if a.installed_version.is_empty() {
+                        "?".to_string()
+                    } else {
+                        a.installed_version.clone()
+                    },
+                    available_version: a.available_version.clone().unwrap_or_default(),
+                    scope: a.install_scope,
+                    expects_uac,
+                    is_running,
+                    host_change,
+                    special_note,
+                    selected: !is_choco_msi,
+                }
             })
             .collect();
-        let count = targets.len();
+        self.state.pending_update_plan = Some(entries);
+        cx.notify();
+    }
+
+    pub fn confirm_update_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entries) = self.state.pending_update_plan.take() else {
+            return;
+        };
+        let items: Vec<PendingUpgradeItem> = entries
+            .into_iter()
+            .filter(|e| e.selected)
+            .map(|e| PendingUpgradeItem {
+                app_slug: e.app_slug,
+                app_name: e.app_name,
+                package_id: e.package_id,
+                source: e.source,
+                previous_version: (e.installed_version != "?").then_some(e.installed_version),
+            })
+            .collect();
+        let count = items.len();
         if count > 0 {
-            self.enqueue_detected_upgrades(targets, window, cx);
+            self.state.selected_update_ids.clear();
+            self.state.selected_library_ids.clear();
+            self.enqueue_detected_upgrades(items, window, cx);
             self.push_toast(
                 None,
-                format!("Queued updates for {count} selected app(s)."),
+                format!("Queued {count} reviewed update(s)."),
                 Some(ToastLevel::Info),
                 cx,
             );
         }
+        cx.notify();
     }
 
     pub fn enqueue_selected_uninstalls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -186,38 +276,6 @@ impl AltairApp {
             );
         }
         cx.notify();
-    }
-
-    pub fn enqueue_selected_update_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let targets: Vec<_> = self
-            .state
-            .actionable_updates()
-            .into_iter()
-            .filter(|app| {
-                let key = app.winget_id.as_deref().unwrap_or(&app.id);
-                self.state.selected_update_ids.contains(key)
-            })
-            .map(|a| PendingUpgradeItem {
-                app_slug: a.catalog_slug.clone(),
-                app_name: a.name.clone(),
-                package_id: a.winget_id.clone().unwrap_or_else(|| a.id.clone()),
-                source: a.source,
-                previous_version: (!a.installed_version.is_empty())
-                    .then(|| a.installed_version.clone()),
-            })
-            .collect();
-        let count = targets.len();
-        if count > 0 {
-            self.state.selected_update_ids.clear();
-            self.enqueue_detected_upgrades(targets, window, cx);
-            self.push_toast(
-                None,
-                format!("Queued updates for {count} selected app(s)."),
-                Some(ToastLevel::Info),
-                cx,
-            );
-            cx.notify();
-        }
     }
 
     pub fn install_pack(&mut self, slugs: &[String], window: &mut Window, cx: &mut Context<Self>) {
@@ -795,10 +853,6 @@ impl AltairApp {
             },
             cx,
         );
-    }
-
-    pub fn enqueue_update_all(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.enqueue_update_all_cx(cx);
     }
 
     pub fn enqueue_update_all_cx(&mut self, cx: &mut Context<Self>) {
@@ -1507,6 +1561,30 @@ impl AltairApp {
         let app_name_bg = app_name.clone();
         let pkg_id_ui = package_id.clone();
         let cancel_bg = cancel_flag.clone();
+        let remaining_installed_for_cleanup: Vec<altair_pm::InstalledComponentRef> =
+            if kind == QueueTaskKind::Uninstall && clean_scan {
+                let target_id_lower = package_id.to_ascii_lowercase();
+                let target_name_lower = app_name.to_ascii_lowercase();
+                self.state
+                    .installed
+                    .iter()
+                    .filter(|inst| {
+                        inst.id.to_ascii_lowercase() != target_id_lower
+                            && inst
+                                .winget_id
+                                .as_deref()
+                                .is_none_or(|wid| wid.to_ascii_lowercase() != target_id_lower)
+                            && inst.name.to_ascii_lowercase() != target_name_lower
+                    })
+                    .map(|inst| altair_pm::InstalledComponentRef {
+                        name: inst.name.clone(),
+                        publisher: inst.publisher.clone(),
+                        install_location: inst.install_location.clone(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
         rt.spawn(async move {
             while paused_flag.load(Ordering::Relaxed) && !cancel_bg.load(Ordering::Relaxed) {
@@ -1671,9 +1749,18 @@ impl AltairApp {
             let leftovers = if res.is_ok() && kind == QueueTaskKind::Uninstall && clean_scan {
                 let app_scan = app_name_bg;
                 let pub_scan = leftover_publisher;
-                tokio::task::spawn_blocking(move || altair_pm::scan_leftovers(&app_scan, &pub_scan))
-                    .await
-                    .unwrap_or_default()
+                tokio::task::spawn_blocking(move || {
+                    let running: Vec<String> =
+                        altair_pm::running_process_names().into_iter().collect();
+                    altair_pm::scan_leftovers_with_context(
+                        &app_scan,
+                        &pub_scan,
+                        &remaining_installed_for_cleanup,
+                        &running,
+                    )
+                })
+                .await
+                .unwrap_or_default()
             } else {
                 Vec::new()
             };

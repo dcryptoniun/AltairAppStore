@@ -5,7 +5,7 @@ mod sync_tasks;
 mod tray_bridge;
 
 use crate::components::{
-    altair_logo, animate_enter, animate_fade, animate_pop_in, dev_build_badge,
+    altair_logo, animate_enter, animate_fade, animate_pop_in, badge_pill, dev_build_badge,
 };
 use crate::media::{
     cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
@@ -40,14 +40,17 @@ use altair_pm::{
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarItem, SidebarMenuItem,
     SidebarToggleButton,
 };
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, TitleBar, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1091,6 +1094,310 @@ impl Render for AltairApp {
                                                         );
                                                     });
                                                 }),
+                                        ),
+                                ),
+                        )),
+                )
+            })
+            // Bulk Update Plan Preview Modal (P1-3.6)
+            .when_some(self.state.pending_update_plan.as_ref(), |this, plan| {
+                let selected_count = plan.iter().filter(|e| e.selected).count();
+                let uac_count = plan.iter().filter(|e| e.selected && e.expects_uac).count();
+                let running_count = plan.iter().filter(|e| e.selected && e.is_running).count();
+                let host_count = plan
+                    .iter()
+                    .filter(|e| e.selected && e.host_change.is_some())
+                    .count();
+                let v_cancel = view.clone();
+                let v_all = view.clone();
+                let v_skip_run = view.clone();
+                let v_confirm = view.clone();
+                let reduced = self.state.effective_reduced_motion();
+
+                this.child(
+                    div()
+                        .id("update-plan-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x0000_00B8))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_6()
+                        .on_click(move |_, _, cx| {
+                            v_cancel.update(cx, |app, cx| {
+                                app.state.pending_update_plan = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(animate_pop_in(
+                            "update-plan-anim",
+                            reduced,
+                            v_flex()
+                                .id("update-plan-card")
+                                .w(px(680.0))
+                                .max_w_full()
+                                .max_h(px(620.0))
+                                .p_5()
+                                .gap_3()
+                                .rounded(px(14.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(Icon::new(IconName::ArrowUp).small())
+                                                .child(
+                                                    div()
+                                                        .text_base()
+                                                        .font_bold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(format!(
+                                                            "Review Update Plan ({selected_count} of {})",
+                                                            plan.len()
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(badge_pill(
+                                                    &if uac_count > 0 {
+                                                        format!("{uac_count} UAC Admin")
+                                                    } else {
+                                                        "No UAC Required".to_string()
+                                                    },
+                                                    if uac_count > 0 {
+                                                        cx.theme().warning
+                                                    } else {
+                                                        cx.theme().success
+                                                    },
+                                                    cx.theme().secondary,
+                                                ))
+                                                .when(running_count > 0, |b| {
+                                                    b.child(badge_pill(
+                                                        &format!("{running_count} Running"),
+                                                        cx.theme().warning,
+                                                        cx.theme().warning.opacity(0.16),
+                                                    ))
+                                                })
+                                                .when(host_count > 0, |b| {
+                                                    b.child(badge_pill(
+                                                        &format!("{host_count} Host Changed"),
+                                                        cx.theme().danger,
+                                                        cx.theme().danger.opacity(0.16),
+                                                    ))
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Review scopes, UAC expectations, running apps, and installer host changes before queueing. Deselect any app you want to skip."),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_h(px(120.0))
+                                        .max_h(px(360.0))
+                                        .overflow_y_scrollbar()
+                                        .gap_1p5()
+                                        .children(plan.iter().enumerate().map(|(idx, entry)| {
+                                            let v_chk = view.clone();
+                                            let scope_lbl = match entry.scope {
+                                                Some(InstallScope::Machine) => "Machine",
+                                                Some(InstallScope::User) => "User",
+                                                None => "Default",
+                                            };
+                                            let row_hover_border = cx.theme().primary.opacity(0.45);
+                                            div()
+                                                .id(SharedString::from(format!("upd-plan-row-{idx}")))
+                                                .p_2p5()
+                                                .rounded(px(8.0))
+                                                .bg(cx.theme().secondary.opacity(if entry.selected { 1.0 } else { 0.45 }))
+                                                .border_1()
+                                                .border_color(if entry.special_note.is_some() || entry.host_change.is_some() {
+                                                    cx.theme().warning.opacity(0.45)
+                                                } else {
+                                                    cx.theme().border
+                                                })
+                                                .hover(move |s| s.border_color(row_hover_border))
+                                                .child(
+                                                    h_flex()
+                                                        .gap_2p5()
+                                                        .items_start()
+                                                        .child(
+                                                            Checkbox::new(SharedString::from(format!(
+                                                                "upd-plan-chk-{idx}"
+                                                            )))
+                                                            .checked(entry.selected)
+                                                            .on_click(move |val, _, cx| {
+                                                                let checked = *val;
+                                                                v_chk.update(cx, |app, cx| {
+                                                                    if let Some(list) = app.state.pending_update_plan.as_mut()
+                                                                        && let Some(row) = list.get_mut(idx)
+                                                                    {
+                                                                        row.selected = checked;
+                                                                    }
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                        )
+                                                        .child(
+                                                            v_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .gap_1()
+                                                                .child(
+                                                                    h_flex()
+                                                                        .gap_1p5()
+                                                                        .items_center()
+                                                                        .flex_wrap()
+                                                                        .child(
+                                                                            div()
+                                                                                .text_xs()
+                                                                                .font_semibold()
+                                                                                .text_color(cx.theme().foreground)
+                                                                                .child(entry.app_name.clone()),
+                                                                        )
+                                                                        .child(badge_pill(
+                                                                            &format!(
+                                                                                "{} -> {}",
+                                                                                entry.installed_version,
+                                                                                entry.available_version
+                                                                            ),
+                                                                            cx.theme().primary,
+                                                                            cx.theme().primary.opacity(0.14),
+                                                                        ))
+                                                                        .child(badge_pill(
+                                                                            entry.source.display_name(),
+                                                                            cx.theme().muted_foreground,
+                                                                            cx.theme().popover,
+                                                                        ))
+                                                                        .child(badge_pill(
+                                                                            scope_lbl,
+                                                                            cx.theme().muted_foreground,
+                                                                            cx.theme().popover,
+                                                                        ))
+                                                                        .when(entry.expects_uac, |b| {
+                                                                            b.child(badge_pill(
+                                                                                "UAC Admin",
+                                                                                cx.theme().warning,
+                                                                                cx.theme().warning.opacity(0.16),
+                                                                            ))
+                                                                        })
+                                                                        .when(entry.is_running, |b| {
+                                                                            b.child(badge_pill(
+                                                                                "Running",
+                                                                                cx.theme().warning,
+                                                                                cx.theme().warning.opacity(0.16),
+                                                                            ))
+                                                                        })
+                                                                        .when_some(entry.host_change.as_ref(), |b, hc| {
+                                                                            b.child(badge_pill(
+                                                                                &format!("Host: {} -> {}", hc.old_host, hc.new_host),
+                                                                                cx.theme().danger,
+                                                                                cx.theme().danger.opacity(0.16),
+                                                                            ))
+                                                                        }),
+                                                                )
+                                                                .when_some(entry.special_note.as_ref(), |b, note| {
+                                                                    b.child(
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .text_color(cx.theme().warning)
+                                                                            .child(note.clone()),
+                                                                    )
+                                                                }),
+                                                        ),
+                                                )
+                                        })),
+                                )
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .pt_1()
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(
+                                                    Button::new("upd-plan-sel-all")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Select All")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_all.update(cx, |app, cx| {
+                                                                if let Some(list) = app.state.pending_update_plan.as_mut() {
+                                                                    for row in list {
+                                                                        row.selected = true;
+                                                                    }
+                                                                }
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                )
+                                                .when(running_count > 0, |b| {
+                                                    b.child(
+                                                        Button::new("upd-plan-skip-run")
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .label("Skip Running")
+                                                            .on_click(move |_, _, cx| {
+                                                                v_skip_run.update(cx, |app, cx| {
+                                                                    if let Some(list) = app.state.pending_update_plan.as_mut() {
+                                                                        for row in list {
+                                                                            if row.is_running {
+                                                                                row.selected = false;
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child({
+                                                    let v_close = view.clone();
+                                                    Button::new("upd-plan-cancel")
+                                                        .ghost()
+                                                        .small()
+                                                        .label("Cancel")
+                                                        .on_click(move |_, _, cx| {
+                                                            v_close.update(cx, |app, cx| {
+                                                                app.state.pending_update_plan = None;
+                                                                cx.notify();
+                                                            });
+                                                        })
+                                                })
+                                                .child(
+                                                    Button::new("upd-plan-confirm")
+                                                        .primary()
+                                                        .small()
+                                                        .disabled(selected_count == 0)
+                                                        .icon(IconName::ArrowUp)
+                                                        .label(format!("Confirm & Queue ({selected_count})"))
+                                                        .on_click(move |_, window, cx| {
+                                                            v_confirm.update(cx, |app, cx| {
+                                                                app.confirm_update_plan(window, cx);
+                                                            });
+                                                        }),
+                                                ),
                                         ),
                                 ),
                         )),

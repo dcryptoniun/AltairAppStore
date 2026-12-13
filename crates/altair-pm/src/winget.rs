@@ -518,7 +518,7 @@ impl PackageProvider for WingetProvider {
             "--disable-interactivity",
         ])
         .await?;
-        Ok(parse_winget_list_table(&output))
+        try_parse_winget_list_table(&output)
     }
 
     async fn list_updates(&self) -> Result<Vec<PackageUpdateInfo>> {
@@ -528,7 +528,7 @@ impl PackageProvider for WingetProvider {
             "--disable-interactivity",
         ])
         .await?;
-        Ok(parse_winget_upgrade_table(&output))
+        try_parse_winget_upgrade_table(&output)
     }
 
     async fn install(&self, req: &InstallRequest, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
@@ -551,9 +551,20 @@ impl PackageProvider for WingetProvider {
     }
 }
 
+/// Parses `winget list` table output, returning an error if table dividers have unrecognizable headers.
+pub fn try_parse_winget_list_table(output: &str) -> Result<Vec<InstalledApp>> {
+    let rows = parse_fixed_width_table_checked(output)?;
+    Ok(rows_to_installed_apps(rows))
+}
+
 /// Parses `winget list` fixed-width ASCII table output into `InstalledApp` records.
 pub fn parse_winget_list_table(output: &str) -> Vec<InstalledApp> {
-    let rows = parse_fixed_width_table(output);
+    parse_fixed_width_table_checked(output)
+        .map(rows_to_installed_apps)
+        .unwrap_or_default()
+}
+
+fn rows_to_installed_apps(rows: Vec<ParsedRow>) -> Vec<InstalledApp> {
     let mut apps = Vec::with_capacity(rows.len());
     for row in rows {
         let id = row.id.trim().to_string();
@@ -598,10 +609,21 @@ pub fn parse_winget_list_table(output: &str) -> Vec<InstalledApp> {
     apps
 }
 
+/// Parses `winget upgrade` table output, returning an error if table dividers have unrecognizable headers.
+pub fn try_parse_winget_upgrade_table(output: &str) -> Result<Vec<PackageUpdateInfo>> {
+    let rows = parse_fixed_width_table_checked(output)?;
+    Ok(rows_to_updates(rows))
+}
+
 /// Parses `winget upgrade` fixed-width ASCII table output into `PackageUpdateInfo` items.
 pub fn parse_winget_upgrade_table(output: &str) -> Vec<PackageUpdateInfo> {
-    parse_fixed_width_table(output)
-        .into_iter()
+    parse_fixed_width_table_checked(output)
+        .map(rows_to_updates)
+        .unwrap_or_default()
+}
+
+fn rows_to_updates(rows: Vec<ParsedRow>) -> Vec<PackageUpdateInfo> {
+    rows.into_iter()
         .filter(|r| !r.id.is_empty() && !r.available.is_empty())
         .map(|r| PackageUpdateInfo {
             package_id: r.id,
@@ -884,7 +906,7 @@ fn resolve_table_cols(header: &str, data_sample: &[&str]) -> Option<TableCols> {
     }
 }
 
-fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
+fn parse_fixed_width_table_checked(output: &str) -> Result<Vec<ParsedRow>> {
     let lines: Vec<String> = output
         .lines()
         .map(|l| {
@@ -904,10 +926,11 @@ fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
         .collect();
 
     if sep_indices.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut results = Vec::new();
+    let mut parsed_any_header = false;
     for (block_i, &sep_idx) in sep_indices.iter().enumerate() {
         let header = &lines[sep_idx - 1];
         let block_end = sep_indices
@@ -922,6 +945,7 @@ fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
         let Some(cols) = resolve_table_cols(header, &data_slice) else {
             continue;
         };
+        parsed_any_header = true;
 
         for line in &lines[sep_idx + 1..block_end] {
             let trimmed = line.trim();
@@ -971,7 +995,18 @@ fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
             });
         }
     }
-    results
+
+    if !parsed_any_header {
+        return Err(anyhow!(
+            "Unrecognized WinGet table header format across {} divider block(s)",
+            sep_indices.len()
+        ));
+    }
+    Ok(results)
+}
+
+fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
+    parse_fixed_width_table_checked(output).unwrap_or_default()
 }
 
 fn slice_cols(line: &str, start_col: usize, end_col: usize) -> String {
@@ -1490,6 +1525,45 @@ Chocolatey (Install Only)           Chocolatey.Chocolatey        2.4.0          
         assert_eq!(upds[1].package_id, "Chocolatey.Chocolatey");
         assert_eq!(upds[1].available_version, "2.8.0.0");
 
+        // German headers + Unicode app names before Id + 3-column list without Available/Source
+        let german_and_unicode = "\
+Name                                Id                           Version        Verfügbar      Quelle
+----------------------------------------------------------------------------------------------------------
+µTorrent Web                        BitTorrent.uTorrent          1.2.3          1.2.4          winget
+";
+        let de_upds = try_parse_winget_upgrade_table(german_and_unicode).unwrap();
+        assert_eq!(de_upds.len(), 1);
+        assert_eq!(de_upds[0].name, "µTorrent Web");
+        assert_eq!(de_upds[0].package_id, "BitTorrent.uTorrent");
+        assert_eq!(de_upds[0].available_version, "1.2.4");
+
+        let minimal_three_col = "\
+Name                                Id                           Version
+---------------------------------------------------------------------------
+Łukasiewicz Tool                    Org.Lukasiewicz              2.0.0
+";
+        let min_apps = try_parse_winget_list_table(minimal_three_col).unwrap();
+        assert_eq!(min_apps.len(), 1);
+        assert_eq!(min_apps[0].id, "Org.Lukasiewicz");
+        assert_eq!(min_apps[0].installed_version, "2.0.0");
+        assert_eq!(min_apps[0].available_version, None);
+
+        // No-updates prose returns empty Ok without error
+        let no_updates = "No installed package found matching input criteria.\r\n";
+        assert!(
+            try_parse_winget_upgrade_table(no_updates)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Divider with unparseable single-column/malformed header produces explicit Err diagnostic
+        let malformed = "\
+UnparseableHeaderWithoutColumns
+---------------------------------------------
+JustSomeBrokenLine
+";
+        assert!(try_parse_winget_list_table(malformed).is_err());
+
         // Multi-byte UTF-8 headers (Russian) + unlisted header words structural fallback
         let cyrillic_unknown = "\
 Имя                                 КолонкаId                    Выпуск         Новое          Где
@@ -1504,17 +1578,44 @@ Obsidian                            Obsidian.Obsidian            1.6.7          
 
     #[tokio::test]
     async fn streams_carriage_return_progress_lines_immediately() {
-        let stream = b"Downloading...\r  12,4 MB / 24,8 MB\r50%\nDone\n".to_vec();
+        let stream = b"10%\r20%\r30%\r  12,4 MB / 24,8 MB\r\n50%\r\nPartialEOF".to_vec();
         let mut reader = tokio::io::BufReader::new(stream.as_slice());
         let mut buf = Vec::new();
         let mut chunks = Vec::new();
         while let Ok(Some(c)) = read_cr_or_lf_chunk(&mut reader, &mut buf).await {
-            chunks.push(String::from_utf8_lossy(c).trim().to_string());
+            let clean = String::from_utf8_lossy(c).trim().to_string();
+            if !clean.is_empty() {
+                chunks.push(clean);
+            }
         }
         assert_eq!(
             chunks,
-            vec!["Downloading...", "12,4 MB / 24,8 MB", "50%", "Done"]
+            vec![
+                "10%",
+                "20%",
+                "30%",
+                "12,4 MB / 24,8 MB",
+                "50%",
+                "PartialEOF"
+            ]
         );
         assert_eq!(extract_mb_ratio("12,4 MB / 24,8 MB"), Some(37.5));
+    }
+
+    #[tokio::test]
+    async fn cancellation_terminates_child_process_cleanly() {
+        let mut cmd = tokio::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        if cfg!(windows) {
+            cmd.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        } else {
+            cmd.args(["-c", "sleep 10"]);
+        }
+        cmd.kill_on_drop(true);
+        let child = cmd.spawn().expect("spawn child");
+        let _guard = ChildJobGuard::attach(&child);
+        drop(child);
+        drop(_guard);
     }
 }

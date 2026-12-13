@@ -26,13 +26,83 @@ impl LeftoverConfidence {
     }
 }
 
+/// Safety classification guiding whether a leftover folder should be pre-selected for removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftoverSafety {
+    /// Exact uninstalled-app folder in user-writable AppData with no detected conflicts.
+    SafeToRemove,
+    /// Partial/publisher match or potentially shared with other still-installed apps.
+    SharedCaution,
+    /// Located in machine-wide ProgramData — surfaced read-only for manual File Explorer review.
+    NeedsAdmin,
+    /// Matches a running process or still-installed app directory — never deleted automatically.
+    SkippedInUse,
+}
+
+impl LeftoverSafety {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SafeToRemove => "Safe to Remove",
+            Self::SharedCaution => "Caution / Shared",
+            Self::NeedsAdmin => "Needs Admin (Manual)",
+            Self::SkippedInUse => "In Use — Skipped",
+        }
+    }
+
+    pub const fn sort_rank(self) -> u8 {
+        match self {
+            Self::SafeToRemove => 0,
+            Self::SharedCaution => 1,
+            Self::SkippedInUse => 2,
+            Self::NeedsAdmin => 3,
+        }
+    }
+}
+
+/// Minimal metadata about another still-installed application used to avoid removing shared folders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledComponentRef {
+    pub name: String,
+    pub publisher: String,
+    pub install_location: Option<String>,
+}
+
+/// Internal specification for a scanned root directory.
+#[derive(Debug, Clone)]
+pub struct LeftoverScanRoot {
+    pub path: PathBuf,
+    pub label: String,
+    pub read_only_admin: bool,
+}
+
 /// A candidate leftover directory discovered after uninstalling an application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftoverEntry {
     pub path: PathBuf,
+    pub root_label: String,
     pub size_bytes: u64,
+    pub file_count: usize,
     pub size_incomplete: bool,
     pub confidence: LeftoverConfidence,
+    pub safety: LeftoverSafety,
+    pub reason: String,
+    pub shared_with: Vec<String>,
+    pub selected: bool,
+}
+
+impl LeftoverEntry {
+    /// Returns whether the user is allowed to toggle selection for deletion in Altair.
+    pub const fn can_select(&self) -> bool {
+        matches!(
+            self.safety,
+            LeftoverSafety::SafeToRemove | LeftoverSafety::SharedCaution
+        )
+    }
+
+    /// Returns whether this entry should actually be removed when the user confirms cleanup.
+    pub const fn can_delete(&self) -> bool {
+        self.selected && self.can_select()
+    }
 }
 
 const PROTECTED_DIR_NAMES: &[&str] = &[
@@ -83,16 +153,68 @@ fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
     false
 }
 
-fn appdata_roots() -> Vec<PathBuf> {
+fn user_writable_appdata_roots() -> Vec<LeftoverScanRoot> {
     let mut roots = Vec::new();
-    for env_key in ["APPDATA", "LOCALAPPDATA"] {
-        if let Ok(val) = std::env::var(env_key)
-            && !val.trim().is_empty()
-        {
-            roots.push(PathBuf::from(val));
+    let mut seen = HashSet::new();
+    if let Ok(val) = std::env::var("APPDATA")
+        && !val.trim().is_empty()
+    {
+        let p = PathBuf::from(val.trim());
+        if seen.insert(p.clone()) {
+            roots.push(LeftoverScanRoot {
+                path: p,
+                label: "AppData\\Roaming".to_string(),
+                read_only_admin: false,
+            });
+        }
+    }
+    if let Ok(val) = std::env::var("LOCALAPPDATA")
+        && !val.trim().is_empty()
+    {
+        let local = PathBuf::from(val.trim());
+        if seen.insert(local.clone()) {
+            roots.push(LeftoverScanRoot {
+                path: local.clone(),
+                label: "AppData\\Local".to_string(),
+                read_only_admin: false,
+            });
+        }
+        if let Some(appdata_dir) = local.parent() {
+            let local_low = appdata_dir.join("LocalLow");
+            if local_low.is_dir() && seen.insert(local_low.clone()) {
+                roots.push(LeftoverScanRoot {
+                    path: local_low,
+                    label: "AppData\\LocalLow".to_string(),
+                    read_only_admin: false,
+                });
+            }
         }
     }
     roots
+}
+
+fn default_scan_roots() -> Vec<LeftoverScanRoot> {
+    let mut roots = user_writable_appdata_roots();
+    if let Ok(pd) = std::env::var("ProgramData").or_else(|_| std::env::var("PROGRAMDATA"))
+        && !pd.trim().is_empty()
+    {
+        let p = PathBuf::from(pd.trim());
+        if !roots.iter().any(|r| r.path == p) {
+            roots.push(LeftoverScanRoot {
+                path: p,
+                label: "ProgramData (Read-Only)".to_string(),
+                read_only_admin: true,
+            });
+        }
+    }
+    roots
+}
+
+fn appdata_roots() -> Vec<PathBuf> {
+    user_writable_appdata_roots()
+        .into_iter()
+        .map(|r| r.path)
+        .collect()
 }
 
 /// Validates that `candidate` is an existing real directory (not a symlink or Windows reparse point),
@@ -157,9 +279,27 @@ pub fn revalidate_and_remove_leftover(candidate: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Safely scans `%AppData%` and `%LocalAppData%` for leftover candidate folders matching `app_name` or `publisher`.
+/// Safely scans `%AppData%`, `%LocalAppData%`, `%LocalAppData%Low`, and read-only `%ProgramData%`
+/// for leftover candidate folders matching `app_name` or `publisher`.
 pub fn scan_leftovers(app_name: &str, publisher: &str) -> Vec<LeftoverEntry> {
-    scan_leftovers_in_roots(app_name, publisher, &appdata_roots())
+    scan_leftovers_with_context(app_name, publisher, &[], &[])
+}
+
+/// Context-aware leftover scanner that cross-checks remaining still-installed apps, active
+/// install locations, and running process names so shared or in-use folders are never pre-selected.
+pub fn scan_leftovers_with_context(
+    app_name: &str,
+    publisher: &str,
+    remaining_installed: &[InstalledComponentRef],
+    running_processes: &[String],
+) -> Vec<LeftoverEntry> {
+    scan_leftovers_in_root_specs(
+        app_name,
+        publisher,
+        &default_scan_roots(),
+        remaining_installed,
+        running_processes,
+    )
 }
 
 /// Testable root-scoped leftover scanner skipping symlinks, NTFS junctions, protected names, and traversal overflows.
@@ -168,19 +308,69 @@ pub fn scan_leftovers_in_roots(
     publisher: &str,
     roots: &[PathBuf],
 ) -> Vec<LeftoverEntry> {
-    let needles: Vec<String> = [app_name, publisher]
-        .into_iter()
-        .map(normalize_name_token)
-        .filter(|s| s.len() >= 4)
+    let specs: Vec<LeftoverScanRoot> = roots
+        .iter()
+        .map(|r| LeftoverScanRoot {
+            path: r.clone(),
+            label: r
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("AppData")
+                .to_string(),
+            read_only_admin: false,
+        })
         .collect();
+    scan_leftovers_in_root_specs(app_name, publisher, &specs, &[], &[])
+}
 
-    if needles.is_empty() {
+/// Full-featured root-scoped scanner supporting safety classification & cross-app checks.
+pub fn scan_leftovers_in_root_specs(
+    app_name: &str,
+    publisher: &str,
+    root_specs: &[LeftoverScanRoot],
+    remaining_installed: &[InstalledComponentRef],
+    running_processes: &[String],
+) -> Vec<LeftoverEntry> {
+    let app_token = normalize_name_token(app_name);
+    let pub_token = normalize_name_token(publisher);
+    if app_token.len() < 3 && pub_token.len() < 4 {
         return Vec::new();
     }
 
+    let allowed_paths: Vec<PathBuf> = root_specs.iter().map(|r| r.path.clone()).collect();
+    let norm_processes: Vec<String> = running_processes
+        .iter()
+        .map(|p| {
+            let trimmed = p
+                .strip_suffix(".exe")
+                .or_else(|| p.strip_suffix(".EXE"))
+                .unwrap_or(p);
+            normalize_name_token(trimmed)
+        })
+        .filter(|t| t.len() >= 3)
+        .collect();
+
+    let norm_installed: Vec<(&str, String, String, Option<PathBuf>)> = remaining_installed
+        .iter()
+        .map(|inst| {
+            let loc = inst
+                .install_location
+                .as_deref()
+                .and_then(|raw| std::fs::canonicalize(raw).ok())
+                .map(|p| normalize_verbatim_path(&p));
+            (
+                inst.name.as_str(),
+                normalize_name_token(&inst.name),
+                normalize_name_token(&inst.publisher),
+                loc,
+            )
+        })
+        .collect();
+
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for root in roots {
+    for spec in root_specs {
+        let root = &spec.path;
         let Ok(root_meta) = std::fs::symlink_metadata(root) else {
             continue;
         };
@@ -192,7 +382,7 @@ pub fn scan_leftovers_in_roots(
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Ok(validated) = validate_candidate_within_roots(&path, roots) else {
+            let Ok(validated) = validate_candidate_within_roots(&path, &allowed_paths) else {
                 continue;
             };
             let dir_name = entry.file_name().to_string_lossy().into_owned();
@@ -201,36 +391,162 @@ pub fn scan_leftovers_in_roots(
                 continue;
             }
 
-            let confidence = if needles.contains(&norm) {
-                Some(LeftoverConfidence::Exact)
-            } else if needles.iter().any(|n| norm.contains(n)) {
-                Some(LeftoverConfidence::Candidate)
+            let exact_app = app_token.len() >= 3 && norm == app_token;
+            let exact_pub = pub_token.len() >= 4 && norm == pub_token && pub_token != app_token;
+            let cand_app = app_token.len() >= 4 && norm.contains(&app_token) && norm != app_token;
+            let cand_pub = pub_token.len() >= 4 && norm.contains(&pub_token) && norm != pub_token;
+
+            if !(exact_app || exact_pub || cand_app || cand_pub) {
+                continue;
+            }
+            let confidence = if exact_app || exact_pub {
+                LeftoverConfidence::Exact
             } else {
-                None
+                LeftoverConfidence::Candidate
             };
 
-            if let Some(conf) = confidence
-                && seen.insert(validated.clone())
-            {
-                let (size_bytes, size_incomplete) = dir_size_limited(
-                    &validated,
-                    MAX_SCAN_FILES,
-                    MAX_SCAN_DEPTH,
-                    MAX_SCAN_DURATION,
-                );
-                found.push(LeftoverEntry {
-                    path: validated,
-                    size_bytes,
-                    size_incomplete,
-                    confidence: conf,
-                });
+            if !seen.insert(validated.clone()) {
+                continue;
             }
+
+            let mut shared_with: Vec<String> = Vec::new();
+            let mut active_install_conflict: Option<String> = None;
+            for (inst_display, inst_name_tok, inst_pub_tok, inst_loc) in &norm_installed {
+                if let Some(loc) = inst_loc
+                    && (validated == *loc
+                        || validated.starts_with(loc)
+                        || loc.starts_with(&validated))
+                {
+                    active_install_conflict = Some((*inst_display).to_string());
+                }
+                let shares_name = !inst_name_tok.is_empty()
+                    && (norm == *inst_name_tok
+                        || (inst_name_tok.len() >= 4
+                            && norm.len() >= 4
+                            && (norm.contains(inst_name_tok) || inst_name_tok.contains(&norm))));
+                let shares_publisher_root = (exact_pub || cand_pub)
+                    && !inst_pub_tok.is_empty()
+                    && *inst_pub_tok == pub_token;
+                if (shares_name || shares_publisher_root)
+                    && !shared_with.iter().any(|existing| existing == inst_display)
+                {
+                    shared_with.push((*inst_display).to_string());
+                }
+            }
+
+            let matching_proc = norm_processes.iter().find(|proc_tok| {
+                **proc_tok == norm
+                    || (proc_tok.len() >= 4 && norm.len() >= 4 && norm.contains(proc_tok.as_str()))
+            });
+
+            let (size_bytes, file_count, size_incomplete) = dir_size_limited(
+                &validated,
+                MAX_SCAN_FILES,
+                MAX_SCAN_DEPTH,
+                MAX_SCAN_DURATION,
+            );
+
+            let (safety, selected, reason) = if spec.read_only_admin {
+                let extra = if !shared_with.is_empty() {
+                    format!(
+                        " Also overlaps with installed app(s): {}.",
+                        shared_with.join(", ")
+                    )
+                } else {
+                    String::new()
+                };
+                (
+                    LeftoverSafety::NeedsAdmin,
+                    false,
+                    format!(
+                        "Machine-wide ProgramData folder — read-only scan. Open in File Explorer to inspect or remove manually.{extra}"
+                    ),
+                )
+            } else if let Some(active_app) = active_install_conflict {
+                (
+                    LeftoverSafety::SkippedInUse,
+                    false,
+                    format!(
+                        "Points to an active install directory used by \"{active_app}\" — skipped."
+                    ),
+                )
+            } else if matching_proc.is_some() {
+                (
+                    LeftoverSafety::SkippedInUse,
+                    false,
+                    "A matching application process is currently running — close it before removing.".to_string(),
+                )
+            } else if !shared_with.is_empty() {
+                let preview = if shared_with.len() <= 3 {
+                    shared_with.join(", ")
+                } else {
+                    format!(
+                        "{} (+{} more)",
+                        shared_with[..2].join(", "),
+                        shared_with.len() - 2
+                    )
+                };
+                (
+                    LeftoverSafety::SharedCaution,
+                    false,
+                    format!(
+                        "May be shared with still-installed app(s): {preview}. Unchecked by default."
+                    ),
+                )
+            } else if exact_app {
+                (
+                    LeftoverSafety::SafeToRemove,
+                    true,
+                    format!(
+                        "Exact {app_name} folder in {}; no running process or remaining app uses it.",
+                        spec.label
+                    ),
+                )
+            } else if exact_pub {
+                (
+                    LeftoverSafety::SharedCaution,
+                    false,
+                    "Publisher-level folder — may hold shared settings or caches for other tools. Review before selecting.".to_string(),
+                )
+            } else {
+                (
+                    LeftoverSafety::SharedCaution,
+                    false,
+                    "Partial folder-name match — inspect contents in File Explorer before removing.".to_string(),
+                )
+            };
+
+            found.push(LeftoverEntry {
+                path: validated,
+                root_label: spec.label.clone(),
+                size_bytes,
+                file_count,
+                size_incomplete,
+                confidence,
+                safety,
+                reason,
+                shared_with,
+                selected,
+            });
         }
     }
 
-    found.sort_by_key(|e| match e.confidence {
-        LeftoverConfidence::Exact => 0,
-        LeftoverConfidence::Candidate => 1,
+    found.sort_by(|a, b| {
+        a.safety
+            .sort_rank()
+            .cmp(&b.safety.sort_rank())
+            .then_with(|| {
+                let ca = match a.confidence {
+                    LeftoverConfidence::Exact => 0u8,
+                    LeftoverConfidence::Candidate => 1u8,
+                };
+                let cb = match b.confidence {
+                    LeftoverConfidence::Exact => 0u8,
+                    LeftoverConfidence::Candidate => 1u8,
+                };
+                ca.cmp(&cb)
+            })
+            .then_with(|| b.size_bytes.cmp(&a.size_bytes))
     });
     found
 }
@@ -240,8 +556,9 @@ fn dir_size_limited(
     max_files: usize,
     max_depth: usize,
     max_elapsed: Duration,
-) -> (u64, bool) {
+) -> (u64, usize, bool) {
     let mut total = 0u64;
+    let mut file_count = 0usize;
     let mut visited = 0usize;
     let mut incomplete = false;
     let started = Instant::now();
@@ -258,7 +575,7 @@ fn dir_size_limited(
         };
         for entry in entries {
             if started.elapsed() >= max_elapsed {
-                return (total, true);
+                return (total, file_count, true);
             }
             let Ok(entry) = entry else {
                 incomplete = true;
@@ -266,7 +583,7 @@ fn dir_size_limited(
             };
             visited += 1;
             if visited > max_files {
-                return (total, true);
+                return (total, file_count, true);
             }
             let path = entry.path();
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
@@ -284,11 +601,12 @@ fn dir_size_limited(
                     incomplete = true;
                 }
             } else {
+                file_count = file_count.saturating_add(1);
                 total = total.saturating_add(meta.len());
             }
         }
     }
-    (total, incomplete)
+    (total, file_count, incomplete)
 }
 
 #[cfg(test)]
@@ -365,5 +683,74 @@ mod tests {
         let _ = std::fs::remove_dir(&junction);
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&outside_target);
+    }
+
+    #[test]
+    fn classifies_safe_shared_in_use_and_programdata_leftovers() {
+        let base =
+            std::env::temp_dir().join(format!("altair_cleanup_safety_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let user_root = base.join("AppDataRoaming");
+        let program_data = base.join("ProgramData");
+        let app_dir = user_root.join("AcmeReader");
+        let shared_pub_dir = user_root.join("AcmeSuite");
+        let running_dir = user_root.join("AcmeReaderHelper");
+        let admin_dir = program_data.join("AcmeReader");
+
+        for d in [&app_dir, &shared_pub_dir, &running_dir, &admin_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(app_dir.join("prefs.json"), b"{}").unwrap();
+
+        let root_specs = vec![
+            LeftoverScanRoot {
+                path: user_root.clone(),
+                label: "AppData\\Roaming".to_string(),
+                read_only_admin: false,
+            },
+            LeftoverScanRoot {
+                path: program_data.clone(),
+                label: "ProgramData (Read-Only)".to_string(),
+                read_only_admin: true,
+            },
+        ];
+        let remaining = vec![InstalledComponentRef {
+            name: "Acme Editor".to_string(),
+            publisher: "AcmeSuite".to_string(),
+            install_location: None,
+        }];
+        let running = vec!["AcmeReaderHelper.exe".to_string()];
+
+        let found = scan_leftovers_in_root_specs(
+            "AcmeReader",
+            "AcmeSuite",
+            &root_specs,
+            &remaining,
+            &running,
+        );
+
+        let safe = found.iter().find(|e| e.path == app_dir).unwrap();
+        assert_eq!(safe.safety, LeftoverSafety::SafeToRemove);
+        assert!(safe.selected);
+        assert!(safe.can_delete());
+        assert_eq!(safe.file_count, 1);
+
+        let shared = found.iter().find(|e| e.path == shared_pub_dir).unwrap();
+        assert_eq!(shared.safety, LeftoverSafety::SharedCaution);
+        assert!(!shared.selected);
+        assert!(!shared.can_delete());
+        assert!(shared.shared_with.iter().any(|s| s == "Acme Editor"));
+
+        let in_use = found.iter().find(|e| e.path == running_dir).unwrap();
+        assert_eq!(in_use.safety, LeftoverSafety::SkippedInUse);
+        assert!(!in_use.selected);
+        assert!(!in_use.can_select());
+
+        let admin = found.iter().find(|e| e.path == admin_dir).unwrap();
+        assert_eq!(admin.safety, LeftoverSafety::NeedsAdmin);
+        assert!(!admin.selected);
+        assert!(!admin.can_select());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

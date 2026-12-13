@@ -19,16 +19,18 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub enum PackageManagerKind {
     Winget,
     PowerShell7,
+    WindowsPowerShell,
     Scoop,
     Chocolatey,
     Git,
 }
 
 impl PackageManagerKind {
-    pub const fn all() -> [Self; 5] {
+    pub const fn all() -> [Self; 6] {
         [
             Self::Winget,
             Self::PowerShell7,
+            Self::WindowsPowerShell,
             Self::Scoop,
             Self::Chocolatey,
             Self::Git,
@@ -39,6 +41,7 @@ impl PackageManagerKind {
         match self {
             Self::Winget => "WinGet (App Installer)",
             Self::PowerShell7 => "PowerShell 7 (pwsh)",
+            Self::WindowsPowerShell => "Windows PowerShell (5.1 Fallback)",
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::Git => "Git for Windows",
@@ -49,6 +52,7 @@ impl PackageManagerKind {
         match self {
             Self::Winget => "WinGet",
             Self::PowerShell7 => "PowerShell 7",
+            Self::WindowsPowerShell => "PowerShell 5.1",
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::Git => "Git",
@@ -59,13 +63,18 @@ impl PackageManagerKind {
         matches!(self, Self::Winget)
     }
 
-    pub const fn tool_id(self) -> ToolId {
+    pub const fn is_os_builtin(self) -> bool {
+        matches!(self, Self::WindowsPowerShell)
+    }
+
+    pub const fn tool_id(self) -> Option<ToolId> {
         match self {
-            Self::Winget => ToolId::Winget,
-            Self::PowerShell7 => ToolId::PowerShell7,
-            Self::Scoop => ToolId::Scoop,
-            Self::Chocolatey => ToolId::Chocolatey,
-            Self::Git => ToolId::Git,
+            Self::Winget => Some(ToolId::Winget),
+            Self::PowerShell7 => Some(ToolId::PowerShell7),
+            Self::WindowsPowerShell => None,
+            Self::Scoop => Some(ToolId::Scoop),
+            Self::Chocolatey => Some(ToolId::Chocolatey),
+            Self::Git => Some(ToolId::Git),
         }
     }
 
@@ -76,6 +85,9 @@ impl PackageManagerKind {
             }
             Self::PowerShell7 => {
                 "Modern cross-platform PowerShell 7.x used preferentially for faster elevated batches and UTF-8 hooks (falls back to built-in 5.1)."
+            }
+            Self::WindowsPowerShell => {
+                "Built-in Windows PowerShell 5.x runtime used automatically as a fallback whenever PowerShell 7 is not installed."
             }
             Self::Scoop => "User-space portable CLI/app manager (zero UAC prompts).",
             Self::Chocolatey => {
@@ -151,8 +163,8 @@ pub fn parse_pm_version_output(kind: PackageManagerKind, raw: &str) -> Option<St
                     return Some(cleaned.to_string());
                 }
             }
-            PackageManagerKind::PowerShell7 => {
-                // e.g. "PowerShell 7.5.0"
+            PackageManagerKind::PowerShell7 | PackageManagerKind::WindowsPowerShell => {
+                // e.g. "PowerShell 7.5.0" or "5.1.26100.2161"
                 for tok in clean.split_whitespace().rev() {
                     let trimmed = tok.trim_start_matches(['v', 'V']);
                     if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
@@ -380,10 +392,65 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
         }
     };
 
-    let (mut w, mut pw, mut s, mut c, mut g) =
-        tokio::join!(winget_fut, pwsh_fut, scoop_fut, choco_fut, git_fut);
-    populate_dependency_updates(&mut [&mut w, &mut pw, &mut s, &mut c, &mut g]).await;
-    vec![w, pw, s, c, g]
+    let winps_fut = async {
+        let mut candidates = Vec::new();
+        if let Some(win_dir) = env.get("WINDIR").or_else(|| env.get("SYSTEMROOT")) {
+            candidates.push(
+                PathBuf::from(win_dir)
+                    .join("System32")
+                    .join("WindowsPowerShell")
+                    .join("v1.0")
+                    .join("powershell.exe"),
+            );
+        }
+        candidates.push(PathBuf::from(
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        ));
+        candidates.push(PathBuf::from("powershell.exe"));
+
+        let fresh_path = env.get("PATH").map(String::as_str);
+        let ps_args = [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$PSVersionTable.PSVersion.ToString()",
+        ];
+        for cand in candidates {
+            if let Some((out, path)) = probe_single_candidate(&cand, &ps_args, fresh_path).await {
+                let version = parse_pm_version_output(PackageManagerKind::WindowsPowerShell, &out);
+                return PackageManagerStatus {
+                    kind: PackageManagerKind::WindowsPowerShell,
+                    installed: true,
+                    version,
+                    available_version: None,
+                    exe_path: path,
+                    note: "Built-in OS fallback runtime.".to_string(),
+                };
+            }
+        }
+        PackageManagerStatus {
+            kind: PackageManagerKind::WindowsPowerShell,
+            installed: false,
+            version: None,
+            available_version: None,
+            exe_path: None,
+            note: "Windows PowerShell (powershell.exe) not found on PATH.".to_string(),
+        }
+    };
+
+    let (mut w, mut pw, mut winps, mut s, mut c, mut g) = tokio::join!(
+        winget_fut, pwsh_fut, winps_fut, scoop_fut, choco_fut, git_fut
+    );
+    if winps.installed {
+        winps.note = if pw.installed {
+            "Standby fallback ready (PowerShell 7 is currently preferred).".to_string()
+        } else {
+            "Active fallback runtime — currently used because PowerShell 7 is not installed."
+                .to_string()
+        };
+    }
+    populate_dependency_updates(&mut [&mut w, &mut pw, &mut winps, &mut s, &mut c, &mut g]).await;
+    vec![w, pw, winps, s, c, g]
 }
 
 fn parse_tool_version_key(raw: &str) -> Option<(Vec<u64>, u64)> {
@@ -520,6 +587,7 @@ async fn populate_dependency_updates(statuses: &mut [&mut PackageManagerStatus])
                         .find(|u| u.package_id.eq_ignore_ascii_case("pwsh"))
                 })
                 .map(|u| u.available_version.clone()),
+            PackageManagerKind::WindowsPowerShell => None,
             PackageManagerKind::Scoop => scoop_latest.clone(),
             PackageManagerKind::Chocolatey => wg_updates
                 .iter()
@@ -612,6 +680,9 @@ pub async fn install_or_update_package_manager(
     http: &reqwest::Client,
 ) -> Result<String> {
     match kind {
+        PackageManagerKind::WindowsPowerShell => {
+            Ok("Windows PowerShell 5.1 is OS-managed via Windows Update.".to_string())
+        }
         PackageManagerKind::Winget => {
             let wg_exe = resolve_winget_program();
             if is_update
@@ -850,6 +921,11 @@ mod tests {
             parse_pm_version_output(PackageManagerKind::Git, "git version 2.47.1.windows.1")
                 .as_deref(),
             Some("2.47.1.windows.1")
+        );
+        assert_eq!(
+            parse_pm_version_output(PackageManagerKind::WindowsPowerShell, "5.1.26100.2161")
+                .as_deref(),
+            Some("5.1.26100.2161")
         );
     }
 }

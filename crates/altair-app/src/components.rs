@@ -225,9 +225,9 @@ pub fn animate_enter(
     if reduced_motion {
         element.into_any_element()
     } else {
-        EffectTransition::new(Duration::from_millis(160))
+        EffectTransition::new(Duration::from_millis(170))
             .ease(ease_out_cubic)
-            .slide_y(px(5.0), px(0.0))
+            .slide_y(px(6.0), px(0.0))
             .fade(0.0, 1.0)
             .apply(element, id.into())
             .into_any_element()
@@ -243,9 +243,9 @@ pub fn animate_pop_in(
     if reduced_motion {
         element.into_any_element()
     } else {
-        EffectTransition::new(Duration::from_millis(130))
+        EffectTransition::new(Duration::from_millis(140))
             .ease(ease_out_cubic)
-            .slide_y(px(4.0), px(0.0))
+            .slide_y(px(5.0), px(0.0))
             .fade(0.0, 1.0)
             .apply(element, id.into())
             .into_any_element()
@@ -257,7 +257,7 @@ pub fn hover_card_div(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     selectable_hover_row(id, false, cx)
 }
 
-/// Applies subtle hover and selection styling uniformly to list rows and selectable cards.
+/// Applies subtle hover, press, and selection styling uniformly to list rows and selectable cards.
 pub fn selectable_hover_row(
     id: impl Into<SharedString>,
     selected: bool,
@@ -282,11 +282,12 @@ pub fn selectable_hover_row(
             s.bg(if selected {
                 elevated
             } else {
-                elevated.opacity(0.65)
+                elevated.opacity(0.7)
             })
-            .border_color(primary.opacity(if selected { 0.75 } else { 0.45 }))
+            .border_color(primary.opacity(if selected { 0.8 } else { 0.55 }))
             .shadow_sm()
         })
+        .active(move |s| s.opacity(0.95).border_color(primary.opacity(0.85)))
 }
 
 /// Applies a pure opacity fade-in transition without altering layout coordinates.
@@ -298,7 +299,7 @@ pub fn animate_fade(
     if reduced_motion {
         element.into_any_element()
     } else {
-        EffectTransition::new(Duration::from_millis(150))
+        EffectTransition::new(Duration::from_millis(140))
             .ease(ease_out_cubic)
             .fade(0.0, 1.0)
             .apply(element, id.into())
@@ -342,6 +343,8 @@ pub fn active_task_pill(task: &QueueTask, cx: &App) -> Div {
         .py_1()
         .rounded(px(8.0))
         .bg(color.opacity(0.16))
+        .border_1()
+        .border_color(color.opacity(0.32))
         .text_color(color)
         .text_xs()
         .font_semibold()
@@ -469,7 +472,12 @@ pub fn render_app_card_with_selection(
         .cursor_pointer()
         .hover(move |s| {
             s.bg(elevated)
-                .border_color(primary.opacity(0.45))
+                .border_color(primary.opacity(0.58))
+                .shadow_md()
+        })
+        .active(move |s| {
+            s.bg(elevated.opacity(0.92))
+                .border_color(primary.opacity(0.82))
                 .shadow_sm()
         })
         .tooltip({
@@ -642,17 +650,20 @@ pub fn filter_chip_with_hint(
         .border_1()
         .border_color(if active { primary } else { border })
         .bg(if active { primary } else { elevated })
+        .when(active, |b| b.shadow_sm())
         .text_color(if active { primary_fg } else { fg })
         .text_xs()
         .font_medium()
         .hover(move |s| {
-            s.border_color(if active {
-                primary
+            s.bg(if active {
+                primary.opacity(0.9)
             } else {
-                primary.opacity(0.6)
+                elevated.opacity(0.82)
             })
-            .opacity(0.94)
+            .border_color(primary.opacity(if active { 1.0 } else { 0.65 }))
+            .shadow_sm()
         })
+        .active(move |s| s.opacity(0.84))
         .when_some(hint_owned, |this, text| {
             this.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
         })

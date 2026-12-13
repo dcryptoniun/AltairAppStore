@@ -7,8 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-13
+
+### Added
+- **Bulk Update Plan Preview Modal (`state.rs`, `app/{mod,queue_runner}.rs`, `views/updates/mod.rs`):** Clicking **Update All** or **Update Selected** now opens an interactive **Review Update Plan** confirmation dialog displaying each target app's scope, `UAC Admin` requirement, `Running` state, `! Host Changed` alert, and per-item checkboxes before queueing updates.
+- **Provider Scan Health & PowerShell 5.1 Fallback Visibility (`altair-pm/src/{provider,deps}.rs`, `app/sync_tasks.rs`, `views/{updates,library,settings/updates_packages/packages_hooks}.rs`):** Added explicit per-provider `InventoryScanReport` tracking across WinGet, Scoop, Chocolatey, and Registry ARP (surfacing an `Incomplete Scan` indicator and explanatory tooltips for `Unmanaged` apps instead of silently dropping errors), plus a **Windows PowerShell 5.1 (`powershell.exe`)** fallback card in **Settings → Dependencies** (`Active Fallback` when PowerShell 7 is missing, `Standby Fallback` otherwise).
+- **Four Everyday Community Localizations (`assets/locales/{fr-FR,pt-BR,ja-JP,zh-CN}/main.ftl`, `altair-core/src/i18n.rs`):** Expanded built-in Fluent UI localization from 4 to **8 full-parity languages** (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `zh-CN`) written in natural, conversational everyday phrasing.
+- **Safety-Classified Clean Uninstall Assistant (`altair-pm/src/cleanup.rs`, `views/library.rs`, `app/{actions,chrome,queue_runner}.rs`):** Extended post-uninstall leftover scanning across `%APPDATA%`, `%LOCALAPPDATA%`, `%LOCALAPPDATA%Low`, and read-only `%ProgramData%`, cross-checking still-installed apps, shared publisher directories, active install paths, and running processes (`Safe to Remove`, `Caution / Shared`, `Needs Admin (Manual)`, `In Use — Skipped`), with per-folder selection checkboxes, `Safe Only` / `Select Removable` presets, and direct File Explorer `Open` buttons.
+- **Always-Show Queue Terminal Preference (`altair-core/src/settings.rs`, `app/actions.rs`, `views/settings/logs_shortcuts.rs`):** Added an **Always show live terminal drawer in Activity Queue** setting (enabled by default) so the terminal output drawer stays expanded automatically whenever opening the Queue.
+
+### Changed
+- **Discover Storefront Rotation, Backfill & Chip Clarity (`views/discover.rs`, `app/sync_tasks.rs`):** Fixed Discover's misleading active-looking **All Categories** chip by turning it into a neutral **Browse All Applications** quick-jump pill, dynamically backfilled hidden installed slots with unseen curated apps, and rotated Discover rails on each update/inventory refresh timer cycle.
+- **Altair App Store Self-Updating Classification (`altair-pm/src/provider.rs`):** Marked `Mayank.Altair` / `dcryptoniun.AltairAppStore` / `Altair App Store` as `is_self_updating` so Altair manages its own verified updates cleanly via its in-app SHA-256 self-updater.
+- **Clean Uninstall Timing & UI Motion Polish (`views/library.rs`, `components.rs`, `app/mod.rs`):** Removed premature pre-uninstall `Scan Leftovers` buttons from already-installed Library rows so scans run naturally post-uninstall, and refined tactile hover/active press feedback, card elevation shadows, chip highlights, and cleanup/modal entrance animations across the app.
+
 ### Fixed
-- **Non-English Windows WinGet Inventory & Update Detection (`altair-pm/src/winget.rs`, `app/sync_tasks.rs` — fixes #33):** Rewrote `parse_fixed_width_table` with UTF-8 character-offset column calculation, localized header dictionaries across Windows display languages (e.g. Spanish `Nombre / Id / Versión / Disponible / Origen`, French `ID`, German, Portuguese, Russian, CJK), multi-section `winget upgrade` sub-table parsing, language-agnostic prose/footer filtering, structural column-gap fallback, and `tracing::warn!` inventory failure logging.
+- **Non-English Windows WinGet Inventory & Update Detection (`altair-pm/src/winget.rs`, `app/sync_tasks.rs` — fixes #33):** Rewrote fixed-width table parsing with UTF-8 character-offset column calculation, localized header dictionaries across Windows display languages (e.g. Spanish `Nombre / Id / Versión / Disponible / Origen`, French `ID`, German, Portuguese, Russian, CJK), multi-section `winget upgrade` sub-table parsing, language-agnostic prose/footer filtering, structural column-gap fallback, and `tracing::warn!` inventory failure logging.
 - **WinGet Upgrade Denied (`0x8A150114` / `-1978334956`) & Upgrade Flag Fix (`altair-pm/src/winget.rs`, `app/queue_runner.rs`, `views/queue.rs` — fixes #32):** Added `0x8A150114` (`UpgradeBehavior: deny`) diagnostics and `is_clean_upgrade_error` recovery (`Clean Upgrade` for general apps, and dedicated Chocolatey CLI + Pin/Ignore guidance for `Chocolatey.Chocolatey`), and fixed `upgrade_with_options` mistakenly forwarding `interactive` to `--uninstall-previous`.
 - **Live Carriage-Return (`\r`) Streaming for Large WinGet Downloads (`altair-pm/src/winget.rs` — helps #26):** Streamed non-elevated `winget` download progress and logs on every `\r` or `\n` boundary (`read_cr_or_lf_chunk`) and supported comma decimal separators in `parse_size_mb` so multi-hundred-MB installers show live progress & terminal logs instead of appearing stuck.
 
@@ -241,7 +255,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.3...v0.5.4

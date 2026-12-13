@@ -229,6 +229,23 @@ pub struct InstallerHostChange {
     pub new_host: String,
 }
 
+/// Preview row shown in the Bulk Update Plan modal before user-initiated batch updates are queued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdatePlanEntry {
+    pub app_slug: Option<String>,
+    pub app_name: String,
+    pub package_id: String,
+    pub source: PackageSourceKind,
+    pub installed_version: String,
+    pub available_version: String,
+    pub scope: Option<altair_core::InstallScope>,
+    pub expects_uac: bool,
+    pub is_running: bool,
+    pub host_change: Option<InstallerHostChange>,
+    pub special_note: Option<String>,
+    pub selected: bool,
+}
+
 /// Identifies which global keyboard shortcut is currently being rebound in Settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutAction {
@@ -260,6 +277,7 @@ pub struct AltairState {
     pub terminal_drawer_expanded: bool,
     pub terminal_task_filter: Option<u64>,
     pub queue_filter: QueueFilter,
+    pub discover_refresh_seed: u64,
 
     // Browse filters
     pub browse_category: Option<Category>,
@@ -306,6 +324,8 @@ pub struct AltairState {
     pub catalog_stats: CatalogStats,
     pub installed: Vec<InstalledApp>,
     pub updates: Vec<PackageUpdateInfo>,
+    pub scan_report: altair_pm::InventoryScanReport,
+    pub pending_update_plan: Option<Vec<UpdatePlanEntry>>,
     pub guard_status: GuardStatus,
     pub offline_override: bool,
     pub running_processes: HashSet<String>,
@@ -502,6 +522,9 @@ impl AltairState {
             Some(&paths.locales_dir()),
         );
 
+        let terminal_drawer_open = settings.always_show_queue_terminal;
+        let discover_refresh_seed = Utc::now().timestamp_millis().max(1) as u64;
+
         Ok(Self {
             paths,
             settings,
@@ -517,10 +540,11 @@ impl AltairState {
             search_text: String::new(),
             spotlight_index: 0,
             command_palette_open: false,
-            terminal_drawer_open: false,
+            terminal_drawer_open,
             terminal_drawer_expanded: false,
             terminal_task_filter: None,
             queue_filter: QueueFilter::All,
+            discover_refresh_seed,
             browse_category: None,
             filter_foss: false,
             filter_portable: false,
@@ -561,6 +585,8 @@ impl AltairState {
             catalog_stats,
             installed: initial_installed,
             updates: Vec::new(),
+            scan_report: altair_pm::InventoryScanReport::default(),
+            pending_update_plan: None,
             guard_status,
             offline_override: false,
             running_processes,
@@ -1102,18 +1128,57 @@ impl AltairState {
         } else {
             recent_errors.join("\n")
         };
+        let scan_health = if self.scan_report.providers.is_empty() {
+            "Not yet scanned".to_string()
+        } else {
+            self.scan_report
+                .providers
+                .iter()
+                .map(|p| {
+                    let base = format!(
+                        "{} (inv={}, upd={})",
+                        p.label,
+                        p.inventory_state.label(),
+                        p.update_state.label()
+                    );
+                    match &p.error_summary {
+                        Some(err) => format!("{base}: {err}"),
+                        None => base,
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
         format!(
-            "### Altair Diagnostics\n- **App Version:** v{} ({})\n- **Elevated:** {}\n- **Connectivity:** {} (override={})\n- **Package Managers:** {}\n- **Installed / Pending Updates:** {} / {}\n\n### Recent Queue Errors\n{}\n",
+            "### Altair Diagnostics\n- **App Version:** v{} ({})\n- **Elevated:** {}\n- **Connectivity:** {} (override={})\n- **Package Managers:** {}\n- **Provider Scan Health:** {}\n- **Installed / Pending Updates:** {} / {}\n\n### Recent Queue Errors\n{}\n",
             env!("CARGO_PKG_VERSION"),
             mode,
             elevated,
             self.guard_status.connectivity.label(),
             self.offline_override,
             pms,
+            scan_health,
             self.installed.len(),
             self.actionable_updates().len(),
             errors_block
         )
+    }
+
+    /// Explains why an `Unknown`-source app appears as Unmanaged instead of assuming user fault.
+    pub fn unmanaged_explanation(&self) -> &'static str {
+        use altair_pm::ProviderHealthState;
+        if let Some(wg) = self.scan_report.entry_for(PackageSourceKind::Winget) {
+            if wg.inventory_state == ProviderHealthState::ScanFailed {
+                return "WinGet scan failed — package match may be incomplete (see Updates / Dependencies)";
+            }
+            if wg.inventory_state == ProviderHealthState::Disabled {
+                return "WinGet provider is disabled in Settings";
+            }
+            if wg.inventory_state == ProviderHealthState::Unavailable {
+                return "WinGet CLI is unavailable on this system";
+            }
+        }
+        "No matching WinGet, Scoop, or Chocolatey package ID (detected via Windows Registry)"
     }
 
     pub fn sync_installed_flags(&mut self) {

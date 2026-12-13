@@ -45,7 +45,7 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 ## Features
 
 ### Storefront, Search & Catalog
-- **Curated + Live Community Feed (`dcryptoniun/altair-catalog`):** Bundled storefront entries plus nightly SHA-256 verified remote `catalog.sqlite.zst` sync with SQLite `PRAGMA integrity_check` and atomic rollback.
+- **Curated + Live Community Feed (`dcryptoniun/altair-catalog`):** Bundled storefront entries plus nightly SHA-256 verified remote `catalog.sqlite.zst` sync with SQLite `PRAGMA integrity_check`, atomic rollback, dynamic Discover rail rotation on refresh cycles, and automatic backfill of hidden installed slots with unseen curated apps.
 - **Instant Hybrid Search:** SQLite **FTS5** full-text + spaceless matching over curated apps and full `source2.msix` WinGet indexes, paired with live `winget search` discovery.
 - **Rich App Detail View:** Cached real icons, README / OpenGraph screenshot gallery with keyboard Lightbox, installer technology (`MSI`, `MSIX`, `Inno`, `NSIS`, `Portable`) and `Admin UAC` badges, published GitHub Release & WinGet SHA-256 verification badges, version picker, live CLI command preview, and custom install overrides (`--location`, `--override`, scope, architecture).
 - **Multi-Select Batch Actions:** Checkboxes and sticky batch toolbars across **Discover**, **Browse**, **Library**, **Updates**, and **Startup Apps** to bulk install, update, ignore, export, or save selections as custom packs.
@@ -53,22 +53,22 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 ### Updates, Library & Reliability
 - **Unified Package Management:** Combines Windows Registry ARP scanning with **WinGet**, **Scoop** (native manifest vs. bucket version diffing), and **Chocolatey** (`choco outdated -r`) in one unified Library & Updates view.
 - **Smart Auto-Updates & Windows Guards:** Automatically checks and updates apps while respecting pinned packages, ignored apps, skipped versions, self-updating apps, Windows **Smart Guards** (Fullscreen/Gaming detection, Metered Network awareness, Battery Saver, Quiet Hours), and Windows NLA **Connectivity State** (`Online`, `Constrained`, `Offline`) with automatic resume on reconnect.
-- **Update Safety & Diagnostics:** Alerts with `! Host Changed` badges when an installer changes download domains, prompts **Close App & Continue / Continue Anyway** when updating running desktop apps, tracks WinGet source repairs and `winget pin` synchronization, and offers inline release notes.
+- **Update Safety, Bulk Review Plan & Diagnostics:** Surfaces per-provider scan health across WinGet, Scoop, Chocolatey, and Registry (including locale-independent WinGet table parsing), previews bulk **Update All / Update Selected** scopes, UAC expectations, running apps, and `! Host Changed` alerts in a confirmation modal before queueing, handles `0x8A150114` Clean Upgrade recovery, and offers inline release notes.
 - **In-House Admin Elevator (`altair-elevator.exe`):** Dedicated native Rust UAC elevation helper with Altair branding, command allowlists, single-UAC batching across packs/updates, and strict non-elevation preservation for user-scoped Scoop packages.
-- **Activity Queue & Sticky Terminal Drawer:** TitleBar live activity chip showing the current app, phase, and percentage; pinned bottom terminal stream with compact/expand height toggle, per-task log filtering, `All` / `Active` / `Failed` filters, non-admin and admin Retry Failed, Task Rollback, and 1-click Markdown diagnostic export.
-- **Clean Uninstall & Shortcut Guard:** Preview and safely clean leftover AppData/ProgramData directories after uninstall (skipping symlinks/junctions), and automatically suppress newly created `.lnk`/`.url` shortcuts in Desktop (User, OneDrive, Public) or Start Menu folders after installs and updates.
+- **Activity Queue & Sticky Terminal Drawer:** TitleBar live activity chip showing the current app, phase, and percentage; pinned bottom terminal stream (default-on via Settings, with compact/expand height toggle, live `\r`/`\n` streaming logs, per-task filtering, `All` / `Active` / `Failed` filters), non-admin and admin Retry Failed, Task Rollback, and 1-click Markdown diagnostic export.
+- **Safety-Classified Clean Uninstall & Shortcut Guard:** Automatically scans `%APPDATA%`, `%LOCALAPPDATA%`, `%LOCALAPPDATA%Low`, and read-only `%ProgramData%` post-uninstall while cross-checking still-installed apps and running processes (`Safe to Remove`, `Caution / Shared`, `Needs Admin`, `In Use — Skipped`) with interactive checkboxes and File Explorer inspection, and suppresses newly created `.lnk`/`.url` shortcuts across Desktop and Start Menu folders.
 
 ### Packs, Bundles & System Tools
 - **Starter Packs & PC Snapshots:** One-click provisioning for curated Starter Packs, custom `.toml` pack builder, **UniGetUI (`.ubundle` / `.json`)** & **`winget import` JSON** import, standalone `.toml` / JSON / hardened `.ps1` PC snapshot export, and GitHub Gist / raw URL bundle restore.
 - **Windows Startup Apps Manager (`Ctrl+9`):** Inspect and toggle `HKCU`/`HKLM Run` and Startup folder items safely via `StartupApproved` with single and batch controls.
 - **Persistent Audit Logs (`Ctrl+8`):** Filterable, searchable, exportable `audit.jsonl` history recording package installs, updates, errors, settings changes, and system events.
-- **Package Manager Dependency Manager:** Detects **WinGet**, **PowerShell 7 (`pwsh`)**, **Scoop**, **Chocolatey**, and **Git**, checks for actual dependency updates (showing update badges and `Update` buttons only when a newer version is available), refreshes Registry `PATH`, and supports custom executable path overrides.
+- **Package Manager Dependency Manager:** Detects **WinGet**, **PowerShell 7 (`pwsh`)** (plus built-in **Windows PowerShell 5.1** active/standby fallback visibility), **Scoop**, **Chocolatey**, and **Git**, checks for actual dependency updates (showing update badges and `Update` buttons only when a newer version is available), refreshes Registry `PATH`, and supports custom executable path overrides.
 
 ### Desktop Shell, Tray, Self-Update & Localization
 - **Customizable GPU UI:** Frameless Windows 10/11 shell with Mica, Acrylic, and Solid backdrops, 6 built-in `.toml` themes plus custom theme imports, curated + custom `#RRGGBB` Hex accent colors, UI font scaling (`90%`–`115%`), subtle hover and entrance animations respecting Windows Reduced Motion, collapsible sidebar, `Ctrl+K` Command Palette, persistent multi-monitor window bounds, and configurable keyboard shortcuts (`Ctrl+1`–`Ctrl+9`).
 - **System Tray, Scheduler & Notifications:** Dynamic Tray status dots (`Updates`, `Updating`, `Paused`, `Error`), tray `Update All`, silent `--minimized` startup, optional Windows Task Scheduler `--background-check` pass, clickable Windows Action Center toasts (`altair://` deep-links), and isolated `[DEV]` debug profiles.
 - **Fail-Closed Self-Updater:** SemVer GitHub Releases checks with mandatory `SHA256SUMS.txt` digest verification, Zip Slip protection, seamless Inno Setup or Portable upgrades, and built-in **Changelog** screen.
-- **Fluent Localization & Privacy:** Fluent (`.ftl`) multi-language UI (`en-US`, `de-DE`, `es-ES`, `hi-IN`) with dropdown picker, automatic OS locale detection, and live `%LocalAppData%` override reload—with zero telemetry and zero paywalls.
+- **Fluent Localization & Privacy:** Fluent (`.ftl`) multi-language UI across **8 languages** (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `zh-CN`) with dropdown picker, automatic OS locale detection, and live `%LocalAppData%` override reload—with zero telemetry and zero paywalls.
 
 ---
 
@@ -117,7 +117,7 @@ AltairAppStore/
 ├── assets/
 │   ├── catalog/           # Bundled curated.toml & starter_packs.toml
 │   ├── icons/             # Application icon (.png, .ico, .svg)
-│   ├── locales/           # Fluent (.ftl) UI translation bundles (en-US, de-DE, es-ES, hi-IN)
+│   ├── locales/           # Fluent (.ftl) UI translation bundles (8 built-in languages)
 │   └── themes/            # Built-in .toml theme presets
 ├── packaging/
 │   ├── windows/           # Inno Setup 6 installer script & Portable ZIP packager

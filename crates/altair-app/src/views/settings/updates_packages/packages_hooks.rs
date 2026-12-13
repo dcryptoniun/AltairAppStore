@@ -18,9 +18,155 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
     let s = &state.settings;
     let v_check_deps = view.clone();
 
+    let has_pwsh7 = state
+        .pm_dependencies
+        .iter()
+        .any(|d| d.kind == PackageManagerKind::PowerShell7 && d.installed);
+    let scan_providers = &state.scan_report.providers;
+
     v_flex()
         .gap_4()
         .w_full()
+        .when(!scan_providers.is_empty(), |this| {
+            let v_scan = view.clone();
+            let v_logs = view.clone();
+            let v_rep = view.clone();
+            this.child(settings_section(
+                "Provider Scan Health",
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Live inventory & update scan status per backend so partial failures are never mistaken for zero updates."),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        Button::new("health-recheck")
+                                            .outline()
+                                            .xsmall()
+                                            .icon(IconName::RefreshCw)
+                                            .loading(state.scanning_inventory)
+                                            .label("Rescan Now")
+                                            .on_click(move |_, _, cx| {
+                                                v_scan.update(cx, |app, cx| {
+                                                    app.refresh_installed_inventory(true, cx);
+                                                });
+                                            }),
+                                    )
+                                    .when(state.scan_report.has_failures(), |b| {
+                                        b.child(
+                                            Button::new("health-repair")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::RotateCcw)
+                                                .label("Repair WinGet")
+                                                .on_click(move |_, _, cx| {
+                                                    v_rep.update(cx, |app, cx| {
+                                                        app.repair_winget_sources(cx);
+                                                    });
+                                                }),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new("health-logs")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::ScrollText)
+                                            .label("Open Logs")
+                                            .on_click(move |_, _, cx| {
+                                                v_logs.update(cx, |app, cx| {
+                                                    app.navigate(crate::state::Screen::Logs, cx);
+                                                });
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .grid()
+                            .grid_cols(2)
+                            .gap_2()
+                            .children(scan_providers.iter().map(|entry| {
+                                use altair_pm::ProviderHealthState;
+                                let worst = if entry.inventory_state == ProviderHealthState::ScanFailed
+                                    || entry.update_state == ProviderHealthState::ScanFailed
+                                {
+                                    ProviderHealthState::ScanFailed
+                                } else if entry.inventory_state == ProviderHealthState::Unavailable {
+                                    ProviderHealthState::Unavailable
+                                } else if entry.inventory_state == ProviderHealthState::Disabled {
+                                    ProviderHealthState::Disabled
+                                } else if entry.update_state == ProviderHealthState::OfflineSkipped {
+                                    ProviderHealthState::OfflineSkipped
+                                } else {
+                                    entry.inventory_state
+                                };
+                                let color = match worst {
+                                    ProviderHealthState::Ready => cx.theme().success,
+                                    ProviderHealthState::ScanFailed => cx.theme().danger,
+                                    ProviderHealthState::Unavailable
+                                    | ProviderHealthState::OfflineSkipped => cx.theme().warning,
+                                    ProviderHealthState::Disabled
+                                    | ProviderHealthState::NotScanned => cx.theme().muted_foreground,
+                                };
+                                div()
+                                    .p_2p5()
+                                    .rounded(px(8.0))
+                                    .bg(cx.theme().secondary)
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(entry.label.clone()),
+                                                    )
+                                                    .child(badge_pill(
+                                                        worst.label(),
+                                                        color,
+                                                        color.opacity(0.16),
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(match &entry.error_summary {
+                                                        Some(err) => err.clone(),
+                                                        None => format!(
+                                                            "{} apps • {} updates{}",
+                                                            entry.inventory_count,
+                                                            entry.update_count,
+                                                            entry
+                                                                .last_checked_hms
+                                                                .as_deref()
+                                                                .map(|t| format!(" • checked {t}"))
+                                                                .unwrap_or_default()
+                                                        ),
+                                                    }),
+                                            ),
+                                    )
+                            })),
+                    ),
+                cx,
+            ))
+        })
         .child(settings_section(
             "System Package Manager Dependencies",
             v_flex()
@@ -124,6 +270,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 PackageManagerKind::PowerShell7 => {
                                     s.tool_custom_paths.pwsh7.clone()
                                 }
+                                PackageManagerKind::WindowsPowerShell => None,
                                 PackageManagerKind::Scoop => s.tool_custom_paths.scoop.clone(),
                                 PackageManagerKind::Chocolatey => {
                                     s.tool_custom_paths.chocolatey.clone()
@@ -195,6 +342,18 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                                 cx.theme().primary.opacity(0.14),
                                                             ))
                                                         })
+                                                        .when(kind.is_os_builtin() && installed, |b| {
+                                                            let (fb_lbl, fb_color) = if has_pwsh7 {
+                                                                ("Standby Fallback", cx.theme().muted_foreground)
+                                                            } else {
+                                                                ("Active Fallback", cx.theme().warning)
+                                                            };
+                                                            b.child(badge_pill(
+                                                                fb_lbl,
+                                                                fb_color,
+                                                                fb_color.opacity(0.16),
+                                                            ))
+                                                        })
                                                         .when(has_custom, |b| {
                                                             b.child(badge_pill(
                                                                 "Custom Path",
@@ -233,23 +392,25 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                             h_flex()
                                                 .gap_1p5()
                                                 .items_center()
-                                                .child(
-                                                    Button::new(SharedString::from(format!(
-                                                        "dep-browse-{kind:?}"
-                                                    )))
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .icon(IconName::FolderOpen)
-                                                    .label("Path...")
-                                                    .tooltip("Select a custom executable/script path for this tool")
-                                                    .on_click(move |_, window, cx| {
-                                                        v_browse.update(cx, |app, cx| {
-                                                            app.browse_custom_tool_path(
-                                                                kind, window, cx,
-                                                            );
-                                                        });
-                                                    }),
-                                                )
+                                                .when(kind.tool_id().is_some(), |this| {
+                                                    this.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "dep-browse-{kind:?}"
+                                                        )))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(IconName::FolderOpen)
+                                                        .label("Path...")
+                                                        .tooltip("Select a custom executable/script path for this tool")
+                                                        .on_click(move |_, window, cx| {
+                                                            v_browse.update(cx, |app, cx| {
+                                                                app.browse_custom_tool_path(
+                                                                    kind, window, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                    )
+                                                })
                                                 .when(has_custom, |this| {
                                                     this.child(
                                                         Button::new(SharedString::from(format!(
@@ -268,7 +429,7 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                         }),
                                                     )
                                                 })
-                                                .when(!installed || busy_this || dep.available_version.is_some(), |this| {
+                                                .when(!kind.is_os_builtin() && (!installed || busy_this || dep.available_version.is_some()), |this| {
                                                     let avail_lbl = dep.available_version.clone();
                                                     let act_tip = if let Some(new_ver) = avail_lbl {
                                                         format!(
@@ -288,6 +449,9 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                             }
                                                             (PackageManagerKind::PowerShell7, true) => {
                                                                 "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop".to_string()
+                                                            }
+                                                            (PackageManagerKind::WindowsPowerShell, _) => {
+                                                                "Built-in Windows PowerShell 5.1".to_string()
                                                             }
                                                             (PackageManagerKind::Scoop, false) => {
                                                                 "Install Scoop via official get.scoop.sh PowerShell script".to_string()

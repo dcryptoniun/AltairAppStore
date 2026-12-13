@@ -566,6 +566,13 @@ impl AltairApp {
             return None;
         }
         let total_mb = entries.iter().map(|e| e.size_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
+        let safe_selected = entries.iter().filter(|e| e.can_delete()).count();
+        let selected_mb = entries
+            .iter()
+            .filter(|e| e.can_delete())
+            .map(|e| e.size_bytes)
+            .sum::<u64>() as f64
+            / (1024.0 * 1024.0);
         let v_del = view.clone();
         let v_lib = view.clone();
         let v_dis = view.clone();
@@ -586,8 +593,8 @@ impl AltairApp {
                     .font_semibold()
                     .text_color(cx.theme().foreground)
                     .child(format!(
-                        "Clean Uninstall: {} leftover folder(s) found for {app_name} ({total_mb:.2} MB).",
-                        entries.len()
+                        "Clean Uninstall ({app_name}): {} folder(s) scanned ({total_mb:.2} MB) • {safe_selected} safe/selected ({selected_mb:.2} MB)",
+                        entries.len(),
                     )),
             )
             .child(
@@ -609,25 +616,27 @@ impl AltairApp {
                         Button::new("gl-clean-library")
                             .outline()
                             .xsmall()
-                            .label("Review in Library")
+                            .label("Review & Choose")
                             .on_click(move |_, _, cx| {
                                 v_lib.update(cx, |app, cx| {
                                     app.navigate(Screen::Library, cx);
                                 });
                             }),
                     )
-                    .child(
-                        Button::new("gl-clean-delete")
-                            .danger()
-                            .xsmall()
-                            .icon(IconName::Trash)
-                            .label("Delete Leftovers")
-                            .on_click(move |_, window, cx| {
-                                v_del.update(cx, |app, cx| {
-                                    app.delete_previewed_leftovers(window, cx);
-                                });
-                            }),
-                    ),
+                    .when(safe_selected > 0, |b| {
+                        b.child(
+                            Button::new("gl-clean-delete")
+                                .danger()
+                                .xsmall()
+                                .icon(IconName::Trash)
+                                .label(format!("Delete Selected ({safe_selected})"))
+                                .on_click(move |_, window, cx| {
+                                    v_del.update(cx, |app, cx| {
+                                        app.delete_previewed_leftovers(window, cx);
+                                    });
+                                }),
+                        )
+                    }),
             );
         Some(animate_pop_in(
             "cleanup-banner-anim",

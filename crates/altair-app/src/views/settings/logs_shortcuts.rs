@@ -8,7 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{field_label, settings_section, shortcut_row};
+use super::{field_label, settings_section, shortcut_row, toggle_row};
 
 pub(super) fn render_logs_queue_tab(
     app_root: &AltairApp,
@@ -26,9 +26,31 @@ pub(super) fn render_logs_queue_tab(
         .gap_4()
         .w_full()
         .child(settings_section(
-            "Activity Queue Auto-Removal",
+            "Activity Queue Terminal & Auto-Removal",
             v_flex()
                 .gap_3()
+                .child(toggle_row(
+                    "q-always-show-term",
+                    "Always show Terminal Output drawer in Activity Queue",
+                    s.always_show_queue_terminal,
+                    Some("On by default. Keeps the bottom Terminal Output drawer open whenever viewing Activity Queue."),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |enabled, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.always_show_queue_terminal = enabled;
+                                app.state.terminal_drawer_open = enabled;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Always Show Queue Terminal",
+                                    if enabled { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
                 .child(
                     div()
                         .text_xs()

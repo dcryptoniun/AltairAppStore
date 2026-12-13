@@ -7,6 +7,7 @@ use crate::state::{AltairState, LibraryFilter};
 use altair_core::{
     CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTask, QueueTaskStatus,
 };
+use altair_pm::LeftoverSafety;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -303,12 +304,24 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
     let body = v_flex()
         .gap_3()
         .w_full()
-        // Leftover Cleanup Preview Banner if active
+        // Leftover Cleanup Preview Banner if active (post-uninstall safety review)
         .when_some(state.cleanup_preview.as_ref(), |this, (app_name, entries)| {
             let v_close = view.clone();
             let v_clean = view.clone();
+            let v_safe = view.clone();
+            let v_all = view.clone();
+            let v_none = view.clone();
             let total_mb = entries.iter().map(|e| e.size_bytes).sum::<u64>() as f64 / (1024.0 * 1024.0);
-            this.child(
+            let selected_count = entries.iter().filter(|e| e.can_delete()).count();
+            let selected_mb = entries
+                .iter()
+                .filter(|e| e.can_delete())
+                .map(|e| e.size_bytes)
+                .sum::<u64>() as f64
+                / (1024.0 * 1024.0);
+            this.child(animate_pop_in(
+                "lib-cleanup-panel",
+                state.effective_reduced_motion(),
                 div()
                     .p_4()
                     .rounded(px(12.0))
@@ -317,23 +330,73 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     .border_color(cx.theme().warning.opacity(0.6))
                     .child(
                         v_flex()
-                            .gap_2()
+                            .gap_2p5()
                             .child(
                                 h_flex()
                                     .justify_between()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .gap_2()
                                     .child(
-                                        div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child(format!(
-                                                "Clean Uninstall Assistant — {} leftover folder(s) for {app_name} ({total_mb:.2} MB)",
-                                                entries.len()
-                                            )),
+                                        v_flex()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(format!(
+                                                        "Clean Uninstall Assistant — {} leftover folder(s) for {app_name} ({total_mb:.2} MB total)",
+                                                        entries.len()
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(
+                                                        "Cross-checked against still-installed apps and active processes. Choose what to remove safely:",
+                                                    ),
+                                            ),
                                     )
                                     .child(
                                         h_flex()
-                                            .gap_2()
+                                            .gap_1p5()
+                                            .flex_wrap()
+                                            .child(
+                                                Button::new("clean-safe-only")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label("Safe Only")
+                                                    .tooltip("Select only folders classified Safe to Remove")
+                                                    .on_click(move |_, _, cx| {
+                                                        v_safe.update(cx, |app, cx| {
+                                                            app.select_safe_leftovers_only(cx)
+                                                        });
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new("clean-sel-all")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label("Select Removable")
+                                                    .on_click(move |_, _, cx| {
+                                                        v_all.update(cx, |app, cx| {
+                                                            app.select_all_leftovers(true, cx)
+                                                        });
+                                                    }),
+                                            )
+                                            .child(
+                                                Button::new("clean-sel-none")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label("Uncheck All")
+                                                    .on_click(move |_, _, cx| {
+                                                        v_none.update(cx, |app, cx| {
+                                                            app.select_all_leftovers(false, cx)
+                                                        });
+                                                    }),
+                                            )
                                             .child(
                                                 Button::new("clean-dismiss")
                                                     .ghost()
@@ -346,12 +409,15 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                         });
                                                     }),
                                             )
-                                            .when(!entries.is_empty(), |b| {
+                                            .when(selected_count > 0, |b| {
                                                 b.child(
                                                     Button::new("clean-confirm")
                                                         .danger()
                                                         .xsmall()
-                                                        .label("Delete Leftovers")
+                                                        .icon(IconName::Trash)
+                                                        .label(format!(
+                                                            "Delete Selected ({selected_count} • {selected_mb:.2} MB)"
+                                                        ))
                                                         .on_click(move |_, window, cx| {
                                                             v_clean.update(cx, |app, cx| {
                                                                 app.delete_previewed_leftovers(window, cx)
@@ -361,20 +427,136 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             }),
                                     ),
                             )
-                            .children(entries.iter().map(|e| {
+                            .children(entries.iter().enumerate().map(|(idx, e)| {
                                 let size_kb = e.size_bytes as f64 / 1024.0;
                                 let prefix = if e.size_incomplete { "at least " } else { "" };
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "• [{}] {} ({prefix}{size_kb:.1} KB)",
-                                        e.confidence.label(),
-                                        e.path.display(),
-                                    ))
+                                let (safety_fg, safety_bg) = match e.safety {
+                                    LeftoverSafety::SafeToRemove => {
+                                        (cx.theme().success, cx.theme().success.opacity(0.16))
+                                    }
+                                    LeftoverSafety::SharedCaution => {
+                                        (cx.theme().warning, cx.theme().warning.opacity(0.16))
+                                    }
+                                    LeftoverSafety::NeedsAdmin => {
+                                        (cx.theme().primary, cx.theme().primary.opacity(0.16))
+                                    }
+                                    LeftoverSafety::SkippedInUse => (
+                                        cx.theme().danger,
+                                        cx.theme().danger.opacity(0.16),
+                                    ),
+                                };
+                                let can_select = e.can_select();
+                                let v_chk = view.clone();
+                                let open_path = e.path.clone();
+                                h_flex()
+                                    .id(SharedString::from(format!("clean-row-{idx}")))
+                                    .justify_between()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .p_2p5()
+                                    .rounded(px(8.0))
+                                    .bg(cx.theme().popover)
+                                    .border_1()
+                                    .border_color(if e.selected {
+                                        cx.theme().warning.opacity(0.45)
+                                    } else {
+                                        cx.theme().border
+                                    })
+                                    .when(can_select, |row| {
+                                        let hover_bg = cx.theme().secondary.opacity(0.6);
+                                        let hover_border = cx.theme().primary.opacity(0.48);
+                                        row.hover(move |s| {
+                                            s.bg(hover_bg).border_color(hover_border)
+                                        })
+                                    })
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_start()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .when(can_select, |this| {
+                                                this.child(
+                                                    Button::new(SharedString::from(format!(
+                                                        "clean-chk-{idx}"
+                                                    )))
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(if e.selected {
+                                                        IconName::Check
+                                                    } else {
+                                                        IconName::Square
+                                                    })
+                                                    .on_click(move |_, _, cx| {
+                                                        v_chk.update(cx, |app, cx| {
+                                                            app.toggle_leftover_selection(idx, cx);
+                                                        });
+                                                    }),
+                                                )
+                                            })
+                                            .child(
+                                                v_flex()
+                                                    .gap_1()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(
+                                                        h_flex()
+                                                            .gap_1p5()
+                                                            .items_center()
+                                                            .flex_wrap()
+                                                            .child(badge_pill(
+                                                                e.safety.label(),
+                                                                safety_fg,
+                                                                safety_bg,
+                                                            ))
+                                                            .child(badge_pill(
+                                                                &e.root_label,
+                                                                cx.theme().muted_foreground,
+                                                                cx.theme().secondary,
+                                                            ))
+                                                            .child(badge_pill(
+                                                                e.confidence.label(),
+                                                                cx.theme().muted_foreground,
+                                                                cx.theme().secondary,
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_medium()
+                                                                    .text_color(cx.theme().foreground)
+                                                                    .truncate()
+                                                                    .child(format!(
+                                                                        "{}",
+                                                                        e.path.display()
+                                                                    )),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(format!(
+                                                                "{} ({prefix}{size_kb:.1} KB • {} file(s))",
+                                                                e.reason,
+                                                                e.file_count
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!("clean-open-{idx}")))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::FolderOpen)
+                                            .label("Open")
+                                            .tooltip("Inspect this folder in File Explorer")
+                                            .on_click(move |_, _, cx| {
+                                                cx.open_with_system(&open_path);
+                                            }),
+                                    )
                             })),
                     ),
-            )
+            ))
         })
         // Rows
         .child({
@@ -406,6 +588,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         .and_then(|slug| state.icon_paths.get(slug))
                         .map(|p| p.as_path());
                     let is_running = state.is_installed_app_running(app);
+                    let unmanaged_tip = state.unmanaged_explanation();
                     render_library_row(
                         app,
                         icon_path,
@@ -413,6 +596,7 @@ pub fn render_library(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         active_task,
                         failed_task_id,
                         is_running,
+                        unmanaged_tip,
                         state.settings.card_density,
                         view.clone(),
                         cx,
@@ -456,6 +640,7 @@ fn render_library_row(
     active_task: Option<&QueueTask>,
     failed_task_id: Option<u64>,
     is_running: bool,
+    unmanaged_tip: &'static str,
     density: CardDensity,
     view: Entity<AltairApp>,
     cx: &App,
@@ -471,7 +656,6 @@ fn render_library_row(
     let v_pin = view.clone();
     let v_unign = view.clone();
     let v_uninst = view.clone();
-    let v_clean = view.clone();
     let key_sel = key.clone();
     let key_upd = key.clone();
     let key_pin = key.clone();
@@ -480,8 +664,6 @@ fn render_library_row(
     let name_upd = app.name.clone();
     let name_launch = app.name.clone();
     let name_uninst = app.name.clone();
-    let name_clean = app.name.clone();
-    let pub_clean = app.publisher.clone();
     let install_loc = app.install_location.clone();
     let install_loc_launch = app.install_location.clone();
     let v_launch = view.clone();
@@ -634,15 +816,32 @@ fn render_library_row(
                     h_flex()
                         .gap_1p5()
                         .items_center()
-                        .child(badge_pill(
-                            app.source.display_name(),
-                            if app.source == PackageSourceKind::Unknown {
-                                cx.theme().warning
-                            } else {
-                                cx.theme().primary
-                            },
-                            cx.theme().secondary,
-                        ))
+                        .child(
+                        if app.source == PackageSourceKind::Unknown {
+                            h_flex()
+                                .id(SharedString::from(format!("lib-unm-tip-{key}")))
+                                .child(badge_pill(
+                                    app.source.display_name(),
+                                    cx.theme().warning,
+                                    cx.theme().secondary,
+                                ))
+                                .tooltip({
+                                    let why = SharedString::from(unmanaged_tip);
+                                    move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(why.clone())
+                                            .build(window, cx)
+                                    }
+                                })
+                                .into_any_element()
+                        } else {
+                            badge_pill(
+                                app.source.display_name(),
+                                cx.theme().primary,
+                                cx.theme().secondary,
+                            )
+                            .into_any_element()
+                        },
+                    )
                         .when_some(active_task, |this, task| {
                             this.child(active_task_pill(task, cx))
                         })
@@ -756,19 +955,6 @@ fn render_library_row(
                                     let id = key_unign.clone();
                                     v_unign
                                         .update(cx, |this, cx| this.toggle_ignore_package(&id, cx));
-                                }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("lib-clean-{key}")))
-                                .ghost()
-                                .xsmall()
-                                .label("Scan Leftovers")
-                                .tooltip("Scan AppData/ProgramData for leftover app folders")
-                                .on_click(move |_, _, cx| {
-                                    let n = name_clean.clone();
-                                    let p = pub_clean.clone();
-                                    v_clean
-                                        .update(cx, |this, cx| this.preview_leftovers(&n, &p, cx));
                                 }),
                         )
                         .when(

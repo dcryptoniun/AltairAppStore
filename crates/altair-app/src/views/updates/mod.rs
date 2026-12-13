@@ -134,10 +134,10 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             .primary()
                                             .icon(IconName::ArrowUp)
                                             .label(format!("Update All ({})", updates.len()))
-                                            .tooltip("Queue all pending updates (batches machine-scope apps under one UAC prompt)")
-                                            .on_click(move |_, window, cx| {
+                                            .tooltip("Preview all pending updates (scope, UAC, conflicts) before queueing")
+                                            .on_click(move |_, _, cx| {
                                                 v_all.update(cx, |app, cx| {
-                                                    app.enqueue_update_all(window, cx)
+                                                    app.open_update_plan_all(cx)
                                                 });
                                             }),
                                     )
@@ -207,6 +207,13 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         cx.theme().accent.opacity(0.14)
                                     },
                                 ))
+                                .when_some(state.scan_report.failed_summary(), |this, fail_msg| {
+                                    this.child(badge_pill(
+                                        &format!("Incomplete Scan ({fail_msg})"),
+                                        cx.theme().danger,
+                                        cx.theme().danger.opacity(0.16),
+                                    ))
+                                })
                                 .when(skipped_self_count > 0, |this| {
                                     this.child(badge_pill(
                                         &format!("{skipped_self_count} self-updater(s) skipped"),
@@ -322,10 +329,10 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                             .xsmall()
                             .icon(IconName::ArrowUp)
                             .label(format!("Update Selected ({count})"))
-                            .tooltip("Queue upgrades only for the checked updates")
-                            .on_click(move |_, window, cx| {
+                            .tooltip("Review selected updates (scope, UAC, conflicts) before queueing")
+                            .on_click(move |_, _, cx| {
                                 v_upd_sel.update(cx, |app, cx| {
-                                    app.enqueue_selected_update_rows(window, cx);
+                                    app.open_update_plan_selected(cx);
                                 });
                             }),
                     )

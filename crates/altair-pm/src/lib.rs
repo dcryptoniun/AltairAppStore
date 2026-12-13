@@ -23,8 +23,10 @@ pub mod winget;
 
 pub use choco::{ChocoProvider, parse_choco_outdated_output};
 pub use cleanup::{
-    LeftoverConfidence, LeftoverEntry, normalize_verbatim_path, revalidate_and_remove_leftover,
-    scan_leftovers, scan_leftovers_in_roots, validate_candidate_within_roots,
+    InstalledComponentRef, LeftoverConfidence, LeftoverEntry, LeftoverSafety, LeftoverScanRoot,
+    normalize_verbatim_path, revalidate_and_remove_leftover, scan_leftovers,
+    scan_leftovers_in_root_specs, scan_leftovers_in_roots, scan_leftovers_with_context,
+    validate_candidate_within_roots,
 };
 pub use cli_path::{
     append_dir_to_path, current_exe_dir, is_cli_in_user_path, path_contains_dir,
@@ -49,7 +51,8 @@ pub use guards::{
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use process::{strip_ansi_escapes, validate_package_identifier, validate_scoop_target};
 pub use provider::{
-    InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError, concise_error,
+    InstallRequest, InventoryScanReport, PackageProvider, PackageUpdateInfo, ProgressEvent,
+    ProviderDiagnosticEntry, ProviderError, ProviderHealthState, concise_error,
 };
 pub use registry::{normalize_app_name, scan_registry_installed_apps};
 pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
@@ -82,7 +85,8 @@ pub use winget::{
     extract_url_host, format_winget_error_message, is_clean_upgrade_error,
     parse_winget_installer_url, parse_winget_list_table, parse_winget_pin_table,
     parse_winget_search_table, parse_winget_upgrade_table, parse_winget_versions_table,
-    read_msi_failure_detail, run_install_hook, winget_hresult_hint,
+    read_msi_failure_detail, run_install_hook, try_parse_winget_list_table,
+    try_parse_winget_upgrade_table, winget_hresult_hint,
 };
 
 use altair_core::{CatalogApp, InstallScope, InstalledApp};
@@ -149,7 +153,18 @@ pub fn is_known_self_updating_id(package_id: &str) -> bool {
             | "dropbox.dropbox"
             | "github.githubdesktop"
             | "epicgames.epicgameslauncher"
+            | "mayank.altair"
+            | "dcryptoniun.altairappstore"
     )
+}
+
+fn is_altair_app_record(app: &InstalledApp) -> bool {
+    app.name.trim().eq_ignore_ascii_case("altair app store")
+        || app
+            .winget_id
+            .as_deref()
+            .is_some_and(is_known_self_updating_id)
+        || is_known_self_updating_id(&app.id)
 }
 
 /// Merges Registry ARP entries with `winget list`, `winget upgrade`, and curated catalog adoption matching.
@@ -269,6 +284,9 @@ pub fn merge_installed_inventory(
                 app.publisher = cat.publisher.clone();
             }
         }
+        if is_altair_app_record(&app) {
+            app.is_self_updating = true;
+        }
         merged.push(app);
     }
 
@@ -287,6 +305,9 @@ pub fn merge_installed_inventory(
                     .winget
                     .as_deref()
                     .is_some_and(is_known_self_updating_id);
+        }
+        if is_altair_app_record(&reg) {
+            reg.is_self_updating = true;
         }
         merged.push(reg);
     }

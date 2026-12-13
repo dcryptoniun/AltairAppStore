@@ -12,6 +12,9 @@ impl AltairApp {
         if matches!(next, Screen::Changelog) && self.state.remote_changelog.is_none() {
             self.refresh_remote_changelog(cx);
         }
+        if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
+            self.state.terminal_drawer_open = true;
+        }
         if self.state.screen != next {
             self.state.previous_screen = self.state.screen.clone();
             self.state.screen = next;
@@ -490,36 +493,49 @@ impl AltairApp {
         cx.notify();
     }
 
-    pub fn preview_leftovers(&mut self, app_name: &str, publisher: &str, cx: &mut Context<Self>) {
-        let name_owned = app_name.to_string();
-        let pub_owned = publisher.to_string();
-        let rt = self.state.runtime.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        rt.spawn(async move {
-            let entries = tokio::task::spawn_blocking(move || {
-                altair_pm::scan_leftovers(&name_owned, &pub_owned)
-            })
-            .await
-            .unwrap_or_default();
-            let _ = tx.send(entries);
-        });
-        let app_label = app_name.to_string();
-        cx.spawn(async move |this, cx| {
-            if let Ok(entries) = rx.await {
-                let _ = this.update(cx, |app, cx| {
-                    app.state.cleanup_preview = Some((app_label, entries));
-                    cx.notify();
-                });
+    pub fn toggle_leftover_selection(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if let Some((_, entries)) = &mut self.state.cleanup_preview
+            && let Some(entry) = entries.get_mut(idx)
+            && entry.can_select()
+        {
+            entry.selected = !entry.selected;
+            cx.notify();
+        }
+    }
+
+    pub fn select_safe_leftovers_only(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, entries)) = &mut self.state.cleanup_preview {
+            for entry in entries.iter_mut() {
+                entry.selected = entry.safety == altair_pm::LeftoverSafety::SafeToRemove;
             }
-        })
-        .detach();
+            cx.notify();
+        }
+    }
+
+    pub fn select_all_leftovers(&mut self, select: bool, cx: &mut Context<Self>) {
+        if let Some((_, entries)) = &mut self.state.cleanup_preview {
+            for entry in entries.iter_mut() {
+                if entry.can_select() {
+                    entry.selected = select;
+                }
+            }
+            cx.notify();
+        }
     }
 
     pub fn delete_previewed_leftovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((app_name, entries)) = self.state.cleanup_preview.take() else {
             return;
         };
-        if entries.is_empty() {
+        let selected_count = entries.iter().filter(|e| e.can_delete()).count();
+        if selected_count == 0 {
+            self.state.cleanup_preview = Some((app_name, entries));
+            self.push_toast(
+                None,
+                "No removable leftover folders are selected.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -528,9 +544,15 @@ impl AltairApp {
         rt.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let mut removed = 0usize;
+                let mut skipped = 0usize;
                 let mut remaining = Vec::new();
                 let mut errors = Vec::new();
                 for entry in entries {
+                    if !entry.can_delete() {
+                        skipped += 1;
+                        remaining.push(entry);
+                        continue;
+                    }
                     match altair_pm::revalidate_and_remove_leftover(&entry.path) {
                         Ok(()) => removed += 1,
                         Err(err) => {
@@ -543,7 +565,7 @@ impl AltairApp {
                         }
                     }
                 }
-                (removed, remaining, errors)
+                (removed, skipped, remaining, errors)
             })
             .await
             .unwrap_or_default();
@@ -552,14 +574,20 @@ impl AltairApp {
 
         let _ = window;
         cx.spawn(async move |this, cx| {
-            if let Ok((removed, remaining, errors)) = rx.await {
+            if let Ok((removed, skipped, remaining, errors)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     let msg = if errors.is_empty() {
-                        format!("Removed {removed} leftover folder(s) for {app_name}.")
+                        if skipped > 0 {
+                            format!(
+                                "Removed {removed} selected leftover folder(s) for {app_name} ({skipped} shared/protected skipped)."
+                            )
+                        } else {
+                            format!("Removed {removed} leftover folder(s) for {app_name}.")
+                        }
                     } else {
                         app.state.cleanup_preview = Some((app_name.clone(), remaining));
                         format!(
-                            "Removed {removed} leftover folder(s) for {app_name}; {} could not be deleted (in use or needs Admin): {}",
+                            "Removed {removed} leftover folder(s) for {app_name}; {} failed: {}",
                             errors.len(),
                             errors.join("; ")
                         )

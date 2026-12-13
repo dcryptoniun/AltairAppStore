@@ -117,6 +117,83 @@ impl ProgressEvent {
     }
 }
 
+/// Health status reported for an individual package manager during an inventory/update scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProviderHealthState {
+    Ready,
+    Disabled,
+    Unavailable,
+    ScanFailed,
+    OfflineSkipped,
+    #[default]
+    NotScanned,
+}
+
+impl ProviderHealthState {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::Disabled => "Disabled",
+            Self::Unavailable => "Unavailable",
+            Self::ScanFailed => "Scan Failed",
+            Self::OfflineSkipped => "Offline",
+            Self::NotScanned => "Pending",
+        }
+    }
+}
+
+/// Per-provider diagnostic record emitted during `refresh_installed_inventory`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderDiagnosticEntry {
+    pub source: PackageSourceKind,
+    pub label: String,
+    pub inventory_state: ProviderHealthState,
+    pub update_state: ProviderHealthState,
+    pub inventory_count: usize,
+    pub update_count: usize,
+    pub error_summary: Option<String>,
+    pub last_checked_hms: Option<String>,
+}
+
+/// Aggregated status report across WinGet, Scoop, Chocolatey, and Windows Registry ARP scans.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InventoryScanReport {
+    pub providers: Vec<ProviderDiagnosticEntry>,
+}
+
+impl InventoryScanReport {
+    pub fn has_failures(&self) -> bool {
+        self.providers.iter().any(|p| {
+            p.inventory_state == ProviderHealthState::ScanFailed
+                || p.update_state == ProviderHealthState::ScanFailed
+        })
+    }
+
+    pub fn failed_summary(&self) -> Option<String> {
+        let msgs: Vec<String> = self
+            .providers
+            .iter()
+            .filter(|p| {
+                p.inventory_state == ProviderHealthState::ScanFailed
+                    || p.update_state == ProviderHealthState::ScanFailed
+            })
+            .map(|p| match &p.error_summary {
+                Some(err) => format!("{}: {err}", p.label),
+                None => format!("{} scan failed", p.label),
+            })
+            .collect();
+        if msgs.is_empty() {
+            None
+        } else {
+            Some(msgs.join(" • "))
+        }
+    }
+
+    pub fn entry_for(&self, source: PackageSourceKind) -> Option<&ProviderDiagnosticEntry> {
+        self.providers.iter().find(|p| p.source == source)
+    }
+}
+
 /// Unified interface implemented by WinGet, Scoop, Chocolatey, and GitHub Releases backends.
 pub trait PackageProvider: Send + Sync {
     fn kind(&self) -> PackageSourceKind;

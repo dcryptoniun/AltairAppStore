@@ -576,6 +576,8 @@ pub struct AltairSettings {
     pub notification_duration_secs: u8,
     #[serde(default = "default_status_banner_duration")]
     pub status_banner_duration_secs: u8,
+    #[serde(default = "default_true")]
+    pub always_show_queue_terminal: bool,
     #[serde(default)]
     pub queue_auto_clear_minutes: u32,
     #[serde(default)]
@@ -672,6 +674,7 @@ impl Default for AltairSettings {
             notification_placement: NotificationPlacement::TopRight,
             notification_duration_secs: 5,
             status_banner_duration_secs: 6,
+            always_show_queue_terminal: true,
             queue_auto_clear_minutes: 0,
             queue_auto_clear_scope: QueueAutoClearScope::CompletedOnly,
             self_update_mode: SelfUpdateMode::AutoDownloadPrompt,
