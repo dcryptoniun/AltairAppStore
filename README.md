@@ -22,6 +22,9 @@ Altair replaces slow storefronts and raw package-manager tables with a curated, 
 
 > **Early Stage Notice:** Altair App Store is in active development. If you run into a bug or have an idea, please open an [issue on GitHub](https://github.com/dcryptoniun/AltairAppStore/issues)—every report helps improve Altair.
 
+> [!NOTE]
+> **Windows SmartScreen & Antivirus False Positives:** Altair release binaries are currently **unsigned** (open-source code signing is pending). Because freshly compiled Rust + Inno Setup executables lack an Authenticode signature, **Microsoft Defender SmartScreen** ("Windows protected your PC") or a few minor AV engines can occasionally raise generic ML heuristic false positives. Every GitHub Release includes **ClamAV** & **VirusTotal v3** scan results, **GitHub SLSA Build Provenance Attestations** (`gh attestation verify`), and **`SHA256SUMS.txt`** digests so you can verify authenticity before running, or build directly from source below.
+
 ## Screenshots
 
 <p align="center">
@@ -156,6 +159,8 @@ cargo build --release --locked -p altair-app
 ```
 
 > **Install vs. Portable Mode:** Download the **Windows Setup Installer** (`altair-vX.Y.Z-windows-x64-setup.exe`) for Start Menu shortcuts, optional auto-start, and standard Windows uninstallation, or extract the **Portable ZIP** (`altair-vX.Y.Z-windows-x64-portable.zip`), which includes an `altair.portable` marker to store configuration, SQLite catalog, and cache in side-by-side `./data` and `./cache` folders instead of `%LocalAppData%\com.dc.Altair\`.
+>
+> **Verify Downloads Before Running:** Check the ClamAV/VirusTotal summary on the [release page](https://github.com/dcryptoniun/AltairAppStore/releases/latest), compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS.txt`, or run `gh attestation verify <file> --repo dcryptoniun/AltairAppStore`.
 
 ---
 
