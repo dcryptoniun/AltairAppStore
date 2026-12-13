@@ -1,6 +1,6 @@
 use crate::app::AltairApp;
 use crate::components::{badge_pill, filter_chip_with_hint, hover_card_div, sticky_page};
-use crate::state::AuditLogFilter;
+use crate::state::{AuditLogFilter, Screen};
 use altair_core::{AuditCategory, AuditLevel};
 use chrono::Local;
 use gpui_kit::assets::IconName;
@@ -39,6 +39,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
 
     let v_export = view.clone();
     let v_clear = view.clone();
+    let v_sup = view.clone();
 
     let header = v_flex()
         .gap_3()
@@ -53,20 +54,42 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                     v_flex()
                         .gap_0p5()
                         .child(
-                            div()
-                                .text_xl()
-                                .font_bold()
-                                .text_color(cx.theme().foreground)
-                                .child(state.t("logs-title")),
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("logs-back-support")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::ArrowLeft)
+                                        .label(state.t("nav-support"))
+                                        .tooltip("Return to Help & Support")
+                                        .on_click(move |_, _, cx| {
+                                            v_sup.update(cx, |app, cx| {
+                                                app.navigate(Screen::Support, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_bold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(state.t("logs-title")),
+                                ),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "{} recorded event(s) stored at {} (separate from Activity Queue terminal logs)",
-                                    state.audit_logs.len(),
-                                    state.paths.audit_log_path().display()
+                                .child(state.tf(
+                                    "logs-subtitle",
+                                    &[(
+                                        "count",
+                                        altair_core::FluentValue::from(
+                                            state.audit_logs.len() as i64
+                                        ),
+                                    )],
                                 )),
                         ),
                 )
@@ -79,9 +102,10 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                                 .small()
                                 .icon(IconName::Download)
                                 .label(state.t("logs-export"))
-                                .tooltip("Save audit log history to a .txt or .jsonl file")
+                                .tooltip("Save Activity Logs history to a .txt or .jsonl file")
                                 .on_click(move |_, window, cx| {
-                                    v_export.update(cx, |app, cx| app.export_audit_logs(window, cx));
+                                    v_export
+                                        .update(cx, |app, cx| app.export_audit_logs(window, cx));
                                 }),
                         )
                         .child(
@@ -91,7 +115,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                                 .small()
                                 .icon(IconName::Trash)
                                 .label(state.t("logs-clear"))
-                                .tooltip("Clear persistent audit history on disk")
+                                .tooltip("Clear persistent Activity Logs history on disk")
                                 .on_click(move |_, _, cx| {
                                     v_clear.update(cx, |app, cx| app.clear_audit_logs(cx));
                                 }),

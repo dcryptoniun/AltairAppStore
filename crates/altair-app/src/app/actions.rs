@@ -1649,13 +1649,13 @@ impl AltairApp {
         self.log_audit(
             AuditCategory::System,
             AuditLevel::Info,
-            "Audit Logs Cleared",
+            "Activity Logs Cleared",
             None,
-            "User cleared prior audit log entries",
+            "User cleared prior Activity Logs entries",
         );
         self.push_toast(
             None,
-            "Audit log history cleared.",
+            "Activity log history cleared.",
             Some(ToastLevel::Info),
             cx,
         );

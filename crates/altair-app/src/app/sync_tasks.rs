@@ -104,6 +104,7 @@ impl AltairApp {
                                 }
                             }
                             app.state.refresh_browse_results();
+                            app.state.refresh_discover_cache();
                             app.log_audit(
                                 AuditCategory::System,
                                 AuditLevel::Success,
@@ -1990,6 +1991,7 @@ impl AltairApp {
                             }
                             app.state.browse_raw_sources = true;
                             app.state.refresh_browse_results();
+                            app.state.refresh_discover_cache();
                             let msg = format!("Imported {count} packages from WinGet source2.msix");
                             app.log_audit(
                                 AuditCategory::System,

@@ -15,6 +15,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Cached Discover storefront rail selections and installed-app index lookups.
+#[derive(Debug, Clone, Default)]
+pub struct DiscoverRailsCache {
+    pub upgrades: Vec<usize>,
+    pub foss_picks: Vec<usize>,
+    pub ai_dev: Vec<usize>,
+    pub curated_installed_idx: Vec<Option<usize>>,
+    pub curated_by_slug: HashMap<String, usize>,
+}
+
 /// Top-level navigation destinations in the Altair window shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Screen {
@@ -309,6 +319,7 @@ pub struct AltairState {
     // Catalog & Inventory data
     pub curated_apps: Vec<CatalogApp>,
     pub browse_results: Vec<CatalogApp>,
+    pub discover_rails_cache: DiscoverRailsCache,
     pub starter_packs: Vec<StarterPack>,
     pub custom_packs: Vec<AltairBundle>,
     pub imported_pack_preview: Option<AltairBundle>,
@@ -531,7 +542,7 @@ impl AltairState {
         let terminal_drawer_open = settings.always_show_queue_terminal;
         let discover_refresh_seed = Utc::now().timestamp_millis().max(1) as u64;
 
-        Ok(Self {
+        let mut state = Self {
             paths,
             settings,
             os_locale,
@@ -577,6 +588,7 @@ impl AltairState {
             lightbox_media: None,
             browse_results: curated_apps.clone(),
             curated_apps,
+            discover_rails_cache: DiscoverRailsCache::default(),
             starter_packs,
             custom_packs,
             imported_pack_preview: None,
@@ -638,7 +650,7 @@ impl AltairState {
             cli_install_dir: String::new(),
             self_update: SelfUpdateStatus::Idle,
             remote_changelog: None,
-            about_changelog_expanded: true,
+            about_changelog_expanded: false,
             about_libraries_expanded: false,
             syncing_remote_catalog: false,
             synthesized_detail_apps: HashMap::new(),
@@ -650,7 +662,9 @@ impl AltairState {
             next_task_id: 1,
             queue_paused: false,
             download_semaphore,
-        })
+        };
+        state.refresh_discover_cache();
+        Ok(state)
     }
 
     /// Translates `key` via the loaded Fluent localization bundle with automatic `en-US` fallback.
@@ -737,6 +751,71 @@ impl AltairState {
                     .any(|inst| catalog_app_matches_installed(app, inst))
             });
         }
+    }
+
+    /// Recomputes cached Discover rail indices and O(1) curated installed/slug lookup maps.
+    pub fn refresh_discover_cache(&mut self) {
+        let mut curated_by_slug = HashMap::with_capacity(self.curated_apps.len());
+        let mut curated_installed_idx = Vec::with_capacity(self.curated_apps.len());
+        for (ix, app) in self.curated_apps.iter().enumerate() {
+            curated_by_slug.insert(app.slug.clone(), ix);
+            let matched = self
+                .installed
+                .iter()
+                .position(|inst| catalog_app_matches_installed(app, inst));
+            curated_installed_idx.push(matched);
+        }
+
+        let (upgrades_refs, foss_refs, ai_refs) = crate::views::discover::select_discover_rails(
+            &self.curated_apps,
+            self.settings.show_installed_on_discover,
+            |app| {
+                curated_by_slug
+                    .get(&app.slug)
+                    .and_then(|&ix| curated_installed_idx.get(ix).copied().flatten())
+                    .is_some()
+            },
+            self.discover_refresh_seed,
+        );
+
+        let upgrades = upgrades_refs
+            .into_iter()
+            .filter_map(|a| curated_by_slug.get(&a.slug).copied())
+            .collect();
+        let foss_picks = foss_refs
+            .into_iter()
+            .filter_map(|a| curated_by_slug.get(&a.slug).copied())
+            .collect();
+        let ai_dev = ai_refs
+            .into_iter()
+            .filter_map(|a| curated_by_slug.get(&a.slug).copied())
+            .collect();
+
+        self.discover_rails_cache = DiscoverRailsCache {
+            upgrades,
+            foss_picks,
+            ai_dev,
+            curated_installed_idx,
+            curated_by_slug,
+        };
+    }
+
+    /// Looks up a curated app by slug in O(1) via `discover_rails_cache`.
+    pub fn curated_app_by_slug(&self, slug: &str) -> Option<&CatalogApp> {
+        self.discover_rails_cache
+            .curated_by_slug
+            .get(slug)
+            .and_then(|&ix| self.curated_apps.get(ix))
+    }
+
+    /// Looks up the installed entry matching `curated_apps[curated_idx]` in O(1).
+    pub fn discover_installed_for_curated(&self, curated_idx: usize) -> Option<&InstalledApp> {
+        self.discover_rails_cache
+            .curated_installed_idx
+            .get(curated_idx)
+            .copied()
+            .flatten()
+            .and_then(|inst_ix| self.installed.get(inst_ix))
     }
 
     /// Resolves a `CatalogApp` by slug across curated, browse, live WinGet results,
@@ -976,45 +1055,56 @@ impl AltairState {
             .filter(|t| t.status == QueueTaskStatus::Failed)
     }
 
+    /// Returns `true` if `app` currently represents an actionable pending update.
+    fn is_actionable_update(&self, app: &InstalledApp) -> bool {
+        if !app.has_pending_update() {
+            return false;
+        }
+        if self.settings.auto_ignore_self_updaters && app.is_self_updating {
+            return false;
+        }
+        let id_key = app.effective_package_id();
+        if self.is_recently_completed(id_key) {
+            return false;
+        }
+        if self
+            .settings
+            .pinned_packages
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(id_key))
+            || self
+                .settings
+                .ignored_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(id_key))
+        {
+            return false;
+        }
+        if let Some(avail) = &app.available_version
+            && self
+                .settings
+                .skipped_versions
+                .iter()
+                .any(|(pkg, ver)| pkg.eq_ignore_ascii_case(id_key) && ver == avail)
+        {
+            return false;
+        }
+        true
+    }
+
+    /// Allocation-free count of actionable updates.
+    pub fn actionable_updates_count(&self) -> usize {
+        self.installed
+            .iter()
+            .filter(|app| self.is_actionable_update(app))
+            .count()
+    }
+
     /// Number of actionable updates (excluding pinned, ignored, and skipped versions).
     pub fn actionable_updates(&self) -> Vec<&InstalledApp> {
         self.installed
             .iter()
-            .filter(|app| {
-                if !app.has_pending_update() {
-                    return false;
-                }
-                if self.settings.auto_ignore_self_updaters && app.is_self_updating {
-                    return false;
-                }
-                let id_key = app.effective_package_id();
-                if self.is_recently_completed(id_key) {
-                    return false;
-                }
-                if self
-                    .settings
-                    .pinned_packages
-                    .iter()
-                    .any(|p| p.eq_ignore_ascii_case(id_key))
-                    || self
-                        .settings
-                        .ignored_packages
-                        .iter()
-                        .any(|p| p.eq_ignore_ascii_case(id_key))
-                {
-                    return false;
-                }
-                if let Some(avail) = &app.available_version
-                    && self
-                        .settings
-                        .skipped_versions
-                        .iter()
-                        .any(|(pkg, ver)| pkg.eq_ignore_ascii_case(id_key) && ver == avail)
-                {
-                    return false;
-                }
-                true
-            })
+            .filter(|app| self.is_actionable_update(app))
             .collect()
     }
 
@@ -1232,6 +1322,7 @@ impl AltairState {
                 .iter()
                 .any(|p| p.eq_ignore_ascii_case(&key));
         }
+        self.refresh_discover_cache();
     }
 
     /// Checks whether an installed application appears to have an active running process.

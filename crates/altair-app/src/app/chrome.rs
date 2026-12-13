@@ -4,7 +4,7 @@ impl AltairApp {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let collapsed = self.state.sidebar_collapsed;
         let view = cx.entity();
-        let update_count = self.state.actionable_updates().len();
+        let update_count = self.state.actionable_updates_count();
         let active_queue = self
             .state
             .queue
@@ -13,7 +13,8 @@ impl AltairApp {
             .count();
 
         let nav_item = |label: String, icon: IconName, target: Screen, badge: Option<usize>| {
-            let active = self.state.screen == target;
+            let active = self.state.screen == target
+                || (target == Screen::Support && self.state.screen == Screen::Logs);
             let is_updates = target == Screen::Updates;
             let is_queue = target == Screen::Queue;
             let v = view.clone();
@@ -170,12 +171,6 @@ impl AltairApp {
                             IconName::Inbox,
                             Screen::Queue,
                             Some(active_queue),
-                        ))
-                        .child(nav_item(
-                            self.state.t("nav-logs"),
-                            IconName::ScrollText,
-                            Screen::Logs,
-                            None,
                         )),
                 ),
             )

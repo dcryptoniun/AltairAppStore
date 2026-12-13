@@ -1,10 +1,11 @@
 use crate::app::AltairApp;
 use crate::components::{badge_pill, filter_chip_with_hint};
-use altair_core::{InstallScope, TargetArch};
-use altair_pm::PackageManagerKind;
+use altair_core::{InstallScope, PackageSourceKind, TargetArch};
+use altair_pm::{PackageManagerKind, ProviderHealthState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
@@ -124,7 +125,8 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::ScrollText)
-                                        .label(state.t("settings-btn-open-logs"))
+                                        .label(state.t("nav-logs"))
+                                        .tooltip("Open persistent Activity Logs history")
                                         .on_click(move |_, _, cx| {
                                             v_logs.update(cx, |app, cx| {
                                                 app.navigate(crate::state::Screen::Logs, cx);
@@ -133,136 +135,398 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 ),
                         ),
                 )
-                .when(!scan_providers.is_empty(), |this| {
-                    this.child(
+                .child({
+                    let health_summary = |entry: &altair_pm::ProviderDiagnosticEntry| -> (ProviderHealthState, Hsla, String) {
+                        let worst = if entry.inventory_state == ProviderHealthState::ScanFailed
+                            || entry.update_state == ProviderHealthState::ScanFailed
+                        {
+                            ProviderHealthState::ScanFailed
+                        } else if entry.inventory_state == ProviderHealthState::Unavailable {
+                            ProviderHealthState::Unavailable
+                        } else if entry.inventory_state == ProviderHealthState::Disabled {
+                            ProviderHealthState::Disabled
+                        } else if entry.update_state == ProviderHealthState::OfflineSkipped {
+                            ProviderHealthState::OfflineSkipped
+                        } else {
+                            entry.inventory_state
+                        };
+                        let color = match worst {
+                            ProviderHealthState::Ready => cx.theme().success,
+                            ProviderHealthState::ScanFailed => cx.theme().danger,
+                            ProviderHealthState::Unavailable
+                            | ProviderHealthState::OfflineSkipped => cx.theme().warning,
+                            ProviderHealthState::Disabled
+                            | ProviderHealthState::NotScanned => cx.theme().muted_foreground,
+                        };
+                        let detail = match &entry.error_summary {
+                            Some(err) => err.clone(),
+                            None => format!(
+                                "{} apps • {} updates{}",
+                                entry.inventory_count,
+                                entry.update_count,
+                                entry
+                                    .last_checked_hms
+                                    .as_deref()
+                                    .map(|t| format!(" • checked {t}"))
+                                    .unwrap_or_default()
+                            ),
+                        };
+                        (worst, color, detail)
+                    };
+
+                    let dep_rows: AnyElement = if state.pm_dependencies.is_empty() {
                         div()
-                            .grid()
-                            .grid_cols(2)
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if state.checking_pm_deps {
+                                "Probing system package managers..."
+                            } else {
+                                "Click 'Check Dependencies' to scan installed package managers."
+                            })
+                            .into_any_element()
+                    } else {
+                        v_flex()
                             .gap_2()
-                            .children(scan_providers.iter().map(|entry| {
-                                use altair_pm::ProviderHealthState;
-                                let worst = if entry.inventory_state == ProviderHealthState::ScanFailed
-                                    || entry.update_state == ProviderHealthState::ScanFailed
-                                {
-                                    ProviderHealthState::ScanFailed
-                                } else if entry.inventory_state == ProviderHealthState::Unavailable {
-                                    ProviderHealthState::Unavailable
-                                } else if entry.inventory_state == ProviderHealthState::Disabled {
-                                    ProviderHealthState::Disabled
-                                } else if entry.update_state == ProviderHealthState::OfflineSkipped {
-                                    ProviderHealthState::OfflineSkipped
+                            .children(state.pm_dependencies.iter().map(|dep| {
+                                let kind = dep.kind;
+                                let installed = dep.installed;
+                                let busy_this = state.installing_pm_dep == Some(kind);
+                                let busy_any = state.installing_pm_dep.is_some();
+                                let v_act = view.clone();
+                                let v_browse = view.clone();
+                                let v_clear = view.clone();
+                                let open_dir = dep.exe_path.as_ref().map(|p| {
+                                    p.parent()
+                                        .filter(|par| !par.as_os_str().is_empty())
+                                        .unwrap_or(p.as_path())
+                                        .to_path_buf()
+                                });
+                                let custom_override = match kind {
+                                    PackageManagerKind::Winget => s.tool_custom_paths.winget.clone(),
+                                    PackageManagerKind::PowerShell7 => s.tool_custom_paths.pwsh7.clone(),
+                                    PackageManagerKind::WindowsPowerShell => None,
+                                    PackageManagerKind::Scoop => s.tool_custom_paths.scoop.clone(),
+                                    PackageManagerKind::Chocolatey => {
+                                        s.tool_custom_paths.chocolatey.clone()
+                                    }
+                                    PackageManagerKind::Git => s.tool_custom_paths.git.clone(),
+                                };
+                                let has_custom = custom_override
+                                    .as_deref()
+                                    .is_some_and(|p| !p.trim().is_empty());
+                                let status_lbl = if installed {
+                                    dep.version
+                                        .as_deref()
+                                        .map(|v| format!("Installed v{v}"))
+                                        .unwrap_or_else(|| "Installed".to_string())
+                                } else if kind.is_core_dependency() {
+                                    "Missing (Required)".to_string()
                                 } else {
-                                    entry.inventory_state
+                                    "Not Installed".to_string()
                                 };
-                                let color = match worst {
-                                    ProviderHealthState::Ready => cx.theme().success,
-                                    ProviderHealthState::ScanFailed => cx.theme().danger,
-                                    ProviderHealthState::Unavailable
-                                    | ProviderHealthState::OfflineSkipped => cx.theme().warning,
-                                    ProviderHealthState::Disabled
-                                    | ProviderHealthState::NotScanned => cx.theme().muted_foreground,
+                                let status_color = if installed {
+                                    cx.theme().success
+                                } else if kind.is_core_dependency() {
+                                    cx.theme().danger
+                                } else {
+                                    cx.theme().muted_foreground
                                 };
+
+                                let matched_source = match kind {
+                                    PackageManagerKind::Winget => Some(PackageSourceKind::Winget),
+                                    PackageManagerKind::Scoop => Some(PackageSourceKind::Scoop),
+                                    PackageManagerKind::Chocolatey => {
+                                        Some(PackageSourceKind::Chocolatey)
+                                    }
+                                    _ => None,
+                                };
+                                let health_info = matched_source.and_then(|src| {
+                                    scan_providers
+                                        .iter()
+                                        .find(|e| e.source == src)
+                                        .map(&health_summary)
+                                });
+                                let source_toggle = match kind {
+                                    PackageManagerKind::Winget => Some(("pm-winget", s.enable_winget, "Include WinGet catalog results and manage WinGet apps")),
+                                    PackageManagerKind::Scoop => Some(("pm-scoop", s.enable_scoop, "Support installing and updating Scoop manifests")),
+                                    PackageManagerKind::Chocolatey => Some(("pm-choco", s.enable_chocolatey, "Enable Chocolatey packages as an optional source")),
+                                    _ => None,
+                                };
+                                let subtitle_text = match &health_info {
+                                    Some((_, _, scan_detail)) => {
+                                        format!("{} • {scan_detail}", dep.note)
+                                    }
+                                    None if has_custom && dep.exe_path.is_none() => {
+                                        format!("{} • Custom path override not runnable", dep.note)
+                                    }
+                                    None => dep.note.clone(),
+                                };
+
                                 div()
-                                    .p_2p5()
+                                    .p_3()
                                     .rounded(px(8.0))
                                     .bg(cx.theme().secondary)
-                                    .border_1()
-                                    .border_color(cx.theme().border.opacity(0.45))
                                     .child(
-                                        v_flex()
-                                            .gap_1()
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .gap_3()
                                             .child(
-                                                h_flex()
-                                                    .justify_between()
-                                                    .items_center()
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        h_flex()
+                                                            .gap_1p5()
+                                                            .items_center()
+                                                            .flex_wrap()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_semibold()
+                                                                    .text_color(cx.theme().foreground)
+                                                                    .child(kind.display_name()),
+                                                            )
+                                                            .child(badge_pill(
+                                                                &status_lbl,
+                                                                status_color,
+                                                                status_color.opacity(0.16),
+                                                            ))
+                                                            .when_some(health_info.as_ref(), |b, (worst, hcolor, _)| {
+                                                                b.child(badge_pill(
+                                                                    worst.label(),
+                                                                    *hcolor,
+                                                                    hcolor.opacity(0.16),
+                                                                ))
+                                                            })
+                                                            .when_some(dep.available_version.as_deref(), |b, new_ver| {
+                                                                b.child(badge_pill(
+                                                                    &format!("Update v{new_ver}"),
+                                                                    cx.theme().primary,
+                                                                    cx.theme().primary.opacity(0.16),
+                                                                ))
+                                                            })
+                                                            .when(kind.is_core_dependency(), |b| {
+                                                                b.child(badge_pill(
+                                                                    "Core",
+                                                                    cx.theme().primary,
+                                                                    cx.theme().primary.opacity(0.14),
+                                                                ))
+                                                            })
+                                                            .when(kind.is_os_builtin() && installed, |b| {
+                                                                let (fb_lbl, fb_color) = if has_pwsh7 {
+                                                                    ("Standby Fallback", cx.theme().muted_foreground)
+                                                                } else {
+                                                                    ("Active Fallback", cx.theme().warning)
+                                                                };
+                                                                b.child(badge_pill(
+                                                                    fb_lbl,
+                                                                    fb_color,
+                                                                    fb_color.opacity(0.16),
+                                                                ))
+                                                            })
+                                                            .when(has_custom, |b| {
+                                                                b.child(badge_pill(
+                                                                    "Custom Path",
+                                                                    cx.theme().accent,
+                                                                    cx.theme().accent.opacity(0.16),
+                                                                ))
+                                                            }),
+                                                    )
                                                     .child(
                                                         div()
                                                             .text_xs()
-                                                            .font_semibold()
-                                                            .text_color(cx.theme().foreground)
-                                                            .child(entry.label.clone()),
-                                                    )
-                                                    .child(badge_pill(
-                                                        worst.label(),
-                                                        color,
-                                                        color.opacity(0.16),
-                                                    )),
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(subtitle_text),
+                                                    ),
                                             )
                                             .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(match &entry.error_summary {
-                                                        Some(err) => err.clone(),
-                                                        None => format!(
-                                                            "{} apps • {} updates{}",
-                                                            entry.inventory_count,
-                                                            entry.update_count,
-                                                            entry
-                                                                .last_checked_hms
-                                                                .as_deref()
-                                                                .map(|t| format!(" • checked {t}"))
-                                                                .unwrap_or_default()
-                                                        ),
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .when_some(open_dir, |this, dir| {
+                                                        this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "dep-open-{kind:?}"
+                                                            )))
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .icon(IconName::FolderOpen)
+                                                            .label(state.t("settings-btn-open-folder"))
+                                                            .tooltip("Open this tool's install folder in File Explorer")
+                                                            .on_click(move |_, _, cx| {
+                                                                cx.open_with_system(&dir);
+                                                            }),
+                                                        )
+                                                    })
+                                                    .when(kind.tool_id().is_some(), |this| {
+                                                        this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "dep-browse-{kind:?}"
+                                                            )))
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .icon(IconName::Settings)
+                                                            .label("Set Path...")
+                                                            .tooltip("Select a custom executable/script path for this tool")
+                                                            .on_click(move |_, window, cx| {
+                                                                v_browse.update(cx, |app, cx| {
+                                                                    app.browse_custom_tool_path(
+                                                                        kind, window, cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                        )
+                                                    })
+                                                    .when(has_custom, |this| {
+                                                        this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "dep-clear-{kind:?}"
+                                                            )))
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .icon(IconName::X)
+                                                            .tooltip("Clear custom path and restore automatic detection")
+                                                            .on_click(move |_, _, cx| {
+                                                                v_clear.update(cx, |app, cx| {
+                                                                    app.clear_custom_tool_path(
+                                                                        kind, cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                        )
+                                                    })
+                                                    .when(!kind.is_os_builtin() && (!installed || busy_this || dep.available_version.is_some()), |this| {
+                                                        let avail_lbl = dep.available_version.clone();
+                                                        let act_tip = if let Some(new_ver) = avail_lbl {
+                                                            format!(
+                                                                "Update {} to v{new_ver}",
+                                                                kind.short_name()
+                                                            )
+                                                        } else {
+                                                            match (kind, installed) {
+                                                                (PackageManagerKind::Winget, false) => {
+                                                                    "Download & install Microsoft App Installer (WinGet)".to_string()
+                                                                }
+                                                                (PackageManagerKind::Winget, true) => {
+                                                                    "Update WinGet / Microsoft.AppInstaller".to_string()
+                                                                }
+                                                                (PackageManagerKind::PowerShell7, false) => {
+                                                                    "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop".to_string()
+                                                                }
+                                                                (PackageManagerKind::PowerShell7, true) => {
+                                                                    "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop".to_string()
+                                                                }
+                                                                (PackageManagerKind::WindowsPowerShell, _) => {
+                                                                    "Built-in Windows PowerShell 5.1".to_string()
+                                                                }
+                                                                (PackageManagerKind::Scoop, false) => {
+                                                                    "Install Scoop via official get.scoop.sh PowerShell script".to_string()
+                                                                }
+                                                                (PackageManagerKind::Scoop, true) => {
+                                                                    "Run 'scoop update' to refresh Scoop and buckets".to_string()
+                                                                }
+                                                                (PackageManagerKind::Chocolatey, false) => {
+                                                                    "Install Chocolatey via UAC-elevated official script".to_string()
+                                                                }
+                                                                (PackageManagerKind::Chocolatey, true) => {
+                                                                    "Upgrade Chocolatey via UAC ('choco upgrade chocolatey')".to_string()
+                                                                }
+                                                                (PackageManagerKind::Git, false) => {
+                                                                    "Install Git.Git via WinGet or Scoop".to_string()
+                                                                }
+                                                                (PackageManagerKind::Git, true) => {
+                                                                    "Upgrade Git for Windows".to_string()
+                                                                }
+                                                            }
+                                                        };
+                                                        this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "dep-act-{kind:?}"
+                                                            )))
+                                                            .when(kind.is_core_dependency(), |b| b.primary())
+                                                            .when(!kind.is_core_dependency(), |b| b.outline())
+                                                            .xsmall()
+                                                            .loading(busy_this)
+                                                            .disabled(busy_any)
+                                                            .icon(if installed {
+                                                                IconName::RefreshCw
+                                                            } else {
+                                                                IconName::Download
+                                                            })
+                                                            .label(if busy_this {
+                                                                if installed {
+                                                                    "Updating..."
+                                                                } else {
+                                                                    "Installing..."
+                                                                }
+                                                            } else if installed {
+                                                                "Update"
+                                                            } else {
+                                                                "Install"
+                                                            })
+                                                            .tooltip(act_tip)
+                                                            .on_click(move |_, _, cx| {
+                                                                v_act.update(cx, |app, cx| {
+                                                                    app.install_or_update_pm_dependency(
+                                                                        kind, installed, cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                        )
+                                                    })
+                                                    .when(installed && !busy_this && dep.available_version.is_none(), |this| {
+                                                        this.child(badge_pill(
+                                                            "Up to date",
+                                                            cx.theme().success,
+                                                            cx.theme().success.opacity(0.12),
+                                                        ))
+                                                    })
+                                                    .when_some(source_toggle, |this, (sw_id, sw_checked, _tip)| {
+                                                        let v_src = view.clone();
+                                                        this.child(
+                                                            Switch::new(SharedString::from(sw_id))
+                                                                .checked(sw_checked)
+                                                                .on_change(move |val, _, cx| {
+                                                                    let enabled = *val;
+                                                                    v_src.update(cx, |app, cx| {
+                                                                        match kind {
+                                                                            PackageManagerKind::Winget => {
+                                                                                app.state.settings.enable_winget = enabled;
+                                                                                app.audit_setting_change("Source: WinGet", if enabled { "Enabled" } else { "Disabled" });
+                                                                            }
+                                                                            PackageManagerKind::Scoop => {
+                                                                                app.state.settings.enable_scoop = enabled;
+                                                                                app.audit_setting_change("Source: Scoop", if enabled { "Enabled" } else { "Disabled" });
+                                                                            }
+                                                                            PackageManagerKind::Chocolatey => {
+                                                                                app.state.settings.enable_chocolatey = enabled;
+                                                                                app.audit_setting_change("Source: Chocolatey", if enabled { "Enabled" } else { "Disabled" });
+                                                                            }
+                                                                            _ => {}
+                                                                        }
+                                                                        app.state.save_settings();
+                                                                        cx.notify();
+                                                                    });
+                                                                }),
+                                                        )
                                                     }),
                                             ),
                                     )
-                            })),
-                    )
-                })
-                .child(if state.pm_dependencies.is_empty() {
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(if state.checking_pm_deps {
-                            "Probing system package managers..."
-                        } else {
-                            "Click 'Check Dependencies' to scan installed package managers."
-                        })
-                        .into_any_element()
-                } else {
+                            }))
+                            .into_any_element()
+                    };
+
+                    let arp_entry = scan_providers
+                        .iter()
+                        .find(|e| e.source == PackageSourceKind::Unknown)
+                        .map(&health_summary);
+
                     v_flex()
                         .gap_2()
-                        .children(state.pm_dependencies.iter().map(|dep| {
-                            let kind = dep.kind;
-                            let installed = dep.installed;
-                            let busy_this = state.installing_pm_dep == Some(kind);
-                            let busy_any = state.installing_pm_dep.is_some();
-                            let v_act = view.clone();
-                            let v_browse = view.clone();
-                            let v_clear = view.clone();
-                            let custom_override = match kind {
-                                PackageManagerKind::Winget => s.tool_custom_paths.winget.clone(),
-                                PackageManagerKind::PowerShell7 => {
-                                    s.tool_custom_paths.pwsh7.clone()
-                                }
-                                PackageManagerKind::WindowsPowerShell => None,
-                                PackageManagerKind::Scoop => s.tool_custom_paths.scoop.clone(),
-                                PackageManagerKind::Chocolatey => {
-                                    s.tool_custom_paths.chocolatey.clone()
-                                }
-                                PackageManagerKind::Git => s.tool_custom_paths.git.clone(),
-                            };
-                            let has_custom = custom_override
-                                .as_deref()
-                                .is_some_and(|p| !p.trim().is_empty());
-                            let status_lbl = if installed {
-                                dep.version
-                                    .as_deref()
-                                    .map(|v| format!("Installed v{v}"))
-                                    .unwrap_or_else(|| "Installed".to_string())
-                            } else if kind.is_core_dependency() {
-                                "Missing (Required)".to_string()
-                            } else {
-                                "Not Installed".to_string()
-                            };
-                            let status_color = if installed {
-                                cx.theme().success
-                            } else if kind.is_core_dependency() {
-                                cx.theme().danger
-                            } else {
-                                cx.theme().muted_foreground
-                            };
+                        .child(dep_rows)
+                        .child(
                             div()
                                 .p_3()
                                 .rounded(px(8.0))
@@ -281,308 +545,103 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                                     h_flex()
                                                         .gap_1p5()
                                                         .items_center()
-                                                        .flex_wrap()
                                                         .child(
                                                             div()
                                                                 .text_xs()
                                                                 .font_semibold()
                                                                 .text_color(cx.theme().foreground)
-                                                                .child(kind.display_name()),
+                                                                .child(state.t("settings-source-github")),
                                                         )
                                                         .child(badge_pill(
-                                                            &status_lbl,
-                                                            status_color,
-                                                            status_color.opacity(0.16),
-                                                        ))
-                                                        .when_some(dep.available_version.as_deref(), |b, new_ver| {
-                                                            b.child(badge_pill(
-                                                                &format!("Update v{new_ver}"),
-                                                                cx.theme().primary,
-                                                                cx.theme().primary.opacity(0.16),
-                                                            ))
-                                                        })
-                                                        .when(kind.is_core_dependency(), |b| {
-                                                            b.child(badge_pill(
-                                                                "Core",
-                                                                cx.theme().primary,
-                                                                cx.theme().primary.opacity(0.14),
-                                                            ))
-                                                        })
-                                                        .when(kind.is_os_builtin() && installed, |b| {
-                                                            let (fb_lbl, fb_color) = if has_pwsh7 {
-                                                                ("Standby Fallback", cx.theme().muted_foreground)
+                                                            if s.enable_github_releases {
+                                                                "Enabled"
                                                             } else {
-                                                                ("Active Fallback", cx.theme().warning)
-                                                            };
-                                                            b.child(badge_pill(
-                                                                fb_lbl,
-                                                                fb_color,
-                                                                fb_color.opacity(0.16),
-                                                            ))
-                                                        })
-                                                        .when(has_custom, |b| {
-                                                            b.child(badge_pill(
-                                                                "Custom Path",
-                                                                cx.theme().accent,
-                                                                cx.theme().accent.opacity(0.16),
-                                                            ))
-                                                        }),
+                                                                "Disabled"
+                                                            },
+                                                            if s.enable_github_releases {
+                                                                cx.theme().success
+                                                            } else {
+                                                                cx.theme().muted_foreground
+                                                            },
+                                                            if s.enable_github_releases {
+                                                                cx.theme().success.opacity(0.16)
+                                                            } else {
+                                                                cx.theme().popover
+                                                            },
+                                                        )),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
                                                         .text_color(cx.theme().muted_foreground)
-                                                        .child(
-                                                            dep.exe_path
-                                                                .as_ref()
-                                                                .map(|p| {
-                                                                    format!(
-                                                                        "{} • {}",
-                                                                        dep.note,
-                                                                        p.display()
-                                                                    )
-                                                                })
-                                                                .or_else(|| {
-                                                                    custom_override.as_ref().map(|c| {
-                                                                        format!(
-                                                                            "{} • Override not runnable: {c}",
-                                                                            dep.note
-                                                                        )
-                                                                    })
-                                                                })
-                                                                .unwrap_or_else(|| dep.note.clone()),
-                                                        ),
+                                                        .child("Fetches release notes and portable direct GitHub Release assets."),
                                                 ),
                                         )
-                                        .child(
-                                            h_flex()
-                                                .gap_1p5()
-                                                .items_center()
-                                                .when(kind.tool_id().is_some(), |this| {
-                                                    this.child(
-                                                        Button::new(SharedString::from(format!(
-                                                            "dep-browse-{kind:?}"
-                                                        )))
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .icon(IconName::FolderOpen)
-                                                        .label("Path...")
-                                                        .tooltip("Select a custom executable/script path for this tool")
-                                                        .on_click(move |_, window, cx| {
-                                                            v_browse.update(cx, |app, cx| {
-                                                                app.browse_custom_tool_path(
-                                                                    kind, window, cx,
-                                                                );
-                                                            });
-                                                        }),
-                                                    )
+                                        .child({
+                                            let v_gh = view.clone();
+                                            Switch::new("pm-gh")
+                                                .checked(s.enable_github_releases)
+                                                .on_change(move |c, _, cx| {
+                                                    let enabled = *c;
+                                                    v_gh.update(cx, |app, cx| {
+                                                        app.state.settings.enable_github_releases = enabled;
+                                                        app.state.save_settings();
+                                                        app.audit_setting_change(
+                                                            "Source: GitHub Releases",
+                                                            if enabled { "Enabled" } else { "Disabled" },
+                                                        );
+                                                        cx.notify();
+                                                    });
                                                 })
-                                                .when(has_custom, |this| {
-                                                    this.child(
-                                                        Button::new(SharedString::from(format!(
-                                                            "dep-clear-{kind:?}"
-                                                        )))
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .icon(IconName::X)
-                                                        .tooltip("Clear custom path and restore automatic detection")
-                                                        .on_click(move |_, _, cx| {
-                                                            v_clear.update(cx, |app, cx| {
-                                                                app.clear_custom_tool_path(
-                                                                    kind, cx,
-                                                                );
-                                                            });
-                                                        }),
+                                        }),
+                                ),
+                        )
+                        .when_some(arp_entry, |this, (worst, hcolor, detail)| {
+                            this.child(
+                                div()
+                                    .p_3()
+                                    .rounded(px(8.0))
+                                    .bg(cx.theme().secondary)
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        h_flex()
+                                                            .gap_1p5()
+                                                            .items_center()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_semibold()
+                                                                    .text_color(cx.theme().foreground)
+                                                                    .child("Windows Registry (ARP)"),
+                                                            )
+                                                            .child(badge_pill(
+                                                                worst.label(),
+                                                                hcolor,
+                                                                hcolor.opacity(0.16),
+                                                            )),
                                                     )
-                                                })
-                                                .when(!kind.is_os_builtin() && (!installed || busy_this || dep.available_version.is_some()), |this| {
-                                                    let avail_lbl = dep.available_version.clone();
-                                                    let act_tip = if let Some(new_ver) = avail_lbl {
-                                                        format!(
-                                                            "Update {} to v{new_ver}",
-                                                            kind.short_name()
-                                                        )
-                                                    } else {
-                                                        match (kind, installed) {
-                                                            (PackageManagerKind::Winget, false) => {
-                                                                "Download & install Microsoft App Installer (WinGet)".to_string()
-                                                            }
-                                                            (PackageManagerKind::Winget, true) => {
-                                                                "Update WinGet / Microsoft.AppInstaller".to_string()
-                                                            }
-                                                            (PackageManagerKind::PowerShell7, false) => {
-                                                                "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop".to_string()
-                                                            }
-                                                            (PackageManagerKind::PowerShell7, true) => {
-                                                                "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop".to_string()
-                                                            }
-                                                            (PackageManagerKind::WindowsPowerShell, _) => {
-                                                                "Built-in Windows PowerShell 5.1".to_string()
-                                                            }
-                                                            (PackageManagerKind::Scoop, false) => {
-                                                                "Install Scoop via official get.scoop.sh PowerShell script".to_string()
-                                                            }
-                                                            (PackageManagerKind::Scoop, true) => {
-                                                                "Run 'scoop update' to refresh Scoop and buckets".to_string()
-                                                            }
-                                                            (PackageManagerKind::Chocolatey, false) => {
-                                                                "Install Chocolatey via UAC-elevated official script".to_string()
-                                                            }
-                                                            (PackageManagerKind::Chocolatey, true) => {
-                                                                "Upgrade Chocolatey via UAC ('choco upgrade chocolatey')".to_string()
-                                                            }
-                                                            (PackageManagerKind::Git, false) => {
-                                                                "Install Git.Git via WinGet or Scoop".to_string()
-                                                            }
-                                                            (PackageManagerKind::Git, true) => {
-                                                                "Upgrade Git for Windows".to_string()
-                                                            }
-                                                        }
-                                                    };
-                                                    this.child(
-                                                        Button::new(SharedString::from(format!(
-                                                            "dep-act-{kind:?}"
-                                                        )))
-                                                        .when(!installed && kind.is_core_dependency(), |b| {
-                                                            b.primary()
-                                                        })
-                                                        .when(installed && kind.is_core_dependency(), |b| {
-                                                            b.primary()
-                                                        })
-                                                        .when(!kind.is_core_dependency(), |b| {
-                                                            b.outline()
-                                                        })
-                                                        .xsmall()
-                                                        .loading(busy_this)
-                                                        .disabled(busy_any)
-                                                        .icon(if installed {
-                                                            IconName::RefreshCw
-                                                        } else {
-                                                            IconName::Download
-                                                        })
-                                                        .label(if busy_this {
-                                                            if installed {
-                                                                "Updating..."
-                                                            } else {
-                                                                "Installing..."
-                                                            }
-                                                        } else if installed {
-                                                            "Update"
-                                                        } else {
-                                                            "Install"
-                                                        })
-                                                        .tooltip(act_tip)
-                                                        .on_click(move |_, _, cx| {
-                                                            v_act.update(cx, |app, cx| {
-                                                                app.install_or_update_pm_dependency(
-                                                                    kind, installed, cx,
-                                                                );
-                                                            });
-                                                        }),
-                                                    )
-                                                })
-                                                .when(installed && !busy_this && dep.available_version.is_none(), |this| {
-                                                    this.child(badge_pill(
-                                                        "Up to date",
-                                                        cx.theme().success,
-                                                        cx.theme().success.opacity(0.12),
-                                                    ))
-                                                }),
-                                        ),
-                                )
-                        }))
-                        .into_any_element()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(format!(
+                                                                "Built-in installed software inventory • {detail}"
+                                                            )),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                        })
                 }),
-            cx,
-        ))
-        .child(settings_section(
-            &state.t("settings-sources-section"),
-            v_flex()
-                .gap_3()
-                .child(toggle_row(
-                    "pm-winget",
-                    &state.t("settings-source-winget"),
-                    s.enable_winget,
-                    Some("Include WinGet catalog results and manage WinGet apps"),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |c, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.settings.enable_winget = c;
-                                app.state.save_settings();
-                                app.audit_setting_change(
-                                    "Source: WinGet",
-                                    if c { "Enabled" } else { "Disabled" },
-                                );
-                                cx.notify();
-                            })
-                        }
-                    },
-                ))
-                .child(toggle_row(
-                    "pm-scoop",
-                    &state.t("settings-source-scoop"),
-                    s.enable_scoop,
-                    Some("Support installing and updating Scoop manifests"),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |c, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.settings.enable_scoop = c;
-                                app.state.save_settings();
-                                app.audit_setting_change(
-                                    "Source: Scoop",
-                                    if c { "Enabled" } else { "Disabled" },
-                                );
-                                cx.notify();
-                            })
-                        }
-                    },
-                ))
-                .child(toggle_row(
-                    "pm-choco",
-                    &state.t("settings-source-choco"),
-                    s.enable_chocolatey,
-                    Some("Enable Chocolatey packages as an optional source"),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |c, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.settings.enable_chocolatey = c;
-                                app.state.save_settings();
-                                app.audit_setting_change(
-                                    "Source: Chocolatey",
-                                    if c { "Enabled" } else { "Disabled" },
-                                );
-                                cx.notify();
-                            })
-                        }
-                    },
-                ))
-                .child(toggle_row(
-                    "pm-gh",
-                    &state.t("settings-source-github"),
-                    s.enable_github_releases,
-                    Some("Fetch release notes and portable GitHub release assets"),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |c, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.settings.enable_github_releases = c;
-                                app.state.save_settings();
-                                app.audit_setting_change(
-                                    "Source: GitHub Releases",
-                                    if c { "Enabled" } else { "Disabled" },
-                                );
-                                cx.notify();
-                            })
-                        }
-                    },
-                )),
             cx,
         ))
         .child(settings_section(

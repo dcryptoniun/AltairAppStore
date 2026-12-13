@@ -549,6 +549,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         move |c, cx| {
                             v.update(cx, |app, cx| {
                                 app.state.settings.show_installed_on_discover = c;
+                                app.state.refresh_discover_cache();
                                 app.state.save_settings();
                                 app.audit_setting_change(
                                     "Show Installed Apps on Discover",

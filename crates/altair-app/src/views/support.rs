@@ -1,10 +1,10 @@
 use crate::app::AltairApp;
 use crate::components::{altair_logo, badge_pill, hover_card_div, sticky_page};
-use crate::state::AltairState;
+use crate::state::{AltairState, Screen};
 use crate::toasts::ToastLevel;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 const BUG_REPORT_URL: &str =
@@ -110,6 +110,99 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     cx,
                 )),
         )
+        .child({
+            let v_open_logs = view.clone();
+            let v_exp_logs = view.clone();
+            let v_clr_logs = view.clone();
+            let event_count = state.audit_logs.len();
+            div()
+                .p_5()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w(px(260.0))
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(state.t("support-activity-logs-title")),
+                                        )
+                                        .child(badge_pill(
+                                            &format!("{event_count} events"),
+                                            cx.theme().primary,
+                                            cx.theme().primary.opacity(0.14),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(state.t("support-activity-logs-desc")),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .child(
+                                    Button::new("sup-activity-open")
+                                        .primary()
+                                        .small()
+                                        .icon(IconName::ScrollText)
+                                        .label(state.t("support-activity-logs-open"))
+                                        .tooltip("Browse, filter, and search persistent Activity Logs")
+                                        .on_click(move |_, _, cx| {
+                                            v_open_logs.update(cx, |app, cx| {
+                                                app.navigate(Screen::Logs, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("sup-activity-export")
+                                        .outline()
+                                        .small()
+                                        .icon(IconName::Download)
+                                        .label(state.t("logs-export"))
+                                        .tooltip("Export Activity Logs to .txt or .jsonl")
+                                        .on_click(move |_, window, cx| {
+                                            v_exp_logs.update(cx, |app, cx| {
+                                                app.export_audit_logs(window, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("sup-activity-clear")
+                                        .danger()
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Trash)
+                                        .label(state.t("logs-clear"))
+                                        .tooltip("Clear persistent Activity Logs history on disk")
+                                        .on_click(move |_, _, cx| {
+                                            v_clr_logs.update(cx, |app, cx| {
+                                                app.clear_audit_logs(cx);
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
+        })
         .child(
             div()
                 .p_5()
@@ -138,7 +231,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(format!(
-                                            "Altair v{} • App Data: {}",
+                                            "Altair v{} • App Data: {} (crash & debug runtime logs stored separately from Activity Logs)",
                                             env!("CARGO_PKG_VERSION"),
                                             data_dir.display()
                                         )),

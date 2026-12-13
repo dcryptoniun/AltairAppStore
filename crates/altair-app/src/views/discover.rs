@@ -157,15 +157,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
     let packs = &state.starter_packs;
     let spotlight_pack = packs.get(state.spotlight_index % packs.len().max(1));
 
-    let show_installed = state.settings.show_installed_on_discover;
-    let (upgrades, foss_picks, ai_dev) = select_discover_rails(
-        &state.curated_apps,
-        show_installed,
-        |a| state.find_installed_for_app(a).is_some(),
-        state.discover_refresh_seed,
-    );
-
-    let pending_updates = state.actionable_updates().len();
+    let pending_updates = state.actionable_updates_count();
     let v_go_upd = view.clone();
     let v_disc_ref = view.clone();
 
@@ -466,18 +458,16 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                     .gap_3()
                                     .child(h_flex().gap_2().children(
                                         pack.app_slugs.iter().take(6).filter_map(|slug| {
-                                            state.curated_apps.iter().find(|a| &a.slug == slug).map(
-                                                |a| {
-                                                    app_squircle_icon_with_cache(
-                                                        a,
-                                                        state
-                                                            .icon_paths
-                                                            .get(&a.slug)
-                                                            .map(|p| p.as_path()),
-                                                        34.0,
-                                                    )
-                                                },
-                                            )
+                                            state.curated_app_by_slug(slug).map(|a| {
+                                                app_squircle_icon_with_cache(
+                                                    a,
+                                                    state
+                                                        .icon_paths
+                                                        .get(&a.slug)
+                                                        .map(|p| p.as_path()),
+                                                    34.0,
+                                                )
+                                            })
                                         }),
                                     ))
                                     .child(
@@ -519,7 +509,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             "disc-upgrades",
             "Essential Windows Upgrades",
             Some("Clean replacements for everyday Windows tasks"),
-            &upgrades,
+            &state.discover_rails_cache.upgrades,
             state,
             view.clone(),
             compact,
@@ -530,7 +520,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             "disc-foss",
             "100% Open Source Picks",
             Some("Auditable, community-maintained software"),
-            &foss_picks,
+            &state.discover_rails_cache.foss_picks,
             state,
             view.clone(),
             compact,
@@ -541,7 +531,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             "disc-aidev",
             "AI & Developer Workstation",
             Some("Local LLMs, Rust editors, and CLI tools"),
-            &ai_dev,
+            &state.discover_rails_cache.ai_dev,
             state,
             view,
             compact,
@@ -562,7 +552,7 @@ fn render_rail(
     prefix: &str,
     title: &str,
     subtitle: Option<&str>,
-    apps: &[&CatalogApp],
+    app_indices: &[usize],
     state: &AltairState,
     view: Entity<AltairApp>,
     compact: bool,
@@ -576,8 +566,9 @@ fn render_rail(
                 .grid()
                 .grid_cols(3)
                 .gap_3()
-                .children(apps.iter().map(|&app| {
-                    let installed = state.find_installed_for_app(app);
+                .children(app_indices.iter().filter_map(|&curated_idx| {
+                    let app = state.curated_apps.get(curated_idx)?;
+                    let installed = state.discover_installed_for_curated(curated_idx);
                     let active_task = state.active_task_for_app(app);
                     let is_selected = state.selected_catalog_slugs.contains(&app.slug);
                     let slug_sel = app.slug.clone();
@@ -586,7 +577,7 @@ fn render_rail(
                     let v_sel = view.clone();
                     let v_open = view.clone();
                     let v_act = view.clone();
-                    render_app_card_with_selection(
+                    Some(render_app_card_with_selection(
                         prefix,
                         app,
                         state.icon_paths.get(&app.slug).map(|p| p.as_path()),
@@ -620,7 +611,7 @@ fn render_rail(
                                 CardAction::Update => this.enqueue_upgrade_by_slug(&s, window, cx),
                             });
                         },
-                    )
+                    ))
                 })),
         )
 }
