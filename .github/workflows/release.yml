@@ -481,8 +481,21 @@ jobs:
             echo "Updated existing open packaging sync PR for ${BRANCH}."
           fi
 
+      - name: Check optional WinGet token availability
+        id: winget_token
+        if: needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true'
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -n "$WINGET_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "WINGET_TOKEN secret is not configured; skipping winget-pkgs submission."
+          fi
+
       - name: Submit updated manifest to microsoft/winget-pkgs (new stable releases only)
-        if: ${{ needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true' && secrets.WINGET_TOKEN != '' }}
+        if: needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true' && steps.winget_token.outputs.present == 'true'
         uses: vedantmgoyal9/winget-releaser@main
         with:
           identifier: Mayank.Altair
