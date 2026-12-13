@@ -4,7 +4,8 @@
 #>
 param(
     [switch]$SkipBuild,
-    [string]$OutputDir = "dist"
+    [string]$OutputDir = "dist",
+    [switch]$RequireInno7
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,21 +59,46 @@ try {
 
     Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath (Join-Path $DistAbs $PortableName) -Force
 
-    $IsccCmd = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+    $Inno7Candidates = @(
+        $env:ALTAIR_ISCC_PATH,
+        "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe",
+        "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe"
+    ) | Where-Object { $_ -and (Test-Path $_) }
+    $IsccCmd = $Inno7Candidates | Select-Object -First 1
+
     if (-not $IsccCmd) {
-        $Candidates = @(
+        $PathIscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+        if ($PathIscc) {
+            $pathVer = (Get-Item $PathIscc).VersionInfo.ProductVersion
+            if (-not $RequireInno7 -or ($pathVer -and $pathVer.StartsWith("7."))) {
+                $IsccCmd = $PathIscc
+            }
+        }
+    }
+
+    if (-not $IsccCmd -and -not $RequireInno7) {
+        $LegacyCandidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
             "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
         )
-        $IsccCmd = $Candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        $IsccCmd = $LegacyCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($IsccCmd) {
+            Write-Warning "Using legacy Inno Setup 6 at $IsccCmd; Inno Setup 7.1.1 (64-bit) is required for official releases."
+        }
     }
 
     if (-not $IsccCmd) {
-        throw "Inno Setup 6 (ISCC.exe) not found. Install via: winget install JRSoftware.InnoSetup (or choco install innosetup)"
+        throw "Inno Setup 7 (64-bit ISCC.exe) not found. Install via: winget install --id JRSoftware.InnoSetup.7 --version 7.1.1 --architecture x64 -e"
     }
 
-    Write-Host "Compiling Windows Setup Installer with $IsccCmd..." -ForegroundColor Cyan
+    $IsccVersion = (Get-Item $IsccCmd).VersionInfo.ProductVersion
+    if ($RequireInno7 -and (-not ($IsccVersion -and $IsccVersion.StartsWith("7.")))) {
+        throw "Inno Setup 7.x is required when -RequireInno7 is set, found '$IsccVersion' at $IsccCmd"
+    }
+
+    Write-Host "Compiling Windows Setup Installer with $IsccCmd (v$IsccVersion)..." -ForegroundColor Cyan
     $IssPath = Join-Path $RepoRoot "packaging\windows\altair-setup.iss"
     & $IsccCmd `
         "/DAppVersion=$Version" `

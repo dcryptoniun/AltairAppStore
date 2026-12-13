@@ -180,33 +180,74 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo build --release --locked -p altair-app
 
-      - name: Ensure Inno Setup 6 is installed
+      - name: Ensure Inno Setup 7.1.1 (64-bit) is installed
         run: |
-          $isccPaths = @(
-            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
-            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-            "C:\Program Files\Inno Setup 6\ISCC.exe"
-          ) | Where-Object { $_ -and (Test-Path $_) }
+          $PSNativeCommandUseErrorActionPreference = $true
+          $targetVersion = "7.1.1"
+          $expectedSha256 = "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
+          $installerUrl = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
+          $inno7Iscc = "C:\Program Files\Inno Setup 7\ISCC.exe"
 
-          if (-not $isccPaths) {
-            choco upgrade innosetup -y --no-progress
-            if ($LASTEXITCODE -ne 0) {
-              Write-Warning "Chocolatey failed (exit $LASTEXITCODE); falling back to WinGet for Inno Setup 6..."
-              winget install --id JRSoftware.InnoSetup -e --silent --accept-package-agreements --accept-source-agreements
-              if ($LASTEXITCODE -ne 0) {
-                throw "Failed to install Inno Setup 6 via both Chocolatey and WinGet."
+          function Get-IsccVersion([string]$path) {
+            if (-not (Test-Path $path)) { return $null }
+            return (Get-Item $path).VersionInfo.ProductVersion
+          }
+
+          $currentVer = Get-IsccVersion $inno7Iscc
+          if (-not ($currentVer -and $currentVer.StartsWith($targetVersion))) {
+            Write-Host "Installing Inno Setup $targetVersion (64-bit) via WinGet..."
+            $PSNativeCommandUseErrorActionPreference = $false
+            winget install --id JRSoftware.InnoSetup.7 --version $targetVersion --architecture x64 -e --silent --accept-package-agreements --accept-source-agreements
+            $wgExit = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $true
+
+            $currentVer = Get-IsccVersion $inno7Iscc
+            if (-not ($currentVer -and $currentVer.StartsWith($targetVersion))) {
+              Write-Warning "WinGet did not place Inno Setup $targetVersion at $inno7Iscc (exit $wgExit); trying Chocolatey..."
+              $PSNativeCommandUseErrorActionPreference = $false
+              choco upgrade innosetup --version=$targetVersion -y --no-progress
+              $chocoExit = $LASTEXITCODE
+              $PSNativeCommandUseErrorActionPreference = $true
+              $currentVer = Get-IsccVersion $inno7Iscc
+              if (-not ($currentVer -and $currentVer.StartsWith($targetVersion))) {
+                Write-Warning "Chocolatey did not provide Inno Setup $targetVersion (exit $chocoExit); downloading verified official release..."
+                $tmpSetup = Join-Path $env:RUNNER_TEMP "innosetup-$targetVersion-x64.exe"
+                try {
+                  Invoke-WebRequest -Uri $installerUrl -OutFile $tmpSetup
+                  $actualSha = (Get-FileHash -Path $tmpSetup -Algorithm SHA256).Hash.ToLowerInvariant()
+                  if ($actualSha -ne $expectedSha256) {
+                    throw "SHA-256 mismatch for Inno Setup $targetVersion (expected $expectedSha256, got $actualSha)"
+                  }
+                  $proc = Start-Process -FilePath $tmpSetup -ArgumentList @(
+                    "/VERYSILENT",
+                    "/SUPPRESSMSGBOXES",
+                    "/NORESTART",
+                    "/ALLUSERS",
+                    '/DIR="C:\Program Files\Inno Setup 7"'
+                  ) -Wait -PassThru
+                  if ($proc.ExitCode -ne 0) {
+                    throw "Inno Setup $targetVersion installer failed with exit code $($proc.ExitCode)"
+                  }
+                } finally {
+                  Remove-Item $tmpSetup -ErrorAction SilentlyContinue
+                }
               }
             }
-          } else {
-            Write-Host "Found existing Inno Setup compiler at $($isccPaths[0])"
           }
+
+          $finalVer = Get-IsccVersion $inno7Iscc
+          if (-not ($finalVer -and $finalVer.StartsWith($targetVersion))) {
+            throw "Expected Inno Setup $targetVersion (x64) at $inno7Iscc, found '$finalVer'"
+          }
+          "ALTAIR_ISCC_PATH=$inno7Iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using Inno Setup $finalVer (x64) at $inno7Iscc"
 
       - name: Package Setup Installer, Portable ZIP & SHA-256 checksums
         env:
           TAG: ${{ needs.detect-version-change.outputs.tag }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          & ./packaging/windows/build-installer.ps1 -SkipBuild -OutputDir "dist"
+          & ./packaging/windows/build-installer.ps1 -SkipBuild -OutputDir "dist" -RequireInno7
 
           $setupName = "altair-$env:TAG-windows-x64-setup.exe"
           $zipName = "altair-$env:TAG-windows-x64-portable.zip"

@@ -132,6 +132,8 @@ def validate_installer_script(iss_text: str) -> list[str]:
         for tok in required_macros
         if tok not in iss_text
     ]
+    if not re.search(r"^\s*SetupArchitecture\s*=\s*x64\b", iss_text, re.MULTILINE):
+        errors.append("packaging/windows/altair-setup.iss missing 'SetupArchitecture=x64'")
     if not re.search(r"^\s*PrivilegesRequired\s*=\s*lowest\b", iss_text, re.MULTILINE):
         errors.append("packaging/windows/altair-setup.iss missing 'PrivilegesRequired=lowest'")
     if not re.search(r"^\s*PrivilegesRequiredOverridesAllowed\s*=\s*dialog\b", iss_text, re.MULTILINE):
@@ -474,7 +476,7 @@ class ReleaseHelperTests(unittest.TestCase):
     def test_validate_installer_script(self) -> None:
         sample = (
             "AppVersion\nNumericVersion\nSourceExe\nOutputDir\n"
-            "OutputBaseFilename\nPrivilegesRequired = lowest\n"
+            "OutputBaseFilename\nSetupArchitecture = x64\nPrivilegesRequired = lowest\n"
             "PrivilegesRequiredOverridesAllowed = dialog\n"
         )
         self.assertEqual(validate_installer_script(sample), [])

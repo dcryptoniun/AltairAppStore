@@ -1,4 +1,4 @@
-; Inno Setup 6 installer script for Altair App Store
+; Inno Setup 7 (64-bit) installer script for Altair App Store
 ; Built automatically by .github/workflows/release.yml or packaging/windows/build-installer.ps1
 
 #ifndef AppVersion
@@ -52,11 +52,12 @@ UninstallDisplayName=Altair App Store
 ; Install per-user under %LocalAppData%\Programs without UAC by default, or allow elevating for all users
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+SetupArchitecture=x64
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
 CloseApplications=yes
 RestartApplications=no
 ChangesEnvironment=yes

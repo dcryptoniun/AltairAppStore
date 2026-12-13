@@ -120,7 +120,7 @@ AltairAppStore/
 │   ├── locales/           # Fluent (.ftl) UI translation bundles (8 built-in languages)
 │   └── themes/            # Built-in .toml theme presets
 ├── packaging/
-│   ├── windows/           # Inno Setup 6 installer script & Portable ZIP packager
+│   ├── windows/           # Inno Setup 7 (7.1.1 x64) installer script & Portable ZIP packager
 │   ├── winget/            # Pre-submission WinGet manifests (Mayank.Altair)
 │   └── scoop/             # Scoop bucket manifest (altair.json)
 └── screenshots/           # README & release screenshots
@@ -151,7 +151,7 @@ cargo run --locked -p altair-app
 # Build optimized release binaries
 cargo build --release --locked -p altair-app
 
-# Package Setup Installer EXE (Inno Setup 6), Portable ZIP & SHA-256 checksums
+# Package Setup Installer EXE (Inno Setup 7.1.1 x64), Portable ZIP & SHA-256 checksums
 .\packaging\windows\build-installer.ps1
 ```
 
