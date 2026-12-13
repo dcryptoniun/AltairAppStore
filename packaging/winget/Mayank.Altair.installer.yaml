@@ -7,7 +7,7 @@ Installers:
     Scope: user
     InstallerType: inno
     InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.6/altair-v0.5.6-windows-x64-setup.exe
-    InstallerSha256: REPLACE_WITH_SETUP_EXE_SHA256
+    InstallerSha256: D2076305FA72D2B2BA15AC7CC923B5C298B9DC3A5227B9FD88A827759B0B5118
     InstallerSwitches:
       Custom: /CURRENTUSER
     AppsAndFeaturesEntries:
@@ -18,7 +18,7 @@ Installers:
     Scope: machine
     InstallerType: inno
     InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.6/altair-v0.5.6-windows-x64-setup.exe
-    InstallerSha256: REPLACE_WITH_SETUP_EXE_SHA256
+    InstallerSha256: D2076305FA72D2B2BA15AC7CC923B5C298B9DC3A5227B9FD88A827759B0B5118
     InstallerSwitches:
       Custom: /ALLUSERS
     AppsAndFeaturesEntries:
@@ -32,6 +32,6 @@ Installers:
       - RelativeFilePath: altair.exe
         PortableCommandAlias: altair
     InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.6/altair-v0.5.6-windows-x64-portable.zip
-    InstallerSha256: REPLACE_WITH_PORTABLE_ZIP_SHA256
+    InstallerSha256: 1DEFCE3FA05CA341B8CA5C39476E62804DB32FA35DA0F101F532BE58783D5C99
 ManifestType: installer
 ManifestVersion: 1.6.0
