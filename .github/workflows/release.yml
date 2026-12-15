@@ -539,9 +539,11 @@ jobs:
             echo "Updated existing open packaging sync PR for ${BRANCH}."
           fi
 
-      - name: Check optional WinGet token availability
+      # Temporarily disabled while the initial Mayank.Altair submission PR in microsoft/winget-pkgs is pending review.
+      # Re-enable by restoring the original `if:` conditions on both steps below.
+      - name: Check optional WinGet token availability (Paused until initial winget-pkgs PR merges)
         id: winget_token
-        if: needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true'
+        if: false
         env:
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
@@ -552,8 +554,8 @@ jobs:
             echo "WINGET_TOKEN secret is not configured; skipping winget-pkgs submission."
           fi
 
-      - name: Submit updated manifest to microsoft/winget-pkgs (new stable releases only)
-        if: needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true' && steps.winget_token.outputs.present == 'true'
+      - name: Submit updated manifest to microsoft/winget-pkgs (Paused until initial winget-pkgs PR merges)
+        if: false
         uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
         with:
           identifier: Mayank.Altair
