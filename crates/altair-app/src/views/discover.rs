@@ -14,11 +14,14 @@ use std::collections::HashSet;
 
 const QUICK_CATEGORIES: &[Category] = &[
     Category::SystemUtilities,
+    Category::CustomizationTheming,
+    Category::HardwareDrivers,
     Category::DeveloperTerminal,
     Category::MediaEntertainment,
     Category::BrowsersPrivacy,
     Category::SecurityNetworking,
     Category::AiLocalModels,
+    Category::EducationScience,
     Category::OpenSourceGems,
 ];
 

@@ -48,6 +48,30 @@ mod tests {
             .unwrap();
         assert!(foss_dev.iter().any(|a| a.slug == "zed"));
         assert!(!foss_dev.iter().any(|a| a.slug == "docker-desktop"));
+
+        let no_tel = db
+            .query(&CatalogQuery {
+                no_telemetry_only: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            no_tel
+                .iter()
+                .all(|a| a.has_badge(altair_core::BadgeKind::NoTelemetry))
+        );
+
+        let custom_apps = db
+            .query(&CatalogQuery {
+                category: Some(Category::CustomizationTheming),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(
+            custom_apps
+                .iter()
+                .any(|a| a.slug == "windhawk" || a.slug == "powertoys")
+        );
     }
 
     #[test]

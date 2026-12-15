@@ -3,6 +3,7 @@ use crate::components::{
     CardAction, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
     loading_banner, render_app_card_with_selection, sticky_page_viewport,
 };
+use crate::state::BrowseInstallFilter;
 use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -27,6 +28,8 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     let v_port = view.clone();
     let v_noadmin = view.clone();
     let v_verified = view.clone();
+    let v_notelem = view.clone();
+    let v_selfupd = view.clone();
     let v_raw = view.clone();
     let v_sort = view.clone();
     let v_sync = view.clone();
@@ -342,6 +345,41 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                     },
                 ))
                 .child(filter_chip_with_hint(
+                    "flt-notelemetry",
+                    "No Telemetry",
+                    state.filter_no_telemetry,
+                    Some(IconName::EyeOff),
+                    Some("Show only apps flagged with zero built-in telemetry"),
+                    cx,
+                    move |_, cx| {
+                        v_notelem.update(cx, |app, cx| {
+                            app.state.filter_no_telemetry = !app.state.filter_no_telemetry;
+                            app.state.refresh_browse_results();
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(filter_chip_with_hint(
+                    "flt-selfupdate",
+                    "Self-Updating",
+                    state.filter_self_updating,
+                    Some(IconName::RefreshCw),
+                    Some("Show apps that include built-in auto-update support"),
+                    cx,
+                    move |_, cx| {
+                        v_selfupd.update(cx, |app, cx| {
+                            app.state.filter_self_updating = !app.state.filter_self_updating;
+                            app.state.refresh_browse_results();
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(render_install_filter_chip(
+                    state.browse_install_filter,
+                    view.clone(),
+                    cx,
+                ))
+                .child(filter_chip_with_hint(
                     "flt-raw",
                     "Search All Sources (WinGet Index)",
                     state.browse_raw_sources,
@@ -455,6 +493,9 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             || state.filter_portable
             || state.filter_no_admin
             || state.filter_verified
+            || state.filter_no_telemetry
+            || state.filter_self_updating
+            || state.browse_install_filter != BrowseInstallFilter::All
             || state.browse_source.is_some()
             || !live_q.is_empty();
         let v_live = view.clone();
@@ -517,6 +558,9 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                             app.state.filter_portable = false;
                                             app.state.filter_no_admin = false;
                                             app.state.filter_verified = false;
+                                            app.state.filter_no_telemetry = false;
+                                            app.state.filter_self_updating = false;
+                                            app.state.browse_install_filter = BrowseInstallFilter::All;
                                             app.state.browse_source = None;
                                             app.state.search_text.clear();
                                             app.search_input.update(cx, |inp, cx| {
@@ -692,6 +736,28 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     };
 
     sticky_page_viewport(header, body, cx)
+}
+
+fn render_install_filter_chip(
+    current: BrowseInstallFilter,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Stateful<Div> {
+    filter_chip_with_hint(
+        "flt-install-status",
+        current.label(),
+        current != BrowseInstallFilter::All,
+        None,
+        Some("Cycle install status filter: Default setting / Not Installed / Installed"),
+        cx,
+        move |_, cx| {
+            view.update(cx, |app, cx| {
+                app.state.browse_install_filter = app.state.browse_install_filter.next();
+                app.state.refresh_browse_results();
+                cx.notify();
+            });
+        },
+    )
 }
 
 fn render_source_cycle_chip(

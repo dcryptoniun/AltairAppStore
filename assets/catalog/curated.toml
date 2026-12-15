@@ -670,7 +670,7 @@ name = "Microsoft PowerToys"
 publisher = "Microsoft"
 summary = "Essential Windows power-user utilities: FancyZones, Run, Color Picker."
 description = "Official suite of productivity tools for Windows including window tiling, quick launcher, bulk image resizer, and Text Extractor."
-categories = ["utilities", "productivity"]
+categories = ["utilities", "customization", "productivity"]
 tags = ["windows", "tiling", "launcher", "productivity", "tweaks"]
 badges = ["foss", "verified", "self-updating"]
 license = "MIT"
@@ -2498,7 +2498,7 @@ name = "SumatraPDF"
 publisher = "Krzysztof Kowalczyk"
 summary = "Tiny, instant-opening Windows reader for PDF, EPUB, MOBI, CBZ & XPS."
 description = "Blazingly fast open-source PDF viewer starting in milliseconds without bloatware services."
-categories = ["productivity", "utilities", "foss-gems"]
+categories = ["productivity", "education", "utilities", "foss-gems"]
 tags = ["pdf", "epub", "reader", "lightweight"]
 badges = ["foss", "verified", "no-telemetry", "portable", "no-admin"]
 license = "GPL-3.0"
@@ -2524,7 +2524,7 @@ name = "Anki"
 publisher = "Anki Contributors"
 summary = "Spaced-repetition flashcards powered by FSRS scheduling."
 description = "Smart memory deck software syncing multimedia cards cleanly across desktop and mobile."
-categories = ["productivity", "foss-gems"]
+categories = ["productivity", "education", "foss-gems"]
 tags = ["flashcards", "study", "memory", "learning"]
 badges = ["foss", "verified", "no-telemetry"]
 license = "AGPL-3.0"
@@ -2550,7 +2550,7 @@ name = "calibre"
 publisher = "Kovid Goyal"
 summary = "Complete e-book library manager, converter, and DRM-free reader."
 description = "Organize, convert, edit metadata, and sync EPUB/AZW3 libraries cleanly to e-readers."
-categories = ["productivity", "foss-gems"]
+categories = ["productivity", "education", "foss-gems"]
 tags = ["ebook", "epub", "kindle", "library"]
 badges = ["foss", "verified", "no-telemetry", "portable"]
 license = "GPL-3.0"
@@ -2576,7 +2576,7 @@ name = "Flow Launcher"
 publisher = "Flow Launcher Team"
 summary = "Fast Spotlight-style Windows launcher with plugins for Everything, Web & Terminal."
 description = "Open-source keyboard launcher indexing apps, browser bookmarks, calculations, and clipboard actions."
-categories = ["utilities", "productivity", "foss-gems"]
+categories = ["utilities", "customization", "productivity", "foss-gems"]
 tags = ["launcher", "spotlight", "search", "productivity"]
 badges = ["foss", "verified", "no-telemetry", "self-updating", "portable"]
 license = "MIT"
@@ -2601,7 +2601,7 @@ name = "Rufus"
 publisher = "Pete Batard"
 summary = "Tiny, ultra-reliable tool for creating bootable Windows & Linux USB drives."
 description = "Format USB sticks and flash ISO images fast—including optional Windows 11 local-account setup flags."
-categories = ["utilities", "foss-gems"]
+categories = ["utilities", "hardware", "foss-gems"]
 tags = ["usb", "iso", "bootable", "windows"]
 badges = ["foss", "verified", "no-telemetry", "portable"]
 license = "GPL-3.0"
@@ -2627,7 +2627,7 @@ name = "HWiNFO"
 publisher = "Martin Malik / REALiX"
 summary = "Comprehensive hardware inventory, sensor monitoring & thermal telemetry suite."
 description = "Real-time CPU/GPU/VRM voltages, fan curves, SSD SMART health, and OSD diagnostics."
-categories = ["utilities"]
+categories = ["utilities", "hardware"]
 tags = ["hardware", "sensors", "temps", "monitoring"]
 badges = ["verified", "portable"]
 license = "Freeware"
@@ -2651,7 +2651,7 @@ name = "CPU-Z"
 publisher = "CPUID"
 summary = "Lightweight Windows system profiler reporting CPU, RAM & motherboard specs."
 description = "Classic diagnostic snapshot utility for processor stepping, memory timings, and quick benchmarks."
-categories = ["utilities"]
+categories = ["utilities", "hardware"]
 tags = ["cpu", "ram", "diagnostics", "hardware"]
 badges = ["verified", "portable"]
 license = "Freeware"
@@ -2675,7 +2675,7 @@ name = "GPU-Z"
 publisher = "TechPowerUp"
 summary = "Detailed graphics card telemetry, clock, BIOS & sensor monitor."
 description = "Inspect shader counts, PCIe link width, VRAM manufacturer, and live GPU loads."
-categories = ["utilities", "gaming"]
+categories = ["utilities", "hardware", "gaming"]
 tags = ["gpu", "graphics", "sensors", "hardware"]
 badges = ["verified", "portable"]
 license = "Freeware"
@@ -2699,7 +2699,7 @@ name = "CrystalDiskInfo"
 publisher = "hiyohiyo"
 summary = "SSD & HDD S.M.A.R.T. health, wear level & temperature monitor."
 description = "Instant drive health grading, NVMe temperature alerts, and power-on hour diagnostics."
-categories = ["utilities", "foss-gems"]
+categories = ["utilities", "hardware", "foss-gems"]
 tags = ["ssd", "nvme", "smart", "disk"]
 badges = ["foss", "verified", "no-telemetry", "portable"]
 license = "MIT"
@@ -2725,7 +2725,7 @@ name = "Auto Dark Mode"
 publisher = "Armin Osaj"
 summary = "Automatically switches Windows 10/11 Light and Dark themes on sunrise/sunset schedules."
 description = "Seamless theme, wallpaper, accent, and custom script switching synchronized with local daylight."
-categories = ["utilities", "foss-gems"]
+categories = ["utilities", "customization", "foss-gems"]
 tags = ["theme", "dark-mode", "windows", "scheduler"]
 badges = ["foss", "verified", "no-telemetry", "self-updating", "no-admin"]
 license = "GPL-3.0"
@@ -2750,7 +2750,7 @@ name = "Twinkle Tray"
 publisher = "Xander Frangos"
 summary = "Control brightness levels across external DDC/CI monitors from the Windows taskbar."
 description = "Unifies multi-monitor brightness sliders, keyboard hotkeys, and time-of-day dimming."
-categories = ["utilities", "foss-gems"]
+categories = ["utilities", "customization", "foss-gems"]
 tags = ["monitor", "brightness", "ddc", "tray"]
 badges = ["foss", "verified", "no-telemetry", "self-updating", "no-admin"]
 license = "MIT"
@@ -2775,7 +2775,7 @@ name = "QuickLook"
 publisher = "Paddy Xu"
 summary = "Instant Spacebar file preview for images, PDFs, code, videos & archives in Explorer."
 description = "Lightweight macOS-style quick file previewer triggered via Spacebar in File Explorer."
-categories = ["utilities", "foss-gems"]
+categories = ["utilities", "customization", "foss-gems"]
 tags = ["preview", "explorer", "spacebar", "files"]
 badges = ["foss", "verified", "no-telemetry", "no-admin"]
 license = "GPL-3.0"
@@ -2801,7 +2801,7 @@ name = "Windhawk"
 publisher = "Michael Maltsev (Ramen Software)"
 summary = "Clean modular customization engine for Windows taskbar, explorer & UI tweaks."
 description = "Open-source Windows mod marketplace enabling clean taskbar clock/grouping tweaks and explorer refinements."
-categories = ["utilities", "foss-gems"]
+categories = ["utilities", "customization", "foss-gems"]
 tags = ["customization", "windows", "taskbar", "mods"]
 badges = ["foss", "verified", "no-telemetry", "self-updating"]
 license = "GPL-3.0"
@@ -2852,7 +2852,7 @@ name = "Fan Control"
 publisher = "Remi Mercier"
 summary = "Highly customizable GPU/CPU fan curve & temperature-source controller."
 description = "Lightweight Windows service UI blending multiple temperature sensors into silent custom fan profiles."
-categories = ["utilities", "gaming", "foss-gems"]
+categories = ["utilities", "hardware", "gaming", "foss-gems"]
 tags = ["fans", "cooling", "quiet", "hardware"]
 badges = ["foss", "verified", "no-telemetry", "self-updating", "portable"]
 license = "GPL-3.0"
@@ -2901,7 +2901,7 @@ name = "GlazeWM"
 publisher = "Lars Berger"
 summary = "i3-inspired tiling window manager for Windows 10 & 11."
 description = "Lightweight YAML-configured tiling manager bringing keyboard-first workspaces to Windows."
-categories = ["utilities", "productivity", "foss-gems"]
+categories = ["utilities", "customization", "productivity", "foss-gems"]
 tags = ["tiling", "window-manager", "i3", "keyboard"]
 badges = ["foss", "verified", "no-telemetry", "portable", "no-admin"]
 license = "GPL-3.0"
@@ -3767,5 +3767,161 @@ popularity_score = 87
 [apps.sources]
 winget = "ArtCraft.CraftAnything"
 github_repo = "storytold/craft-anything"
+portable_available = false
+
+[[apps]]
+slug = "gnucash"
+name = "GnuCash"
+publisher = "GnuCash Development Team"
+summary = "Open-source double-entry accounting for personal budgets and small businesses."
+description = "Track bank accounts, stocks, income, and expenses with balanced accounting books and customizable financial reports."
+categories = ["finance", "productivity", "foss-gems"]
+tags = ["accounting", "finance", "budget", "ledger"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-2.0-or-later"
+homepage = "https://www.gnucash.org/"
+repository = "https://github.com/Gnucash/gnucash"
+version = "5.17"
+installer_type = "inno"
+self_updating = false
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "GnuCash.GnuCash"
+scoop = "extras/gnucash"
+github_repo = "Gnucash/gnucash"
+portable_available = false
+
+[[apps]]
+slug = "actual-budget"
+name = "Actual Budget"
+publisher = "Actual Budget"
+summary = "Local-first open-source personal finance and envelope budgeting workspace."
+description = "Superfast privacy-respecting envelope budgeting app with custom reports, schedules, and optional self-hosted sync."
+categories = ["finance", "productivity", "foss-gems"]
+tags = ["budgeting", "finance", "local-first", "envelope"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "MIT"
+homepage = "https://github.com/actualbudget/actual"
+repository = "https://github.com/actualbudget/actual"
+version = "26.12.0"
+installer_type = "nullsoft"
+self_updating = false
+no_admin_required = false
+popularity_score = 85
+
+[apps.sources]
+winget = "ActualBudget.ActualBudget"
+github_repo = "actualbudget/actual"
+portable_available = false
+
+[[apps]]
+slug = "homebank"
+name = "HomeBank"
+publisher = "Maxime DOYEN"
+summary = "Lightweight open-source personal money and expense manager with rich charts."
+description = "Analyze everyday transactions, budgets, recurring bills, and category reports across multiple accounts offline."
+categories = ["finance", "foss-gems"]
+tags = ["finance", "budget", "accounting", "money"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-2.0-or-later"
+homepage = "https://www.gethomebank.org/"
+version = "5.10.4"
+installer_type = "inno"
+self_updating = false
+no_admin_required = false
+popularity_score = 81
+
+[apps.sources]
+winget = "HomeBank.HomeBank"
+portable_available = false
+
+[[apps]]
+slug = "portfolio-performance"
+name = "Portfolio Performance"
+publisher = "Andreas Buchen"
+summary = "Open-source investment portfolio tracker for stocks, ETFs, and crypto."
+description = "Calculate true time-weighted and internal rates of return across brokerages using offline local files."
+categories = ["finance", "foss-gems"]
+tags = ["investing", "stocks", "crypto", "portfolio"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "EPL-1.0"
+homepage = "https://github.com/buchen/portfolio"
+repository = "https://github.com/buchen/portfolio"
+version = "0.91.0"
+installer_type = "nullsoft"
+self_updating = true
+no_admin_required = false
+popularity_score = 83
+
+[apps.sources]
+winget = "buchen.portfolio"
+github_repo = "buchen/portfolio"
+portable_available = false
+
+[[apps]]
+slug = "stellarium"
+name = "Stellarium"
+publisher = "Stellarium team"
+summary = "Open-source 3D desktop planetarium rendering realistic night skies in real time."
+description = "Explore stars, constellations, planets, deep-sky nebulae, and telescope control with photorealistic sky simulation."
+categories = ["education", "foss-gems"]
+tags = ["astronomy", "planetarium", "science", "education"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-2.0"
+homepage = "https://stellarium.org/"
+repository = "https://github.com/Stellarium/stellarium"
+version = "26.3"
+installer_type = "inno"
+self_updating = false
+no_admin_required = false
+popularity_score = 86
+
+[apps.sources]
+winget = "Stellarium.Stellarium"
+github_repo = "Stellarium/stellarium"
+portable_available = false
+
+[[apps]]
+slug = "geogebra-classic"
+name = "GeoGebra Classic"
+publisher = "International GeoGebra Institute"
+summary = "Interactive mathematics suite for geometry, graphing, calculus, and spreadsheets."
+description = "Dynamic STEM learning environment combining 2D/3D graphing, geometry constructions, algebra CAS, and probability tools."
+categories = ["education", "productivity"]
+tags = ["math", "geometry", "graphing", "education"]
+badges = ["verified"]
+license = "Proprietary"
+homepage = "https://www.geogebra.org/download"
+version = "6.0.938"
+installer_type = "wix"
+self_updating = false
+no_admin_required = false
+popularity_score = 84
+
+[apps.sources]
+winget = "GeoGebra.Classic"
+portable_available = false
+
+[[apps]]
+slug = "kicad"
+name = "KiCad"
+publisher = "KiCad"
+summary = "Open-source electronics schematic capture and PCB layout suite."
+description = "Complete electronic design automation toolkit with schematic editor, SPICE simulation, and 3D PCB viewer."
+categories = ["education", "developer", "design", "foss-gems"]
+tags = ["pcb", "eda", "electronics", "engineering"]
+badges = ["foss", "verified", "no-telemetry"]
+license = "GPL-3.0"
+homepage = "https://www.kicad.org/download/windows/"
+version = "10.0.8"
+installer_type = "nullsoft"
+self_updating = false
+no_admin_required = false
+popularity_score = 87
+
+[apps.sources]
+winget = "KiCad.KiCad"
 portable_available = false
 

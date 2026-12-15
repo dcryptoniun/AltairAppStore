@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// The 12 primary curated software categories defined in the Altair blueprint.
+/// The 16 primary curated software categories in the Altair catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Category {
@@ -12,16 +12,20 @@ pub enum Category {
     DesignCreativity,
     ProductivityNotes,
     SystemUtilities,
+    CustomizationTheming,
+    HardwareDrivers,
     GamingEmulators,
     SecurityNetworking,
     Communication,
     AiLocalModels,
     FileTransferCloud,
+    EducationScience,
+    FinanceCrypto,
     OpenSourceGems,
 }
 
 impl Category {
-    /// Returns all 12 core categories in canonical display order.
+    /// Returns all 16 core categories in canonical display order.
     pub const fn all() -> &'static [Category] {
         &[
             Self::BrowsersPrivacy,
@@ -30,11 +34,15 @@ impl Category {
             Self::DesignCreativity,
             Self::ProductivityNotes,
             Self::SystemUtilities,
+            Self::CustomizationTheming,
+            Self::HardwareDrivers,
             Self::GamingEmulators,
             Self::SecurityNetworking,
             Self::Communication,
             Self::AiLocalModels,
             Self::FileTransferCloud,
+            Self::EducationScience,
+            Self::FinanceCrypto,
             Self::OpenSourceGems,
         ]
     }
@@ -48,11 +56,15 @@ impl Category {
             Self::DesignCreativity => "design",
             Self::ProductivityNotes => "productivity",
             Self::SystemUtilities => "utilities",
+            Self::CustomizationTheming => "customization",
+            Self::HardwareDrivers => "hardware",
             Self::GamingEmulators => "gaming",
             Self::SecurityNetworking => "security",
             Self::Communication => "communication",
             Self::AiLocalModels => "ai",
             Self::FileTransferCloud => "cloud",
+            Self::EducationScience => "education",
+            Self::FinanceCrypto => "finance",
             Self::OpenSourceGems => "foss-gems",
         }
     }
@@ -66,11 +78,15 @@ impl Category {
             Self::DesignCreativity => "Design & Creativity",
             Self::ProductivityNotes => "Productivity & Notes",
             Self::SystemUtilities => "System & Utilities",
+            Self::CustomizationTheming => "Customization & UI",
+            Self::HardwareDrivers => "Hardware & Diagnostics",
             Self::GamingEmulators => "Gaming & Emulators",
             Self::SecurityNetworking => "Security & Networking",
             Self::Communication => "Communication",
             Self::AiLocalModels => "AI & Local Models",
             Self::FileTransferCloud => "File Transfer & Cloud",
+            Self::EducationScience => "Education & Science",
+            Self::FinanceCrypto => "Finance & Budgeting",
             Self::OpenSourceGems => "Open Source Gems",
         }
     }
@@ -84,11 +100,15 @@ impl Category {
             Self::DesignCreativity => "Design",
             Self::ProductivityNotes => "Productivity",
             Self::SystemUtilities => "Utilities",
+            Self::CustomizationTheming => "Themes & UI",
+            Self::HardwareDrivers => "Hardware",
             Self::GamingEmulators => "Gaming",
             Self::SecurityNetworking => "Security",
             Self::Communication => "Chat",
             Self::AiLocalModels => "AI",
             Self::FileTransferCloud => "Transfer",
+            Self::EducationScience => "Education",
+            Self::FinanceCrypto => "Finance",
             Self::OpenSourceGems => "FOSS Gems",
         }
     }
@@ -104,11 +124,21 @@ impl Category {
             "design" | "design-creativity" | "creative" => Some(Self::DesignCreativity),
             "productivity" | "productivity-notes" | "notes" => Some(Self::ProductivityNotes),
             "utilities" | "system" | "system-utilities" => Some(Self::SystemUtilities),
+            "customization" | "customization-theming" | "themes" | "ui" | "tweaks" => {
+                Some(Self::CustomizationTheming)
+            }
+            "hardware" | "hardware-drivers" | "drivers" | "diagnostics" => {
+                Some(Self::HardwareDrivers)
+            }
             "gaming" | "gaming-emulators" | "games" => Some(Self::GamingEmulators),
             "security" | "security-networking" | "networking" => Some(Self::SecurityNetworking),
             "communication" | "chat" | "messaging" => Some(Self::Communication),
             "ai" | "ai-local-models" | "llm" => Some(Self::AiLocalModels),
             "cloud" | "file-transfer" | "file-transfer-cloud" => Some(Self::FileTransferCloud),
+            "education" | "education-science" | "science" | "study" => Some(Self::EducationScience),
+            "finance" | "finance-crypto" | "budgeting" | "money" | "crypto" => {
+                Some(Self::FinanceCrypto)
+            }
             "foss-gems" | "open-source-gems" | "foss" => Some(Self::OpenSourceGems),
             _ => None,
         }
@@ -577,6 +607,8 @@ pub struct CatalogQuery {
     pub portable_only: bool,
     pub no_admin_only: bool,
     pub verified_only: bool,
+    pub no_telemetry_only: bool,
+    pub self_updating_only: bool,
     pub include_raw_sources: bool,
     pub source_filter: Option<PackageSourceKind>,
     pub sort: CatalogSort,

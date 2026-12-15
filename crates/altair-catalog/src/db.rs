@@ -441,6 +441,12 @@ impl CatalogDb {
         if q.verified_only {
             conditions.push("a.badges_json LIKE '%\"verified\"%'".to_string());
         }
+        if q.no_telemetry_only {
+            conditions.push("a.badges_json LIKE '%\"no-telemetry\"%'".to_string());
+        }
+        if q.self_updating_only {
+            conditions.push("a.self_updating = 1".to_string());
+        }
 
         if let Some(source) = q.source_filter {
             match source {

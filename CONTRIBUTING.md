@@ -63,8 +63,8 @@ To propose a new curated application (recommended 1-PR path via [**dcryptoniun/a
 2. **Minimum Quality & Safety Bar:**
    - Must come from the **official publisher/upstream source** (no third-party repacks, bundleware/adware installers, or unmaintained/abandonware mirrors).
    - Provide an accurate `https://` homepage, clear summary (`12+` characters), valid category slug(s), and verified trust badges only (`foss`, `portable`, `verified`, `no-telemetry`, `self-updating`, `no-admin`).
-3. Add a file under `catalog/apps/<slug>.toml` in `dcryptoniun/altair-catalog` (or an `[[apps]]` block in `assets/catalog/curated.toml`) using valid category slugs:
-   - `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `gaming`, `security`, `communication`, `ai`, `cloud`, `foss-gems`
+3. Add a file under `catalog/apps/<slug>.toml` in `dcryptoniun/altair-catalog` (or an `[[apps]]` block in `assets/catalog/curated.toml`) using one or more of the 16 valid category slugs:
+   - `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `customization`, `hardware`, `gaming`, `security`, `communication`, `ai`, `cloud`, `education`, `finance`, `foss-gems`
 4. Run `python3 scripts/build_catalog.py --check` (in `dcryptoniun/altair-catalog`) or `cargo test --workspace` (in `AltairAppStore`) to verify TOML schema, URL/identifier rules, and starter pack integrity.
 
 ## Adding a Built-in Theme (`assets/themes/`)

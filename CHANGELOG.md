@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **16 Curated Categories & Expanded Browse Filters (`altair-core`, `altair-catalog`, `altair-app`, `assets/catalog/curated.toml`):**
+  - Expanded catalog categories from 12 to 16 by adding **Customization & UI** (`customization`), **Hardware & Diagnostics** (`hardware`), **Education & Science** (`education`), and **Finance & Budgeting** (`finance`) with slug aliases, Discover quick-jump chips, and newly curated open-source Finance & STEM apps (`GnuCash`, `Actual Budget`, `HomeBank`, `Portfolio Performance`, `Stellarium`, `GeoGebra Classic`, `KiCad`).
+  - Added **No Telemetry**, **Self-Updating**, and **Install Status** (`Default` / `Not Installed` / `Installed`) filter chips to **Browse & Categories**, wired into SQLite FTS5 catalog queries and **Reset All Filters**.
+
 ### Fixed
 - **Automatic WinGet Scope Recovery (`0x8A150010` / `0x8A150014`) & Stale Curated Catalog IDs (`altair-pm/src/{winget,elevated}.rs`, `altair-app/src/app/queue_runner.rs`, `assets/catalog/curated.toml`):** When installing WinGet packages under default `User` scope that only publish a `Machine` or default-scope installer (including `Ray-lea.Argus` and ~130 other catalog packages), Altair now automatically retries via `Machine` / unscoped WinGet arguments (using single-UAC `altair-elevator.exe` when auto-elevation is enabled) and falls back cleanly to configured `GitHub` / `Scoop` / `Chocolatey` sources if a WinGet package ID is missing upstream; also updated stale bundled catalog IDs (`Jan.Jan`, `DBeaver.DBeaver.Community`, `ch.LosslessCut`, `mifi/lossless-cut`, `ArminOsaj.AutoDarkMode`, `kangfenmao.CherryStudio`, and removed upstream-deleted WinGet IDs for `MusicBee`, `FreeFileSync`, `AnythingLLM`, and `FileZilla`).
 

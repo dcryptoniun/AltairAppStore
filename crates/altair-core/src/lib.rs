@@ -43,10 +43,26 @@ mod tests {
 
     #[test]
     fn category_roundtrip_all() {
-        assert_eq!(Category::all().len(), 12);
+        assert_eq!(Category::all().len(), 16);
         for &cat in Category::all() {
             assert_eq!(Category::from_slug(cat.slug()), Some(cat));
         }
+        assert_eq!(
+            Category::from_slug("themes"),
+            Some(Category::CustomizationTheming)
+        );
+        assert_eq!(
+            Category::from_slug("diagnostics"),
+            Some(Category::HardwareDrivers)
+        );
+        assert_eq!(
+            Category::from_slug("science"),
+            Some(Category::EducationScience)
+        );
+        assert_eq!(
+            Category::from_slug("budgeting"),
+            Some(Category::FinanceCrypto)
+        );
     }
 
     #[test]

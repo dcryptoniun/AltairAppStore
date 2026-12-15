@@ -294,6 +294,9 @@ pub struct AltairState {
     pub filter_portable: bool,
     pub filter_no_admin: bool,
     pub filter_verified: bool,
+    pub filter_no_telemetry: bool,
+    pub filter_self_updating: bool,
+    pub browse_install_filter: BrowseInstallFilter,
     pub browse_source: Option<PackageSourceKind>,
     pub browse_sort: CatalogSort,
     pub browse_raw_sources: bool,
@@ -454,6 +457,69 @@ pub enum QueueFilter {
     Failed,
 }
 
+/// Install-status filter inside the Categories & Browse screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrowseInstallFilter {
+    #[default]
+    All,
+    NotInstalled,
+    Installed,
+}
+
+impl BrowseInstallFilter {
+    /// Human-readable label shown inside the Browse filter chip.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "Status: Default",
+            Self::NotInstalled => "Status: Not Installed",
+            Self::Installed => "Status: Installed",
+        }
+    }
+
+    /// Advances to the next install-status filter mode.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::NotInstalled,
+            Self::NotInstalled => Self::Installed,
+            Self::Installed => Self::All,
+        }
+    }
+}
+
+/// Filters Browse results according to the active install-status chip or global setting.
+pub(crate) fn apply_browse_install_filter(
+    results: &mut Vec<CatalogApp>,
+    installed: &[InstalledApp],
+    filter: BrowseInstallFilter,
+    show_installed_on_browse: bool,
+) {
+    match filter {
+        BrowseInstallFilter::All => {
+            if !show_installed_on_browse {
+                results.retain(|app| {
+                    !installed
+                        .iter()
+                        .any(|inst| catalog_app_matches_installed(app, inst))
+                });
+            }
+        }
+        BrowseInstallFilter::NotInstalled => {
+            results.retain(|app| {
+                !installed
+                    .iter()
+                    .any(|inst| catalog_app_matches_installed(app, inst))
+            });
+        }
+        BrowseInstallFilter::Installed => {
+            results.retain(|app| {
+                installed
+                    .iter()
+                    .any(|inst| catalog_app_matches_installed(app, inst))
+            });
+        }
+    }
+}
+
 /// Pending user decision when manually updating or uninstalling an app that is currently running.
 #[derive(Debug, Clone)]
 pub struct RunningAppPrompt {
@@ -588,6 +654,9 @@ impl AltairState {
             filter_portable: false,
             filter_no_admin: false,
             filter_verified: false,
+            filter_no_telemetry: false,
+            filter_self_updating: false,
+            browse_install_filter: BrowseInstallFilter::All,
             browse_source: None,
             browse_sort: CatalogSort::Popular,
             browse_raw_sources,
@@ -738,6 +807,8 @@ impl AltairState {
             portable_only: self.filter_portable,
             no_admin_only: self.filter_no_admin,
             verified_only: self.filter_verified,
+            no_telemetry_only: self.filter_no_telemetry,
+            self_updating_only: self.filter_self_updating,
             include_raw_sources: include_raw,
             source_filter: self.browse_source,
             sort: self.browse_sort,
@@ -757,6 +828,8 @@ impl AltairState {
             && !self.filter_portable
             && !self.filter_no_admin
             && !self.filter_verified
+            && !self.filter_no_telemetry
+            && !self.filter_self_updating
         {
             let mut seen_wg: HashSet<String> = self
                 .browse_results
@@ -786,6 +859,8 @@ impl AltairState {
             && !self.filter_portable
             && !self.filter_no_admin
             && !self.filter_verified
+            && !self.filter_no_telemetry
+            && !self.filter_self_updating
         {
             let mut seen_gh: HashSet<String> = self
                 .browse_results
@@ -813,14 +888,12 @@ impl AltairState {
             }
         }
 
-        if !self.settings.show_installed_on_browse {
-            self.browse_results.retain(|app| {
-                !self
-                    .installed
-                    .iter()
-                    .any(|inst| catalog_app_matches_installed(app, inst))
-            });
-        }
+        apply_browse_install_filter(
+            &mut self.browse_results,
+            &self.installed,
+            self.browse_install_filter,
+            self.settings.show_installed_on_browse,
+        );
     }
 
     /// Recomputes cached Discover rail indices and O(1) curated installed/slug lookup maps.
@@ -2415,5 +2488,109 @@ mod tests {
             saved_options_from_settings(&settings, &app, "Ray-lea/Argus").expect("merged options");
         assert_eq!(merged.preferred_source, Some(PackageSourceKind::GitHub));
         assert!(merged.prefer_portable);
+    }
+
+    #[test]
+    fn browse_install_filter_respects_mode_and_setting() {
+        let make_app = |slug: &str, winget_id: &str| CatalogApp {
+            slug: slug.into(),
+            name: slug.into(),
+            publisher: "Test".into(),
+            summary: String::new(),
+            description: String::new(),
+            categories: vec![],
+            tags: vec![],
+            badges: vec![],
+            license: String::new(),
+            homepage: String::new(),
+            repository: None,
+            version: "1.0.0".into(),
+            size_mb: None,
+            installer_type: String::new(),
+            self_updating: false,
+            no_admin_required: false,
+            sources: PackageSources {
+                winget: Some(winget_id.into()),
+                scoop: None,
+                choco: None,
+                github_repo: None,
+                portable_available: false,
+            },
+            media: AppMedia::default(),
+            is_curated: true,
+            popularity_score: 0,
+            updated_at: None,
+        };
+        let installed = vec![InstalledApp {
+            id: "Vendor.One".into(),
+            name: "One".into(),
+            publisher: "Vendor".into(),
+            installed_version: "1.0.0".into(),
+            available_version: None,
+            source: PackageSourceKind::Winget,
+            winget_id: Some("Vendor.One".into()),
+            catalog_slug: Some("app-one".into()),
+            install_location: None,
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        }];
+        let sample = vec![
+            make_app("app-one", "Vendor.One"),
+            make_app("app-two", "Vendor.Two"),
+        ];
+
+        let mut all_shown = sample.clone();
+        apply_browse_install_filter(&mut all_shown, &installed, BrowseInstallFilter::All, true);
+        assert_eq!(all_shown.len(), 2);
+
+        let mut default_hidden = sample.clone();
+        apply_browse_install_filter(
+            &mut default_hidden,
+            &installed,
+            BrowseInstallFilter::All,
+            false,
+        );
+        assert_eq!(
+            default_hidden
+                .iter()
+                .map(|a| a.slug.as_str())
+                .collect::<Vec<_>>(),
+            vec!["app-two"]
+        );
+
+        let mut only_installed = sample.clone();
+        apply_browse_install_filter(
+            &mut only_installed,
+            &installed,
+            BrowseInstallFilter::Installed,
+            false,
+        );
+        assert_eq!(
+            only_installed
+                .iter()
+                .map(|a| a.slug.as_str())
+                .collect::<Vec<_>>(),
+            vec!["app-one"]
+        );
+
+        let mut only_not_installed = sample;
+        apply_browse_install_filter(
+            &mut only_not_installed,
+            &installed,
+            BrowseInstallFilter::NotInstalled,
+            true,
+        );
+        assert_eq!(
+            only_not_installed
+                .iter()
+                .map(|a| a.slug.as_str())
+                .collect::<Vec<_>>(),
+            vec!["app-two"]
+        );
     }
 }
