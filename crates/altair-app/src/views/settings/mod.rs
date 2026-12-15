@@ -10,11 +10,13 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-mod general_appearance;
+mod appearance;
+mod general;
 mod logs_shortcuts;
 mod updates_packages;
 
-use general_appearance::{render_appearance_tab, render_general_tab};
+use appearance::render_appearance_tab;
+use general::render_general_tab;
 use logs_shortcuts::{render_logs_queue_tab, render_shortcuts_tab};
 use updates_packages::{render_packages_hooks_tab, render_updates_guards_tab};
 
@@ -131,14 +133,42 @@ pub fn render_settings(
                 })),
         );
 
-    let tab_body = match active_tab {
-        SettingsTab::General => render_general_tab(app_root, view, cx),
-        SettingsTab::Appearance => render_appearance_tab(app_root, view, cx),
-        SettingsTab::UpdatesGuards => render_updates_guards_tab(app_root, view, cx),
-        SettingsTab::PackagesHooks => render_packages_hooks_tab(app_root, view, cx),
-        SettingsTab::LogsQueue => render_logs_queue_tab(app_root, view, cx),
-        SettingsTab::Shortcuts => render_shortcuts_tab(app_root, view, cx),
-    };
+    let tab_body = v_flex()
+        .gap_4()
+        .w_full()
+        .when_some(state.settings_recovery_warning.clone(), |this, warn| {
+            this.child(
+                h_flex()
+                    .w_full()
+                    .p_3()
+                    .gap_2()
+                    .items_center()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().warning.opacity(0.12))
+                    .border_1()
+                    .border_color(cx.theme().warning.opacity(0.4))
+                    .child(
+                        gpui_kit::component::Icon::new(IconName::TriangleAlert)
+                            .small()
+                            .text_color(cx.theme().warning),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(warn),
+                    ),
+            )
+        })
+        .child(match active_tab {
+            SettingsTab::General => render_general_tab(app_root, view, cx),
+            SettingsTab::Appearance => render_appearance_tab(app_root, view, cx),
+            SettingsTab::UpdatesGuards => render_updates_guards_tab(app_root, view, cx),
+            SettingsTab::PackagesHooks => render_packages_hooks_tab(app_root, view, cx),
+            SettingsTab::LogsQueue => render_logs_queue_tab(app_root, view, cx),
+            SettingsTab::Shortcuts => render_shortcuts_tab(app_root, view, cx),
+        });
 
     sticky_page("scroll-settings", reduced, header, tab_body, cx)
 }

@@ -1,0 +1,601 @@
+use super::matching::catalog_app_matches_installed;
+use crate::toasts::ToastItem;
+use altair_catalog::{CatalogDb, CatalogStats};
+use altair_core::{
+    AltairBundle, AltairSettings, AltairThemeDef, AppPaths, AuditCategory, AuditLevel,
+    AuditLogEntry, BundleAppEntry, CatalogApp, CatalogSort, Category, InstalledApp, Localizer,
+    PackageSourceKind, QueueTask, QueueTaskKind, StarterPack,
+};
+use altair_pm::{
+    GitHubReleaseInfo, GuardStatus, LeftoverEntry, PackageUpdateInfo, SelfUpdateRelease,
+};
+use chrono::{DateTime, Utc};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Cached Discover storefront rail selections and installed-app index lookups.
+#[derive(Debug, Clone, Default)]
+pub struct DiscoverRailsCache {
+    pub upgrades: Vec<usize>,
+    pub foss_picks: Vec<usize>,
+    pub ai_dev: Vec<usize>,
+    pub curated_installed_idx: Vec<Option<usize>>,
+    pub curated_by_slug: HashMap<String, usize>,
+}
+
+/// Top-level navigation destinations in the Altair window shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Screen {
+    Discover,
+    Browse,
+    Packs,
+    AppDetail(String),
+    Library,
+    Startup,
+    Updates,
+    Queue,
+    Logs,
+    Settings,
+    Support,
+    About,
+}
+
+/// Rich active-queue summary shown directly inside the TitleBar instead of an overlapping floating overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityChipSummary {
+    pub label: String,
+    pub tooltip: String,
+    pub active_count: usize,
+}
+
+/// Organizes Settings into focused tabs to prevent excessive vertical scrolling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Appearance,
+    UpdatesGuards,
+    PackagesHooks,
+    LogsQueue,
+    Shortcuts,
+}
+
+impl SettingsTab {
+    pub const fn all() -> [Self; 6] {
+        [
+            Self::General,
+            Self::Appearance,
+            Self::UpdatesGuards,
+            Self::PackagesHooks,
+            Self::LogsQueue,
+            Self::Shortcuts,
+        ]
+    }
+
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::General => "Startup, tray behavior, notifications, banner timer, and privileges",
+            Self::Appearance => "Themes, backdrop material, accent color, font scale, and motion",
+            Self::UpdatesGuards => {
+                "Auto-update policy, Windows Task Scheduler, Smart Guards, and self-updates"
+            }
+            Self::PackagesHooks => {
+                "WinGet/Scoop/Chocolatey status & installer, scope, proxy, cache, and hooks"
+            }
+            Self::LogsQueue => {
+                "Activity Queue auto-removal interval and persistent Audit Log controls"
+            }
+            Self::Shortcuts => "Custom keybindings and quick navigation reference",
+        }
+    }
+}
+
+/// Filter tabs on the persistent Audit Logs screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AuditLogFilter {
+    #[default]
+    All,
+    Packages,
+    Settings,
+    Errors,
+    System,
+}
+
+impl AuditLogFilter {
+    pub const fn matches(self, cat: AuditCategory, level: AuditLevel) -> bool {
+        match self {
+            Self::All => true,
+            Self::Packages => matches!(cat, AuditCategory::Packages),
+            Self::Settings => matches!(cat, AuditCategory::Settings),
+            Self::Errors => {
+                matches!(cat, AuditCategory::Errors) || matches!(level, AuditLevel::Error)
+            }
+            Self::System => matches!(cat, AuditCategory::System),
+        }
+    }
+}
+
+/// Top workspace status banner with optional auto-dismiss timer and smooth hover pause.
+#[derive(Debug, Clone)]
+pub struct StatusBannerState {
+    pub id: u64,
+    pub message: String,
+    pub duration_secs: Option<u64>,
+    pub hovered: bool,
+    pub elapsed_accum: Duration,
+    pub active_since: Option<Instant>,
+}
+
+impl StatusBannerState {
+    pub fn new(id: u64, message: String, duration_secs: Option<u64>, now: Instant) -> Self {
+        Self {
+            id,
+            message,
+            duration_secs,
+            hovered: false,
+            elapsed_accum: Duration::ZERO,
+            active_since: duration_secs.map(|_| now),
+        }
+    }
+
+    pub fn set_hovered(&mut self, hovered: bool, now: Instant) {
+        if self.hovered == hovered {
+            return;
+        }
+        self.hovered = hovered;
+        if hovered {
+            if let Some(since) = self.active_since.take() {
+                self.elapsed_accum += now.saturating_duration_since(since);
+            }
+        } else if self.duration_secs.is_some() {
+            self.active_since = Some(now);
+        }
+    }
+
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.elapsed_accum
+            + self
+                .active_since
+                .map(|since| now.saturating_duration_since(since))
+                .unwrap_or(Duration::ZERO)
+    }
+
+    /// Returns fraction remaining (`0.0..=1.0`) for visual countdown strip rendering.
+    pub fn remaining_fraction(&self, now: Instant) -> Option<f32> {
+        let secs = self.duration_secs?;
+        let total = Duration::from_secs(secs.max(1)).as_secs_f32();
+        let remaining = (1.0 - (self.elapsed(now).as_secs_f32() / total)).clamp(0.0, 1.0);
+        Some(remaining)
+    }
+
+    /// Returns `true` when non-hovered banner lifetime has elapsed.
+    pub fn is_expired(&self, now: Instant) -> bool {
+        if self.hovered {
+            return false;
+        }
+        self.duration_secs
+            .is_some_and(|secs| self.elapsed(now) >= Duration::from_secs(secs))
+    }
+}
+
+/// Live state of Altair's own in-app self-updater.
+#[derive(Debug, Clone, Default)]
+pub enum SelfUpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(SelfUpdateRelease),
+    Downloading {
+        release: SelfUpdateRelease,
+        percent: f32,
+    },
+    ReadyToInstall {
+        release: SelfUpdateRelease,
+        downloaded_path: std::path::PathBuf,
+    },
+    Failed(String),
+}
+
+/// Filter tabs for the Library (Installed Apps) screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibraryFilter {
+    #[default]
+    All,
+    Managed,
+    Unmanaged,
+    Pinned,
+    Ignored,
+    SelfUpdating,
+}
+
+/// Filter chips on the Windows Startup Apps Manager screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartupFilter {
+    #[default]
+    All,
+    Enabled,
+    Disabled,
+    Admin,
+    Missing,
+}
+
+/// Primary sort column for the Windows Startup Apps Manager list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartupSortMode {
+    #[default]
+    Name,
+    Status,
+    Scope,
+    Location,
+}
+
+impl StartupSortMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Sort: Name",
+            Self::Status => "Sort: Status",
+            Self::Scope => "Sort: Scope",
+            Self::Location => "Sort: Source",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Status,
+            Self::Status => Self::Scope,
+            Self::Scope => Self::Location,
+            Self::Location => Self::Name,
+        }
+    }
+}
+
+/// Sub-tabs on the App Detail page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppDetailTab {
+    #[default]
+    Overview,
+    WhatsNew,
+    Sources,
+    Specs,
+}
+
+/// Recorded hostname transition when a pending update downloads from a different host than the installed version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallerHostChange {
+    pub old_host: String,
+    pub new_host: String,
+}
+
+/// Preview row shown in the Bulk Update Plan modal before user-initiated batch updates are queued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdatePlanEntry {
+    pub app_slug: Option<String>,
+    pub app_name: String,
+    pub package_id: String,
+    pub source: PackageSourceKind,
+    pub installed_version: String,
+    pub available_version: String,
+    pub scope: Option<altair_core::InstallScope>,
+    pub expects_uac: bool,
+    pub is_running: bool,
+    pub host_change: Option<InstallerHostChange>,
+    pub special_note: Option<String>,
+    pub selected: bool,
+}
+
+/// Identifies which global keyboard shortcut is currently being rebound in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutAction {
+    CommandPalette,
+    ToggleSidebar,
+    Refresh,
+    FocusSearch,
+}
+
+/// Shared application state owned by the root GPUI view.
+pub struct AltairState {
+    pub paths: AppPaths,
+    pub settings: AltairSettings,
+    pub os_locale: Option<String>,
+    pub localizer: Localizer,
+    pub db: Arc<Mutex<CatalogDb>>,
+    pub themes: Vec<AltairThemeDef>,
+    pub runtime: Arc<tokio::runtime::Runtime>,
+    pub http: reqwest::Client,
+
+    // Navigation & UI state
+    pub screen: Screen,
+    pub previous_screen: Screen,
+    pub sidebar_collapsed: bool,
+    pub search_text: String,
+    pub spotlight_index: usize,
+    pub command_palette_open: bool,
+    pub terminal_drawer_open: bool,
+    pub terminal_drawer_expanded: bool,
+    pub terminal_task_filter: Option<u64>,
+    pub queue_filter: QueueFilter,
+    pub discover_refresh_seed: u64,
+
+    // Browse filters
+    pub browse_category: Option<Category>,
+    pub filter_foss: bool,
+    pub filter_portable: bool,
+    pub filter_no_admin: bool,
+    pub filter_verified: bool,
+    pub filter_no_telemetry: bool,
+    pub filter_self_updating: bool,
+    pub browse_install_filter: BrowseInstallFilter,
+    pub browse_source: Option<PackageSourceKind>,
+    pub browse_sort: CatalogSort,
+    pub browse_raw_sources: bool,
+
+    // App Detail & Updates UI state
+    pub detail_tab: AppDetailTab,
+    pub release_notes: HashMap<String, GitHubReleaseInfo>,
+    pub release_sha256: HashMap<String, (String, String)>,
+    pub loading_release: Option<String>,
+    pub available_versions: HashMap<String, Vec<String>>,
+    pub loading_versions: Option<String>,
+    pub github_versions: HashMap<String, Vec<String>>,
+    pub loading_github_versions: Option<String>,
+    pub detail_options_open: bool,
+    pub detail_versions_show_all: bool,
+    pub selected_install_version: Option<String>,
+    pub expanded_update_notes: HashSet<String>,
+    pub update_release_notes: HashMap<String, String>,
+    pub loading_update_notes: Option<String>,
+    pub installer_host_changes: HashMap<String, InstallerHostChange>,
+    pub detected_installer_hosts: HashMap<String, String>,
+    pub checked_host_versions: HashMap<String, String>,
+    pub lightbox_media: Option<(Vec<MediaSource>, usize)>,
+
+    // Catalog & Inventory data
+    pub curated_apps: Vec<CatalogApp>,
+    pub browse_results: Vec<CatalogApp>,
+    pub browse_filter_seq: u64,
+    pub discover_rails_cache: DiscoverRailsCache,
+    pub starter_packs: Vec<StarterPack>,
+    pub custom_packs: Vec<AltairBundle>,
+    pub imported_pack_preview: Option<AltairBundle>,
+    pub pack_builder_open: bool,
+    pub pack_picker_show_all: bool,
+    pub pack_draft_id: Option<String>,
+    pub pack_draft_apps: Vec<BundleAppEntry>,
+    pub pack_builder_query: String,
+    pub gist_loading: bool,
+    pub icon_paths: HashMap<String, std::path::PathBuf>,
+    pub cached_screenshots: HashMap<String, Vec<std::path::PathBuf>>,
+    pub loading_screenshots: Option<String>,
+    pub fetched_descriptions: HashMap<String, String>,
+    pub readme_descriptions: HashMap<String, String>,
+    pub discovered_github_repos: HashMap<String, String>,
+    pub loading_descriptions: HashSet<String>,
+    pub category_counts: HashMap<Category, usize>,
+    pub catalog_stats: CatalogStats,
+    pub installed: Vec<InstalledApp>,
+    pub updates: Vec<PackageUpdateInfo>,
+    pub scan_report: altair_pm::InventoryScanReport,
+    pub pending_update_plan: Option<Vec<UpdatePlanEntry>>,
+    pub guard_status: GuardStatus,
+    pub offline_override: bool,
+    pub running_processes: HashSet<String>,
+    pub startup_apps: Vec<altair_pm::StartupAppEntry>,
+    pub startup_filter: StartupFilter,
+    pub startup_sort: StartupSortMode,
+    pub startup_sort_desc: bool,
+    pub startup_show_hidden: bool,
+    pub loading_startup_apps: bool,
+    pub confirm_delete_startup: Option<altair_pm::StartupAppEntry>,
+    pub auto_update_startup_done: bool,
+    pub last_auto_check_at: Option<DateTime<Utc>>,
+    pub library_filter: LibraryFilter,
+    pub library_show_all: bool,
+    pub selected_library_ids: HashSet<String>,
+    pub selected_catalog_slugs: HashSet<String>,
+    pub selected_update_ids: HashSet<String>,
+    pub selected_startup_ids: HashSet<String>,
+    pub scanning_inventory: bool,
+    pub pending_inventory_refresh: Option<bool>,
+    pub recently_completed_updates: HashMap<String, Instant>,
+    pub syncing_index: bool,
+    pub repairing_winget_sources: bool,
+    pub syncing_winget_pins: bool,
+    pub running_conflict_prompt: Option<RunningAppPrompt>,
+    pub searching_winget: bool,
+    pub live_winget_query: String,
+    pub live_winget_results: Vec<CatalogApp>,
+    pub live_search_seq: u64,
+    pub searching_github: bool,
+    pub live_github_query: String,
+    pub live_github_results: Vec<CatalogApp>,
+    pub live_github_error: Option<String>,
+    pub github_search_seq: u64,
+    pub registry_github_hints: HashMap<String, String>,
+    pub github_repo_statuses: HashMap<String, String>,
+    pub checking_github_repo: Option<String>,
+    pub support_faq_expanded: Option<usize>,
+    pub last_refresh_at: Option<String>,
+    pub capturing_shortcut: Option<ShortcutAction>,
+    pub settings_tab: SettingsTab,
+    pub show_ignored_updates: bool,
+    pub settings_recovery_warning: Option<String>,
+    pub status_banner: Option<StatusBannerState>,
+    pub next_banner_id: u64,
+    pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,
+
+    // Audit Logs & System Dependencies
+    pub audit_logs: Vec<AuditLogEntry>,
+    pub next_audit_id: u64,
+    pub audit_filter: AuditLogFilter,
+    pub audit_search: String,
+    pub logs_show_all: bool,
+    pub pm_dependencies: Vec<altair_pm::PackageManagerStatus>,
+    pub checking_pm_deps: bool,
+    pub installing_pm_dep: Option<altair_pm::PackageManagerKind>,
+    pub cli_on_windows_path: bool,
+    pub cli_install_dir: String,
+
+    // Altair self-updater, catalog sync & smooth in-app toasts
+    pub self_update: SelfUpdateStatus,
+    pub remote_changelog: Option<String>,
+    pub about_changelog_expanded: bool,
+    pub about_libraries_expanded: bool,
+    pub syncing_remote_catalog: bool,
+    pub synthesized_detail_apps: HashMap<String, CatalogApp>,
+    pub screen_anim_gen: u64,
+    pub os_reduced_motion: bool,
+    pub toasts: Vec<ToastItem>,
+    pub next_toast_id: u64,
+
+    // Queue & logs
+    pub queue: Vec<QueueTask>,
+    pub next_task_id: u64,
+    pub queue_paused: bool,
+    pub download_semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+/// Builds a shared `reqwest::Client`, honoring optional user HTTP(S)/SOCKS proxy configuration.
+pub fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
+        .user_agent(concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")));
+    if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(proxy) = reqwest::Proxy::all(raw)
+    {
+        builder = builder.proxy(proxy);
+    }
+    builder.build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Scans existing validated icon PNG files inside `icons_cache_dir`.
+pub fn load_cached_icon_paths(icons_dir: &std::path::Path) -> HashMap<String, std::path::PathBuf> {
+    let mut map = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(icons_dir) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("png")
+            && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+        {
+            map.insert(stem.to_string(), p);
+        }
+    }
+    map
+}
+
+/// Filter tabs inside the Activity Queue screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QueueFilter {
+    #[default]
+    All,
+    Active,
+    Failed,
+}
+
+/// Install-status filter inside the Categories & Browse screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrowseInstallFilter {
+    #[default]
+    All,
+    NotInstalled,
+    Installed,
+}
+
+impl BrowseInstallFilter {
+    /// Advances to the next install-status filter mode.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::NotInstalled,
+            Self::NotInstalled => Self::Installed,
+            Self::Installed => Self::All,
+        }
+    }
+}
+
+/// Filters Browse results according to the active install-status chip or global setting.
+pub(crate) fn apply_browse_install_filter(
+    results: &mut Vec<CatalogApp>,
+    installed: &[InstalledApp],
+    filter: BrowseInstallFilter,
+    show_installed_on_browse: bool,
+) {
+    match filter {
+        BrowseInstallFilter::All => {
+            if !show_installed_on_browse {
+                results.retain(|app| {
+                    !installed
+                        .iter()
+                        .any(|inst| catalog_app_matches_installed(app, inst))
+                });
+            }
+        }
+        BrowseInstallFilter::NotInstalled => {
+            results.retain(|app| {
+                !installed
+                    .iter()
+                    .any(|inst| catalog_app_matches_installed(app, inst))
+            });
+        }
+        BrowseInstallFilter::Installed => {
+            results.retain(|app| {
+                installed
+                    .iter()
+                    .any(|inst| catalog_app_matches_installed(app, inst))
+            });
+        }
+    }
+}
+
+/// Pending user decision when manually updating or uninstalling an app that is currently running.
+#[derive(Debug, Clone)]
+pub struct RunningAppPrompt {
+    pub app_slug: Option<String>,
+    pub app_name: String,
+    pub package_id: String,
+    pub source: PackageSourceKind,
+    pub kind: QueueTaskKind,
+    pub process_names: Vec<String>,
+}
+
+/// Image source for Detail gallery & Lightbox (distinguishes local files from remote URLs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaSource {
+    File(std::path::PathBuf),
+    Url(String),
+}
+
+/// Scans cached screenshot files grouped per app slug inside `screenshots_cache_dir`.
+pub fn load_cached_screenshots(
+    screenshots_dir: &std::path::Path,
+) -> HashMap<String, Vec<std::path::PathBuf>> {
+    let mut map = HashMap::new();
+    let Ok(slug_dirs) = std::fs::read_dir(screenshots_dir) else {
+        return map;
+    };
+    for dir_entry in slug_dirs.flatten() {
+        let dir = dir_entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(slug) = dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.metadata().is_ok_and(|m| m.len() >= 4096))
+            .collect();
+        files.sort();
+        if !files.is_empty() {
+            map.insert(slug, files);
+        }
+    }
+    map
+}

@@ -1,0 +1,451 @@
+use super::*;
+use altair_core::*;
+use std::time::Instant;
+
+fn sample_task(
+    id: u64,
+    slug: Option<&str>,
+    package_id: &str,
+    kind: QueueTaskKind,
+    status: QueueTaskStatus,
+) -> QueueTask {
+    QueueTask {
+        id,
+        app_slug: slug.map(str::to_string),
+        app_name: package_id.to_string(),
+        package_id: package_id.to_string(),
+        source: PackageSourceKind::Winget,
+        kind,
+        status,
+        cancelling: false,
+        progress: 0.0,
+        speed_mbps: None,
+        previous_version: None,
+        logs: Vec::new(),
+        error: Some("failed".to_string()),
+        created_at: Utc::now(),
+        finished_at: Some(Utc::now()),
+    }
+}
+
+#[test]
+fn prune_superseded_tasks_removes_matching_failed_and_cancelled_only() {
+    let mut queue = vec![
+        sample_task(
+            1,
+            Some("wordcraft"),
+            "ArtCraft.WordCraft",
+            QueueTaskKind::Update,
+            QueueTaskStatus::Failed,
+        ),
+        sample_task(
+            2,
+            Some("audacity"),
+            "Audacity.Audacity",
+            QueueTaskKind::Update,
+            QueueTaskStatus::Cancelled,
+        ),
+        sample_task(
+            3,
+            Some("wordcraft"),
+            "ArtCraft.WordCraft",
+            QueueTaskKind::Update,
+            QueueTaskStatus::Completed,
+        ),
+        sample_task(
+            4,
+            Some("wordcraft"),
+            "ArtCraft.WordCraft",
+            QueueTaskKind::Uninstall,
+            QueueTaskStatus::Failed,
+        ),
+    ];
+
+    prune_superseded_tasks(
+        &mut queue,
+        None,
+        "artcraft.wordcraft",
+        QueueTaskKind::Update,
+    );
+
+    let ids: Vec<u64> = queue.iter().map(|t| t.id).collect();
+    // Failed Update for WordCraft (#1) is removed; Completed Update (#3),
+    // Uninstall (#4), and unrelated Audacity (#2) remain.
+    assert_eq!(ids, vec![2, 3, 4]);
+
+    // Cross-source Install retry matching by slug clears prior Failed/Cancelled Install/Adopt too.
+    queue.push(sample_task(
+        5,
+        Some("git"),
+        "Git.Git",
+        QueueTaskKind::Install,
+        QueueTaskStatus::Failed,
+    ));
+    prune_superseded_tasks(&mut queue, Some("git"), "git", QueueTaskKind::Adopt);
+    assert!(!queue.iter().any(|t| t.id == 5));
+}
+
+#[test]
+fn status_banner_timer_countdown_and_hover_pause() {
+    let t0 = Instant::now();
+    let mut banner = StatusBannerState::new(1, "Done!".into(), Some(6), t0);
+    assert!(!banner.is_expired(t0 + Duration::from_secs(3)));
+    let frac = banner
+        .remaining_fraction(t0 + Duration::from_secs(3))
+        .unwrap();
+    assert!((frac - 0.5).abs() < 0.05);
+
+    banner.set_hovered(true, t0 + Duration::from_secs(3));
+    assert!(!banner.is_expired(t0 + Duration::from_secs(20)));
+    banner.set_hovered(false, t0 + Duration::from_secs(20));
+    assert!(!banner.is_expired(t0 + Duration::from_secs(22)));
+    assert!(banner.is_expired(t0 + Duration::from_secs(24)));
+}
+
+#[test]
+fn prune_expired_queue_tasks_respects_interval_and_scope() {
+    let now = Utc::now();
+    let old = now - chrono::Duration::minutes(20);
+    let fresh = now - chrono::Duration::minutes(2);
+
+    let mut old_done = sample_task(
+        1,
+        None,
+        "A.B",
+        QueueTaskKind::Install,
+        QueueTaskStatus::Completed,
+    );
+    old_done.finished_at = Some(old);
+    let mut old_fail = sample_task(
+        2,
+        None,
+        "C.D",
+        QueueTaskKind::Update,
+        QueueTaskStatus::Failed,
+    );
+    old_fail.finished_at = Some(old);
+    let mut fresh_done = sample_task(
+        3,
+        None,
+        "E.F",
+        QueueTaskKind::Install,
+        QueueTaskStatus::Completed,
+    );
+    fresh_done.finished_at = Some(fresh);
+    let active = sample_task(
+        4,
+        None,
+        "G.H",
+        QueueTaskKind::Install,
+        QueueTaskStatus::Downloading,
+    );
+
+    let mut q = vec![old_done, old_fail, fresh_done, active];
+    let removed = prune_expired_queue_tasks(&mut q, 15, QueueAutoClearScope::CompletedOnly, now);
+    assert_eq!(removed, 1);
+    let ids: Vec<u64> = q.iter().map(|t| t.id).collect();
+    assert_eq!(ids, vec![2, 3, 4]);
+
+    let removed_all = prune_expired_queue_tasks(&mut q, 15, QueueAutoClearScope::AllFinished, now);
+    assert_eq!(removed_all, 1);
+    let ids_after: Vec<u64> = q.iter().map(|t| t.id).collect();
+    assert_eq!(ids_after, vec![3, 4]);
+}
+
+#[test]
+fn ignored_and_skipped_exclusions_restore_pending_update_when_cleared() {
+    let mut settings = AltairSettings::default();
+    settings.ignored_packages.push("mozilla.firefox".into());
+    settings
+        .skipped_versions
+        .push(("git.git".into(), "2.48.0".into()));
+
+    let mut firefox = InstalledApp {
+        id: "Mozilla.Firefox".into(),
+        name: "Firefox".into(),
+        publisher: "Mozilla".into(),
+        installed_version: "132.0".into(),
+        available_version: Some("133.0".into()),
+        source: PackageSourceKind::Winget,
+        winget_id: Some("Mozilla.Firefox".into()),
+        catalog_slug: None,
+        install_location: None,
+        uninstall_command: None,
+        install_scope: None,
+        is_pinned: false,
+        is_ignored: true,
+        is_self_updating: false,
+        estimated_size_kb: None,
+        install_date: None,
+    };
+
+    assert!(!firefox.has_pending_update());
+    // Simulating unignore clears `is_ignored` so available update surfaces immediately.
+    settings
+        .ignored_packages
+        .retain(|p| !p.eq_ignore_ascii_case("Mozilla.Firefox"));
+    firefox.is_ignored = settings
+        .ignored_packages
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case("Mozilla.Firefox"));
+    assert!(firefox.has_pending_update());
+
+    // Skipped version match is case-insensitive on package ID and clears cleanly.
+    assert!(
+        settings
+            .skipped_versions
+            .iter()
+            .any(|(p, v)| p.eq_ignore_ascii_case("Git.Git") && v == "2.48.0")
+    );
+    settings
+        .skipped_versions
+        .retain(|(p, v)| !(p.eq_ignore_ascii_case("Git.Git") && v == "2.48.0"));
+    assert!(settings.skipped_versions.is_empty());
+}
+
+#[test]
+fn completed_update_clears_pending_version_immediately() {
+    let mut installed = vec![InstalledApp {
+        id: "Adobe.Acrobat.Reader.64-bit".into(),
+        name: "Adobe Acrobat Reader".into(),
+        publisher: "Adobe".into(),
+        installed_version: "24.001".into(),
+        available_version: Some("24.002".into()),
+        source: PackageSourceKind::Winget,
+        winget_id: Some("Adobe.Acrobat.Reader.64-bit".into()),
+        catalog_slug: None,
+        install_location: None,
+        uninstall_command: None,
+        install_scope: None,
+        is_pinned: false,
+        is_ignored: false,
+        is_self_updating: false,
+        estimated_size_kb: None,
+        install_date: None,
+    }];
+    apply_completed_update_to_installed(
+        &mut installed,
+        "adobe.acrobat.reader.64-bit",
+        QueueTaskKind::Update,
+    );
+    assert_eq!(installed[0].installed_version, "24.002");
+    assert!(installed[0].available_version.is_none());
+    assert!(!installed[0].has_pending_update());
+}
+
+#[test]
+fn summarize_active_queue_describes_app_phase_and_progress() {
+    assert!(super::summarize_active_queue(&[]).is_none());
+
+    let mut t1 = sample_task(
+        1,
+        None,
+        "Git.Git",
+        QueueTaskKind::Update,
+        QueueTaskStatus::Downloading,
+    );
+    t1.app_name = "Git for Windows".into();
+    t1.progress = 42.0;
+    let t2 = sample_task(
+        2,
+        None,
+        "VLC.VLC",
+        QueueTaskKind::Install,
+        QueueTaskStatus::Queued,
+    );
+    let summary = super::summarize_active_queue(&[t2, t1]).expect("active summary");
+    assert_eq!(summary.active_count, 2);
+    assert!(summary.label.contains("Downloading Git for Windows"));
+    assert!(summary.label.contains("42%"));
+    assert!(summary.tooltip.contains("2 active queue item(s) total"));
+}
+
+#[test]
+fn resolve_and_fallback_install_sources_honor_overrides() {
+    let mut settings = AltairSettings {
+        source_priority: vec![
+            PackageSourceKind::Winget,
+            PackageSourceKind::GitHub,
+            PackageSourceKind::Scoop,
+        ],
+        ..Default::default()
+    };
+    settings.set_package_options(
+        "argus",
+        altair_core::PackageInstallOptions {
+            preferred_source: Some(PackageSourceKind::GitHub),
+            ..Default::default()
+        },
+    );
+    settings.set_package_options(
+        "Ray-lea/Argus",
+        altair_core::PackageInstallOptions {
+            prefer_portable: true,
+            ..Default::default()
+        },
+    );
+
+    let app = CatalogApp {
+        slug: "argus".into(),
+        name: "Argus".into(),
+        publisher: "Ray-lea".into(),
+        summary: String::new(),
+        description: String::new(),
+        categories: Vec::new(),
+        tags: Vec::new(),
+        badges: Vec::new(),
+        license: String::new(),
+        homepage: String::new(),
+        repository: None,
+        version: "1.0.0".into(),
+        size_mb: None,
+        installer_type: String::new(),
+        self_updating: false,
+        no_admin_required: true,
+        sources: PackageSources {
+            winget: Some("Ray-lea.Argus".into()),
+            scoop: None,
+            choco: None,
+            github_repo: Some("Ray-lea/Argus".into()),
+            portable_available: false,
+            ..Default::default()
+        },
+        media: AppMedia::default(),
+        is_curated: true,
+        popularity_score: 0,
+        updated_at: None,
+    };
+
+    let resolved = resolve_install_source_with_settings(&settings, &app, false).unwrap();
+    assert_eq!(
+        resolved,
+        (PackageSourceKind::GitHub, "Ray-lea/Argus".into())
+    );
+
+    let fallback =
+        fallback_install_source_with_settings(&settings, &app, PackageSourceKind::GitHub).unwrap();
+    assert_eq!(
+        fallback,
+        (PackageSourceKind::Winget, "Ray-lea.Argus".into())
+    );
+
+    let merged =
+        saved_options_from_settings(&settings, &app, "Ray-lea/Argus").expect("merged options");
+    assert_eq!(merged.preferred_source, Some(PackageSourceKind::GitHub));
+    assert!(merged.prefer_portable);
+}
+
+#[test]
+fn browse_install_filter_respects_mode_and_setting() {
+    let make_app = |slug: &str, winget_id: &str| CatalogApp {
+        slug: slug.into(),
+        name: slug.into(),
+        publisher: "Test".into(),
+        summary: String::new(),
+        description: String::new(),
+        categories: vec![],
+        tags: vec![],
+        badges: vec![],
+        license: String::new(),
+        homepage: String::new(),
+        repository: None,
+        version: "1.0.0".into(),
+        size_mb: None,
+        installer_type: String::new(),
+        self_updating: false,
+        no_admin_required: false,
+        sources: PackageSources {
+            winget: Some(winget_id.into()),
+            scoop: None,
+            choco: None,
+            github_repo: None,
+            portable_available: false,
+            ..Default::default()
+        },
+        media: AppMedia::default(),
+        is_curated: true,
+        popularity_score: 0,
+        updated_at: None,
+    };
+    let installed = vec![InstalledApp {
+        id: "Vendor.One".into(),
+        name: "One".into(),
+        publisher: "Vendor".into(),
+        installed_version: "1.0.0".into(),
+        available_version: None,
+        source: PackageSourceKind::Winget,
+        winget_id: Some("Vendor.One".into()),
+        catalog_slug: Some("app-one".into()),
+        install_location: None,
+        uninstall_command: None,
+        install_scope: None,
+        is_pinned: false,
+        is_ignored: false,
+        is_self_updating: false,
+        estimated_size_kb: None,
+        install_date: None,
+    }];
+    let sample = vec![
+        make_app("app-one", "Vendor.One"),
+        make_app("app-two", "Vendor.Two"),
+    ];
+
+    let mut all_shown = sample.clone();
+    apply_browse_install_filter(&mut all_shown, &installed, BrowseInstallFilter::All, true);
+    assert_eq!(all_shown.len(), 2);
+
+    let mut default_hidden = sample.clone();
+    apply_browse_install_filter(
+        &mut default_hidden,
+        &installed,
+        BrowseInstallFilter::All,
+        false,
+    );
+    assert_eq!(
+        default_hidden
+            .iter()
+            .map(|a| a.slug.as_str())
+            .collect::<Vec<_>>(),
+        vec!["app-two"]
+    );
+
+    let mut only_installed = sample.clone();
+    apply_browse_install_filter(
+        &mut only_installed,
+        &installed,
+        BrowseInstallFilter::Installed,
+        false,
+    );
+    assert_eq!(
+        only_installed
+            .iter()
+            .map(|a| a.slug.as_str())
+            .collect::<Vec<_>>(),
+        vec!["app-one"]
+    );
+
+    let mut only_not_installed = sample;
+    apply_browse_install_filter(
+        &mut only_not_installed,
+        &installed,
+        BrowseInstallFilter::NotInstalled,
+        true,
+    );
+    assert_eq!(
+        only_not_installed
+            .iter()
+            .map(|a| a.slug.as_str())
+            .collect::<Vec<_>>(),
+        vec!["app-two"]
+    );
+}
+
+#[test]
+fn diagnostic_summary_redacts_secrets_and_username() {
+    let raw = "Error at C:\\Users\\alice_dev\\AppData\\Local\\Altair via https://bob:s3cr3t@proxy.corp:8080/ --token=abc";
+    let redacted = redact_diagnostic_text(raw);
+    assert!(!redacted.contains("alice_dev"));
+    assert!(!redacted.contains("s3cr3t"));
+    assert!(redacted.contains("C:\\Users\\<user>"));
+    assert!(redacted.contains("https://<redacted>@proxy.corp:8080/"));
+}

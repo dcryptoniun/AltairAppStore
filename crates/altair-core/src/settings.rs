@@ -611,6 +611,9 @@ pub struct AltairSettings {
     /// User-linked GitHub `owner/repo` overrides (e.g. for Unmanaged Registry apps or custom forks).
     #[serde(default)]
     pub custom_github_repos: BTreeMap<String, String>,
+    /// User-pinned Windows Startup entry IDs kept prioritized at the top of the Startup screen.
+    #[serde(default)]
+    pub pinned_startup_ids: Vec<String>,
 }
 
 impl Default for AltairSettings {
@@ -702,6 +705,7 @@ impl Default for AltairSettings {
             package_options: BTreeMap::new(),
             installer_hosts: BTreeMap::new(),
             custom_github_repos: BTreeMap::new(),
+            pinned_startup_ids: Vec::new(),
         }
     }
 }
@@ -789,6 +793,53 @@ impl AltairSettings {
             None
         } else {
             Some(u64::from(self.status_banner_duration_secs.clamp(2, 30)))
+        }
+    }
+
+    /// Loads settings cleanly, returning defaults only when missing; preserves corrupt/unreadable
+    /// files on disk with a timestamped backup and returns a visible recovery warning.
+    pub fn load_with_recovery(path: &Path) -> SettingsLoadOutcome {
+        match fs::read_to_string(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let defaults = Self::default();
+                let _ = defaults.save(path);
+                SettingsLoadOutcome {
+                    settings: defaults,
+                    recovery_warning: None,
+                    backup_path: None,
+                }
+            }
+            Err(err) => SettingsLoadOutcome {
+                settings: Self::default(),
+                recovery_warning: Some(format!(
+                    "Could not read settings file ({err}); using temporary defaults without overwriting the original file."
+                )),
+                backup_path: None,
+            },
+            Ok(raw) => match toml::from_str::<Self>(&raw) {
+                Ok(parsed) => SettingsLoadOutcome {
+                    settings: parsed,
+                    recovery_warning: None,
+                    backup_path: None,
+                },
+                Err(err) => {
+                    let backup = preserve_corrupt_settings_copy(path, raw.as_bytes());
+                    let detail = match &backup {
+                        Some(b) => format!(
+                            "Settings file contained invalid syntax ({err}). Preserved original bytes at '{}' and loaded safe defaults.",
+                            b.display()
+                        ),
+                        None => format!(
+                            "Settings file contained invalid syntax ({err}). Loaded safe defaults without overwriting original."
+                        ),
+                    };
+                    SettingsLoadOutcome {
+                        settings: Self::default(),
+                        recovery_warning: Some(detail),
+                        backup_path: backup,
+                    }
+                }
+            },
         }
     }
 
@@ -903,6 +954,38 @@ impl AltairSettings {
     }
 }
 
+/// Outcome of loading [`AltairSettings`] with corrupt-file preservation.
+#[derive(Debug, Clone)]
+pub struct SettingsLoadOutcome {
+    pub settings: AltairSettings,
+    pub recovery_warning: Option<String>,
+    pub backup_path: Option<PathBuf>,
+}
+
+fn preserve_corrupt_settings_copy(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("settings.toml");
+    for suffix in 0..32u32 {
+        let candidate_name = if suffix == 0 {
+            format!("{fname}.corrupt-{stamp}")
+        } else {
+            format!("{fname}.corrupt-{stamp}-{suffix}")
+        };
+        let dest = parent.join(candidate_name);
+        if dest.exists() {
+            continue;
+        }
+        if fs::write(&dest, bytes).is_ok() {
+            return Some(dest);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,5 +1028,32 @@ mod tests {
 
         settings.set_package_options("MOZILLA.FIREFOX", PackageInstallOptions::default());
         assert!(settings.package_options_for("Mozilla.Firefox").is_none());
+    }
+
+    #[test]
+    fn corrupt_settings_file_creates_non_clobbering_backup_and_preserves_original() {
+        let dir =
+            std::env::temp_dir().join(format!("altair-settings-recovery-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("settings.toml");
+        let corrupt_bytes = b"not = [valid toml\n";
+        fs::write(&cfg, corrupt_bytes).unwrap();
+
+        let outcome = AltairSettings::load_with_recovery(&cfg);
+        assert!(outcome.recovery_warning.is_some());
+        let backup = outcome.backup_path.expect("backup path created");
+        assert!(backup.is_file());
+        assert_eq!(fs::read(&backup).unwrap(), corrupt_bytes);
+        assert_eq!(fs::read(&cfg).unwrap(), corrupt_bytes);
+
+        // Second corrupt recovery creates a distinct copy without clobbering the first backup.
+        let outcome2 = AltairSettings::load_with_recovery(&cfg);
+        let backup2 = outcome2.backup_path.expect("second backup created");
+        assert_ne!(backup, backup2);
+        assert!(backup.is_file());
+        assert!(backup2.is_file());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -290,7 +290,13 @@ where
         flush_stdio();
         return Some(1);
     };
-    let settings = AltairSettings::load(&paths.config_path()).unwrap_or_default();
+    let settings = {
+        let outcome = AltairSettings::load_with_recovery(&paths.config_path());
+        if let Some(warn) = &outcome.recovery_warning {
+            eprintln!("[altair warn] {warn}");
+        }
+        outcome.settings
+    };
     altair_pm::set_tool_custom_paths(settings.tool_custom_paths.clone());
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -494,23 +500,45 @@ where
                     .await
                     .unwrap_or_default();
                 let mut installed = Vec::new();
+                let mut provider_errors: Vec<String> = Vec::new();
                 if settings.enable_winget {
                     let wg = WingetProvider;
                     if wg.is_available().await {
-                        installed.extend(wg.list_installed().await.unwrap_or_default());
+                        match wg.list_installed().await {
+                            Ok(list) => installed.extend(list),
+                            Err(err) => provider_errors
+                                .push(format!("WinGet export scan failed: {}", concise_error(&err))),
+                        }
                     }
                 }
                 if settings.enable_scoop {
                     let scoop = ScoopProvider::new();
                     if scoop.is_available().await {
-                        installed.extend(scoop.list_installed().await.unwrap_or_default());
+                        match scoop.list_installed().await {
+                            Ok(list) => installed.extend(list),
+                            Err(err) => provider_errors
+                                .push(format!("Scoop export scan failed: {}", concise_error(&err))),
+                        }
                     }
                 }
                 if settings.enable_chocolatey {
                     let choco = ChocoProvider::new();
                     if choco.is_available().await {
-                        installed.extend(choco.list_installed().await.unwrap_or_default());
+                        match choco.list_installed().await {
+                            Ok(list) => installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "Chocolatey export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
                     }
+                }
+                for warn in &provider_errors {
+                    eprintln!("[altair warn] {warn}");
+                }
+                if installed.is_empty() && !provider_errors.is_empty() && reg.is_empty() {
+                    eprintln!("Export aborted because enabled package providers failed.");
+                    return 1;
                 }
                 let merged = merge_installed_inventory(installed, Vec::new(), reg, &[]);
                 let content = match format {
@@ -580,7 +608,7 @@ async fn query_all_enabled_updates(
 ) -> anyhow::Result<Vec<PackageUpdateInfo>> {
     let mut updates = Vec::new();
     let mut any_available = false;
-    let mut last_err: Option<anyhow::Error> = None;
+    let mut errors: Vec<(String, anyhow::Error)> = Vec::new();
 
     if settings.enable_winget {
         let wg = WingetProvider;
@@ -588,7 +616,7 @@ async fn query_all_enabled_updates(
             any_available = true;
             match wg.list_updates().await {
                 Ok(list) => updates.extend(list),
-                Err(err) => last_err = Some(err),
+                Err(err) => errors.push(("WinGet".into(), err)),
             }
         }
     }
@@ -598,7 +626,7 @@ async fn query_all_enabled_updates(
             any_available = true;
             match scoop.list_updates().await {
                 Ok(list) => updates.extend(list),
-                Err(err) => last_err = Some(err),
+                Err(err) => errors.push(("Scoop".into(), err)),
             }
         }
     }
@@ -608,7 +636,7 @@ async fn query_all_enabled_updates(
             any_available = true;
             match choco.list_updates().await {
                 Ok(list) => updates.extend(list),
-                Err(err) => last_err = Some(err),
+                Err(err) => errors.push(("Chocolatey".into(), err)),
             }
         }
     }
@@ -619,10 +647,16 @@ async fn query_all_enabled_updates(
         )
         .into());
     }
-    if updates.is_empty()
-        && let Some(err) = last_err
-    {
-        return Err(err);
+    if !errors.is_empty() {
+        for (name, err) in &errors {
+            eprintln!(
+                "[altair warn] {name} update check failed: {}",
+                concise_error(err)
+            );
+        }
+        if updates.is_empty() {
+            return Err(errors.remove(0).1);
+        }
     }
     Ok(updates)
 }

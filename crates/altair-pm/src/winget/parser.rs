@@ -1,0 +1,1001 @@
+use super::{WingetSearchHit, WingetShowMetadata};
+use crate::process::CREATE_NO_WINDOW;
+use crate::provider::{PackageUpdateInfo, ProgressEvent};
+use altair_core::{InstalledApp, PackageSourceKind};
+use anyhow::{Context, Result, anyhow};
+use std::process::Stdio;
+use tokio::process::Command;
+use tokio::sync::mpsc;
+
+/// Parses `winget list` table output, returning an error if table dividers have unrecognizable headers.
+pub fn try_parse_winget_list_table(output: &str) -> Result<Vec<InstalledApp>> {
+    let rows = parse_fixed_width_table_checked(output)?;
+    Ok(rows_to_installed_apps(rows))
+}
+
+/// Parses `winget list` fixed-width ASCII table output into `InstalledApp` records.
+pub fn parse_winget_list_table(output: &str) -> Vec<InstalledApp> {
+    parse_fixed_width_table_checked(output)
+        .map(rows_to_installed_apps)
+        .unwrap_or_default()
+}
+
+fn rows_to_installed_apps(rows: Vec<ParsedRow>) -> Vec<InstalledApp> {
+    let mut apps = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row.id.trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let source = if row.source.eq_ignore_ascii_case("winget") || !id.contains('\\') {
+            PackageSourceKind::Winget
+        } else {
+            PackageSourceKind::Unknown
+        };
+        let winget_id = if source == PackageSourceKind::Winget && id.contains('.') {
+            Some(id.clone())
+        } else {
+            None
+        };
+        let publisher = id.split('.').next().unwrap_or("").to_string();
+
+        apps.push(InstalledApp {
+            id,
+            name: row.name,
+            publisher,
+            installed_version: row.version,
+            available_version: if row.available.is_empty() {
+                None
+            } else {
+                Some(row.available)
+            },
+            source,
+            winget_id,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        });
+    }
+    apps
+}
+
+/// Parses `winget upgrade` table output, returning an error if table dividers have unrecognizable headers.
+pub fn try_parse_winget_upgrade_table(output: &str) -> Result<Vec<PackageUpdateInfo>> {
+    let rows = parse_fixed_width_table_checked(output)?;
+    Ok(rows_to_updates(rows))
+}
+
+/// Parses `winget upgrade` fixed-width ASCII table output into `PackageUpdateInfo` items.
+pub fn parse_winget_upgrade_table(output: &str) -> Vec<PackageUpdateInfo> {
+    parse_fixed_width_table_checked(output)
+        .map(rows_to_updates)
+        .unwrap_or_default()
+}
+
+fn rows_to_updates(rows: Vec<ParsedRow>) -> Vec<PackageUpdateInfo> {
+    rows.into_iter()
+        .filter(|r| !r.id.is_empty() && !r.available.is_empty())
+        .map(|r| PackageUpdateInfo {
+            package_id: r.id,
+            name: r.name,
+            current_version: r.version,
+            available_version: r.available,
+            source: PackageSourceKind::Winget,
+        })
+        .collect()
+}
+
+/// Parses `winget search` output into `WingetSearchHit` items, prioritizing `winget` source.
+pub fn parse_winget_search_table(output: &str) -> Vec<WingetSearchHit> {
+    let mut hits: Vec<WingetSearchHit> = parse_fixed_width_table(output)
+        .into_iter()
+        .filter(|r| !r.id.is_empty())
+        .map(|r| WingetSearchHit {
+            id: r.id,
+            name: r.name,
+            version: r.version,
+            match_hint: r.available,
+            source: if r.source.is_empty() {
+                "winget".to_string()
+            } else {
+                r.source
+            },
+        })
+        .collect();
+    hits.sort_by_key(|h| {
+        if h.source.eq_ignore_ascii_case("winget") {
+            0
+        } else {
+            1
+        }
+    });
+    hits
+}
+
+struct ParsedRow {
+    name: String,
+    id: String,
+    version: String,
+    available: String,
+    source: String,
+}
+
+/// Reads bytes up to the next `\r` or `\n` so WinGet progress updates stream immediately without waiting for `\n`.
+pub(super) async fn read_cr_or_lf_chunk<'a, R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &'a mut Vec<u8>,
+) -> std::io::Result<Option<&'a [u8]>> {
+    use tokio::io::AsyncBufReadExt;
+    buf.clear();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return if buf.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(buf.as_slice()))
+            };
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n' || b == b'\r') {
+            buf.extend_from_slice(&available[..pos]);
+            reader.consume(pos + 1);
+            return Ok(Some(buf.as_slice()));
+        }
+        let len = available.len();
+        buf.extend_from_slice(available);
+        reader.consume(len);
+        if buf.len() >= 16 * 1024 {
+            return Ok(Some(buf.as_slice()));
+        }
+    }
+}
+
+struct TableCols {
+    id_col: usize,
+    ver_col: usize,
+    avail_col: Option<usize>,
+    source_col: Option<usize>,
+}
+
+const ID_HEADERS: &[&str] = &[
+    "id",
+    "identificador",
+    "identyfikator",
+    "identifiant",
+    "идентификатор",
+    "ид",
+    "識別子",
+    "标识符",
+];
+
+const VERSION_HEADERS: &[&str] = &[
+    "version",
+    "versión",
+    "versão",
+    "versione",
+    "verze",
+    "versie",
+    "wersja",
+    "версия",
+    "versiyon",
+    "バージョン",
+    "版本",
+    "버전",
+];
+
+const AVAILABLE_HEADERS: &[&str] = &[
+    "available",
+    "disponible",
+    "disponível",
+    "disponibile",
+    "verfügbar",
+    "dostępne",
+    "beschikbaar",
+    "tillgänglig",
+    "tilgjengelig",
+    "tilgængelig",
+    "k dispozicii",
+    "доступно",
+    "kullanılabilir",
+    "利用可能",
+    "可用",
+    "사용 가능",
+];
+
+const MATCH_HEADERS: &[&str] = &[
+    "match",
+    "coincidencia",
+    "correspondance",
+    "correspondência",
+    "übereinstimmung",
+    "dopasowanie",
+    "соответствие",
+    "一致",
+    "匹配",
+];
+
+const SOURCE_HEADERS: &[&str] = &[
+    "source",
+    "origen",
+    "origem",
+    "quelle",
+    "origine",
+    "fonte",
+    "bron",
+    "źródło",
+    "zdroj",
+    "källa",
+    "kilde",
+    "lähde",
+    "источник",
+    "kaynak",
+    "ソース",
+    "源",
+    "원본",
+];
+
+fn is_divider_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() >= 10 && trimmed.chars().all(|c| c == '-')
+}
+
+/// Finds the first matching header token and returns its **character offset** in `header`.
+fn find_header_char_offset(header: &str, candidates: &[&str]) -> Option<usize> {
+    let header_chars: Vec<(usize, char)> = header.char_indices().collect();
+    let lower_header = header.to_lowercase();
+
+    for cand in candidates {
+        let mut search_from = 0;
+        while let Some(rel) = lower_header[search_from..].find(cand) {
+            let byte_pos = search_from + rel;
+            let char_pos = header[..byte_pos].chars().count();
+            let cand_chars = cand.chars().count();
+            let before_ok = char_pos == 0 || header_chars[char_pos - 1].1.is_whitespace();
+            let after_idx = char_pos + cand_chars;
+            let after_ok =
+                after_idx >= header_chars.len() || header_chars[after_idx].1.is_whitespace();
+            if before_ok && after_ok {
+                return Some(char_pos);
+            }
+            let step = header[byte_pos..].chars().next().map_or(1, char::len_utf8);
+            search_from = byte_pos + step;
+        }
+    }
+    None
+}
+
+/// Splits a header line into whitespace-delimited column start char positions (joining single-space multi-word headers like `Pin type`).
+fn header_token_starts(header: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut prev_spaces = 2usize;
+    let mut in_word = false;
+    for (ci, ch) in header.chars().enumerate() {
+        if ch.is_whitespace() {
+            if in_word {
+                in_word = false;
+                prev_spaces = 1;
+            } else {
+                prev_spaces += 1;
+            }
+        } else {
+            if !in_word && (starts.is_empty() || prev_spaces >= 2) {
+                starts.push(ci);
+            }
+            in_word = true;
+            prev_spaces = 0;
+        }
+    }
+    if starts.len() < 3 {
+        // Fallback if WinGet narrowed padding to single spaces between short columns.
+        starts.clear();
+        let mut was_ws = true;
+        for (ci, ch) in header.chars().enumerate() {
+            if !ch.is_whitespace() && was_ws {
+                starts.push(ci);
+            }
+            was_ws = ch.is_whitespace();
+        }
+    }
+    starts
+}
+
+fn resolve_table_cols(header: &str, data_sample: &[&str]) -> Option<TableCols> {
+    if let (Some(id_col), Some(ver_col)) = (
+        find_header_char_offset(header, ID_HEADERS),
+        find_header_char_offset(header, VERSION_HEADERS),
+    ) && id_col < ver_col
+    {
+        let avail_col = find_header_char_offset(header, AVAILABLE_HEADERS)
+            .or_else(|| find_header_char_offset(header, MATCH_HEADERS))
+            .filter(|&c| c > ver_col);
+        let source_col = find_header_char_offset(header, SOURCE_HEADERS)
+            .filter(|&c| c > avail_col.unwrap_or(ver_col));
+        return Some(TableCols {
+            id_col,
+            ver_col,
+            avail_col,
+            source_col,
+        });
+    }
+
+    // Universal header-agnostic fallback for any unlisted Windows display language.
+    let mut starts = header_token_starts(header);
+    if starts.len() < 3 {
+        return None;
+    }
+    // Check if column 1 actually holds package-ID-like values (Publisher.App, ARP\..., MSIX\...) on data rows.
+    let col1 = starts[1];
+    let col2 = starts[2];
+    let looks_like_winget_table = data_sample.iter().any(|row| {
+        let cell = slice_cols(row, col1, col2);
+        !cell.is_empty() && (cell.contains('.') || cell.contains('\\'))
+    });
+    if !looks_like_winget_table {
+        return None;
+    }
+    starts.truncate(5);
+    match starts.len() {
+        3 => Some(TableCols {
+            id_col: starts[1],
+            ver_col: starts[2],
+            avail_col: None,
+            source_col: None,
+        }),
+        4 => Some(TableCols {
+            id_col: starts[1],
+            ver_col: starts[2],
+            avail_col: None,
+            source_col: Some(starts[3]),
+        }),
+        _ => Some(TableCols {
+            id_col: starts[1],
+            ver_col: starts[2],
+            avail_col: Some(starts[3]),
+            source_col: Some(starts[4]),
+        }),
+    }
+}
+
+fn parse_fixed_width_table_checked(output: &str) -> Result<Vec<ParsedRow>> {
+    let lines: Vec<String> = output
+        .lines()
+        .map(|l| {
+            // WinGet prefixes spinner updates with \r on the header line
+            l.rsplit('\r')
+                .next()
+                .unwrap_or(l)
+                .trim_start_matches('\u{feff}')
+                .to_string()
+        })
+        .collect();
+
+    let sep_indices: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, line)| (idx > 0 && is_divider_line(line)).then_some(idx))
+        .collect();
+
+    if sep_indices.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut results = Vec::new();
+    let mut parsed_any_header = false;
+    for (block_i, &sep_idx) in sep_indices.iter().enumerate() {
+        let header = &lines[sep_idx - 1];
+        let block_end = sep_indices
+            .get(block_i + 1)
+            .map(|&next_sep| next_sep.saturating_sub(1))
+            .unwrap_or(lines.len());
+        let data_slice: Vec<&str> = lines[sep_idx + 1..block_end]
+            .iter()
+            .map(String::as_str)
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let Some(cols) = resolve_table_cols(header, &data_slice) else {
+            continue;
+        };
+        parsed_any_header = true;
+
+        for line in &lines[sep_idx + 1..block_end] {
+            let trimmed = line.trim();
+            if trimmed.is_empty()
+                || trimmed.ends_with("upgrades available.")
+                || trimmed.ends_with("upgrade available.")
+                || trimmed.starts_with("The following packages")
+            {
+                break;
+            }
+            let name = slice_cols(line, 0, cols.id_col);
+            let id = slice_cols(line, cols.id_col, cols.ver_col);
+            let (version, available, source) = match (cols.avail_col, cols.source_col) {
+                (Some(av), Some(src)) => (
+                    slice_cols(line, cols.ver_col, av),
+                    slice_cols(line, av, src),
+                    slice_cols(line, src, usize::MAX),
+                ),
+                (Some(av), None) => (
+                    slice_cols(line, cols.ver_col, av),
+                    slice_cols(line, av, usize::MAX),
+                    String::new(),
+                ),
+                (None, Some(src)) => (
+                    slice_cols(line, cols.ver_col, src),
+                    String::new(),
+                    slice_cols(line, src, usize::MAX),
+                ),
+                (None, None) => (
+                    slice_cols(line, cols.ver_col, usize::MAX),
+                    String::new(),
+                    String::new(),
+                ),
+            };
+            // Localized footer/summary lines ("3 actualizaciones disponibles.", prose notices) lack Version/Available/Source columns.
+            if (id.is_empty() && name.is_empty())
+                || (version.is_empty() && available.is_empty() && source.is_empty())
+            {
+                continue;
+            }
+            results.push(ParsedRow {
+                name,
+                id,
+                version,
+                available,
+                source,
+            });
+        }
+    }
+
+    if !parsed_any_header {
+        return Err(anyhow!(
+            "Unrecognized WinGet table header format across {} divider block(s)",
+            sep_indices.len()
+        ));
+    }
+    Ok(results)
+}
+
+fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
+    parse_fixed_width_table_checked(output).unwrap_or_default()
+}
+
+fn slice_cols(line: &str, start_col: usize, end_col: usize) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    if start_col >= chars.len() {
+        return String::new();
+    }
+    let end = end_col.min(chars.len());
+    if start_col >= end {
+        return String::new();
+    }
+    chars[start_col..end]
+        .iter()
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Classifies a WinGet output line into a progress status label.
+/// Checks `"uninstall"` tokens before `"install"` so `"uninstalling"` is never misclassified.
+pub fn classify_winget_status(line: &str) -> Option<&'static str> {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("starting package uninstall") || lower.contains("uninstalling") {
+        Some("Uninstalling...")
+    } else if lower.contains("downloading") || lower.contains("found ") {
+        Some("Downloading...")
+    } else if lower.contains("starting package install")
+        || lower.contains("installing")
+        || lower.contains("extracting")
+    {
+        Some("Installing...")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn is_winget_failure_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("failed with exit code")
+        || lower.contains("install technology is different")
+        || lower.contains("no applicable upgrade")
+        || lower.contains("no applicable installer")
+        || lower.contains("hash does not match")
+        || lower.contains("requires administrator")
+        || lower.contains("must be run as administrator")
+        || lower.contains("installer failed")
+        || lower.contains("uninstall failed")
+        || lower.contains("does not support upgrading")
+        || lower.contains("upgrade is not supported")
+        || lower.contains("0x80072ee2")
+        || lower.contains("0x80072ee7")
+        || lower.contains("0x80072efd")
+        || lower.contains("0x8a15000f")
+        || lower.contains("0x8a150010")
+        || lower.contains("0x8a150011")
+        || lower.contains("0x8a150014")
+        || lower.contains("0x8a15002b")
+        || lower.contains("0x8a150114")
+}
+
+pub(crate) fn extract_installer_log_path(line: &str) -> Option<&str> {
+    line.strip_prefix("Installer log is available at:")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+}
+
+/// Reads an MSI / WinGet diagnostic log file (UTF-8 or UTF-16LE) and extracts the root cause line.
+pub fn read_msi_failure_detail(log_path: &str) -> Option<String> {
+    let bytes = std::fs::read(log_path).ok()?;
+    let text = if bytes.starts_with(&[0xFF, 0xFE]) {
+        let (pairs, _) = bytes[2..].as_chunks::<2>();
+        let u16s: Vec<u16> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        String::from_utf16_lossy(&u16s)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("already installed for everyone") || lower.contains("allusers=1") {
+            let clean = trimmed
+                .split_once("-- ")
+                .map(|(_, rhs)| rhs.trim())
+                .unwrap_or(trimmed);
+            return Some(clean.to_string());
+        }
+    }
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some((_, msg)) = trimmed.split_once("-- ") {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("error")
+                || lower.contains("another version")
+                || lower.contains("cannot ")
+                || lower.contains("failed")
+            {
+                return Some(msg.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Maps common WinGet HRESULT / exit codes into plain-English recovery advice.
+pub fn winget_hresult_hint(code: i32, hint: Option<&str>) -> Option<&'static str> {
+    let hex_code = format!("0x{:08x}", code as u32);
+    let combined = format!("{} {hex_code}", hint.unwrap_or("").to_ascii_lowercase());
+    if combined.contains("0x80072ee2")
+        || combined.contains("0x80072ee7")
+        || combined.contains("0x80072efd")
+    {
+        Some(
+            "network timeout or DNS failure reaching upstream CDN — check your internet connection / proxy and Retry.",
+        )
+    } else if combined.contains("0x8a15000f") {
+        Some("no compatible installer found for your Windows architecture or OS version.")
+    } else if combined.contains("0x8a150010") || combined.contains("no applicable installer") {
+        Some(
+            "no applicable installer matched the requested scope/architecture (package may require Machine scope or Administrator privileges).",
+        )
+    } else if combined.contains("0x8a150011") {
+        Some(
+            "installer SHA-256 hash mismatch — the vendor may have updated the download; retry shortly.",
+        )
+    } else if combined.contains("0x8a150014") {
+        Some("WinGet could not find a matching installer/uninstaller or matched multiple packages.")
+    } else if combined.contains("0x8a15002b") {
+        Some("package is already installed at the target version.")
+    } else if combined.contains("0x8a150114") {
+        Some(
+            "this installer does not support WinGet in-place upgrades (`UpgradeBehavior: deny`, 0x8A150114) — use Clean Upgrade (or for Chocolatey, run `choco upgrade chocolatey` from Settings → Dependencies and Pin/Ignore it).",
+        )
+    } else {
+        None
+    }
+}
+
+/// Returns `true` when WinGet failed because no installer matched the requested scope (e.g.
+/// passing `--scope user` to a package such as `Ray-lea.Argus` that only publishes a Machine
+/// or default-scope installer).
+pub fn is_winget_scope_mismatch_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("no applicable installer")
+        || lower.contains("0x8a150010")
+        || lower.contains("-1978335216")
+        || (lower.contains("0x8a150014") && !lower.contains("no package found"))
+}
+
+/// Returns `true` when WinGet could not locate the requested package ID upstream.
+pub fn is_winget_package_missing_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("no package found")
+        || (lower.contains("0x8a150014") && !lower.contains("applicable installer"))
+        || lower.contains("-1978335212")
+}
+
+/// Returns `true` when `Chocolatey.Chocolatey` failed under WinGet with `0x8A150114` (`-1978334956`)
+/// or an unsupported-upgrade error where `choco upgrade chocolatey` / WinGet Ignore is safer than uninstalling.
+pub fn is_chocolatey_winget_conflict(err: Option<&str>, package_id: &str) -> bool {
+    if !package_id.eq_ignore_ascii_case("chocolatey.chocolatey") {
+        return false;
+    }
+    let Some(raw) = err else {
+        return false;
+    };
+    let lower = raw.to_ascii_lowercase();
+    lower.contains("0x8a150114")
+        || lower.contains("-1978334956")
+        || lower.contains("does not support upgrading")
+        || lower.contains("upgrade is not supported")
+}
+
+/// Returns `true` when an upgrade failed for a recoverable installer-mismatch / deny error
+/// (`install technology is different` or `0x8A150114` on non-Chocolatey packages) where Clean Upgrade
+/// (`winget uninstall` + `winget install`, preserving `%AppData%`) applies cleanly.
+pub fn is_clean_upgrade_error(err: Option<&str>, package_id: &str) -> bool {
+    let Some(raw) = err else {
+        return false;
+    };
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("install technology is different") {
+        return true;
+    }
+    if package_id.eq_ignore_ascii_case("chocolatey.chocolatey") {
+        // Never silently uninstall Chocolatey.Chocolatey MSI cleanly; users should upgrade via
+        // `choco upgrade chocolatey` and Pin/Ignore the WinGet entry.
+        return false;
+    }
+    lower.contains("0x8a150114")
+        || lower.contains("-1978334956")
+        || lower.contains("does not support upgrading")
+        || lower.contains("upgrade is not supported")
+}
+
+/// Formats a captured failure line, optional MSI log detail, and exit code into an actionable message.
+pub fn format_winget_error_message(
+    code: i32,
+    hint: Option<&str>,
+    msi_detail: Option<&str>,
+) -> String {
+    let Some(msg) = hint else {
+        if let Some(advice) = winget_hresult_hint(code, None) {
+            return format!("winget exited with code 0x{:08X}: {advice}", code as u32);
+        }
+        return match msi_detail {
+            Some(detail) => format!("winget exited with code {code}: {detail}"),
+            None => format!("winget exited with code {code}"),
+        };
+    };
+    let lower = msg.to_ascii_lowercase();
+    if let Some(detail) = msi_detail {
+        let detail_lower = detail.to_ascii_lowercase();
+        if detail_lower.contains("already installed for everyone")
+            || detail_lower.contains("allusers=1")
+        {
+            return format!(
+                "{msg} ({detail}) — click Retry as Admin to upgrade in Machine Scope (ALLUSERS=1)."
+            );
+        }
+        return format!("{msg} ({detail})");
+    }
+    if lower.contains("1603") {
+        format!("{msg} — close the running app or click Retry as Admin.")
+    } else if lower.contains("install technology is different") {
+        format!("{msg} — click Clean Upgrade to replace the older installer format automatically.")
+    } else if let Some(advice) = winget_hresult_hint(code, Some(msg)) {
+        format!("{msg} — {advice}")
+    } else {
+        format!("{msg} (exit code {code})")
+    }
+}
+
+/// Formats a non-zero WinGet exit status alongside its captured failure reason & remediation hint.
+pub fn format_winget_error(
+    status: std::process::ExitStatus,
+    out_hint: Option<String>,
+    err_hint: Option<String>,
+    msi_detail: Option<&str>,
+) -> String {
+    let code = status.code().unwrap_or(-1);
+    let detail = out_hint.or(err_hint);
+    format_winget_error_message(code, detail.as_deref(), msi_detail)
+}
+
+pub(crate) fn is_spinner_noise(line: &str) -> bool {
+    matches!(line, "-" | "\\" | "|" | "/")
+        || line
+            .chars()
+            .all(|c| matches!(c, '█' | '▒' | '░' | ' ' | '-'))
+}
+
+pub(crate) fn extract_percentage(line: &str) -> Option<f32> {
+    let pct_pos = line.find('%')?;
+    let prefix = &line[..pct_pos];
+    let digits: String = prefix
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    digits.parse::<f32>().ok().map(|v| v.clamp(0.0, 100.0))
+}
+
+/// Estimates download percentage from WinGet lines like `12.4 MB / 42.5 MB`.
+pub(crate) fn extract_mb_ratio(line: &str) -> Option<f32> {
+    let slash_pos = line.find('/')?;
+    let left = line[..slash_pos].trim();
+    let right = line[slash_pos + 1..].trim();
+    let cur = parse_size_mb(left)?;
+    let total = parse_size_mb(right)?;
+    if total <= 0.0 {
+        return None;
+    }
+    Some(((cur / total) * 75.0).clamp(1.0, 75.0))
+}
+
+/// Extracts downloaded megabytes from WinGet progress lines like `12.4 MB / 42.5 MB`.
+pub fn extract_mb_downloaded(line: &str) -> Option<f32> {
+    let slash_pos = line.find('/')?;
+    let left = line[..slash_pos].trim();
+    parse_size_mb(left)
+}
+
+/// Entry returned by `winget pin list`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WingetPinEntry {
+    pub id: String,
+    pub version: String,
+    pub pin_type: String,
+}
+
+/// Parses `winget pin list` fixed-width table output.
+pub fn parse_winget_pin_table(output: &str) -> Vec<WingetPinEntry> {
+    parse_fixed_width_table(output)
+        .into_iter()
+        .filter(|r| !r.id.is_empty())
+        .map(|r| WingetPinEntry {
+            id: r.id,
+            version: r.version,
+            pin_type: r.available,
+        })
+        .collect()
+}
+
+/// Parses `winget show --id <id> --versions` output into ordered version strings.
+pub fn parse_winget_versions_table(raw: &str) -> Vec<String> {
+    let mut versions = Vec::new();
+    let mut after_sep = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().all(|c| c == '-') && trimmed.len() >= 4 {
+            after_sep = true;
+            continue;
+        }
+        if after_sep {
+            let ver = trimmed.split_whitespace().next().unwrap_or("");
+            if !ver.is_empty() && !versions.contains(&ver.to_string()) {
+                versions.push(ver.to_string());
+            }
+        }
+    }
+    versions
+}
+
+/// Executes an optional PowerShell hook command before or after package installation.
+pub async fn run_install_hook(
+    script: &str,
+    app_name: &str,
+    package_id: &str,
+    phase: &str,
+    prefer_pwsh7: bool,
+    tx: &mpsc::Sender<ProgressEvent>,
+) -> Result<()> {
+    let trimmed = script.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let _ = tx
+        .send(ProgressEvent::LogLine(format!(
+            "[hook:{phase}] > {trimmed}"
+        )))
+        .await;
+
+    let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
+    let mut cmd = Command::new(ps_exe);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", trimmed])
+        .env("ALTAIR_APP_NAME", app_name)
+        .env("ALTAIR_PACKAGE_ID", package_id)
+        .env("ALTAIR_HOOK_PHASE", phase)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = cmd
+        .output()
+        .await
+        .context("Failed to execute install hook")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let _ = tx
+            .send(ProgressEvent::LogLine(format!("[hook:{phase}] {line}")))
+            .await;
+    }
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow!(
+            "{phase}-install hook exited with {}: {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+fn parse_size_mb(segment: &str) -> Option<f32> {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    if tokens.len() < 2 {
+        return None;
+    }
+    let val: f32 = tokens[tokens.len() - 2].replace(',', ".").parse().ok()?;
+    let unit = tokens[tokens.len() - 1].to_ascii_lowercase();
+    match unit.as_str() {
+        "kb" | "kib" => Some(val / 1024.0),
+        "mb" | "mib" => Some(val),
+        "gb" | "gib" => Some(val * 1024.0),
+        _ => None,
+    }
+}
+
+/// Extracts a normalized HTTP/HTTPS hostname (`example.com`) from a URL string.
+pub fn extract_url_host(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    let after_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()?
+        .rsplit('@')
+        .next()?
+        .trim();
+    let host = if authority.starts_with('[') {
+        authority.split(']').next()?.trim_start_matches('[')
+    } else {
+        authority.split(':').next()?
+    };
+    let normalized = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if normalized.is_empty() || (!normalized.contains('.') && normalized != "localhost") {
+        return None;
+    }
+    Some(normalized)
+}
+
+/// Extracts `owner/repo` from any GitHub URL if present.
+pub fn extract_github_owner_repo(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    let idx = trimmed.to_ascii_lowercase().find("github.com/")?;
+    let rest = &trimmed[idx + "github.com/".len()..];
+    let mut segs = rest.split(['/', '?', '#']).filter(|s| !s.is_empty());
+    let owner = segs.next()?;
+    let repo = segs.next()?;
+    if matches!(
+        owner.to_ascii_lowercase().as_str(),
+        "orgs" | "topics" | "collections" | "features" | "sponsors" | "settings" | "explore"
+    ) {
+        return None;
+    }
+    let clean_repo = repo.strip_suffix(".git").unwrap_or(repo);
+    if owner.is_empty() || clean_repo.is_empty() {
+        return None;
+    }
+    Some(format!("{owner}/{clean_repo}"))
+}
+
+/// Parses structured description, homepage, publisher, GitHub repo, and SHA-256 from `winget show` output.
+pub fn parse_winget_show_metadata(show_output: &str) -> WingetShowMetadata {
+    let mut meta = WingetShowMetadata {
+        sha256: crate::github::parse_winget_installer_sha256(show_output),
+        ..Default::default()
+    };
+    let mut in_description_block = false;
+    let mut desc_lines: Vec<String> = Vec::new();
+    let mut candidate_github_urls: Vec<String> = Vec::new();
+
+    for raw_line in show_output.lines() {
+        let trimmed = raw_line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let is_indented = raw_line.starts_with("  ") || raw_line.starts_with('\t');
+
+        if in_description_block {
+            let starts_new_field = !is_indented
+                && trimmed.split_once(':').is_some_and(|(k, _)| {
+                    !k.is_empty()
+                        && k.len() <= 32
+                        && k.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
+                });
+            if !starts_new_field {
+                if !trimmed.is_empty() {
+                    desc_lines.push(trimmed.to_string());
+                } else if !desc_lines.is_empty() {
+                    desc_lines.push(String::new());
+                }
+                continue;
+            }
+            in_description_block = false;
+        }
+
+        if let Some((key_raw, val_raw)) = trimmed.split_once(':') {
+            let key = key_raw.trim().to_ascii_lowercase();
+            let val = val_raw.trim();
+            match key.as_str() {
+                "description" => {
+                    if !val.is_empty() {
+                        desc_lines.push(val.to_string());
+                    }
+                    in_description_block = true;
+                }
+                "short description" | "shortdescription" if !val.is_empty() => {
+                    meta.short_description = Some(val.to_string());
+                }
+                "publisher" if !val.is_empty() => {
+                    meta.publisher = Some(val.to_string());
+                }
+                "homepage" if extract_url_host(val).is_some() => {
+                    meta.homepage = Some(val.to_string());
+                    candidate_github_urls.push(val.to_string());
+                }
+                "package url" | "publisher url" | "publisher support url" | "release notes url"
+                    if extract_url_host(val).is_some() =>
+                {
+                    candidate_github_urls.push(val.to_string());
+                }
+                _ => {}
+            }
+        } else if lower.contains("github.com/") {
+            candidate_github_urls.push(trimmed.to_string());
+        }
+    }
+
+    if !desc_lines.is_empty() {
+        let joined = desc_lines.join("\n").trim().to_string();
+        if !joined.is_empty() {
+            meta.description = Some(joined);
+        }
+    }
+    meta.github_repo = candidate_github_urls
+        .into_iter()
+        .find_map(|u| extract_github_owner_repo(&u));
+    meta
+}
+
+/// Extracts `Installer Url:` from `winget show --id ...` output when present.
+pub fn parse_winget_installer_url(show_output: &str) -> Option<String> {
+    for line in show_output.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some((_, val)) = trimmed.split_once(':')
+            && (lower.starts_with("installer url:") || lower.starts_with("installerurl:"))
+        {
+            let clean = val.trim();
+            if extract_url_host(clean).is_some() {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
+}

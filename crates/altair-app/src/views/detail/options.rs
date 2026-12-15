@@ -62,13 +62,15 @@ pub(super) fn render_detail_options_panel(
         .map(|(src, id)| (src, id.to_string()))
         .collect();
 
+    let github_asset_hints = app.sources.github_asset_hints();
     let resolved_github_asset = (effective_source == PackageSourceKind::GitHub)
         .then(|| {
             state.release_notes.get(&app.slug).and_then(|rel| {
-                altair_pm::pick_windows_asset_with_options(
+                altair_pm::pick_windows_asset_with_hints(
                     rel,
                     effective_arch,
                     cur_opts.prefer_portable,
+                    github_asset_hints.as_ref(),
                 )
                 .map(|asset| {
                     (

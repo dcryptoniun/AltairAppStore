@@ -43,7 +43,10 @@ try {
     $DistAbs = Join-Path $RepoRoot $OutputDir
     $StageDir = Join-Path $DistAbs "altair-portable-win64"
     New-Item -ItemType Directory -Force -Path $DistAbs | Out-Null
-    New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+    if (Test-Path $StageDir) {
+        Remove-Item -Path $StageDir -Recurse -Force -ErrorAction Stop
+    }
+    New-Item -ItemType Directory -Force -Path $StageDir -ErrorAction Stop | Out-Null
 
     $PortableName = "altair-$Tag-windows-x64-portable.zip"
     $SetupBaseName = "altair-$Tag-windows-x64-setup"

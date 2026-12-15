@@ -94,6 +94,9 @@ impl CatalogDb {
                 scoop_id TEXT,
                 choco_id TEXT,
                 github_repo TEXT,
+                github_setup_asset TEXT,
+                github_portable_asset TEXT,
+                github_arm64_asset TEXT,
                 portable_available INTEGER NOT NULL DEFAULT 0,
                 icon_path TEXT,
                 screenshots_json TEXT NOT NULL DEFAULT '[]',
@@ -130,6 +133,19 @@ impl CatalogDb {
             );
             "#,
         )?;
+        for col in [
+            "github_setup_asset",
+            "github_portable_asset",
+            "github_arm64_asset",
+        ] {
+            let alter = format!("ALTER TABLE apps ADD COLUMN {col} TEXT");
+            if let Err(err) = self.conn.execute(&alter, []) {
+                let msg = err.to_string();
+                if !msg.contains("duplicate column name") {
+                    return Err(err.into());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -160,15 +176,17 @@ impl CatalogDb {
                     categories_json, tags_json, badges_json,
                     license, homepage, repository, version, size_mb, installer_type,
                     self_updating, no_admin_required,
-                    winget_id, scoop_id, choco_id, github_repo, portable_available,
+                    winget_id, scoop_id, choco_id, github_repo,
+                    github_setup_asset, github_portable_asset, github_arm64_asset, portable_available,
                     icon_path, screenshots_json, is_curated, popularity_score, updated_at
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5,
                     ?6, ?7, ?8,
                     ?9, ?10, ?11, ?12, ?13, ?14,
                     ?15, ?16,
-                    ?17, ?18, ?19, ?20, ?21,
-                    ?22, ?23, ?24, ?25, ?26
+                    ?17, ?18, ?19, ?20,
+                    ?21, ?22, ?23, ?24,
+                    ?25, ?26, ?27, ?28, ?29
                 )
                 ON CONFLICT(slug) DO UPDATE SET
                     name = excluded.name,
@@ -190,6 +208,9 @@ impl CatalogDb {
                     scoop_id = excluded.scoop_id,
                     choco_id = excluded.choco_id,
                     github_repo = excluded.github_repo,
+                    github_setup_asset = excluded.github_setup_asset,
+                    github_portable_asset = excluded.github_portable_asset,
+                    github_arm64_asset = excluded.github_arm64_asset,
                     portable_available = excluded.portable_available,
                     icon_path = excluded.icon_path,
                     screenshots_json = excluded.screenshots_json,
@@ -231,6 +252,9 @@ impl CatalogDb {
                     app.sources.scoop,
                     app.sources.choco,
                     app.sources.github_repo,
+                    app.sources.github_setup_asset,
+                    app.sources.github_portable_asset,
+                    app.sources.github_arm64_asset,
                     app.sources.portable_available as i64,
                     app.media.icon,
                     screens_json,
@@ -381,7 +405,8 @@ impl CatalogDb {
                     a.categories_json, a.tags_json, a.badges_json,
                     a.license, a.homepage, a.repository, a.version, a.size_mb, a.installer_type,
                     a.self_updating, a.no_admin_required,
-                    a.winget_id, a.scoop_id, a.choco_id, a.github_repo, a.portable_available,
+                    a.winget_id, a.scoop_id, a.choco_id, a.github_repo,
+                    a.github_setup_asset, a.github_portable_asset, a.github_arm64_asset, a.portable_available,
                     a.icon_path, a.screenshots_json, a.is_curated, a.popularity_score, a.updated_at
              FROM apps a ",
         );
@@ -516,7 +541,8 @@ impl CatalogDb {
                     categories_json, tags_json, badges_json,
                     license, homepage, repository, version, size_mb, installer_type,
                     self_updating, no_admin_required,
-                    winget_id, scoop_id, choco_id, github_repo, portable_available,
+                    winget_id, scoop_id, choco_id, github_repo,
+                    github_setup_asset, github_portable_asset, github_arm64_asset, portable_available,
                     icon_path, screenshots_json, is_curated, popularity_score, updated_at
              FROM apps WHERE slug = ?1",
         )?;
@@ -530,7 +556,8 @@ impl CatalogDb {
                     categories_json, tags_json, badges_json,
                     license, homepage, repository, version, size_mb, installer_type,
                     self_updating, no_admin_required,
-                    winget_id, scoop_id, choco_id, github_repo, portable_available,
+                    winget_id, scoop_id, choco_id, github_repo,
+                    github_setup_asset, github_portable_asset, github_arm64_asset, portable_available,
                     icon_path, screenshots_json, is_curated, popularity_score, updated_at
              FROM apps WHERE lower(winget_id) = lower(?1) LIMIT 1",
         )?;
@@ -610,7 +637,7 @@ fn map_app_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogApp> {
     let cats_json: String = row.get(5)?;
     let tags_json: String = row.get(6)?;
     let badges_json: String = row.get(7)?;
-    let screens_json: String = row.get(22)?;
+    let screens_json: String = row.get(25)?;
 
     let categories: Vec<String> = serde_json::from_str(&cats_json).unwrap_or_default();
     let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
@@ -639,15 +666,18 @@ fn map_app_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogApp> {
             scoop: row.get(17)?,
             choco: row.get(18)?,
             github_repo: row.get(19)?,
-            portable_available: row.get::<_, i64>(20)? != 0,
+            github_setup_asset: row.get(20)?,
+            github_portable_asset: row.get(21)?,
+            github_arm64_asset: row.get(22)?,
+            portable_available: row.get::<_, i64>(23)? != 0,
         },
         media: AppMedia {
-            icon: row.get(21)?,
+            icon: row.get(24)?,
             screenshots,
         },
-        is_curated: row.get::<_, i64>(23)? != 0,
-        popularity_score: row.get::<_, i64>(24)?.max(0) as u32,
-        updated_at: row.get(25)?,
+        is_curated: row.get::<_, i64>(26)? != 0,
+        popularity_score: row.get::<_, i64>(27)?.max(0) as u32,
+        updated_at: row.get(28)?,
     })
 }
 

@@ -171,7 +171,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "altair-app"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "altair-catalog",
  "altair-core",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "altair-catalog"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "altair-core",
  "anyhow",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "altair-core"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "chrono",
  "directories",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "altair-pm"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "altair-core",
  "anyhow",

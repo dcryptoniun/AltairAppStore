@@ -34,9 +34,9 @@ use altair_core::{
     save_custom_pack,
 };
 use altair_pm::{
-    ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, InstallRequest, PackageManagerKind,
-    PackageProvider, ProgressEvent, ScoopProvider, SelfUpdateRelease, StartupAppEntry,
-    WingetProvider, concise_error,
+    ChocoProvider, ElevatedBatchEvent, ElevatedCommandSpec, ElevatedStartupOp, ElevatedStartupSpec,
+    InstallRequest, PackageManagerKind, PackageProvider, ProgressEvent, ScoopProvider,
+    SelfUpdateRelease, StartupAppEntry, WingetProvider, concise_error,
 };
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
@@ -81,6 +81,7 @@ pub struct AltairApp {
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
+    pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
@@ -405,6 +406,7 @@ impl AltairApp {
             catalog_url_input,
             audit_search_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
+            last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
@@ -437,8 +439,12 @@ impl AltairApp {
         );
         // Kick off background WinGet inventory, icon caching, dependency probe & schedulers
         altair_pm::set_tool_custom_paths(app.state.settings.tool_custom_paths.clone());
+        if let Some(warn) = app.state.settings_recovery_warning.clone() {
+            app.set_status_banner(warn, cx);
+        }
         app.sync_tray_status();
         app.refresh_installed_inventory_with_options(false, true, cx);
+        app.refresh_startup_apps_quiet(cx);
         app.refresh_pm_dependencies(cx);
         app.refresh_cli_path_status(cx);
         if app.state.is_effective_online() {
@@ -1115,6 +1121,127 @@ impl Render for AltairApp {
                                                         app.resolve_running_app_prompt(
                                                             true, true, cx,
                                                         );
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )),
+                )
+            })
+            // Startup Entry Delete Confirmation Modal
+            .when_some(self.state.confirm_delete_startup.clone(), |this, entry| {
+                let name = entry.name.clone();
+                let loc = entry.location.display_label().to_string();
+                let cmd = entry.command.clone();
+                let needs_uac = entry.requires_admin() && !altair_pm::is_running_elevated();
+                let is_folder = matches!(
+                    entry.location,
+                    altair_pm::StartupLocation::UserStartupFolder
+                        | altair_pm::StartupLocation::CommonStartupFolder
+                );
+                let v_cancel = view.clone();
+                let v_cancel_btn = view.clone();
+                let v_confirm = view.clone();
+                this.child(
+                    div()
+                        .id("startup-del-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x0000_00B8))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_6()
+                        .on_click(move |_, _, cx| {
+                            v_cancel.update(cx, |app, cx| {
+                                app.state.confirm_delete_startup = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(animate_pop_in(
+                            "startup-del-anim",
+                            self.state.effective_reduced_motion(),
+                            v_flex()
+                                .id("startup-del-card")
+                                .w(px(480.0))
+                                .max_w_full()
+                                .p_5()
+                                .gap_3()
+                                .rounded(px(14.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().danger.opacity(0.6))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(Icon::new(IconName::Trash).small())
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_bold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(format!("Remove Startup Entry '{name}'?")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(if is_folder {
+                                            format!(
+                                                "Moves shortcut from {loc} to the Windows Recycle Bin and clears StartupApproved state."
+                                            )
+                                        } else {
+                                            format!(
+                                                "Permanently removes this startup registration from {loc}. This only stops auto-start; the application itself stays installed."
+                                            )
+                                        }),
+                                )
+                                .when(needs_uac, |b| {
+                                    b.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().warning)
+                                            .child("Machine-scope item — Altair will prompt once for Administrator approval (UAC)."),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .p_2()
+                                        .rounded(px(8.0))
+                                        .bg(cx.theme().secondary)
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(cmd),
+                                )
+                                .child(
+                                    h_flex()
+                                        .justify_end()
+                                        .gap_2()
+                                        .pt_1()
+                                        .child(
+                                            Button::new("st-del-cancel")
+                                                .ghost()
+                                                .small()
+                                                .label("Cancel")
+                                                .on_click(move |_, _, cx| {
+                                                    v_cancel_btn.update(cx, |app, cx| {
+                                                        app.state.confirm_delete_startup = None;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("st-del-confirm")
+                                                .danger()
+                                                .small()
+                                                .icon(IconName::Trash)
+                                                .label("Remove Entry")
+                                                .on_click(move |_, _, cx| {
+                                                    v_confirm.update(cx, |app, cx| {
+                                                        app.confirm_delete_startup_entry(cx);
                                                     });
                                                 }),
                                         ),

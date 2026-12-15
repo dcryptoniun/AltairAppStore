@@ -1,0 +1,603 @@
+use super::super::*;
+use super::elevation::apply_progress_event_to_task;
+use super::workers::{
+    GitHubOpContext, StandardOpContext, run_github_package_op, run_standard_provider_op,
+};
+
+impl AltairApp {
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::app) fn enqueue_package_op(
+        &mut self,
+        app_slug: Option<String>,
+        app_name: String,
+        package_id: String,
+        source: PackageSourceKind,
+        kind: QueueTaskKind,
+        interactive: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_package_op_with_options(
+            app_slug,
+            app_name,
+            package_id,
+            source,
+            kind,
+            interactive,
+            PackageOpOptions::default(),
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::app) fn enqueue_package_op_with_options(
+        &mut self,
+        app_slug: Option<String>,
+        app_name: String,
+        package_id: String,
+        source: PackageSourceKind,
+        kind: QueueTaskKind,
+        interactive: bool,
+        opts: PackageOpOptions,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_package_op_inner(
+            app_slug,
+            app_name,
+            package_id,
+            source,
+            kind,
+            interactive,
+            opts,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::app) fn enqueue_package_op_inner(
+        &mut self,
+        app_slug: Option<String>,
+        app_name: String,
+        package_id: String,
+        source: PackageSourceKind,
+        kind: QueueTaskKind,
+        interactive: bool,
+        opts: PackageOpOptions,
+        cx: &mut Context<Self>,
+    ) {
+        let PackageOpOptions {
+            version,
+            override_location,
+            custom_args,
+            previous_version,
+            scope_override,
+            force_allusers,
+            clean_upgrade,
+            elevate,
+        } = opts;
+        if self.state.queue.iter().any(|q| {
+            q.status.is_active()
+                && q.kind == kind
+                && q.source == source
+                && q.package_id.eq_ignore_ascii_case(&package_id)
+        }) {
+            self.set_status_banner(
+                format!(
+                    "{} is already queued or running for {app_name}.",
+                    kind.label()
+                ),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+
+        let resolved_slug = app_slug.or_else(|| {
+            self.state
+                .curated_apps
+                .iter()
+                .find(|a| {
+                    [
+                        a.sources.winget.as_deref(),
+                        a.sources.scoop.as_deref(),
+                        a.sources.choco.as_deref(),
+                        a.sources.github_repo.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|id| {
+                        id.eq_ignore_ascii_case(&package_id)
+                            || id
+                                .rsplit('/')
+                                .next()
+                                .is_some_and(|bare| bare.eq_ignore_ascii_case(&package_id))
+                    })
+                })
+                .map(|a| a.slug.clone())
+        });
+
+        let catalog_app = resolved_slug
+            .as_deref()
+            .and_then(|s| self.resolve_catalog_app(s));
+        let inst_rec = self
+            .state
+            .find_installed_by_source_and_id(source, &package_id)
+            .or_else(|| {
+                catalog_app
+                    .as_ref()
+                    .and_then(|c| self.state.find_installed_for_app(c))
+            })
+            .or_else(|| self.state.find_installed_by_package_id(&package_id))
+            .cloned();
+
+        let leftover_publisher = inst_rec
+            .as_ref()
+            .map(|i| i.publisher.clone())
+            .or_else(|| catalog_app.as_ref().map(|c| c.publisher.clone()))
+            .unwrap_or_default();
+        let inst_uninstall_cmd = inst_rec.as_ref().and_then(|i| i.uninstall_command.clone());
+        let inst_install_loc = inst_rec.as_ref().and_then(|i| i.install_location.clone());
+        let inst_winget_id = inst_rec
+            .as_ref()
+            .and_then(|i| i.winget_id.clone())
+            .or_else(|| catalog_app.as_ref().and_then(|c| c.sources.winget.clone()));
+        let source_fallback = catalog_app
+            .as_ref()
+            .and_then(|c| self.state.fallback_install_source_for_app(c, source));
+        let github_asset_hints = catalog_app
+            .as_ref()
+            .and_then(|c| c.sources.github_asset_hints());
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
+        let effective_opts = self
+            .state
+            .effective_options_for_app(catalog_app.as_ref(), &package_id);
+
+        let task_id = self.state.push_task(
+            resolved_slug.clone(),
+            app_name.clone(),
+            package_id.clone(),
+            source,
+            kind,
+            previous_version,
+        );
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        self.cancel_flags.insert(task_id, cancel_flag.clone());
+        cx.notify();
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<ProgressEvent>();
+        let (done_tx, done_rx) =
+            tokio::sync::oneshot::channel::<(anyhow::Result<()>, Vec<altair_pm::LeftoverEntry>)>();
+        let rt = self.state.runtime.clone();
+        let sem = self.state.download_semaphore.clone();
+        let paused_flag = self.queue_paused_flag.clone();
+        let scope = effective_opts
+            .scope
+            .unwrap_or(self.state.settings.install_scope);
+        let arch = effective_opts
+            .arch
+            .unwrap_or(self.state.settings.target_arch);
+        let prefer_pwsh7 = self.state.settings.prefer_pwsh7;
+        let clean_scan = self.state.settings.clean_uninstall_scan;
+        let skip_desktop_shortcut = effective_opts.no_desktop_shortcut;
+        let skip_start_menu_shortcuts = effective_opts.no_start_menu_shortcuts;
+        let skip_hash_check = effective_opts.skip_hash_check;
+        let prefer_portable = effective_opts.prefer_portable;
+        let effective_interactive = interactive || effective_opts.interactive;
+        let effective_scope_override = scope_override.or(effective_opts.scope);
+        let effective_custom_args = custom_args.or(effective_opts.custom_args);
+        let custom_location = override_location.or(effective_opts.custom_location);
+        let hooks_enabled = self.state.settings.enable_install_hooks
+            && matches!(
+                kind,
+                QueueTaskKind::Install | QueueTaskKind::Update | QueueTaskKind::Adopt
+            );
+        let pre_hook = if hooks_enabled {
+            self.state.settings.pre_install_hook.clone()
+        } else {
+            None
+        };
+        let post_hook = if hooks_enabled {
+            self.state.settings.post_install_hook.clone()
+        } else {
+            None
+        };
+        let github_enabled = self.state.settings.enable_github_releases;
+        let github_http = self.state.http.clone();
+        let github_stage_dir = self.state.paths.cache_dir.join("github-releases");
+        let app_name_bg = app_name.clone();
+        let pkg_id_ui = package_id.clone();
+        let cancel_bg = cancel_flag.clone();
+        let remaining_installed_for_cleanup: Vec<altair_pm::InstalledComponentRef> =
+            if kind == QueueTaskKind::Uninstall && clean_scan {
+                let target_id_lower = package_id.to_ascii_lowercase();
+                let target_name_lower = app_name.to_ascii_lowercase();
+                self.state
+                    .installed
+                    .iter()
+                    .filter(|inst| {
+                        !(inst.source == source
+                            && (inst
+                                .effective_package_id()
+                                .eq_ignore_ascii_case(&target_id_lower)
+                                || inst.id.eq_ignore_ascii_case(&target_id_lower)))
+                            && inst.name.to_ascii_lowercase() != target_name_lower
+                    })
+                    .map(|inst| altair_pm::InstalledComponentRef {
+                        name: inst.name.clone(),
+                        publisher: inst.publisher.clone(),
+                        install_location: inst.install_location.clone(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+        rt.spawn(async move {
+            while paused_flag.load(Ordering::Relaxed) && !cancel_bg.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+
+            let res = if cancel_bg.load(Ordering::Relaxed) {
+                drop(tx);
+                Err(anyhow::anyhow!("Cancelled by user"))
+            } else {
+                let _permit = sem.acquire_owned().await;
+                if cancel_bg.load(Ordering::Relaxed) {
+                    drop(tx);
+                    Err(anyhow::anyhow!("Cancelled by user"))
+                } else {
+                    let (prog_tx, mut prog_rx) = mpsc::channel::<ProgressEvent>(64);
+                    let fwd_tx = tx.clone();
+                    let fwd = tokio::spawn(async move {
+                        while let Some(ev) = prog_rx.recv().await {
+                            let _ = fwd_tx.send(ev);
+                        }
+                    });
+                    drop(tx);
+
+                    let req = InstallRequest {
+                        package_id: package_id.clone(),
+                        source,
+                        scope,
+                        arch,
+                        interactive: effective_interactive,
+                        custom_location,
+                        custom_args: effective_custom_args,
+                        version,
+                        skip_hash_check,
+                        prefer_portable,
+                    };
+
+                    let shortcut_snap = matches!(
+                        kind,
+                        QueueTaskKind::Install | QueueTaskKind::Update | QueueTaskKind::Adopt
+                    )
+                    .then_some(())
+                    .filter(|_| skip_desktop_shortcut || skip_start_menu_shortcuts)
+                    .map(|_| altair_pm::capture_shortcut_snapshot());
+
+                    let slug_for_op = resolved_slug.clone();
+                    let publisher_for_op = leftover_publisher.clone();
+                    let op_fut = async {
+                        if let Some(script) = pre_hook.as_deref() {
+                            altair_pm::run_install_hook(
+                                script,
+                                &app_name_bg,
+                                &package_id,
+                                "pre",
+                                prefer_pwsh7,
+                                &prog_tx,
+                            )
+                            .await?;
+                        }
+                        if source == PackageSourceKind::GitHub {
+                            run_github_package_op(GitHubOpContext {
+                                kind,
+                                package_id: &package_id,
+                                app_slug: slug_for_op.as_deref(),
+                                app_name: &app_name_bg,
+                                publisher: &publisher_for_op,
+                                req: &req,
+                                github_asset_hints: github_asset_hints.as_ref(),
+                                github_enabled,
+                                http: &github_http,
+                                stage_dir: &github_stage_dir,
+                                skip_desktop_shortcut,
+                                skip_start_menu_shortcuts,
+                                elevate,
+                                auto_elevate,
+                                prefer_pwsh7,
+                                inst_uninstall_cmd: inst_uninstall_cmd.as_deref(),
+                                inst_install_loc: inst_install_loc.as_deref(),
+                                inst_winget_id: inst_winget_id.as_deref(),
+                                fallback_source: source_fallback.as_ref(),
+                                clean_upgrade,
+                                effective_scope_override,
+                                force_allusers,
+                                prog_tx: &prog_tx,
+                            })
+                            .await?;
+                        } else {
+                            run_standard_provider_op(&StandardOpContext {
+                                source,
+                                kind,
+                                package_id: &package_id,
+                                app_slug: slug_for_op.as_deref(),
+                                app_name: &app_name_bg,
+                                publisher: &publisher_for_op,
+                                req: &req,
+                                github_enabled,
+                                http: &github_http,
+                                stage_dir: &github_stage_dir,
+                                skip_desktop_shortcut,
+                                skip_start_menu_shortcuts,
+                                clean_upgrade,
+                                effective_scope_override,
+                                force_allusers,
+                                elevate,
+                                auto_elevate,
+                                prefer_pwsh7,
+                                inst_uninstall_cmd: inst_uninstall_cmd.as_deref(),
+                                inst_install_loc: inst_install_loc.as_deref(),
+                                inst_winget_id: inst_winget_id.as_deref(),
+                                fallback_source: source_fallback.as_ref(),
+                                prog_tx: &prog_tx,
+                            })
+                            .await?;
+                        }
+                        if let Some(snap) = &shortcut_snap {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                            let removed = altair_pm::prune_new_shortcuts(
+                                snap,
+                                skip_desktop_shortcut,
+                                skip_start_menu_shortcuts,
+                            );
+                            for r in removed {
+                                let _ = prog_tx
+                                    .send(ProgressEvent::LogLine(format!(
+                                        "[shortcut-guard] Suppressed shortcut: {}",
+                                        r.display()
+                                    )))
+                                    .await;
+                            }
+                        }
+                        if let Some(script) = post_hook.as_deref() {
+                            altair_pm::run_install_hook(
+                                script,
+                                &app_name_bg,
+                                &package_id,
+                                "post",
+                                prefer_pwsh7,
+                                &prog_tx,
+                            )
+                            .await?;
+                        }
+                        Ok(())
+                    };
+
+                    let op_res = tokio::select! {
+                        r = op_fut => r,
+                        _ = async {
+                            while !cancel_bg.load(Ordering::Relaxed) {
+                                tokio::time::sleep(Duration::from_millis(120)).await;
+                            }
+                        } => Err(anyhow::anyhow!("Cancelled by user")),
+                    };
+
+                    // Drop original sender BEFORE awaiting forwarder so `prog_rx` closes cleanly.
+                    drop(prog_tx);
+                    let _ = fwd.await;
+                    op_res
+                }
+            };
+
+            let leftovers = if res.is_ok() && kind == QueueTaskKind::Uninstall && clean_scan {
+                let app_scan = app_name_bg;
+                let pub_scan = leftover_publisher;
+                tokio::task::spawn_blocking(move || {
+                    let running: Vec<String> =
+                        altair_pm::running_process_names().into_iter().collect();
+                    altair_pm::scan_leftovers_with_context(
+                        &app_scan,
+                        &pub_scan,
+                        &remaining_installed_for_cleanup,
+                        &running,
+                    )
+                })
+                .await
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+
+            let _ = done_tx.send((res, leftovers));
+        });
+
+        cx.spawn(async move |this, cx| {
+            let mut done_rx = Some(done_rx);
+            let mut last_elapsed_tick = std::time::Instant::now();
+            loop {
+                let events: Vec<ProgressEvent> =
+                    std::iter::from_fn(|| rx.try_recv().ok()).collect();
+                if !events.is_empty() {
+                    let _ = this.update(cx, |app, cx| {
+                        if let Some(t) = app.state.queue.iter_mut().find(|q| q.id == task_id) {
+                            for ev in events {
+                                apply_progress_event_to_task(t, ev);
+                            }
+                            cx.notify();
+                        }
+                    });
+                } else if last_elapsed_tick.elapsed() >= Duration::from_secs(1) {
+                    last_elapsed_tick = std::time::Instant::now();
+                    let _ = this.update(cx, |app, cx| {
+                        if app.state.screen == Screen::Queue
+                            && app
+                                .state
+                                .queue
+                                .iter()
+                                .any(|q| q.id == task_id && q.status.is_active())
+                        {
+                            cx.notify();
+                        }
+                    });
+                }
+
+                if let Some(mut drx) = done_rx.take() {
+                    match drx.try_recv() {
+                        Ok((result, leftovers)) => {
+                            let remaining_events: Vec<ProgressEvent> =
+                                std::iter::from_fn(|| rx.try_recv().ok()).collect();
+                            let mut toast_msg: Option<String> = None;
+                            let _ = this.update(cx, |app, cx| {
+                                app.cancel_flags.remove(&task_id);
+                                let mut was_cancelled = false;
+                                if let Some(t) =
+                                    app.state.queue.iter_mut().find(|q| q.id == task_id)
+                                {
+                                    for ev in remaining_events {
+                                        apply_progress_event_to_task(t, ev);
+                                    }
+                                    t.finished_at = Some(Utc::now());
+                                    if t.cancelling || t.status == QueueTaskStatus::Cancelled {
+                                        t.status = QueueTaskStatus::Cancelled;
+                                        t.cancelling = false;
+                                        t.speed_mbps = None;
+                                        was_cancelled = true;
+                                    } else {
+                                        match &result {
+                                            Ok(()) => {
+                                                t.status = QueueTaskStatus::Completed;
+                                                t.progress = 100.0;
+                                                t.speed_mbps = None;
+                                            }
+                                            Err(e) => {
+                                                t.status = QueueTaskStatus::Failed;
+                                                t.error = Some(e.to_string());
+                                                t.speed_mbps = None;
+                                            }
+                                        }
+                                    }
+                                }
+                                if !was_cancelled {
+                                    match &result {
+                                        Ok(()) => {
+                                            let verb = match kind {
+                                                QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                                                    "Installed"
+                                                }
+                                                QueueTaskKind::Update => "Updated",
+                                                QueueTaskKind::Uninstall => "Uninstalled",
+                                            };
+                                            let mut msg = format!("{verb} {app_name}.");
+                                            if kind == QueueTaskKind::Uninstall
+                                                && !leftovers.is_empty()
+                                            {
+                                                msg.push_str(&format!(
+                                                    " {} leftover folder(s) detected.",
+                                                    leftovers.len()
+                                                ));
+                                                app.state.cleanup_preview =
+                                                    Some((app_name.clone(), leftovers));
+                                            }
+                                            if matches!(
+                                                kind,
+                                                QueueTaskKind::Install
+                                                    | QueueTaskKind::Update
+                                                    | QueueTaskKind::Adopt
+                                            ) {
+                                                let host_key =
+                                                    pkg_id_ui.trim().to_ascii_lowercase();
+                                                app.state.installer_host_changes.remove(&host_key);
+                                                app.state.checked_host_versions.remove(&host_key);
+                                                if let Some(new_host) = app
+                                                    .state
+                                                    .detected_installer_hosts
+                                                    .get(&host_key)
+                                                    .cloned()
+                                                {
+                                                    app.state
+                                                        .settings
+                                                        .installer_hosts
+                                                        .insert(host_key, new_host);
+                                                    app.state.save_settings();
+                                                }
+                                            }
+                                            app.log_audit(
+                                                AuditCategory::Packages,
+                                                AuditLevel::Success,
+                                                &format!("{verb} Package"),
+                                                Some(&pkg_id_ui),
+                                                &msg,
+                                            );
+                                            app.state.mark_package_completed_for_updates(
+                                                &pkg_id_ui, kind,
+                                            );
+                                            app.set_status_banner(msg.clone(), cx);
+                                            toast_msg = Some(msg);
+                                            app.refresh_installed_inventory(false, cx);
+                                        }
+                                        Err(e) => {
+                                            let short = concise_error(e);
+                                            let msg = format!(
+                                                "{} failed for {app_name}: {short}",
+                                                kind.label()
+                                            );
+                                            app.log_audit(
+                                                AuditCategory::Errors,
+                                                AuditLevel::Error,
+                                                &format!("{} Failed", kind.label()),
+                                                Some(&pkg_id_ui),
+                                                &e.to_string(),
+                                            );
+                                            app.set_status_banner(msg.clone(), cx);
+                                            toast_msg = Some(msg);
+                                        }
+                                    }
+                                }
+                                cx.notify();
+                                app.sync_tray_status();
+                            });
+                            if let Some(msg) = toast_msg {
+                                let target = if kind == QueueTaskKind::Update {
+                                    NotificationTarget::Updates
+                                } else {
+                                    NotificationTarget::Queue
+                                };
+                                let _ = this.update(cx, |app, cx| {
+                                    app.notify_user_for("Altair App Store", &msg, target, cx);
+                                });
+                            }
+                            break;
+                        }
+                        Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                            done_rx = Some(drx);
+                        }
+                        Err(_) => {
+                            let _ = this.update(cx, |app, cx| {
+                                app.cancel_flags.remove(&task_id);
+                                if let Some(t) =
+                                    app.state.queue.iter_mut().find(|q| q.id == task_id)
+                                    && t.status.is_active()
+                                {
+                                    t.finished_at = Some(Utc::now());
+                                    t.status = QueueTaskStatus::Failed;
+                                    t.error = Some(
+                                        "Background operation terminated unexpectedly.".to_string(),
+                                    );
+                                    t.speed_mbps = None;
+                                    cx.notify();
+                                }
+                            });
+                            break;
+                        }
+                    }
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+            }
+        })
+        .detach();
+    }
+}

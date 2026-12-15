@@ -1,0 +1,734 @@
+use super::super::*;
+
+impl AltairApp {
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.state.sidebar_collapsed = !self.state.sidebar_collapsed;
+        self.state.settings.sidebar_collapsed = self.state.sidebar_collapsed;
+        self.state.save_settings();
+        cx.notify();
+    }
+
+    pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
+        if matches!(next, Screen::About)
+            && self.state.about_changelog_expanded
+            && self.state.remote_changelog.is_none()
+        {
+            self.refresh_remote_changelog(cx);
+        }
+        if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
+            self.state.terminal_drawer_open = true;
+        }
+        if self.state.screen != next {
+            self.state.previous_screen = self.state.screen.clone();
+            self.state.screen = next;
+            self.state.screen_anim_gen = self.state.screen_anim_gen.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    pub fn open_app_detail(&mut self, slug: &str, cx: &mut Context<Self>) {
+        self.state.detail_tab = crate::state::AppDetailTab::Overview;
+        self.state.detail_options_open = false;
+        self.state.detail_versions_show_all = false;
+        self.state.selected_install_version = None;
+        if let Some(app) = self.state.resolve_catalog_app(slug) {
+            if let Some(winget_id) = &app.sources.winget {
+                self.fetch_package_versions_for_slug(Some(&app.slug), winget_id, cx);
+            }
+            let effective_repo = app
+                .sources
+                .github_repo
+                .clone()
+                .or_else(|| self.state.discovered_github_repos.get(&app.slug).cloned())
+                .or_else(|| altair_pm::extract_github_owner_repo(&app.homepage));
+            if let Some(repo) = &effective_repo {
+                self.state
+                    .discovered_github_repos
+                    .entry(app.slug.clone())
+                    .or_insert_with(|| repo.clone());
+                self.fetch_release_notes_if_needed(&app.slug, repo, cx);
+                self.fetch_github_versions(repo, cx);
+            }
+            let want_shots = self.state.settings.auto_fetch_screenshots;
+            let need_readme = !self.state.readme_descriptions.contains_key(&app.slug)
+                && (effective_repo.is_some() || app.homepage.starts_with("http"));
+            if want_shots || need_readme {
+                self.fetch_app_media_overview(&app, false, want_shots, cx);
+            }
+        }
+        self.navigate(Screen::AppDetail(slug.to_string()), cx);
+    }
+
+    /// Opens the App Detail screen for any installed app (curated or synthesized from system inventory).
+    pub fn open_installed_app_detail(&mut self, inst: &InstalledApp, cx: &mut Context<Self>) {
+        let slug = self.state.register_installed_detail_app(inst);
+        self.open_app_detail(&slug, cx);
+    }
+
+    pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        let target = match &self.state.previous_screen {
+            Screen::AppDetail(_) => Screen::Discover,
+            other => other.clone(),
+        };
+        if self.state.screen != target {
+            self.state.screen = target;
+            self.state.screen_anim_gen = self.state.screen_anim_gen.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn apply_current_theme(&self, window: Option<&mut Window>, cx: &mut App) {
+        let def = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        apply_theme(&def, &self.state.settings, window, cx);
+    }
+
+    pub fn select_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let def = find_theme(&self.state.themes, name).clone();
+        self.state.settings.theme_name = def.name.clone();
+        apply_theme(&def, &self.state.settings, Some(window), cx);
+        self.state.save_settings();
+        self.audit_setting_change("Theme", &def.name);
+        cx.notify();
+    }
+
+    pub fn set_backdrop(
+        &mut self,
+        mode: BackdropMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.settings.backdrop = mode;
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        self.audit_setting_change("Window Backdrop", &format!("{mode:?}"));
+        cx.notify();
+    }
+
+    pub fn set_sync_windows_accent(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.settings.sync_windows_accent = enabled;
+        if enabled {
+            self.state.settings.custom_accent_hex = None;
+        }
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        self.audit_setting_change(
+            "Sync Windows Accent",
+            if enabled { "Enabled" } else { "Disabled" },
+        );
+        cx.notify();
+    }
+
+    pub fn set_custom_accent(
+        &mut self,
+        hex: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match hex {
+            Some(raw) => {
+                if let Some(norm) = normalize_hex_color(&raw) {
+                    self.state.settings.custom_accent_hex = Some(norm.clone());
+                    self.state.settings.sync_windows_accent = false;
+                    self.accent_hex_input.update(cx, |input, cx| {
+                        input.set_value(norm, window, cx);
+                    });
+                } else {
+                    self.push_toast(
+                        None,
+                        "Enter a valid #RRGGBB hex color (e.g. #38BDF8).".to_string(),
+                        Some(ToastLevel::Warning),
+                        cx,
+                    );
+                    return;
+                }
+            }
+            None => {
+                self.state.settings.custom_accent_hex = None;
+                self.accent_hex_input.update(cx, |input, cx| {
+                    input.set_value(String::new(), window, cx);
+                });
+            }
+        }
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        let accent_lbl = self
+            .state
+            .settings
+            .custom_accent_hex
+            .clone()
+            .unwrap_or_else(|| "Theme Default".to_string());
+        self.audit_setting_change("Accent Color", &accent_lbl);
+        cx.notify();
+    }
+
+    pub fn apply_custom_accent_from_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.accent_hex_input.read(cx).value().trim().to_string();
+        if raw.is_empty() {
+            self.set_custom_accent(None, window, cx);
+        } else {
+            self.set_custom_accent(Some(raw), window, cx);
+        }
+    }
+
+    pub fn set_font_scale(&mut self, scale: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.settings.font_scale = scale.clamp(0.90, 1.15);
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        self.audit_setting_change(
+            "UI Scale",
+            &format!("{:.0}%", self.state.settings.font_scale * 100.0),
+        );
+        cx.notify();
+    }
+
+    pub fn set_notification_placement(
+        &mut self,
+        placement: NotificationPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.settings.notification_placement = placement;
+        self.apply_current_theme(Some(window), cx);
+        self.state.save_settings();
+        self.audit_setting_change("Toast Placement", placement.display_label());
+        self.push_toast(
+            Some("Notification Placement"),
+            format!("In-app toasts moved to {}.", placement.display_label()),
+            Some(ToastLevel::Info),
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn set_respect_os_reduced_motion(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.state.settings.respect_os_reduced_motion = enabled;
+        self.state.os_reduced_motion = altair_pm::os_animations_disabled();
+        self.state.save_settings();
+        self.audit_setting_change(
+            "Sync Windows Reduced Motion",
+            if enabled { "Enabled" } else { "Disabled" },
+        );
+        cx.notify();
+    }
+
+    pub fn set_background_scheduler(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.state.settings.background_scheduler_enabled = enabled;
+        self.state.save_settings();
+        match altair_pm::sync_background_scheduler(enabled, self.state.settings.update_schedule) {
+            Ok(()) => {
+                let msg = if enabled {
+                    format!(
+                        "Scheduled Windows background checks ({}).",
+                        self.state.settings.update_schedule.display_label()
+                    )
+                } else {
+                    "Disabled Windows Task Scheduler background checks.".to_string()
+                };
+                self.audit_setting_change("Background Task Scheduler", &msg);
+                self.push_toast(None, msg, Some(ToastLevel::Success), cx);
+            }
+            Err(err) => {
+                self.log_audit(
+                    AuditCategory::Errors,
+                    AuditLevel::Error,
+                    "Background Scheduler Failed",
+                    Some("schtasks"),
+                    &err.to_string(),
+                );
+                self.push_toast(
+                    Some("Scheduler Error"),
+                    format!("Could not update Windows Task Scheduler: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn import_custom_theme_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Altair Theme (.toml)".into()),
+        });
+        cx.spawn_in(window, async move |this, window| {
+            let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
+                return Some(());
+            };
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Could not read theme file: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
+                    });
+                    return Some(());
+                }
+            };
+            match AltairThemeDef::from_toml(&raw) {
+                Ok(parsed) => {
+                    let _ = this.update_in(window, |app, win, cx| {
+                        let dest_name =
+                            format!("{}.toml", altair_core::sanitize_pack_slug(&parsed.name));
+                        let dest = app.state.paths.themes_dir().join(dest_name);
+                        if let Err(err) = std::fs::write(&dest, &raw) {
+                            app.push_toast(
+                                None,
+                                format!("Failed to save theme: {err}"),
+                                Some(ToastLevel::Error),
+                                cx,
+                            );
+                            return;
+                        }
+                        app.state.themes =
+                            crate::theme_loader::load_all_themes(&app.state.paths.themes_dir());
+                        app.select_theme(&parsed.name, win, cx);
+                        app.push_toast(
+                            None,
+                            format!("Imported and activated theme '{}'", parsed.name),
+                            Some(ToastLevel::Success),
+                            cx,
+                        );
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update_in(window, |app, _, cx| {
+                        app.push_toast(
+                            None,
+                            format!("Invalid .toml theme: {err}"),
+                            Some(ToastLevel::Error),
+                            cx,
+                        );
+                    });
+                }
+            }
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn toggle_pin(&mut self, key: &str, cx: &mut Context<Self>) {
+        let now_pinned = if let Some(pos) = self
+            .state
+            .settings
+            .pinned_packages
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case(key))
+        {
+            self.state.settings.pinned_packages.remove(pos);
+            false
+        } else {
+            self.state.settings.pinned_packages.push(key.to_string());
+            true
+        };
+        self.state.sync_installed_flags();
+        self.state.save_settings();
+        self.log_audit(
+            AuditCategory::Packages,
+            AuditLevel::Info,
+            if now_pinned {
+                "Pinned Package"
+            } else {
+                "Unpinned Package"
+            },
+            Some(key),
+            if now_pinned {
+                "Excluded package from automatic version updates"
+            } else {
+                "Re-enabled automatic updates for package"
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn skip_version(&mut self, pkg_id: &str, version: &str, cx: &mut Context<Self>) {
+        if !self
+            .state
+            .settings
+            .skipped_versions
+            .iter()
+            .any(|(p, v)| p.eq_ignore_ascii_case(pkg_id) && v == version)
+        {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
+            self.state
+                .settings
+                .skipped_versions
+                .push((pkg_id.to_string(), version.to_string()));
+            self.state.save_settings();
+            self.set_status_banner(
+                format!(
+                    "Skipped {label} v{version}. Restore anytime from Ignored / Skipped in Updates or Settings."
+                ),
+                cx,
+            );
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Info,
+                "Skipped Version",
+                Some(pkg_id),
+                &format!("Skipped update version {version}"),
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn unskip_version(&mut self, pkg_id: &str, version: &str, cx: &mut Context<Self>) {
+        let before = self.state.settings.skipped_versions.len();
+        self.state
+            .settings
+            .skipped_versions
+            .retain(|(p, v)| !(p.eq_ignore_ascii_case(pkg_id) && v == version));
+        if self.state.settings.skipped_versions.len() < before {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
+            self.state.save_settings();
+            self.set_status_banner(format!("Restored v{version} updates for {label}."), cx);
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Info,
+                "Cleared Skipped Version",
+                Some(pkg_id),
+                &format!("Cleared skipped update version {version}"),
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn ignore_package(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        if !self
+            .state
+            .settings
+            .ignored_packages
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(pkg_id))
+        {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
+            self.state
+                .settings
+                .ignored_packages
+                .push(pkg_id.to_string());
+            self.state.sync_installed_flags();
+            self.state.save_settings();
+            self.set_status_banner(
+                format!(
+                    "Ignored updates for {label}. Restore anytime from Updates, Library → Ignored, or Settings."
+                ),
+                cx,
+            );
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Warning,
+                "Ignored Package Updates",
+                Some(pkg_id),
+                "Hidden future updates for this package",
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn unignore_package(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        let before = self.state.settings.ignored_packages.len();
+        self.state
+            .settings
+            .ignored_packages
+            .retain(|p| !p.eq_ignore_ascii_case(pkg_id));
+        if self.state.settings.ignored_packages.len() < before {
+            let label = self
+                .state
+                .find_installed_by_package_id(pkg_id)
+                .map(|inst| inst.name.clone())
+                .unwrap_or_else(|| pkg_id.to_string());
+            self.state.sync_installed_flags();
+            self.state.save_settings();
+            self.set_status_banner(format!("Restored updates for {label}."), cx);
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Info,
+                "Unignored Package Updates",
+                Some(pkg_id),
+                "Re-enabled update visibility for this package",
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_ignore_package(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+        if self
+            .state
+            .settings
+            .ignored_packages
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(pkg_id))
+        {
+            self.unignore_package(pkg_id, cx);
+        } else {
+            self.ignore_package(pkg_id, cx);
+        }
+    }
+
+    pub fn clear_all_ignored_and_skipped(&mut self, cx: &mut Context<Self>) {
+        let count = self.state.suppressed_updates_count();
+        if count == 0 {
+            return;
+        }
+        self.state.settings.ignored_packages.clear();
+        self.state.settings.skipped_versions.clear();
+        self.state.sync_installed_flags();
+        self.state.save_settings();
+        self.set_status_banner(
+            format!("Restored updates for {count} ignored/skipped item(s)."),
+            cx,
+        );
+        self.log_audit(
+            AuditCategory::Packages,
+            AuditLevel::Info,
+            "Cleared Ignored & Skipped Updates",
+            None,
+            &format!("Restored {count} ignored package(s) and skipped version(s)"),
+        );
+        cx.notify();
+    }
+
+    pub fn set_package_source_enabled(
+        &mut self,
+        source: PackageSourceKind,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (audit_label, source_name) = match source {
+            PackageSourceKind::Winget => {
+                if self.state.settings.enable_winget == enabled {
+                    return;
+                }
+                self.state.settings.enable_winget = enabled;
+                ("Source: WinGet", "WinGet")
+            }
+            PackageSourceKind::Scoop => {
+                if self.state.settings.enable_scoop == enabled {
+                    return;
+                }
+                self.state.settings.enable_scoop = enabled;
+                ("Source: Scoop", "Scoop")
+            }
+            PackageSourceKind::Chocolatey => {
+                if self.state.settings.enable_chocolatey == enabled {
+                    return;
+                }
+                self.state.settings.enable_chocolatey = enabled;
+                ("Source: Chocolatey", "Chocolatey")
+            }
+            PackageSourceKind::GitHub => {
+                if self.state.settings.enable_github_releases == enabled {
+                    return;
+                }
+                self.state.settings.enable_github_releases = enabled;
+                ("Source: GitHub Releases", "GitHub Releases")
+            }
+            PackageSourceKind::Unknown => return,
+        };
+
+        self.state.save_settings();
+        self.audit_setting_change(audit_label, if enabled { "Enabled" } else { "Disabled" });
+
+        if source != PackageSourceKind::GitHub {
+            let new_state = if enabled {
+                altair_pm::ProviderHealthState::NotScanned
+            } else {
+                altair_pm::ProviderHealthState::Disabled
+            };
+            if let Some(entry) = self
+                .state
+                .scan_report
+                .providers
+                .iter_mut()
+                .find(|p| p.source == source)
+            {
+                entry.inventory_state = new_state;
+                entry.update_state = new_state;
+                entry.error_summary = None;
+                if !enabled {
+                    entry.inventory_count = 0;
+                    entry.update_count = 0;
+                }
+            }
+
+            if !enabled {
+                self.state.updates.retain(|u| u.source != source);
+                self.state.installed.retain(|inst| inst.source != source);
+            }
+            self.state.sync_installed_flags();
+            self.state.refresh_browse_results();
+            self.sync_tray_status();
+            self.set_status_banner(
+                format!(
+                    "{source_name} source {} — refreshing inventory.",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+                cx,
+            );
+            cx.notify();
+            self.refresh_installed_inventory(false, cx);
+        } else {
+            self.state.refresh_browse_results();
+            self.set_status_banner(
+                format!(
+                    "{source_name} source {}.",
+                    if enabled { "enabled" } else { "disabled" }
+                ),
+                cx,
+            );
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_leftover_selection(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if let Some((_, entries)) = &mut self.state.cleanup_preview
+            && let Some(entry) = entries.get_mut(idx)
+            && entry.can_select()
+        {
+            entry.selected = !entry.selected;
+            cx.notify();
+        }
+    }
+
+    pub fn select_safe_leftovers_only(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, entries)) = &mut self.state.cleanup_preview {
+            for entry in entries.iter_mut() {
+                entry.selected = entry.safety == altair_pm::LeftoverSafety::SafeToRemove;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn select_all_leftovers(&mut self, select: bool, cx: &mut Context<Self>) {
+        if let Some((_, entries)) = &mut self.state.cleanup_preview {
+            for entry in entries.iter_mut() {
+                if entry.can_select() {
+                    entry.selected = select;
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn delete_previewed_leftovers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((app_name, entries)) = self.state.cleanup_preview.take() else {
+            return;
+        };
+        let selected_count = entries.iter().filter(|e| e.can_delete()).count();
+        if selected_count == 0 {
+            self.state.cleanup_preview = Some((app_name, entries));
+            self.push_toast(
+                None,
+                "No removable leftover folders are selected.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let mut removed = 0usize;
+                let mut skipped = 0usize;
+                let mut remaining = Vec::new();
+                let mut errors = Vec::new();
+                for entry in entries {
+                    if !entry.can_delete() {
+                        skipped += 1;
+                        remaining.push(entry);
+                        continue;
+                    }
+                    match altair_pm::revalidate_and_remove_leftover(&entry.path) {
+                        Ok(()) => removed += 1,
+                        Err(err) => {
+                            errors.push(format!(
+                                "{}: {}",
+                                entry.path.display(),
+                                concise_error(&err)
+                            ));
+                            remaining.push(entry);
+                        }
+                    }
+                }
+                (removed, skipped, remaining, errors)
+            })
+            .await
+            .unwrap_or_default();
+            let _ = tx.send(result);
+        });
+
+        let _ = window;
+        cx.spawn(async move |this, cx| {
+            if let Ok((removed, skipped, remaining, errors)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    let msg = if errors.is_empty() {
+                        if skipped > 0 {
+                            format!(
+                                "Removed {removed} selected leftover folder(s) for {app_name} ({skipped} shared/protected skipped)."
+                            )
+                        } else {
+                            format!("Removed {removed} leftover folder(s) for {app_name}.")
+                        }
+                    } else {
+                        app.state.cleanup_preview = Some((app_name.clone(), remaining));
+                        format!(
+                            "Removed {removed} leftover folder(s) for {app_name}; {} failed: {}",
+                            errors.len(),
+                            errors.join("; ")
+                        )
+                    };
+                    app.log_audit(
+                        AuditCategory::Packages,
+                        if errors.is_empty() {
+                            AuditLevel::Success
+                        } else {
+                            AuditLevel::Warning
+                        },
+                        "Clean Uninstall Cleanup",
+                        Some(&app_name),
+                        &msg,
+                    );
+                    app.set_status_banner(msg.clone(), cx);
+                    app.push_toast(
+                        None,
+                        msg,
+                        Some(if errors.is_empty() {
+                            ToastLevel::Success
+                        } else {
+                            ToastLevel::Warning
+                        }),
+                        cx,
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+}

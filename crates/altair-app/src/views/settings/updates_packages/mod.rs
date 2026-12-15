@@ -9,7 +9,9 @@ use gpui_kit::*;
 
 use super::{field_label, settings_section, toggle_row};
 
+mod install_network;
 mod packages_hooks;
+mod providers;
 pub(super) use packages_hooks::render_packages_hooks_tab;
 
 pub(super) fn render_updates_guards_tab(

@@ -824,4 +824,28 @@ mod tests {
             AltairInstallChannel::InnoSetup
         );
     }
+
+    #[test]
+    fn cleanup_self_update_leftovers_removes_only_part_and_bak_in_stage_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "altair_selfupd_cleanup_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let part = dir.join("setup.exe.part");
+        let bak = dir.join("old.bak");
+        let keep = dir.join("altair-setup.exe");
+        fs::write(&part, b"partial").unwrap();
+        fs::write(&bak, b"backup").unwrap();
+        fs::write(&keep, b"good").unwrap();
+
+        cleanup_self_update_leftovers(&dir);
+        assert!(!part.exists());
+        assert!(!bak.exists());
+        assert!(keep.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
 }

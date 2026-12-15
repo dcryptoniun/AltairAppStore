@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -137,6 +137,8 @@ jobs:
     needs: detect-version-change
     if: needs.detect-version-change.outputs.should_release == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: write
     outputs:
       release_id: ${{ steps.create_release.outputs.id }}
     defaults:
@@ -149,13 +151,13 @@ jobs:
           fetch-depth: 0
 
       - name: Install pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ needs.detect-version-change.outputs.rust_toolchain }}
           components: rustfmt, clippy
 
       - name: Cache Cargo registry & build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Verify Cargo.toml & CHANGELOG.md section for ${{ needs.detect-version-change.outputs.version }}
         run: |
@@ -333,7 +335,7 @@ jobs:
 
       - name: Create Draft GitHub Release (published only after security scans pass)
         id: create_release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           tag_name: ${{ needs.detect-version-change.outputs.tag }}
           name: Altair App Store ${{ needs.detect-version-change.outputs.tag }}

@@ -280,6 +280,21 @@ pub fn verify_and_install_zst(
     {
         let _ = std::fs::remove_file(bak);
     }
+    if let (Some(parent), Some(base_name)) = (
+        dest_sqlite.parent(),
+        dest_sqlite.file_name().and_then(|n| n.to_str()),
+    ) {
+        let prefix = format!("{base_name}.bak");
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                if let Some(fname) = entry.file_name().to_str()
+                    && fname.starts_with(&prefix)
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
     Ok(total_written)
 }
 
@@ -398,6 +413,21 @@ pub async fn sync_catalog_into_db(
         && bak.exists()
     {
         let _ = std::fs::remove_file(bak);
+    }
+    if let (Some(parent), Some(base_name)) = (
+        dest_sqlite.parent(),
+        dest_sqlite.file_name().and_then(|n| n.to_str()),
+    ) {
+        let prefix = format!("{base_name}.bak");
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                if let Some(fname) = entry.file_name().to_str()
+                    && fname.starts_with(&prefix)
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
     }
 
     Ok(SyncOutcome::Updated {

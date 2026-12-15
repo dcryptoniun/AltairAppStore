@@ -1,0 +1,703 @@
+use super::*;
+
+mod dispatch;
+mod elevation;
+mod planning;
+mod workers;
+
+impl AltairApp {
+    /// Syncs the App Detail `--location` and `--override` inputs with saved overrides for `package_id`.
+    pub fn sync_detail_option_inputs(
+        &mut self,
+        package_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self
+            .state
+            .settings
+            .package_options_for(package_id)
+            .cloned()
+            .unwrap_or_default();
+        let loc = saved.custom_location.unwrap_or_default();
+        let args = saved.custom_args.unwrap_or_default();
+        self.detail_location_input
+            .update(cx, |inp, cx| inp.set_value(loc, window, cx));
+        self.detail_override_input
+            .update(cx, |inp, cx| inp.set_value(args, window, cx));
+        cx.notify();
+    }
+
+    /// Saves persistent per-package install & update overrides from App Detail.
+    pub fn save_detail_package_options(
+        &mut self,
+        package_id: &str,
+        mutate: impl FnOnce(&mut altair_core::PackageInstallOptions),
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut opts = self
+            .state
+            .settings
+            .package_options_for(package_id)
+            .cloned()
+            .unwrap_or_default();
+        if window.is_some() {
+            let loc = self
+                .detail_location_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            let args = self
+                .detail_override_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            opts.custom_location = (!loc.is_empty()).then_some(loc);
+            opts.custom_args = (!args.is_empty()).then_some(args);
+        }
+        mutate(&mut opts);
+        self.state.settings.set_package_options(package_id, opts);
+        self.state.save_settings();
+        self.audit_setting_change("Per-App Install Options", package_id);
+        cx.notify();
+    }
+
+    /// Clears persisted per-package overrides for `package_id`.
+    pub fn reset_detail_package_options(
+        &mut self,
+        package_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state
+            .settings
+            .set_package_options(package_id, altair_core::PackageInstallOptions::default());
+        self.state.save_settings();
+        self.sync_detail_option_inputs(package_id, window, cx);
+        self.push_toast(
+            None,
+            format!("Reset custom options for {package_id} to global defaults."),
+            Some(ToastLevel::Info),
+            cx,
+        );
+    }
+
+    pub fn enqueue_install_from_detail(
+        &mut self,
+        slug: &str,
+        prefer_scoop: bool,
+        interactive: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(app) = self.resolve_catalog_app(slug) else {
+            return;
+        };
+        let Some((source, pkg_id)) = self
+            .state
+            .resolve_install_source_for_app(&app, prefer_scoop)
+        else {
+            self.push_toast(
+                None,
+                format!("No supported package source for {}", app.name),
+                Some(ToastLevel::Warning),
+                cx,
+            );
+            return;
+        };
+        let _ = window;
+
+        let saved_opts = self
+            .state
+            .saved_options_for_app(&app, &pkg_id)
+            .unwrap_or_default();
+        let custom_loc = {
+            let v = self
+                .detail_location_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            (!v.is_empty()).then_some(v).or(saved_opts.custom_location)
+        };
+        let custom_args = {
+            let v = self
+                .detail_override_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            (!v.is_empty()).then_some(v).or(saved_opts.custom_args)
+        };
+        let version = self.state.selected_install_version.clone();
+
+        if !interactive && custom_loc.is_none() {
+            self.enqueue_detected_installs(
+                vec![PendingInstallItem {
+                    app_slug: Some(app.slug),
+                    app_name: app.name,
+                    package_id: pkg_id,
+                    source,
+                    no_admin_required: app.no_admin_required,
+                    custom_args,
+                    version,
+                }],
+                window,
+                cx,
+            );
+            return;
+        }
+
+        self.enqueue_package_op_with_options(
+            Some(app.slug),
+            app.name,
+            pkg_id,
+            source,
+            QueueTaskKind::Install,
+            interactive,
+            PackageOpOptions {
+                version,
+                override_location: custom_loc,
+                custom_args,
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
+    pub fn enqueue_update_all_cx(&mut self, cx: &mut Context<Self>) {
+        let mut include_altair = false;
+        let mut pending = Vec::new();
+        for a in self.state.actionable_updates() {
+            if a.is_altair_app() {
+                include_altair = true;
+                continue;
+            }
+            pending.push(PendingUpgradeItem {
+                app_slug: a.catalog_slug.clone(),
+                app_name: a.name.clone(),
+                package_id: a.effective_package_id().to_string(),
+                source: a.source,
+                previous_version: (!a.installed_version.is_empty())
+                    .then(|| a.installed_version.clone()),
+            });
+        }
+        let regular_count = pending.len();
+        if regular_count > 0 {
+            self.enqueue_detected_upgrades_cx(pending, cx);
+        }
+        if include_altair {
+            self.trigger_altair_self_update_from_queue(regular_count == 0, cx);
+        }
+    }
+
+    /// Enqueues updates using auto-detected install scope (`All Users` vs `Per-User`).
+    /// When `auto_elevate_admin_packages` is enabled, admin-required packages batch automatically
+    /// into a single UAC prompt instead of hitting predictable permission / `1603` failures.
+    pub(in crate::app) fn enqueue_detected_upgrades(
+        &mut self,
+        items: Vec<PendingUpgradeItem>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_detected_upgrades_cx(items, cx);
+    }
+
+    pub(in crate::app) fn enqueue_detected_upgrades_cx(
+        &mut self,
+        items: Vec<PendingUpgradeItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let is_elevated = altair_pm::is_running_elevated();
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
+        let mut elevated_batch: Vec<QueueTask> = Vec::new();
+        let mut saw_altair = false;
+        let mut regular_items = Vec::with_capacity(items.len());
+        for item in items {
+            if altair_core::is_altair_target(Some(item.source), &item.package_id) {
+                saw_altair = true;
+                continue;
+            }
+            regular_items.push(item);
+        }
+        for item in &regular_items {
+            let inst = self
+                .state
+                .find_installed_by_source_and_id(item.source, &item.package_id)
+                .or_else(|| self.state.find_installed_by_package_id(&item.package_id));
+            let detected_scope = inst.and_then(|a| a.install_scope);
+            let needs_admin = auto_elevate
+                && !is_elevated
+                && (inst.is_some_and(|a| a.likely_requires_admin())
+                    || matches!(item.source, PackageSourceKind::Chocolatey))
+                && !matches!(item.source, PackageSourceKind::Scoop);
+            if needs_admin {
+                elevated_batch.push(QueueTask {
+                    id: 0,
+                    app_slug: item.app_slug.clone(),
+                    app_name: item.app_name.clone(),
+                    package_id: item.package_id.clone(),
+                    source: item.source,
+                    kind: QueueTaskKind::Update,
+                    status: QueueTaskStatus::Queued,
+                    cancelling: false,
+                    progress: 0.0,
+                    speed_mbps: None,
+                    logs: Vec::new(),
+                    error: None,
+                    previous_version: item.previous_version.clone(),
+                    created_at: Utc::now(),
+                    finished_at: None,
+                });
+            } else {
+                self.enqueue_package_op_with_options(
+                    item.app_slug.clone(),
+                    item.app_name.clone(),
+                    item.package_id.clone(),
+                    item.source,
+                    QueueTaskKind::Update,
+                    false,
+                    PackageOpOptions {
+                        previous_version: item.previous_version.clone(),
+                        scope_override: detected_scope,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
+        }
+        if !elevated_batch.is_empty() {
+            self.enqueue_tasks_elevated_cx(elevated_batch, cx);
+        }
+        if saw_altair {
+            self.trigger_altair_self_update_from_queue(regular_items.is_empty(), cx);
+        }
+        self.sync_tray_status();
+    }
+
+    pub(in crate::app) fn enqueue_uninstall_targets(
+        &mut self,
+        targets: Vec<(Option<String>, String, String, PackageSourceKind)>,
+        prompt_if_running: bool,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let is_elevated = altair_pm::is_running_elevated();
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
+        let single_target = targets.len() == 1;
+        let mut elevated_batch: Vec<QueueTask> = Vec::new();
+        let mut queued = 0usize;
+
+        for (app_slug, name, package_id, source) in targets {
+            if altair_core::is_altair_target(Some(source), &package_id) {
+                self.push_toast(
+                    Some("Self-Uninstall Blocked"),
+                    "Altair cannot uninstall itself while running. Close Altair and use Windows Settings → Installed Apps or `scoop uninstall altair`.",
+                    Some(ToastLevel::Warning),
+                    cx,
+                );
+                continue;
+            }
+            let inst = self
+                .state
+                .find_installed_by_source_and_id(source, &package_id)
+                .or_else(|| self.state.find_installed_by_package_id(&package_id))
+                .cloned();
+            let resolved_slug =
+                app_slug.or_else(|| inst.as_ref().and_then(|i| i.catalog_slug.clone()));
+
+            if prompt_if_running
+                && single_target
+                && let Some(inst_ref) = inst.as_ref()
+                && self.state.is_installed_app_running(inst_ref)
+            {
+                let procs = self.matching_running_process_names(inst_ref);
+                self.state.running_conflict_prompt = Some(crate::state::RunningAppPrompt {
+                    app_slug: resolved_slug,
+                    app_name: name,
+                    package_id,
+                    source,
+                    kind: QueueTaskKind::Uninstall,
+                    process_names: procs,
+                });
+                cx.notify();
+                return queued;
+            }
+
+            let needs_admin = auto_elevate
+                && !is_elevated
+                && (inst.as_ref().is_some_and(|a| a.likely_requires_admin())
+                    || matches!(source, PackageSourceKind::Chocolatey))
+                && !matches!(source, PackageSourceKind::Scoop);
+            queued += 1;
+            if needs_admin {
+                elevated_batch.push(QueueTask {
+                    id: 0,
+                    app_slug: resolved_slug,
+                    app_name: name,
+                    package_id,
+                    source,
+                    kind: QueueTaskKind::Uninstall,
+                    status: QueueTaskStatus::Queued,
+                    cancelling: false,
+                    progress: 0.0,
+                    speed_mbps: None,
+                    logs: Vec::new(),
+                    error: None,
+                    previous_version: None,
+                    created_at: Utc::now(),
+                    finished_at: None,
+                });
+            } else {
+                self.enqueue_package_op_with_options(
+                    resolved_slug,
+                    name,
+                    package_id,
+                    source,
+                    QueueTaskKind::Uninstall,
+                    false,
+                    PackageOpOptions::default(),
+                    cx,
+                );
+            }
+        }
+        if !elevated_batch.is_empty() {
+            self.enqueue_tasks_elevated_cx(elevated_batch, cx);
+        }
+        self.sync_tray_status();
+        queued
+    }
+
+    pub fn enqueue_uninstall(
+        &mut self,
+        name: &str,
+        package_id: &str,
+        source: PackageSourceKind,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.enqueue_uninstall_targets(
+            vec![(None, name.to_string(), package_id.to_string(), source)],
+            true,
+            cx,
+        );
+    }
+
+    pub fn cancel_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        if let Some(flag) = self.cancel_flags.get(&task_id) {
+            flag.store(true, Ordering::Relaxed);
+        }
+        if let Some(t) = self.state.queue.iter_mut().find(|q| q.id == task_id)
+            && t.status.is_active()
+        {
+            if t.status == QueueTaskStatus::Queued {
+                t.status = QueueTaskStatus::Cancelled;
+                t.cancelling = false;
+                t.finished_at = Some(Utc::now());
+                t.logs
+                    .push("[altair] Operation cancelled before start.".to_string());
+            } else if !t.cancelling {
+                t.cancelling = true;
+                t.logs.push(
+                    "[altair] Cancellation requested — stopping running process...".to_string(),
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    /// Removes a single finished/failed/cancelled entry from the Activity Queue.
+    pub fn remove_queue_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        self.state
+            .queue
+            .retain(|t| !(t.id == task_id && !t.status.is_active()));
+        cx.notify();
+    }
+
+    /// Clears captured terminal log lines for a single queue task.
+    pub fn clear_task_logs(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        if let Some(t) = self.state.queue.iter_mut().find(|q| q.id == task_id) {
+            t.logs.clear();
+            cx.notify();
+        }
+    }
+
+    /// Clears captured terminal log lines across all queue entries without removing tasks.
+    pub fn clear_all_queue_logs(&mut self, cx: &mut Context<Self>) {
+        for task in &mut self.state.queue {
+            task.logs.clear();
+        }
+        cx.notify();
+    }
+
+    /// Opens the App Detail screen for a queued task via its catalog slug, installed match, or curated WinGet ID.
+    pub fn open_queue_task_detail(
+        &mut self,
+        app_slug: Option<&str>,
+        package_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(slug) = app_slug
+            && self.state.resolve_catalog_app(slug).is_some()
+        {
+            self.open_app_detail(slug, cx);
+            return;
+        }
+        if let Some(inst) = self.state.find_installed_by_package_id(package_id).cloned() {
+            self.open_installed_app_detail(&inst, cx);
+            return;
+        }
+        if let Some(slug) = self
+            .state
+            .curated_apps
+            .iter()
+            .find(|a| {
+                a.sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(|w| w.eq_ignore_ascii_case(package_id))
+            })
+            .map(|a| a.slug.clone())
+        {
+            self.open_app_detail(&slug, cx);
+            return;
+        }
+        self.push_toast(
+            None,
+            format!("No cached detail entry available for {package_id}."),
+            Some(ToastLevel::Info),
+            cx,
+        );
+    }
+
+    pub fn retry_task(&mut self, task_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
+            return;
+        };
+        let is_tech_mismatch =
+            altair_pm::is_clean_upgrade_error(task.error.as_deref(), &task.package_id);
+        let inst = self.state.find_installed_by_package_id(&task.package_id);
+        let detected_scope = inst.and_then(|a| a.install_scope);
+        let is_elevated = altair_pm::is_running_elevated();
+        let needs_admin = !is_elevated
+            && self.state.settings.auto_elevate_admin_packages
+            && task.source != PackageSourceKind::Scoop
+            && (inst.is_some_and(|a| a.likely_requires_admin())
+                || (is_tech_mismatch
+                    && detected_scope == Some(altair_core::InstallScope::Machine)));
+        if needs_admin {
+            if matches!(
+                task.source,
+                PackageSourceKind::GitHub | PackageSourceKind::Unknown
+            ) {
+                self.enqueue_package_op_inner(
+                    task.app_slug,
+                    task.app_name,
+                    task.package_id,
+                    task.source,
+                    task.kind,
+                    false,
+                    PackageOpOptions {
+                        previous_version: task.previous_version,
+                        scope_override: detected_scope,
+                        clean_upgrade: is_tech_mismatch,
+                        elevate: true,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            } else {
+                self.enqueue_tasks_elevated(vec![task], window, cx);
+            }
+            return;
+        }
+        self.enqueue_package_op_inner(
+            task.app_slug,
+            task.app_name,
+            task.package_id,
+            task.source,
+            task.kind,
+            false,
+            PackageOpOptions {
+                previous_version: task.previous_version,
+                scope_override: detected_scope,
+                clean_upgrade: is_tech_mismatch,
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
+    /// Replaces a failed `Chocolatey.Chocolatey` WinGet upgrade with a native `choco upgrade chocolatey` job.
+    pub fn upgrade_chocolatey_via_choco(
+        &mut self,
+        failed_task_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.remove_queue_task(failed_task_id, cx);
+        let choco_task = QueueTask {
+            id: 0,
+            app_slug: None,
+            app_name: "Chocolatey".to_string(),
+            package_id: "chocolatey".to_string(),
+            source: PackageSourceKind::Chocolatey,
+            kind: QueueTaskKind::Update,
+            status: QueueTaskStatus::Queued,
+            cancelling: false,
+            progress: 0.0,
+            speed_mbps: None,
+            previous_version: None,
+            logs: Vec::new(),
+            error: None,
+            created_at: Utc::now(),
+            finished_at: None,
+        };
+        if !altair_pm::is_running_elevated() {
+            self.enqueue_tasks_elevated(vec![choco_task], window, cx);
+        } else {
+            self.enqueue_package_op_with_options(
+                None,
+                "Chocolatey".to_string(),
+                "chocolatey".to_string(),
+                PackageSourceKind::Chocolatey,
+                QueueTaskKind::Update,
+                false,
+                PackageOpOptions::default(),
+                cx,
+            );
+        }
+    }
+
+    /// Retries a single failed/cancelled task in a one-shot UAC-elevated runner.
+    pub fn retry_task_as_admin(
+        &mut self,
+        task_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
+            return;
+        };
+        if task.source == PackageSourceKind::Scoop {
+            self.push_toast(
+                None,
+                "Scoop packages run per-user without Administrator elevation; retrying normally.",
+                Some(ToastLevel::Info),
+                cx,
+            );
+            self.retry_task(task_id, window, cx);
+            return;
+        }
+        if matches!(
+            task.source,
+            PackageSourceKind::GitHub | PackageSourceKind::Unknown
+        ) {
+            self.enqueue_package_op_inner(
+                task.app_slug,
+                task.app_name,
+                task.package_id,
+                task.source,
+                task.kind,
+                false,
+                PackageOpOptions {
+                    previous_version: task.previous_version,
+                    elevate: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            return;
+        }
+        self.enqueue_tasks_elevated(vec![task], window, cx);
+    }
+
+    /// Retries a failed catalog install/update task using an alternate enabled source.
+    pub fn retry_task_with_fallback_source(
+        &mut self,
+        task_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
+            return;
+        };
+        let Some(app) = task
+            .app_slug
+            .as_deref()
+            .and_then(|s| self.resolve_catalog_app(s))
+        else {
+            return;
+        };
+        let Some((alt_source, alt_id)) = self
+            .state
+            .fallback_install_source_for_app(&app, task.source)
+        else {
+            return;
+        };
+        self.remove_queue_task(task_id, cx);
+        if matches!(task.kind, QueueTaskKind::Install | QueueTaskKind::Adopt) {
+            self.enqueue_detected_installs(
+                vec![PendingInstallItem {
+                    app_slug: Some(app.slug),
+                    app_name: app.name,
+                    package_id: alt_id,
+                    source: alt_source,
+                    no_admin_required: app.no_admin_required,
+                    custom_args: None,
+                    version: None,
+                }],
+                window,
+                cx,
+            );
+        } else {
+            self.enqueue_package_op_inner(
+                Some(app.slug),
+                app.name,
+                alt_id,
+                alt_source,
+                task.kind,
+                false,
+                PackageOpOptions {
+                    previous_version: task.previous_version,
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
+    }
+
+    /// Retries all unique failed tasks normally without forcing elevation.
+    pub fn retry_all_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let failed: Vec<QueueTask> = self.state.failed_tasks().into_iter().cloned().collect();
+        if failed.is_empty() {
+            self.push_toast(
+                None,
+                "No failed tasks in the Queue to retry.",
+                Some(ToastLevel::Info),
+                cx,
+            );
+            return;
+        }
+        for task in failed {
+            self.retry_task(task.id, window, cx);
+        }
+    }
+
+    /// Retries all unique failed tasks sequentially under a single UAC elevation prompt.
+    pub fn retry_all_failed_as_admin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let failed: Vec<QueueTask> = self.state.failed_tasks().into_iter().cloned().collect();
+        if failed.is_empty() {
+            self.push_toast(
+                None,
+                "No failed tasks in the Queue to retry.",
+                Some(ToastLevel::Info),
+                cx,
+            );
+            return;
+        }
+        self.enqueue_tasks_elevated(failed, window, cx);
+    }
+}

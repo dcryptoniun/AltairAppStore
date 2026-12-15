@@ -18,20 +18,149 @@ pub fn dir_size_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Validates PNG / JPEG / WebP headers and skips tiny `< 4 KB` badge/spacer images.
-pub fn validate_image_bytes(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.len() < 4096 || bytes.len() > 4 * 1024 * 1024 {
+/// Validates a remote image or metadata URL before issuing an HTTP request.
+/// Rejects embedded credentials, localhost, `.local`, and private/link-local IP literals.
+pub fn validate_remote_fetch_url(raw: &str, allow_http_public: bool) -> Option<String> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    let scheme = url.scheme();
+    if scheme != "https" && !(allow_http_public && scheme == "http") {
         return None;
     }
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("png")
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("jpg")
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("webp")
-    } else {
-        None
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
     }
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    if host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || host.to_ascii_lowercase().ends_with(".local")
+        || host.to_ascii_lowercase().ends_with(".internal")
+    {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let forbidden = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_private()
+                    || v4.is_loopback()
+                    || v4.is_link_local()
+                    || v4.is_broadcast()
+                    || v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_unique_local()
+                    || v6.is_unicast_link_local()
+            }
+        };
+        if forbidden {
+            return None;
+        }
+    }
+    Some(url.to_string())
+}
+
+/// Maximum accepted image dimension (pixels per axis) for untrusted icon/screenshot caches.
+pub const MAX_REMOTE_IMAGE_DIM: u32 = 8192;
+
+/// Parses PNG, JPEG, or WebP pixel dimensions directly from header chunks without decoding pixels.
+pub fn image_dimensions_from_bytes(bytes: &[u8]) -> Option<(u32, u32)> {
+    // PNG: 8-byte signature + IHDR length(4) + "IHDR"(4) + width(4) + height(4) = 24 bytes min.
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+            return None;
+        }
+        let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        return Some((w, h));
+    }
+
+    // WebP: RIFF....WEBP + VP8 / VP8L / VP8X chunk.
+    if bytes.len() >= 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        match &bytes[12..16] {
+            b"VP8X" => {
+                let w = 1 + u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]);
+                let h = 1 + u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]);
+                return Some((w, h));
+            }
+            b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2f => {
+                let b0 = bytes[21] as u32;
+                let b1 = bytes[22] as u32;
+                let b2 = bytes[23] as u32;
+                let b3 = bytes[24] as u32;
+                let w = 1 + (b0 | ((b1 & 0x3f) << 8));
+                let h = 1 + (((b1 >> 6) | (b2 << 2) | ((b3 & 0x0f) << 10)) & 0x3fff);
+                return Some((w, h));
+            }
+            b"VP8 " if bytes.len() >= 30 && &bytes[23..26] == b"\x9d\x01\x2a" => {
+                let w = (u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3fff) as u32;
+                let h = (u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3fff) as u32;
+                return Some((w, h));
+            }
+            _ => return None,
+        }
+    }
+
+    // JPEG: scan SOF0..SOF3 / SOF5..SOF7 / SOF9..SOF11 / SOF13..SOF15 segments.
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        let mut idx = 2;
+        while idx + 4 < bytes.len() {
+            if bytes[idx] != 0xFF {
+                idx += 1;
+                continue;
+            }
+            while idx < bytes.len() && bytes[idx] == 0xFF {
+                idx += 1;
+            }
+            if idx >= bytes.len() {
+                break;
+            }
+            let marker = bytes[idx];
+            idx += 1;
+            if matches!(marker, 0xD8 | 0xD9 | 0x00 | 0x01 | 0xD0..=0xD7) {
+                continue;
+            }
+            if idx + 2 > bytes.len() {
+                break;
+            }
+            let seg_len = u16::from_be_bytes([bytes[idx], bytes[idx + 1]]) as usize;
+            if seg_len < 2 || idx + seg_len > bytes.len() {
+                break;
+            }
+            let is_sof = matches!(
+                marker,
+                0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+            );
+            if is_sof && seg_len >= 7 {
+                let h = u16::from_be_bytes([bytes[idx + 3], bytes[idx + 4]]) as u32;
+                let w = u16::from_be_bytes([bytes[idx + 5], bytes[idx + 6]]) as u32;
+                return Some((w, h));
+            }
+            idx += seg_len;
+        }
+    }
+    None
+}
+
+/// Validates PNG / JPEG / WebP headers, pixel dimensions (`<= 8192x8192`), and skips tiny `< 4 KB` badge/spacer images.
+pub fn validate_image_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 4096 || bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let ext = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "webp"
+    } else {
+        return None;
+    };
+    let (w, h) = image_dimensions_from_bytes(bytes)?;
+    if w == 0 || h == 0 || w > MAX_REMOTE_IMAGE_DIM || h > MAX_REMOTE_IMAGE_DIM {
+        return None;
+    }
+    Some(ext)
 }
 
 /// Returns `true` when cached screenshot files are missing, undersized, or older than `max_age_secs`.
@@ -344,9 +473,21 @@ mod tests {
                 "https://example.org/preview.webp"
             ]
         );
-        let mut valid_png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut valid_png =
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x10\x00\x00\x00\x10\x08\x06\x00\x00\x00"
+                .to_vec();
         valid_png.resize(5000, 0x42);
         assert_eq!(validate_image_bytes(&valid_png), Some("png"));
+        // Oversized dimensions (e.g., 16384x16384) must be rejected cleanly before full decode.
+        let mut huge_png =
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x40\x00\x00\x00\x40\x00\x08\x06\x00\x00\x00"
+                .to_vec();
+        huge_png.resize(5000, 0x42);
+        assert_eq!(validate_image_bytes(&huge_png), None);
+        assert!(validate_remote_fetch_url("https://example.org/img.png", false).is_some());
+        assert!(validate_remote_fetch_url("http://127.0.0.1/img.png", true).is_none());
+        assert!(validate_remote_fetch_url("https://169.254.169.254/latest", false).is_none());
+        assert!(validate_remote_fetch_url("https://user:pass@example.org/x", false).is_none());
         assert_eq!(validate_image_bytes(b"\x89PNG\r\n\x1a\ntiny"), None);
         assert_eq!(validate_image_bytes(b"<html>not an image</html>"), None);
         assert!(cache_files_need_refresh(&[], 3600));

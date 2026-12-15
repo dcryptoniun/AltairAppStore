@@ -209,7 +209,11 @@ impl ChildJobGuard {
                 return None;
             }
             let proc_handle = HANDLE(raw_proc);
-            let _ = AssignProcessToJobObject(job, proc_handle);
+            if let Err(err) = AssignProcessToJobObject(job, proc_handle) {
+                tracing::warn!("AssignProcessToJobObject failed (OS fallback kill active): {err}");
+                let _ = CloseHandle(job);
+                return None;
+            }
             Some(Self { handle: job })
         }
     }

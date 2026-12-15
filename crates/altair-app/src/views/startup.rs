@@ -1,28 +1,43 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, filter_chip_with_hint, selectable_hover_row, sticky_page};
-use crate::state::{AltairState, StartupFilter};
+use crate::components::{
+    badge_pill, filter_chip_with_hint, loading_banner, selectable_hover_row, sticky_page,
+};
+use crate::state::{AltairState, StartupFilter, StartupSortMode};
 use altair_pm::StartupAppEntry;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// Windows Startup Apps Manager view (embedded cleanly under Library or accessible directly).
+/// Screen 5: Argus-inspired Windows Startup Apps Manager (Registry, Startup Folders, Tasks & MSIX).
 pub fn render_startup_section(
     state: &AltairState,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> impl IntoElement {
-    let needle = state.search_text.trim().to_ascii_lowercase();
-    let entries: Vec<&StartupAppEntry> = state
+    let q = state.search_text.trim().to_ascii_lowercase();
+    let pinned = &state.settings.pinned_startup_ids;
+    let is_pinned = |id: &str| pinned.iter().any(|p| p == id);
+
+    let mut entries: Vec<&StartupAppEntry> = state
         .startup_apps
         .iter()
         .filter(|e| {
-            if !needle.is_empty() {
-                let hay = format!("{} {}", e.name, e.command).to_ascii_lowercase();
-                if !hay.contains(&needle) {
+            if !state.startup_show_hidden && e.is_hidden {
+                return false;
+            }
+            if !q.is_empty() {
+                let hit = e.name.to_ascii_lowercase().contains(&q)
+                    || e.command.to_ascii_lowercase().contains(&q)
+                    || e.location.display_label().to_ascii_lowercase().contains(&q)
+                    || e.publisher
+                        .as_deref()
+                        .is_some_and(|p| p.to_ascii_lowercase().contains(&q));
+                if !hit {
                     return false;
                 }
             }
@@ -31,12 +46,43 @@ pub fn render_startup_section(
                 StartupFilter::Enabled => e.enabled,
                 StartupFilter::Disabled => !e.enabled,
                 StartupFilter::Admin => e.requires_admin(),
+                StartupFilter::Missing => !e.target_exists,
             }
         })
         .collect();
 
+    entries.sort_by(|a, b| {
+        let pin_ord = is_pinned(&b.id).cmp(&is_pinned(&a.id));
+        if pin_ord != std::cmp::Ordering::Equal {
+            return pin_ord;
+        }
+        let primary = match state.startup_sort {
+            StartupSortMode::Name => a
+                .name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase()),
+            StartupSortMode::Status => b.enabled.cmp(&a.enabled),
+            StartupSortMode::Scope => a.location.scope_label().cmp(b.location.scope_label()),
+            StartupSortMode::Location => a.location.short_badge().cmp(b.location.short_badge()),
+        };
+        let ordered = if state.startup_sort_desc {
+            primary.reverse()
+        } else {
+            primary
+        };
+        ordered.then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
+    });
+
     let v_refresh = view.clone();
+    let v_hidden = view.clone();
+    let v_sort = view.clone();
+    let v_dir = view.clone();
     let enabled_total = state.startup_apps.iter().filter(|e| e.enabled).count();
+    let hidden_count = state.startup_apps.iter().filter(|e| e.is_hidden).count();
 
     let header = v_flex()
         .gap_3()
@@ -62,21 +108,58 @@ pub fn render_startup_section(
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(format!(
-                                    "{} entry(s) shown • {enabled_total} active at Windows sign-in (HKCU/HKLM Run & Startup folders)",
+                                    "{} shown • {enabled_total} active at sign-in (Registry, Folders, Scheduled Tasks & MSIX)",
                                     entries.len()
                                 )),
                         ),
                 )
                 .child(
-                    Button::new("startup-refresh")
-                        .outline()
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .label(state.t("startup-rescan"))
-                        .tooltip("Re-scan Windows Registry Run keys and Startup folders")
-                        .on_click(move |_, _, cx| {
-                            v_refresh.update(cx, |app, cx| app.refresh_startup_apps(cx));
-                        }),
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            Button::new("startup-sort-mode")
+                                .outline()
+                                .small()
+                                .icon(IconName::ArrowUpDown)
+                                .label(state.startup_sort.label())
+                                .tooltip("Cycle startup sort column (Pinned items stay first)")
+                                .on_click(move |_, _, cx| {
+                                    v_sort.update(cx, |app, cx| {
+                                        app.state.startup_sort = app.state.startup_sort.next();
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("startup-sort-dir")
+                                .outline()
+                                .small()
+                                .icon(if state.startup_sort_desc {
+                                    IconName::ArrowDown
+                                } else {
+                                    IconName::ArrowUp
+                                })
+                                .tooltip("Toggle ascending / descending order")
+                                .on_click(move |_, _, cx| {
+                                    v_dir.update(cx, |app, cx| {
+                                        app.state.startup_sort_desc = !app.state.startup_sort_desc;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("startup-refresh")
+                                .outline()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .loading(state.loading_startup_apps)
+                                .label(state.t("startup-rescan"))
+                                .tooltip("Re-scan Registry Run keys, Startup folders, Scheduled Tasks, and MSIX apps")
+                                .on_click(move |_, _, cx| {
+                                    v_refresh.update(cx, |app, cx| app.refresh_startup_apps(cx));
+                                }),
+                        ),
                 ),
         )
         .child(
@@ -85,10 +168,11 @@ pub fn render_startup_section(
                 .flex_wrap()
                 .children(
                     [
-                        ("All", StartupFilter::All, "Show all discovered Windows startup items"),
+                        ("All", StartupFilter::All, "Show discovered Windows startup items"),
                         ("Enabled", StartupFilter::Enabled, "Entries currently allowed at sign-in"),
-                        ("Disabled", StartupFilter::Disabled, "Entries disabled via StartupApproved"),
-                        ("System / Admin", StartupFilter::Admin, "All-users HKLM or Common Startup entries"),
+                        ("Disabled", StartupFilter::Disabled, "Entries disabled via StartupApproved / Task Scheduler"),
+                        ("Admin Scope", StartupFilter::Admin, "All-users HKLM, Common Folder, or Machine Tasks (auto-elevates via UAC)"),
+                        ("Missing Target", StartupFilter::Missing, "Orphan entries whose target executable no longer exists on disk"),
                     ]
                     .into_iter()
                     .map(|(lbl, filt, hint)| {
@@ -109,6 +193,20 @@ pub fn render_startup_section(
                         )
                     }),
                 )
+                .child(filter_chip_with_hint(
+                    "st-show-hidden",
+                    &format!("Show Hidden & System ({hidden_count})"),
+                    state.startup_show_hidden,
+                    Some(IconName::EyeOff),
+                    Some("Include hidden Windows scheduled tasks, system components, and broken target entries"),
+                    cx,
+                    move |_, cx| {
+                        v_hidden.update(cx, |app, cx| {
+                            app.state.startup_show_hidden = !app.state.startup_show_hidden;
+                            cx.notify();
+                        });
+                    },
+                ))
                 .when(!entries.is_empty(), |this| {
                     let v_sel_vis = view.clone();
                     let visible_ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
@@ -189,7 +287,13 @@ pub fn render_startup_section(
             )
         });
 
-    let body = if entries.is_empty() {
+    let body = if state.loading_startup_apps && state.startup_apps.is_empty() {
+        loading_banner(
+            "Scanning Registry, Startup folders, Scheduled Tasks, and MSIX apps...",
+            cx,
+        )
+        .into_any_element()
+    } else if entries.is_empty() {
         div()
             .p_6()
             .rounded(px(12.0))
@@ -205,12 +309,25 @@ pub fn render_startup_section(
             .gap_2()
             .w_full()
             .children(entries.into_iter().enumerate().map(|(idx, entry)| {
-                let cloned = entry.clone();
-                let next_enabled = !entry.enabled;
+                let cloned_toggle = entry.clone();
+                let cloned_del = entry.clone();
+                let cloned_open = entry.clone();
                 let is_selected = state.selected_startup_ids.contains(&entry.id);
+                let pinned_item = is_pinned(&entry.id);
                 let id_sel = entry.id.clone();
+                let id_pin = entry.id.clone();
                 let v_sel = view.clone();
+                let v_pin = view.clone();
+                let v_open = view.clone();
                 let v_toggle = view.clone();
+                let v_del = view.clone();
+                let subtitle = match (&entry.publisher, &entry.description) {
+                    (Some(pub_name), Some(desc)) => format!("{pub_name} — {desc}"),
+                    (Some(pub_name), None) => pub_name.clone(),
+                    (None, Some(desc)) => desc.clone(),
+                    (None, None) => String::new(),
+                };
+
                 selectable_hover_row(SharedString::from(format!("st-row-{idx}")), is_selected, cx)
                     .px_4()
                     .py_3()
@@ -271,18 +388,54 @@ pub fn render_startup_section(
                                                 },
                                             ))
                                             .child(badge_pill(
-                                                entry.location.display_label(),
+                                                entry.location.short_badge(),
                                                 cx.theme().primary,
                                                 cx.theme().secondary,
                                             ))
-                                            .when(entry.requires_admin(), |b| {
+                                            .child(badge_pill(
+                                                entry.location.scope_label(),
+                                                if entry.requires_admin() {
+                                                    cx.theme().warning
+                                                } else {
+                                                    cx.theme().muted_foreground
+                                                },
+                                                if entry.requires_admin() {
+                                                    cx.theme().warning.opacity(0.16)
+                                                } else {
+                                                    cx.theme().secondary
+                                                },
+                                            ))
+                                            .when(!entry.target_exists, |b| {
                                                 b.child(badge_pill(
-                                                    "Admin Scope",
-                                                    cx.theme().warning,
-                                                    cx.theme().warning.opacity(0.16),
+                                                    "Missing Target",
+                                                    cx.theme().danger,
+                                                    cx.theme().danger.opacity(0.16),
+                                                ))
+                                            })
+                                            .when(entry.is_hidden, |b| {
+                                                b.child(badge_pill(
+                                                    "Hidden",
+                                                    cx.theme().muted_foreground,
+                                                    cx.theme().secondary,
+                                                ))
+                                            })
+                                            .when(!entry.can_delete(), |b| {
+                                                b.child(badge_pill(
+                                                    "Protected",
+                                                    cx.theme().info,
+                                                    cx.theme().info.opacity(0.15),
                                                 ))
                                             }),
                                     )
+                                    .when(!subtitle.is_empty(), |b| {
+                                        b.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().accent)
+                                                .truncate()
+                                                .child(subtitle),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .text_xs()
@@ -293,22 +446,72 @@ pub fn render_startup_section(
                             )
                             .child(
                                 h_flex()
-                                    .gap_2()
+                                    .gap_1p5()
                                     .items_center()
+                                    .child(
+                                        Button::new(SharedString::from(format!("st-pin-{idx}")))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Star)
+                                            .tooltip(if pinned_item {
+                                                "Unpin from top of Startup list"
+                                            } else {
+                                                "Pin entry to top of Startup list"
+                                            })
+                                            .when(pinned_item, |b| b.primary())
+                                            .on_click(move |_, _, cx| {
+                                                let id = id_pin.clone();
+                                                v_pin.update(cx, |app, cx| {
+                                                    app.toggle_pin_startup_entry(id, cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!("st-open-{idx}")))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::FolderOpen)
+                                            .tooltip("Open target executable folder in Explorer")
+                                            .on_click(move |_, _, cx| {
+                                                let target = cloned_open.clone();
+                                                v_open.update(cx, |app, cx| {
+                                                    app.open_startup_target_location(&target, cx);
+                                                });
+                                            }),
+                                    )
                                     .child(
                                         Switch::new(SharedString::from(format!("st-toggle-{idx}")))
                                             .checked(entry.enabled)
-                                            .tooltip(if entry.enabled {
-                                                "Disable auto-start at sign-in cleanly via StartupApproved"
+                                            .tooltip(if entry.requires_admin() {
+                                                "Toggle machine startup entry (prompts Administrator UAC automatically)"
+                                            } else if entry.enabled {
+                                                "Disable auto-start at sign-in"
                                             } else {
-                                                "Re-enable auto-start at Windows sign-in"
+                                                "Re-enable auto-start at sign-in"
                                             })
                                             .on_click(move |checked, _, cx| {
-                                                let target = cloned.clone();
+                                                let target = cloned_toggle.clone();
                                                 let desired = *checked;
-                                                let _ = next_enabled;
                                                 v_toggle.update(cx, |app, cx| {
                                                     app.toggle_startup_entry(target, desired, cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!("st-del-{idx}")))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Trash)
+                                            .disabled(!entry.can_delete())
+                                            .tooltip(if entry.can_delete() {
+                                                "Remove startup registration (with confirmation)"
+                                            } else {
+                                                "Protected system/MSIX startup entries cannot be deleted"
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                let target = cloned_del.clone();
+                                                v_del.update(cx, |app, cx| {
+                                                    app.request_delete_startup_entry(target, cx);
                                                 });
                                             }),
                                     ),

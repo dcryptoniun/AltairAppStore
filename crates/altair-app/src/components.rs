@@ -67,51 +67,78 @@ pub fn dev_build_badge(id: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
 struct SmoothScrollAnimState {
     target_y: Option<f32>,
     last_step_y: Option<f32>,
+    last_max_scroll: Option<f32>,
     last_frame_at: Option<std::time::Instant>,
     animating: bool,
+    anim_gen: u64,
+}
+
+impl SmoothScrollAnimState {
+    fn reset(&mut self) {
+        self.target_y = None;
+        self.last_step_y = None;
+        self.last_max_scroll = None;
+        self.last_frame_at = None;
+        self.animating = false;
+        self.anim_gen = self.anim_gen.wrapping_add(1);
+    }
+
+    fn recover_if_stale(&mut self, max_age: std::time::Duration) -> bool {
+        if self.animating
+            && self
+                .last_frame_at
+                .is_some_and(|last| last.elapsed() > max_age)
+        {
+            self.reset();
+            return true;
+        }
+        false
+    }
 }
 
 fn step_smooth_scroll_frame(
     handle: ScrollHandle,
     state: std::rc::Rc<std::cell::RefCell<SmoothScrollAnimState>>,
+    expected_gen: u64,
     window: &mut Window,
 ) {
     let max_scroll = handle.max_offset().y.as_f32().max(0.0);
     if max_scroll <= 0.0 {
         let mut st = state.borrow_mut();
-        st.target_y = None;
-        st.last_step_y = None;
-        st.last_frame_at = None;
-        st.animating = false;
+        if st.anim_gen == expected_gen {
+            st.reset();
+        }
         return;
     }
 
     let current = handle.offset();
     let cur_y = current.y.as_f32().clamp(-max_scroll, 0.0);
 
-    let (clamped_target, last_step_y, last_frame_at) = {
-        let st = state.borrow();
+    let (clamped_target, last_step_y, prev_max_scroll, last_frame_at) = {
+        let mut st = state.borrow_mut();
+        if st.anim_gen != expected_gen {
+            return;
+        }
         let Some(target) = st.target_y else {
-            drop(st);
-            state.borrow_mut().animating = false;
+            st.reset();
             return;
         };
         (
             target.clamp(-max_scroll, 0.0),
             st.last_step_y,
+            st.last_max_scroll.unwrap_or(max_scroll),
             st.last_frame_at,
         )
     };
 
-    // If the user dragged the scrollbar thumb or jumped elsewhere mid-glide, yield immediately.
-    if let Some(prev_y) = last_step_y
+    // Only yield to manual scrollbar drag when `cur_y` moved externally (not from container shrink clamp).
+    let prev_clamped = last_step_y.map(|p| p.clamp(-max_scroll, 0.0));
+    let shrank_clamp = (max_scroll - prev_max_scroll).abs() > 1.0;
+    if let Some(prev_y) = prev_clamped
+        && !shrank_clamp
         && (cur_y - prev_y).abs() > 3.0
     {
-        let mut st = state.borrow_mut();
-        st.target_y = None;
-        st.last_step_y = None;
-        st.last_frame_at = None;
-        st.animating = false;
+        state.borrow_mut().reset();
         return;
     }
 
@@ -125,11 +152,7 @@ fn step_smooth_scroll_frame(
     let diff = clamped_target - cur_y;
     if diff.abs() < 0.5 {
         handle.set_offset(point(current.x, px(clamped_target)));
-        let mut st = state.borrow_mut();
-        st.target_y = None;
-        st.last_step_y = None;
-        st.last_frame_at = None;
-        st.animating = false;
+        state.borrow_mut().reset();
         window.refresh();
         return;
     }
@@ -138,12 +161,17 @@ fn step_smooth_scroll_frame(
     handle.set_offset(point(current.x, px(next_y)));
     {
         let mut st = state.borrow_mut();
+        if st.anim_gen != expected_gen {
+            return;
+        }
+        st.target_y = Some(clamped_target);
         st.last_step_y = Some(next_y);
+        st.last_max_scroll = Some(max_scroll);
         st.last_frame_at = Some(now);
     }
     window.refresh();
     window.on_next_frame(move |window, _cx| {
-        step_smooth_scroll_frame(handle, state, window);
+        step_smooth_scroll_frame(handle, state, expected_gen, window);
     });
 }
 
@@ -165,10 +193,7 @@ pub fn attach_smooth_scroll<E: StatefulInteractiveElement>(
 
     element.on_scroll(move |event: &ScrollEvent, window, cx| {
         if reduced_motion || event.delta.precise() || event.modifiers.control {
-            let mut st = smooth_state.borrow_mut();
-            st.target_y = None;
-            st.last_step_y = None;
-            st.last_frame_at = None;
+            smooth_state.borrow_mut().reset();
             return;
         }
         let delta_px = event.delta.pixel_delta(px(36.0));
@@ -177,32 +202,37 @@ pub fn attach_smooth_scroll<E: StatefulInteractiveElement>(
         }
         let max_scroll = handle.max_offset().y.as_f32().max(0.0);
         if max_scroll <= 0.0 {
+            smooth_state.borrow_mut().reset();
             return;
         }
         let cur_y = handle.offset().y.as_f32().clamp(-max_scroll, 0.0);
         let mut st = smooth_state.borrow_mut();
+        st.recover_if_stale(std::time::Duration::from_millis(120));
         let base_y = st.target_y.filter(|_| st.animating).unwrap_or(cur_y);
         let new_target = (base_y + delta_px.y.as_f32()).clamp(-max_scroll, 0.0);
         if (new_target - cur_y).abs() < 0.2 && !st.animating {
-            st.target_y = None;
-            st.last_step_y = None;
-            st.last_frame_at = None;
+            st.reset();
             return;
         }
         st.target_y = Some(new_target);
+        st.last_max_scroll = Some(max_scroll);
         let start_loop = !st.animating;
-        if start_loop {
+        let frame_gen = if start_loop {
+            st.anim_gen = st.anim_gen.wrapping_add(1);
             st.animating = true;
             st.last_step_y = Some(cur_y);
             st.last_frame_at = Some(std::time::Instant::now());
-        }
+            st.anim_gen
+        } else {
+            st.anim_gen
+        };
         drop(st);
         cx.stop_propagation();
         if start_loop {
             let h = handle.clone();
             let s = smooth_state.clone();
             window.on_next_frame(move |window, _cx| {
-                step_smooth_scroll_frame(h, s, window);
+                step_smooth_scroll_frame(h, s, frame_gen, window);
             });
         }
     })
@@ -263,11 +293,11 @@ impl RenderOnce for SmoothVerticalContainer {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(gpui_kit::base::ScrollBounce::new(
-                (self.id, "bounce"),
-                &scroll_handle,
-                scroll_area,
-            ))
+            .child(
+                gpui_kit::base::ScrollBounce::new((self.id, "bounce"), &scroll_handle, scroll_area)
+                    .scroll_wheel(false)
+                    .enabled(!self.reduced_motion),
+            )
             .vertical_scrollbar(&scroll_handle)
     }
 }
@@ -558,6 +588,9 @@ pub fn animate_fade(
 
 /// Formats a concise active status label for an ongoing `QueueTask`.
 pub fn format_task_status_label(task: &QueueTask) -> String {
+    if task.cancelling && task.status.is_active() {
+        return "Cancelling...".to_string();
+    }
     let verb = match task.kind {
         QueueTaskKind::Install | QueueTaskKind::Adopt => "Installing",
         QueueTaskKind::Update => "Updating",
@@ -930,7 +963,31 @@ pub fn filter_chip_with_hint(
 
 #[cfg(test)]
 mod tests {
-    use super::name_monogram_and_bucket;
+    use super::{SmoothScrollAnimState, name_monogram_and_bucket};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn smooth_scroll_state_recovers_from_passthrough_and_stale_frame() {
+        let mut st = SmoothScrollAnimState {
+            target_y: Some(-240.0),
+            last_step_y: Some(-120.0),
+            last_max_scroll: Some(800.0),
+            last_frame_at: Some(Instant::now()),
+            animating: true,
+            anim_gen: 1,
+        };
+        st.reset();
+        assert!(!st.animating);
+        assert!(st.target_y.is_none());
+        assert_eq!(st.anim_gen, 2);
+
+        st.animating = true;
+        st.target_y = Some(-300.0);
+        st.last_frame_at = Some(Instant::now() - Duration::from_millis(250));
+        assert!(st.recover_if_stale(Duration::from_millis(120)));
+        assert!(!st.animating);
+        assert_eq!(st.anim_gen, 3);
+    }
 
     #[test]
     fn monogram_extracts_initials_and_stable_bucket() {

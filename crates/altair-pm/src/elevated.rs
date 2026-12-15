@@ -28,12 +28,34 @@ pub struct ElevatedCommandSpec {
     pub skip_start_menu_shortcuts: bool,
 }
 
+/// Elevated startup-item mutation type executed by `altair-elevator.exe`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ElevatedStartupOp {
+    SetEnabled,
+    Delete,
+}
+
+/// Typed startup action executed natively under UAC inside `altair-elevator.exe` (zero shell strings).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ElevatedStartupSpec {
+    pub location: crate::StartupLocation,
+    pub name: String,
+    pub command: String,
+    pub location_detail: String,
+    pub op: ElevatedStartupOp,
+    pub enabled: bool,
+}
+
 /// Serialized job manifest passed to the in-house `altair-elevator.exe` helper binary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ElevatedJobManifest {
     pub version: u32,
     pub log_path: PathBuf,
+    #[serde(default)]
     pub specs: Vec<ElevatedCommandSpec>,
+    #[serde(default)]
+    pub startup_ops: Vec<ElevatedStartupSpec>,
 }
 
 /// Validates that `program` refers to an allowlisted Windows package manager or PowerShell host.
@@ -256,6 +278,37 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             }
         }
         write_log(&log_file, &format!("@@ALTAIR_DONE:{idx}:{code}"));
+    }
+
+    for (idx, sop) in manifest.startup_ops.iter().enumerate() {
+        let entry = crate::StartupAppEntry {
+            id: format!("{}::{}", sop.location.display_label(), sop.name),
+            name: sop.name.clone(),
+            command: sop.command.clone(),
+            target_path: None,
+            target_exists: true,
+            publisher: None,
+            description: None,
+            location: sop.location,
+            location_detail: sop.location_detail.clone(),
+            enabled: sop.enabled,
+            is_hidden: false,
+            is_protected: false,
+        };
+        let res = match sop.op {
+            ElevatedStartupOp::SetEnabled => crate::set_startup_app_enabled(&entry, sop.enabled),
+            ElevatedStartupOp::Delete => crate::delete_startup_app_entry(&entry),
+        };
+        match res {
+            Ok(()) => write_log(&log_file, &format!("@@ALTAIR_STARTUP_DONE:{idx}:0:")),
+            Err(err) => {
+                let single_line = err.to_string().replace(['\r', '\n'], " ");
+                write_log(
+                    &log_file,
+                    &format!("@@ALTAIR_STARTUP_DONE:{idx}:1:{single_line}"),
+                );
+            }
+        }
     }
     0
 }
@@ -527,6 +580,7 @@ pub async fn run_elevated_batch(
             version: 1,
             log_path: log_path.clone(),
             specs: specs.clone(),
+            startup_ops: Vec::new(),
         };
         let body = match serde_json::to_string_pretty(&manifest) {
             Ok(s) => s,
@@ -767,6 +821,139 @@ pub async fn run_elevated_batch(
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
+/// Executes native Machine-scope startup toggles/deletions under a single UAC prompt via `altair-elevator.exe`.
+#[cfg(windows)]
+pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usize, Result<()>)> {
+    if ops.is_empty() {
+        return Vec::new();
+    }
+    let Some(elevator_exe) = find_elevator_executable() else {
+        return (0..ops.len())
+            .map(|i| {
+                (
+                    i,
+                    Err(anyhow!(
+                        "altair-elevator.exe helper binary was not found alongside Altair."
+                    )),
+                )
+            })
+            .collect();
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!(
+        "altair-startup-elev-{}-{stamp}",
+        std::process::id()
+    ));
+    if let Err(err) = std::fs::create_dir_all(&temp_dir) {
+        return (0..ops.len())
+            .map(|i| (i, Err(anyhow!("Could not prepare admin directory: {err}"))))
+            .collect();
+    }
+    let log_path = temp_dir.join("output.log");
+    let manifest_path = temp_dir.join("job.json");
+    let manifest = ElevatedJobManifest {
+        version: 1,
+        log_path: log_path.clone(),
+        specs: Vec::new(),
+        startup_ops: ops.clone(),
+    };
+    let Ok(body) = serde_json::to_string_pretty(&manifest) else {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return (0..ops.len())
+            .map(|i| {
+                (
+                    i,
+                    Err(anyhow!("Failed to serialize startup elevation manifest.")),
+                )
+            })
+            .collect();
+    };
+    if let Err(err) = std::fs::write(&manifest_path, body) {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return (0..ops.len())
+            .map(|i| {
+                (
+                    i,
+                    Err(anyhow!("Failed to write startup elevation manifest: {err}")),
+                )
+            })
+            .collect();
+    }
+
+    let handle = match tokio::task::spawn_blocking(move || {
+        spawn_native_elevator_uac(&elevator_exe, &manifest_path)
+    })
+    .await
+    {
+        Ok(Ok(h)) => h,
+        Ok(Err(err)) => {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return (0..ops.len()).map(|i| (i, Err(anyhow!("{err}")))).collect();
+        }
+        Err(err) => {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return (0..ops.len()).map(|i| (i, Err(anyhow!("{err}")))).collect();
+        }
+    };
+
+    while handle.try_wait_exit().is_none() {
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    }
+
+    let mut outcomes: Vec<Option<Result<()>>> = (0..ops.len()).map(|_| None).collect();
+    if let Ok(raw_log) = std::fs::read_to_string(&log_path) {
+        for line in raw_log.lines() {
+            if let Some(rest) = line.trim().strip_prefix("@@ALTAIR_STARTUP_DONE:") {
+                let mut parts = rest.splitn(3, ':');
+                if let (Some(idx_s), Some(code_s), err_s) =
+                    (parts.next(), parts.next(), parts.next().unwrap_or(""))
+                    && let Ok(idx) = idx_s.parse::<usize>()
+                    && idx < outcomes.len()
+                {
+                    if code_s == "0" {
+                        outcomes[idx] = Some(Ok(()));
+                    } else {
+                        let msg = if err_s.trim().is_empty() {
+                            "Elevated startup action failed.".to_string()
+                        } else {
+                            err_s.trim().to_string()
+                        };
+                        outcomes[idx] = Some(Err(anyhow!(msg)));
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    outcomes
+        .into_iter()
+        .enumerate()
+        .map(|(i, opt)| {
+            (
+                i,
+                opt.unwrap_or_else(|| Err(anyhow!("Elevated startup runner exited unexpectedly."))),
+            )
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usize, Result<()>)> {
+    (0..ops.len())
+        .map(|i| {
+            (
+                i,
+                Err(anyhow!(
+                    "Administrator elevation is only supported on Windows"
+                )),
+            )
+        })
+        .collect()
+}
+
 #[cfg(not(windows))]
 pub async fn run_elevated_batch(
     specs: Vec<ElevatedCommandSpec>,
@@ -954,6 +1141,7 @@ mod tests {
                 skip_desktop_shortcut: true,
                 skip_start_menu_shortcuts: false,
             }],
+            startup_ops: Vec::new(),
         };
         let json = serde_json::to_string(&manifest).unwrap();
         let decoded: ElevatedJobManifest = serde_json::from_str(&json).unwrap();

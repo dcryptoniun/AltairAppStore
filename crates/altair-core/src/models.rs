@@ -206,6 +206,17 @@ impl fmt::Display for PackageSourceKind {
     }
 }
 
+/// Optional exact or glob filename patterns for disambiguating GitHub Release assets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubAssetHints {
+    #[serde(default)]
+    pub setup_asset: Option<String>,
+    #[serde(default)]
+    pub portable_asset: Option<String>,
+    #[serde(default)]
+    pub arm64_asset: Option<String>,
+}
+
 /// Mapping of a canonical app to one or more package manager identifiers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageSources {
@@ -214,10 +225,30 @@ pub struct PackageSources {
     pub choco: Option<String>,
     pub github_repo: Option<String>,
     #[serde(default)]
+    pub github_setup_asset: Option<String>,
+    #[serde(default)]
+    pub github_portable_asset: Option<String>,
+    #[serde(default)]
+    pub github_arm64_asset: Option<String>,
+    #[serde(default)]
     pub portable_available: bool,
 }
 
 impl PackageSources {
+    /// Returns optional GitHub asset filename hints if any hint field is populated.
+    pub fn github_asset_hints(&self) -> Option<GitHubAssetHints> {
+        if self.github_setup_asset.is_none()
+            && self.github_portable_asset.is_none()
+            && self.github_arm64_asset.is_none()
+        {
+            return None;
+        }
+        Some(GitHubAssetHints {
+            setup_asset: self.github_setup_asset.clone(),
+            portable_asset: self.github_portable_asset.clone(),
+            arm64_asset: self.github_arm64_asset.clone(),
+        })
+    }
     /// Returns the preferred source kind and package identifier according to priority order.
     pub fn preferred(&self, priority: &[PackageSourceKind]) -> Option<(PackageSourceKind, &str)> {
         for &kind in priority {
@@ -579,6 +610,8 @@ pub struct QueueTask {
     pub source: PackageSourceKind,
     pub kind: QueueTaskKind,
     pub status: QueueTaskStatus,
+    #[serde(default)]
+    pub cancelling: bool,
     pub progress: f32,
     pub speed_mbps: Option<f32>,
     #[serde(default)]

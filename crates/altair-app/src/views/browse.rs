@@ -19,6 +19,17 @@ use std::rc::Rc;
 pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let state = &app_root.state;
     let compact = state.settings.card_density == CardDensity::Compact;
+    let live_q = state.search_text.trim().to_string();
+    let has_active_filters = state.browse_category.is_some()
+        || state.filter_foss
+        || state.filter_portable
+        || state.filter_no_admin
+        || state.filter_verified
+        || state.filter_no_telemetry
+        || state.filter_self_updating
+        || state.browse_install_filter != BrowseInstallFilter::All
+        || state.browse_source.is_some()
+        || !live_q.is_empty();
     let title = state
         .browse_category
         .map(|c| c.display_name().to_string())
@@ -208,9 +219,9 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                 .small()
                                 .icon(IconName::ArrowUpDown)
                                 .label(match state.browse_sort {
-                                    CatalogSort::Popular => "Sort: Popular",
-                                    CatalogSort::Alphabetical => "Sort: A–Z",
-                                    CatalogSort::RecentlyUpdated => "Sort: Updated",
+                                    CatalogSort::Popular => state.t("browse-sort-popular"),
+                                    CatalogSort::Alphabetical => state.t("browse-sort-az"),
+                                    CatalogSort::RecentlyUpdated => state.t("browse-sort-updated"),
                                 })
                                 .tooltip("Cycle sort order: Popular → Alphabetical → Updated")
                                 .on_click(move |_, _, cx| {
@@ -236,7 +247,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 .flex_wrap()
                 .child(filter_chip_with_hint(
                     "cat-all",
-                    "All",
+                    &state.t("browse-cat-all"),
                     state.browse_category.is_none(),
                     None,
                     Some("Show apps from every category"),
@@ -286,7 +297,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 .border_color(cx.theme().border)
                 .child(filter_chip_with_hint(
                     "flt-foss",
-                    "Open Source Only",
+                    &state.t("browse-flt-foss"),
                     state.filter_foss,
                     Some(IconName::ShieldCheck),
                     Some("Show only free & open-source packages"),
@@ -301,7 +312,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(filter_chip_with_hint(
                     "flt-portable",
-                    "Portable Available",
+                    &state.t("browse-flt-portable"),
                     state.filter_portable,
                     Some(IconName::Package),
                     Some("Apps available as portable / Scoop builds without full installation"),
@@ -316,7 +327,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(filter_chip_with_hint(
                     "flt-noadmin",
-                    "No Admin Required",
+                    &state.t("browse-flt-noadmin"),
                     state.filter_no_admin,
                     None,
                     Some("Apps that install per-user cleanly without UAC prompts"),
@@ -331,7 +342,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(filter_chip_with_hint(
                     "flt-verified",
-                    "Verified",
+                    &state.t("browse-flt-verified"),
                     state.filter_verified,
                     Some(IconName::Check),
                     Some("Filter to verified official publisher entries"),
@@ -346,7 +357,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(filter_chip_with_hint(
                     "flt-notelemetry",
-                    "No Telemetry",
+                    &state.t("browse-flt-notelemetry"),
                     state.filter_no_telemetry,
                     Some(IconName::EyeOff),
                     Some("Show only apps flagged with zero built-in telemetry"),
@@ -361,7 +372,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(filter_chip_with_hint(
                     "flt-selfupdate",
-                    "Self-Updating",
+                    &state.t("browse-flt-selfupdate"),
                     state.filter_self_updating,
                     Some(IconName::RefreshCw),
                     Some("Show apps that include built-in auto-update support"),
@@ -375,13 +386,14 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                     },
                 ))
                 .child(render_install_filter_chip(
+                    state,
                     state.browse_install_filter,
                     view.clone(),
                     cx,
                 ))
                 .child(filter_chip_with_hint(
                     "flt-raw",
-                    "Search All Sources (WinGet Index)",
+                    &state.t("browse-flt-raw"),
                     state.browse_raw_sources,
                     Some(IconName::Globe),
                     Some("Include raw source2.msix & live WinGet packages beyond the curated storefront"),
@@ -395,10 +407,27 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                     },
                 ))
                 .child(render_source_cycle_chip(
+                    state,
                     state.browse_source,
                     view.clone(),
                     cx,
                 ))
+                .when(has_active_filters, |this| {
+                    let v_clr_flt = view.clone();
+                    this.child(
+                        Button::new("browse-inline-reset")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::RotateCcw)
+                            .label(state.t("browse-reset-filters"))
+                            .tooltip("Clear category, search, source, and attribute filters")
+                            .on_click(move |_, window, cx| {
+                                v_clr_flt.update(cx, |app, cx| {
+                                    reset_all_browse_filters(app, window, cx);
+                                });
+                            }),
+                    )
+                })
                 .when(!state.browse_results.is_empty(), |this| {
                     let v_sel_vis = view.clone();
                     let visible_slugs: Vec<String> =
@@ -408,7 +437,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                             .ghost()
                             .xsmall()
                             .icon(IconName::Check)
-                            .label("Select Visible")
+                            .label(state.t("browse-select-visible"))
                             .tooltip("Select all currently visible apps for batch install or pack export")
                             .on_click(move |_, _, cx| {
                                 let slugs = visible_slugs.clone();
@@ -487,17 +516,6 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
         });
 
     let body = if state.browse_results.is_empty() {
-        let live_q = state.search_text.trim().to_string();
-        let has_active_filters = state.browse_category.is_some()
-            || state.filter_foss
-            || state.filter_portable
-            || state.filter_no_admin
-            || state.filter_verified
-            || state.filter_no_telemetry
-            || state.filter_self_updating
-            || state.browse_install_filter != BrowseInstallFilter::All
-            || state.browse_source.is_some()
-            || !live_q.is_empty();
         let v_live = view.clone();
         let v_reset = view.clone();
         div()
@@ -549,25 +567,11 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                     .outline()
                                     .small()
                                     .icon(IconName::RotateCcw)
-                                    .label("Reset All Filters")
+                                    .label(state.t("browse-reset-filters"))
                                     .tooltip("Clear category, search, source, and attribute filters")
                                     .on_click(move |_, window, cx| {
                                         v_reset.update(cx, |app, cx| {
-                                            app.state.browse_category = None;
-                                            app.state.filter_foss = false;
-                                            app.state.filter_portable = false;
-                                            app.state.filter_no_admin = false;
-                                            app.state.filter_verified = false;
-                                            app.state.filter_no_telemetry = false;
-                                            app.state.filter_self_updating = false;
-                                            app.state.browse_install_filter = BrowseInstallFilter::All;
-                                            app.state.browse_source = None;
-                                            app.state.search_text.clear();
-                                            app.search_input.update(cx, |inp, cx| {
-                                                inp.set_value("", window, cx);
-                                            });
-                                            app.state.refresh_browse_results();
-                                            cx.notify();
+                                            reset_all_browse_filters(app, window, cx);
                                         });
                                     }),
                             )
@@ -628,6 +632,10 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 .collect(),
         );
         let scroll_handle = app_root.browse_scroll_handle.clone();
+        if app_root.last_browse_scroll_seq.get() != state.browse_filter_seq {
+            app_root.last_browse_scroll_seq.set(state.browse_filter_seq);
+            scroll_handle.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+        }
         let wheel_handle = scroll_handle.base_handle().clone();
         let reduced_motion = state.effective_reduced_motion();
 
@@ -738,14 +746,38 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     sticky_page_viewport(header, body, cx)
 }
 
+fn reset_all_browse_filters(app: &mut AltairApp, window: &mut Window, cx: &mut Context<AltairApp>) {
+    app.state.browse_category = None;
+    app.state.filter_foss = false;
+    app.state.filter_portable = false;
+    app.state.filter_no_admin = false;
+    app.state.filter_verified = false;
+    app.state.filter_no_telemetry = false;
+    app.state.filter_self_updating = false;
+    app.state.browse_install_filter = BrowseInstallFilter::All;
+    app.state.browse_source = None;
+    app.state.search_text.clear();
+    app.search_input.update(cx, |inp, cx| {
+        inp.set_value("", window, cx);
+    });
+    app.state.refresh_browse_results();
+    cx.notify();
+}
+
 fn render_install_filter_chip(
+    state: &crate::state::AltairState,
     current: BrowseInstallFilter,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
+    let label = match current {
+        BrowseInstallFilter::All => state.t("browse-status-default"),
+        BrowseInstallFilter::NotInstalled => state.t("browse-status-not-installed"),
+        BrowseInstallFilter::Installed => state.t("browse-status-installed"),
+    };
     filter_chip_with_hint(
         "flt-install-status",
-        current.label(),
+        &label,
         current != BrowseInstallFilter::All,
         None,
         Some("Cycle install status filter: Default setting / Not Installed / Installed"),
@@ -761,21 +793,22 @@ fn render_install_filter_chip(
 }
 
 fn render_source_cycle_chip(
+    state: &crate::state::AltairState,
     current: Option<PackageSourceKind>,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
     let label = match current {
-        None => "Source: Curated Best",
-        Some(PackageSourceKind::Winget) => "Source: WinGet",
-        Some(PackageSourceKind::Scoop) => "Source: Scoop",
-        Some(PackageSourceKind::Chocolatey) => "Source: Chocolatey",
-        Some(PackageSourceKind::GitHub) => "Source: GitHub",
-        Some(PackageSourceKind::Unknown) => "Source: All",
+        None => state.t("browse-src-curated"),
+        Some(PackageSourceKind::Winget) => "Source: WinGet".to_string(),
+        Some(PackageSourceKind::Scoop) => "Source: Scoop".to_string(),
+        Some(PackageSourceKind::Chocolatey) => "Source: Chocolatey".to_string(),
+        Some(PackageSourceKind::GitHub) => "Source: GitHub".to_string(),
+        Some(PackageSourceKind::Unknown) => state.t("browse-src-all"),
     };
     filter_chip_with_hint(
         "flt-src",
-        label,
+        &label,
         current.is_some(),
         None,
         Some("Cycle package source filter (WinGet, Scoop, GitHub, Chocolatey)"),
