@@ -77,7 +77,7 @@ pub use registry::{
 pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
 pub use scoop::ScoopProvider;
 pub use self_update::{
-    AltairInstallChannel, SelfUpdateRelease, check_for_altair_update,
+    ALTAIR_GITHUB_REPO, AltairInstallChannel, SelfUpdateRelease, check_for_altair_update,
     cleanup_self_update_leftovers, current_altair_install_channel, detect_altair_install_channel,
     download_and_verify_self_update, install_downloaded_update_and_relaunch, is_newer_version,
     launch_scoop_altair_update_and_relaunch, parse_semver, parse_semver_tuple,
@@ -368,7 +368,14 @@ pub fn merge_installed_inventory(
                     .is_some_and(is_known_self_updating_id);
         }
         if is_altair_app_record(&reg) {
+            reg.source = altair_core::PackageSourceKind::GitHub;
             reg.is_self_updating = true;
+            if reg.winget_id.is_none() {
+                reg.winget_id = Some("Mayank.Altair".to_string());
+            }
+            if reg.publisher.trim().is_empty() {
+                reg.publisher = "Mayank Meena (@dcryptoniun)".to_string();
+            }
         }
         merged.push(reg);
     }
@@ -778,5 +785,16 @@ mod tests {
             "Google Chrome",
             PackageSourceKind::Winget
         )));
+
+        let altair_arp = make(
+            "arp::altair app store",
+            "Altair App Store",
+            PackageSourceKind::Unknown,
+        );
+        let merged = merge_installed_inventory(vec![], vec![], vec![altair_arp], &[]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].source, PackageSourceKind::GitHub);
+        assert!(merged[0].is_self_updating);
+        assert_eq!(merged[0].winget_id.as_deref(), Some("Mayank.Altair"));
     }
 }

@@ -221,7 +221,7 @@ impl AltairState {
             queue_paused: false,
             download_semaphore,
         };
-        state.refresh_discover_cache();
+        state.sync_installed_flags();
         Ok(state)
     }
 
@@ -451,8 +451,22 @@ impl AltairState {
             .settings
             .custom_github_repo_for(eff_id)
             .or_else(|| self.settings.custom_github_repo_for(&inst.id))
+            .or_else(|| {
+                inst.winget_id
+                    .as_deref()
+                    .and_then(|wid| self.settings.custom_github_repo_for(wid))
+            })
         {
             return Some(custom.to_string());
+        }
+        if inst.is_altair_app() {
+            return Some(altair_pm::ALTAIR_GITHUB_REPO.to_string());
+        }
+        if inst.source == PackageSourceKind::GitHub
+            && !inst.id.starts_with("arp::")
+            && inst.id.contains('/')
+        {
+            return Some(inst.id.clone());
         }
         if let Some(slug) = &inst.catalog_slug
             && let Some(app) = self.curated_app_by_slug(slug)
@@ -541,7 +555,13 @@ impl AltairState {
         let mut synth = installed_app_to_catalog_app(inst);
         if let Some(repo) = self.custom_or_catalog_github_repo(inst) {
             synth.repository = Some(format!("https://github.com/{repo}"));
-            synth.sources.github_repo = Some(repo);
+            synth.sources.github_repo = Some(repo.clone());
+            if synth.summary.contains("Unmanaged") {
+                synth.summary = format!("Tracked via GitHub Releases ({repo}).");
+            }
+            if !synth.badges.contains(&altair_core::BadgeKind::Verified) && inst.is_altair_app() {
+                synth.badges.push(altair_core::BadgeKind::Verified);
+            }
         }
         let slug = synth.slug.clone();
         self.synthesized_detail_apps.insert(slug.clone(), synth);
@@ -997,20 +1017,50 @@ impl AltairState {
             .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(45));
         let recently_completed = &self.recently_completed_updates;
         for app in &mut self.installed {
+            let custom_repo = self
+                .settings
+                .custom_github_repo_for(app.effective_package_id())
+                .or_else(|| self.settings.custom_github_repo_for(&app.id))
+                .or_else(|| {
+                    app.winget_id
+                        .as_deref()
+                        .and_then(|wid| self.settings.custom_github_repo_for(wid))
+                })
+                .is_some();
+            if app.is_altair_app() {
+                if app.source == PackageSourceKind::Unknown {
+                    app.source = PackageSourceKind::GitHub;
+                }
+                app.is_self_updating = true;
+                if app.winget_id.is_none() {
+                    app.winget_id = Some("Mayank.Altair".to_string());
+                }
+            } else if app.source == PackageSourceKind::Unknown && custom_repo {
+                app.source = PackageSourceKind::GitHub;
+            } else if app.source == PackageSourceKind::GitHub
+                && app.id.starts_with("arp::")
+                && !custom_repo
+            {
+                app.source = PackageSourceKind::Unknown;
+                app.available_version = None;
+            }
+
             let key = app.effective_package_id().to_string();
-            if recently_completed.contains_key(&key.trim().to_ascii_lowercase()) {
+            if recently_completed.contains_key(&key.trim().to_ascii_lowercase())
+                || recently_completed.contains_key(&app.id.trim().to_ascii_lowercase())
+            {
                 app.available_version = None;
             }
             app.is_pinned = self
                 .settings
                 .pinned_packages
                 .iter()
-                .any(|p| p.eq_ignore_ascii_case(&key));
+                .any(|p| p.eq_ignore_ascii_case(&key) || p.eq_ignore_ascii_case(&app.id));
             app.is_ignored = self
                 .settings
                 .ignored_packages
                 .iter()
-                .any(|p| p.eq_ignore_ascii_case(&key));
+                .any(|p| p.eq_ignore_ascii_case(&key) || p.eq_ignore_ascii_case(&app.id));
         }
         self.refresh_discover_cache();
     }

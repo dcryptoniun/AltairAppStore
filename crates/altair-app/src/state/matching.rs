@@ -133,7 +133,14 @@ pub fn installed_app_to_catalog_app(inst: &InstalledApp) -> CatalogApp {
             winget,
             scoop,
             choco,
-            github_repo: None,
+            github_repo: (inst.source == PackageSourceKind::GitHub
+                && !inst.id.starts_with("arp::")
+                && inst.id.contains('/'))
+            .then(|| inst.id.clone())
+            .or_else(|| {
+                inst.is_altair_app()
+                    .then(|| altair_pm::ALTAIR_GITHUB_REPO.to_string())
+            }),
             portable_available: inst.source == PackageSourceKind::Scoop,
             ..Default::default()
         },

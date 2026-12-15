@@ -147,7 +147,14 @@ impl AltairApp {
                 if let Some(synth) = self.state.synthesized_detail_apps.get_mut(slug) {
                     synth.repository = Some(format!("https://github.com/{normalized}"));
                     synth.sources.github_repo = Some(normalized.clone());
+                    if synth.summary.contains("Unmanaged") {
+                        synth.summary = format!("Tracked via GitHub Releases ({normalized}).");
+                    }
+                    if !synth.badges.contains(&altair_core::BadgeKind::Verified) {
+                        synth.badges.push(altair_core::BadgeKind::Verified);
+                    }
                 }
+                self.state.sync_installed_flags();
                 self.state.release_notes.remove(slug);
                 self.state.release_sha256.remove(slug);
                 self.audit_setting_change(
@@ -197,7 +204,7 @@ impl AltairApp {
                 self.state.github_repo_statuses.remove(&target_key);
                 self.state.release_notes.remove(slug);
                 self.state.release_sha256.remove(slug);
-                self.state.refresh_discover_cache();
+                self.state.sync_installed_flags();
                 self.sync_tray_status();
                 self.audit_setting_change("Unlinked GitHub Repo", &target_key);
                 self.push_toast(

@@ -552,8 +552,20 @@ pub fn render_app_detail(
                                                 )
                                             })
                                             .when(
-                                                installed.is_some_and(|i| i.source == PackageSourceKind::Unknown)
-                                                    && preferred_pkg_id.is_some(),
+                                                installed.is_some_and(|i| {
+                                                    !i.is_altair_app()
+                                                        && (i.source == PackageSourceKind::Unknown
+                                                            || state
+                                                                .settings
+                                                                .custom_github_repo_for(
+                                                                    i.effective_package_id(),
+                                                                )
+                                                                .is_some()
+                                                            || state
+                                                                .settings
+                                                                .custom_github_repo_for(&i.id)
+                                                                .is_some())
+                                                }) && preferred_pkg_id.is_some(),
                                                 |this| {
                                                     let v_gh = view.clone();
                                                     let pid_gh = preferred_pkg_id.clone().unwrap_or_default();

@@ -147,6 +147,22 @@ impl AltairApp {
         let github_asset_hints = catalog_app
             .as_ref()
             .and_then(|c| c.sources.github_asset_hints());
+        let resolved_github_repo = self
+            .state
+            .settings
+            .custom_github_repo_for(&package_id)
+            .map(str::to_string)
+            .or_else(|| {
+                inst_rec
+                    .as_ref()
+                    .and_then(|i| self.state.custom_or_catalog_github_repo(i))
+            })
+            .or_else(|| {
+                catalog_app
+                    .as_ref()
+                    .and_then(|c| c.sources.github_repo.clone())
+            })
+            .unwrap_or_else(|| package_id.clone());
         let auto_elevate = self.state.settings.auto_elevate_admin_packages;
         let effective_opts = self
             .state
@@ -278,6 +294,7 @@ impl AltairApp {
 
                     let slug_for_op = resolved_slug.clone();
                     let publisher_for_op = leftover_publisher.clone();
+                    let gh_repo_for_op = resolved_github_repo.clone();
                     let op_fut = async {
                         if let Some(script) = pre_hook.as_deref() {
                             altair_pm::run_install_hook(
@@ -294,6 +311,7 @@ impl AltairApp {
                             run_github_package_op(GitHubOpContext {
                                 kind,
                                 package_id: &package_id,
+                                github_repo: &gh_repo_for_op,
                                 app_slug: slug_for_op.as_deref(),
                                 app_name: &app_name_bg,
                                 publisher: &publisher_for_op,

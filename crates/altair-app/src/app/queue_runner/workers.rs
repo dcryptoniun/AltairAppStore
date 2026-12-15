@@ -3,6 +3,7 @@ use super::super::*;
 pub(super) struct GitHubOpContext<'a> {
     pub(super) kind: QueueTaskKind,
     pub(super) package_id: &'a str,
+    pub(super) github_repo: &'a str,
     pub(super) app_slug: Option<&'a str>,
     pub(super) app_name: &'a str,
     pub(super) publisher: &'a str,
@@ -245,6 +246,7 @@ pub(super) fn run_standard_provider_op<'a>(
                                     return Box::pin(run_github_package_op(GitHubOpContext {
                                         kind: ctx.kind,
                                         package_id: alt_id,
+                                        github_repo: alt_id,
                                         app_slug: ctx.app_slug,
                                         app_name: ctx.app_name,
                                         publisher: ctx.publisher,
@@ -482,23 +484,22 @@ pub(super) async fn run_github_package_op(ctx: GitHubOpContext<'_>) -> anyhow::R
         .as_deref()
         .map(str::trim)
         .filter(|v| !v.is_empty());
+    let repo_slug = ctx.github_repo;
     let _ = ctx
         .prog_tx
         .send(ProgressEvent::LogLine(match requested_tag {
             Some(tag) => format!(
-                "[github] Querying release tag {tag} for {} via HTTPS API...",
-                ctx.package_id
+                "[github] Querying release tag {tag} for {repo_slug} via HTTPS API..."
             ),
             None => format!(
-                "[github] Querying latest release for {} via HTTPS API (with pre-release fallback)...",
-                ctx.package_id
+                "[github] Querying latest release for {repo_slug} via HTTPS API (with pre-release fallback)..."
             ),
         }))
         .await;
 
     let release = match requested_tag {
-        Some(tag) => altair_pm::fetch_release_by_tag(ctx.http, ctx.package_id, tag).await,
-        None => altair_pm::fetch_latest_release(ctx.http, ctx.package_id).await,
+        Some(tag) => altair_pm::fetch_release_by_tag(ctx.http, repo_slug, tag).await,
+        None => altair_pm::fetch_latest_release(ctx.http, repo_slug).await,
     };
     let release = match release {
         Ok(rel) => rel,
@@ -524,8 +525,8 @@ pub(super) async fn run_github_package_op(ctx: GitHubOpContext<'_>) -> anyhow::R
     );
     if candidates.is_empty() {
         let msg = format!(
-            "GitHub release {} for {} has no compatible Windows (.msi / .msix / .exe / .zip) asset.",
-            release.tag_name, ctx.package_id
+            "GitHub release {} for {repo_slug} has no compatible Windows (.msi / .msix / .exe / .zip) asset.",
+            release.tag_name
         );
         if let Some(fallback_res) = try_github_fallback_source(&ctx, &msg).await {
             return fallback_res;
@@ -687,7 +688,7 @@ async fn install_github_portable_dir(
             .unwrap_or_else(|| altair_pm::sanitize_portable_folder_name(ctx.package_id)),
         name: ctx.app_name.to_string(),
         publisher: if ctx.publisher.is_empty() {
-            ctx.package_id
+            ctx.github_repo
                 .split('/')
                 .next()
                 .unwrap_or("GitHub")
@@ -696,7 +697,7 @@ async fn install_github_portable_dir(
             ctx.publisher.to_string()
         },
         version: release_tag.trim_start_matches(['v', 'V']).to_string(),
-        github_repo: ctx.package_id.to_string(),
+        github_repo: ctx.github_repo.to_string(),
         exe_path: exe_path.to_string_lossy().to_string(),
         shortcut_path: shortcut_path
             .as_ref()

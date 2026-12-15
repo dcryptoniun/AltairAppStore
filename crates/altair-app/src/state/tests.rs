@@ -449,3 +449,65 @@ fn diagnostic_summary_redacts_secrets_and_username() {
     assert!(redacted.contains("C:\\Users\\<user>"));
     assert!(redacted.contains("https://<redacted>@proxy.corp:8080/"));
 }
+
+#[test]
+fn custom_github_link_and_altair_promote_from_unmanaged() {
+    let mut state = AltairState::bootstrap().expect("bootstrap");
+    state.installed = vec![
+        InstalledApp {
+            id: "arp::altair app store".into(),
+            name: "Altair App Store".into(),
+            publisher: String::new(),
+            installed_version: "0.5.9".into(),
+            available_version: None,
+            source: PackageSourceKind::Unknown,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        },
+        InstalledApp {
+            id: "arp::customtool".into(),
+            name: "Custom Tool".into(),
+            publisher: "Org".into(),
+            installed_version: "1.0.0".into(),
+            available_version: None,
+            source: PackageSourceKind::Unknown,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: Some("\"C:\\CustomTool\\unins000.exe\"".into()),
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        },
+    ];
+    state.settings.custom_github_repos.clear();
+    state.sync_installed_flags();
+    assert_eq!(state.installed[0].source, PackageSourceKind::GitHub);
+    assert!(state.installed[0].is_self_updating);
+    assert_eq!(state.installed[1].source, PackageSourceKind::Unknown);
+
+    state
+        .settings
+        .set_custom_github_repo("arp::customtool", Some("owner/customtool"))
+        .unwrap();
+    state.sync_installed_flags();
+    assert_eq!(state.installed[1].source, PackageSourceKind::GitHub);
+
+    state
+        .settings
+        .set_custom_github_repo("arp::customtool", None)
+        .unwrap();
+    state.sync_installed_flags();
+    assert_eq!(state.installed[1].source, PackageSourceKind::Unknown);
+}

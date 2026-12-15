@@ -176,14 +176,27 @@ impl AltairApp {
 
         let mut targets: Vec<(String, String, String, String)> = Vec::new();
         for inst in &self.state.installed {
+            if inst.is_altair_app() {
+                continue;
+            }
             let eff_id = inst.effective_package_id().to_string();
             let repo_opt = self
                 .state
                 .settings
                 .custom_github_repo_for(&eff_id)
                 .or_else(|| self.state.settings.custom_github_repo_for(&inst.id))
+                .or_else(|| {
+                    inst.winget_id
+                        .as_deref()
+                        .and_then(|wid| self.state.settings.custom_github_repo_for(wid))
+                })
                 .map(str::to_string)
-                .or_else(|| (inst.source == PackageSourceKind::GitHub).then(|| inst.id.clone()));
+                .or_else(|| {
+                    (inst.source == PackageSourceKind::GitHub
+                        && !inst.id.starts_with("arp::")
+                        && inst.id.contains('/'))
+                    .then(|| inst.id.clone())
+                });
             if let Some(repo) = repo_opt {
                 let slug = inst
                     .catalog_slug
