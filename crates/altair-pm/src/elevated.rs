@@ -213,17 +213,22 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         let (mut code, msi_log) = run_one(&spec.program, &spec.args);
         if code != 0
             && let Some(fb_args) = &spec.machine_fallback_args
-            && let Some(log_p) = msi_log.as_deref()
-            && read_msi_failure_detail(log_p).is_some_and(|d| {
-                let low = d.to_ascii_lowercase();
-                low.contains("already installed for everyone") || low.contains("allusers=1")
-            })
         {
-            write_log(
-                &log_file,
-                "[admin] Retrying in Machine Scope (--scope machine --custom ALLUSERS=1)...",
-            );
-            (code, _) = run_one(&spec.program, fb_args);
+            let msi_machine_needed = msi_log
+                .as_deref()
+                .and_then(read_msi_failure_detail)
+                .is_some_and(|d| {
+                    let low = d.to_ascii_lowercase();
+                    low.contains("already installed for everyone") || low.contains("allusers=1")
+                });
+            let scope_fallback_needed = matches!(code as u32, 0x8A15_0010 | 0x8A15_0014);
+            if msi_machine_needed || scope_fallback_needed {
+                write_log(
+                    &log_file,
+                    "[admin] Retrying with fallback WinGet scope/arguments...",
+                );
+                (code, _) = run_one(&spec.program, fb_args);
+            }
         }
         if code == 0
             && let Some(follow_args) = &spec.follow_up_args
@@ -333,15 +338,19 @@ pub(crate) fn build_elevated_script(specs: &[ElevatedCommandSpec], log_path: &Pa
                 .map(|a| format!("'{}'", escape_ps_single(a)))
                 .collect::<Vec<_>>()
                 .join(", ");
-            out.push_str("  if ($__code -ne 0 -and $__msiLog -and (Test-Path $__msiLog)) {\n");
+            out.push_str("  if ($__code -ne 0) {\n");
+            out.push_str("    $__retry = ($__code -eq -1978335216 -or $__code -eq -1978335212)\n");
+            out.push_str("    if (-not $__retry -and $__msiLog -and (Test-Path $__msiLog)) {\n");
             out.push_str(
-                "    $__logRaw = Get-Content -Path $__msiLog -Raw -ErrorAction SilentlyContinue\n",
+                "      $__logRaw = Get-Content -Path $__msiLog -Raw -ErrorAction SilentlyContinue\n",
             );
             out.push_str(
-                "    if ($__logRaw -match 'already installed for everyone|ALLUSERS=1') {\n",
+                "      if ($__logRaw -match 'already installed for everyone|ALLUSERS=1') { $__retry = $true }\n",
             );
+            out.push_str("    }\n");
+            out.push_str("    if ($__retry) {\n");
             out.push_str(
-                "      $__log.WriteLine('[admin] Retrying in Machine Scope (--scope machine --custom ALLUSERS=1)...')\n",
+                "      $__log.WriteLine('[admin] Retrying with fallback WinGet scope/arguments...')\n",
             );
             out.push_str(&format!("      $__fbArgs = @({fb_list})\n"));
             out.push_str("      $global:LASTEXITCODE = 0\n");

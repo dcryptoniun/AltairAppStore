@@ -1831,10 +1831,10 @@ impl AltairApp {
             .as_ref()
             .and_then(|i| i.winget_id.clone())
             .or_else(|| catalog_app.as_ref().and_then(|c| c.sources.winget.clone()));
-        let github_fallback_source = catalog_app.as_ref().and_then(|c| {
-            self.state
-                .fallback_install_source_for_app(c, PackageSourceKind::GitHub)
-        });
+        let source_fallback = catalog_app
+            .as_ref()
+            .and_then(|c| self.state.fallback_install_source_for_app(c, source));
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
         let effective_opts = self
             .state
             .effective_options_for_app(catalog_app.as_ref(), &package_id);
@@ -1988,12 +1988,15 @@ impl AltairApp {
                                 github_enabled,
                                 http: &github_http,
                                 stage_dir: &github_stage_dir,
+                                skip_desktop_shortcut,
                                 skip_start_menu_shortcuts,
                                 elevate,
+                                auto_elevate,
+                                prefer_pwsh7,
                                 inst_uninstall_cmd: inst_uninstall_cmd.as_deref(),
                                 inst_install_loc: inst_install_loc.as_deref(),
                                 inst_winget_id: inst_winget_id.as_deref(),
-                                fallback_source: github_fallback_source.as_ref(),
+                                fallback_source: source_fallback.as_ref(),
                                 clean_upgrade,
                                 effective_scope_override,
                                 force_allusers,
@@ -2001,20 +2004,31 @@ impl AltairApp {
                             })
                             .await?;
                         } else {
-                            run_standard_provider_op(
+                            run_standard_provider_op(&StandardOpContext {
                                 source,
                                 kind,
-                                &package_id,
-                                &app_name_bg,
-                                &req,
+                                package_id: &package_id,
+                                app_slug: slug_for_op.as_deref(),
+                                app_name: &app_name_bg,
+                                publisher: &publisher_for_op,
+                                req: &req,
+                                github_enabled,
+                                http: &github_http,
+                                stage_dir: &github_stage_dir,
+                                skip_desktop_shortcut,
+                                skip_start_menu_shortcuts,
                                 clean_upgrade,
                                 effective_scope_override,
                                 force_allusers,
                                 elevate,
-                                inst_uninstall_cmd.as_deref(),
-                                inst_winget_id.as_deref(),
-                                &prog_tx,
-                            )
+                                auto_elevate,
+                                prefer_pwsh7,
+                                inst_uninstall_cmd: inst_uninstall_cmd.as_deref(),
+                                inst_install_loc: inst_install_loc.as_deref(),
+                                inst_winget_id: inst_winget_id.as_deref(),
+                                fallback_source: source_fallback.as_ref(),
+                                prog_tx: &prog_tx,
+                            })
                             .await?;
                         }
                         if let Some(snap) = &shortcut_snap {
@@ -2383,6 +2397,8 @@ fn build_elevated_command_spec(
                     true,
                     false,
                 ))
+            } else if matches!(task.kind, QueueTaskKind::Install | QueueTaskKind::Adopt) {
+                Some(WingetProvider::build_install_args_unscoped(&req))
             } else {
                 None
             };
@@ -2452,8 +2468,11 @@ struct GitHubOpContext<'a> {
     github_enabled: bool,
     http: &'a reqwest::Client,
     stage_dir: &'a std::path::Path,
+    skip_desktop_shortcut: bool,
     skip_start_menu_shortcuts: bool,
     elevate: bool,
+    auto_elevate: bool,
+    prefer_pwsh7: bool,
     inst_uninstall_cmd: Option<&'a str>,
     inst_install_loc: Option<&'a str>,
     inst_winget_id: Option<&'a str>,
@@ -2464,107 +2483,323 @@ struct GitHubOpContext<'a> {
     prog_tx: &'a mpsc::Sender<ProgressEvent>,
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_standard_provider_op(
+struct StandardOpContext<'a> {
     source: PackageSourceKind,
     kind: QueueTaskKind,
-    package_id: &str,
-    app_name: &str,
-    req: &InstallRequest,
+    package_id: &'a str,
+    app_slug: Option<&'a str>,
+    app_name: &'a str,
+    publisher: &'a str,
+    req: &'a InstallRequest,
+    github_enabled: bool,
+    http: &'a reqwest::Client,
+    stage_dir: &'a std::path::Path,
+    skip_desktop_shortcut: bool,
+    skip_start_menu_shortcuts: bool,
     clean_upgrade: bool,
     effective_scope_override: Option<altair_core::InstallScope>,
     force_allusers: bool,
     elevate: bool,
-    inst_uninstall_cmd: Option<&str>,
-    inst_winget_id: Option<&str>,
+    auto_elevate: bool,
+    prefer_pwsh7: bool,
+    inst_uninstall_cmd: Option<&'a str>,
+    inst_install_loc: Option<&'a str>,
+    inst_winget_id: Option<&'a str>,
+    fallback_source: Option<&'a (PackageSourceKind, String)>,
+    prog_tx: &'a mpsc::Sender<ProgressEvent>,
+}
+
+async fn run_winget_elevated_install(
+    package_id: &str,
+    req: &InstallRequest,
+    prefer_pwsh7: bool,
+    skip_desktop_shortcut: bool,
+    skip_start_menu_shortcuts: bool,
     prog_tx: &mpsc::Sender<ProgressEvent>,
 ) -> anyhow::Result<()> {
-    match source {
-        PackageSourceKind::Scoop => {
-            let p = ScoopProvider::new();
-            match kind {
-                QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                    p.install(req, prog_tx.clone()).await?;
-                }
-                QueueTaskKind::Update => p.upgrade(package_id, prog_tx.clone()).await?,
-                QueueTaskKind::Uninstall => p.uninstall(package_id, prog_tx.clone()).await?,
+    let mut machine_req = req.clone();
+    machine_req.scope = altair_core::InstallScope::Machine;
+    let args = WingetProvider::build_install_args(&machine_req);
+    let unscoped_args = WingetProvider::build_install_args_unscoped(req);
+    let spec = ElevatedCommandSpec {
+        display_cmd: format!("winget {}", args.join(" ")),
+        program: altair_pm::resolve_winget_program(),
+        args,
+        machine_fallback_args: Some(unscoped_args),
+        follow_up_args: None,
+        note: Some(format!(
+            "[winget] Installing {package_id} with Machine / default scope..."
+        )),
+        skip_desktop_shortcut,
+        skip_start_menu_shortcuts,
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel::<ElevatedBatchEvent>();
+    let runner = tokio::spawn(altair_pm::run_elevated_batch(vec![spec], prefer_pwsh7, tx));
+    let mut final_res: Option<anyhow::Result<()>> = None;
+    while let Some(ev) = rx.recv().await {
+        match ev {
+            ElevatedBatchEvent::Started(_) => {
+                let _ = prog_tx
+                    .send(ProgressEvent::Status(
+                        "Installing with Machine scope (Admin)...".into(),
+                    ))
+                    .await;
+            }
+            ElevatedBatchEvent::Output(_, pev) => {
+                let _ = prog_tx.send(pev).await;
+            }
+            ElevatedBatchEvent::Finished { result, .. } => {
+                final_res = Some(result);
             }
         }
-        PackageSourceKind::Chocolatey => {
-            let p = ChocoProvider::new();
-            match kind {
-                QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                    p.install(req, prog_tx.clone()).await?;
-                }
-                QueueTaskKind::Update => p.upgrade(package_id, prog_tx.clone()).await?,
-                QueueTaskKind::Uninstall => p.uninstall(package_id, prog_tx.clone()).await?,
+    }
+    let _ = runner.await;
+    final_res.unwrap_or_else(|| {
+        Err(anyhow::anyhow!(
+            "Elevated WinGet install exited unexpectedly."
+        ))
+    })
+}
+
+async fn run_winget_install_with_scope_recovery(
+    p: &WingetProvider,
+    ctx: &StandardOpContext<'_>,
+) -> anyhow::Result<()> {
+    let first_res = p.install(ctx.req, ctx.prog_tx.clone()).await;
+    let Err(first_err) = first_res else {
+        return Ok(());
+    };
+    let err_str = first_err.to_string();
+    let can_retry_scope = ctx.req.scope == altair_core::InstallScope::User
+        && ctx.effective_scope_override.is_none()
+        && altair_pm::is_winget_scope_mismatch_error(&err_str);
+    if !can_retry_scope {
+        return Err(first_err);
+    }
+
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::LogLine(format!(
+            "[winget] No user-scoped installer published for {}; retrying with Machine / default scope...",
+            ctx.package_id
+        )))
+        .await;
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::Status("Retrying in Machine scope...".into()))
+        .await;
+
+    if altair_pm::is_running_elevated() {
+        let mut machine_req = ctx.req.clone();
+        machine_req.scope = altair_core::InstallScope::Machine;
+        match p.install(&machine_req, ctx.prog_tx.clone()).await {
+            Ok(()) => return Ok(()),
+            Err(m_err) if altair_pm::is_winget_scope_mismatch_error(&m_err.to_string()) => {
+                return p.install_unscoped(ctx.req, ctx.prog_tx.clone()).await;
             }
+            Err(m_err) => return Err(m_err),
         }
-        PackageSourceKind::Unknown => {
-            if kind == QueueTaskKind::Uninstall {
-                if let Some(cmd) = inst_uninstall_cmd {
-                    altair_pm::execute_arp_uninstall(cmd, req.interactive, elevate, prog_tx)
-                        .await?;
-                } else if let Some(wid) = inst_winget_id {
-                    WingetProvider::new()
-                        .uninstall(wid, prog_tx.clone())
-                        .await?;
-                } else {
-                    anyhow::bail!("No uninstall command or package ID recorded for {app_name}.");
-                }
-            } else {
-                anyhow::bail!("Unknown package source for {app_name}.");
-            }
-        }
-        _ => {
-            let p = WingetProvider::new();
-            match kind {
-                QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                    p.install(req, prog_tx.clone()).await?;
-                }
-                QueueTaskKind::Update => {
-                    if clean_upgrade {
-                        p.clean_upgrade(
-                            package_id,
-                            effective_scope_override.unwrap_or(req.scope),
-                            prog_tx.clone(),
-                        )
-                        .await?
-                    } else {
-                        p.upgrade_with_options(
-                            package_id,
-                            effective_scope_override,
-                            force_allusers,
-                            false,
-                            prog_tx.clone(),
-                        )
-                        .await?
+    }
+
+    if ctx.auto_elevate {
+        return run_winget_elevated_install(
+            ctx.package_id,
+            ctx.req,
+            ctx.prefer_pwsh7,
+            ctx.skip_desktop_shortcut,
+            ctx.skip_start_menu_shortcuts,
+            ctx.prog_tx,
+        )
+        .await;
+    }
+
+    p.install_unscoped(ctx.req, ctx.prog_tx.clone()).await
+}
+
+fn run_standard_provider_op<'a>(
+    ctx: &'a StandardOpContext<'a>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>> {
+    Box::pin(async move {
+        match ctx.source {
+            PackageSourceKind::Scoop => {
+                let p = ScoopProvider::new();
+                match ctx.kind {
+                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                        p.install(ctx.req, ctx.prog_tx.clone()).await?;
+                    }
+                    QueueTaskKind::Update => p.upgrade(ctx.package_id, ctx.prog_tx.clone()).await?,
+                    QueueTaskKind::Uninstall => {
+                        p.uninstall(ctx.package_id, ctx.prog_tx.clone()).await?;
                     }
                 }
-                QueueTaskKind::Uninstall => {
-                    if let Err(err) = p.uninstall(package_id, prog_tx.clone()).await {
-                        if let Some(cmd) = inst_uninstall_cmd {
-                            let _ = prog_tx
-                                .send(ProgressEvent::LogLine(format!(
-                                    "[winget] WinGet uninstall failed ({err}); falling back to Windows uninstall command..."
-                                )))
-                                .await;
-                            altair_pm::execute_arp_uninstall(
-                                cmd,
-                                req.interactive,
-                                elevate,
-                                prog_tx,
-                            )
+            }
+            PackageSourceKind::Chocolatey => {
+                let p = ChocoProvider::new();
+                match ctx.kind {
+                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                        p.install(ctx.req, ctx.prog_tx.clone()).await?;
+                    }
+                    QueueTaskKind::Update => p.upgrade(ctx.package_id, ctx.prog_tx.clone()).await?,
+                    QueueTaskKind::Uninstall => {
+                        p.uninstall(ctx.package_id, ctx.prog_tx.clone()).await?;
+                    }
+                }
+            }
+            PackageSourceKind::Unknown => {
+                if ctx.kind == QueueTaskKind::Uninstall {
+                    if let Some(cmd) = ctx.inst_uninstall_cmd {
+                        altair_pm::execute_arp_uninstall(
+                            cmd,
+                            ctx.req.interactive,
+                            ctx.elevate,
+                            ctx.prog_tx,
+                        )
+                        .await?;
+                    } else if let Some(wid) = ctx.inst_winget_id {
+                        WingetProvider::new()
+                            .uninstall(wid, ctx.prog_tx.clone())
                             .await?;
-                        } else {
+                    } else {
+                        anyhow::bail!(
+                            "No uninstall command or package ID recorded for {}.",
+                            ctx.app_name
+                        );
+                    }
+                } else {
+                    anyhow::bail!("Unknown package source for {}.", ctx.app_name);
+                }
+            }
+            _ => {
+                let p = WingetProvider::new();
+                match ctx.kind {
+                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                        if let Err(err) = run_winget_install_with_scope_recovery(&p, ctx).await {
+                            let err_str = err.to_string();
+                            let err_low = err_str.to_ascii_lowercase();
+                            let user_cancelled_uac =
+                                err_low.contains("cancel") || err_low.contains("1223");
+                            let recoverable = !user_cancelled_uac
+                                && (altair_pm::is_winget_package_missing_error(&err_str)
+                                    || altair_pm::is_winget_scope_mismatch_error(&err_str));
+                            if recoverable && let Some((alt_src, alt_id)) = ctx.fallback_source {
+                                let _ = ctx
+                                    .prog_tx
+                                    .send(ProgressEvent::LogLine(format!(
+                                        "[winget] {err_str} — falling back to {alt_src:?} ({alt_id})..."
+                                    )))
+                                    .await;
+                                let _ = ctx
+                                    .prog_tx
+                                    .send(ProgressEvent::Status(format!(
+                                        "Falling back to {alt_src:?}..."
+                                    )))
+                                    .await;
+                                let mut alt_req = ctx.req.clone();
+                                alt_req.package_id = alt_id.clone();
+                                alt_req.source = *alt_src;
+                                alt_req.version = None;
+                                if *alt_src == PackageSourceKind::GitHub {
+                                    return Box::pin(run_github_package_op(GitHubOpContext {
+                                        kind: ctx.kind,
+                                        package_id: alt_id,
+                                        app_slug: ctx.app_slug,
+                                        app_name: ctx.app_name,
+                                        publisher: ctx.publisher,
+                                        req: &alt_req,
+                                        github_enabled: ctx.github_enabled,
+                                        http: ctx.http,
+                                        stage_dir: ctx.stage_dir,
+                                        skip_desktop_shortcut: ctx.skip_desktop_shortcut,
+                                        skip_start_menu_shortcuts: ctx.skip_start_menu_shortcuts,
+                                        elevate: ctx.elevate,
+                                        auto_elevate: ctx.auto_elevate,
+                                        prefer_pwsh7: ctx.prefer_pwsh7,
+                                        inst_uninstall_cmd: ctx.inst_uninstall_cmd,
+                                        inst_install_loc: ctx.inst_install_loc,
+                                        inst_winget_id: ctx.inst_winget_id,
+                                        fallback_source: None,
+                                        clean_upgrade: ctx.clean_upgrade,
+                                        effective_scope_override: ctx.effective_scope_override,
+                                        force_allusers: ctx.force_allusers,
+                                        prog_tx: ctx.prog_tx,
+                                    }))
+                                    .await;
+                                }
+                                return run_standard_provider_op(&StandardOpContext {
+                                    source: *alt_src,
+                                    kind: ctx.kind,
+                                    package_id: alt_id,
+                                    app_slug: ctx.app_slug,
+                                    app_name: ctx.app_name,
+                                    publisher: ctx.publisher,
+                                    req: &alt_req,
+                                    github_enabled: ctx.github_enabled,
+                                    http: ctx.http,
+                                    stage_dir: ctx.stage_dir,
+                                    skip_desktop_shortcut: ctx.skip_desktop_shortcut,
+                                    skip_start_menu_shortcuts: ctx.skip_start_menu_shortcuts,
+                                    clean_upgrade: ctx.clean_upgrade,
+                                    effective_scope_override: ctx.effective_scope_override,
+                                    force_allusers: ctx.force_allusers,
+                                    elevate: ctx.elevate,
+                                    auto_elevate: ctx.auto_elevate,
+                                    prefer_pwsh7: ctx.prefer_pwsh7,
+                                    inst_uninstall_cmd: ctx.inst_uninstall_cmd,
+                                    inst_install_loc: ctx.inst_install_loc,
+                                    inst_winget_id: ctx.inst_winget_id,
+                                    fallback_source: None,
+                                    prog_tx: ctx.prog_tx,
+                                })
+                                .await;
+                            }
                             return Err(err);
+                        }
+                    }
+                    QueueTaskKind::Update => {
+                        if ctx.clean_upgrade {
+                            p.clean_upgrade(
+                                ctx.package_id,
+                                ctx.effective_scope_override.unwrap_or(ctx.req.scope),
+                                ctx.prog_tx.clone(),
+                            )
+                            .await?
+                        } else {
+                            p.upgrade_with_options(
+                                ctx.package_id,
+                                ctx.effective_scope_override,
+                                ctx.force_allusers,
+                                false,
+                                ctx.prog_tx.clone(),
+                            )
+                            .await?
+                        }
+                    }
+                    QueueTaskKind::Uninstall => {
+                        if let Err(err) = p.uninstall(ctx.package_id, ctx.prog_tx.clone()).await {
+                            if let Some(cmd) = ctx.inst_uninstall_cmd {
+                                let _ = ctx
+                                    .prog_tx
+                                    .send(ProgressEvent::LogLine(format!(
+                                        "[winget] WinGet uninstall failed ({err}); falling back to Windows uninstall command..."
+                                    )))
+                                    .await;
+                                altair_pm::execute_arp_uninstall(
+                                    cmd,
+                                    ctx.req.interactive,
+                                    ctx.elevate,
+                                    ctx.prog_tx,
+                                )
+                                .await?;
+                            } else {
+                                return Err(err);
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 async fn try_github_fallback_source(
@@ -2589,20 +2824,31 @@ async fn try_github_fallback_source(
     alt_req.source = *alt_src;
     alt_req.version = None;
     Some(
-        run_standard_provider_op(
-            *alt_src,
-            ctx.kind,
-            alt_id,
-            ctx.app_name,
-            &alt_req,
-            ctx.clean_upgrade,
-            ctx.effective_scope_override,
-            ctx.force_allusers,
-            ctx.elevate,
-            ctx.inst_uninstall_cmd,
-            ctx.inst_winget_id,
-            ctx.prog_tx,
-        )
+        run_standard_provider_op(&StandardOpContext {
+            source: *alt_src,
+            kind: ctx.kind,
+            package_id: alt_id,
+            app_slug: ctx.app_slug,
+            app_name: ctx.app_name,
+            publisher: ctx.publisher,
+            req: &alt_req,
+            github_enabled: ctx.github_enabled,
+            http: ctx.http,
+            stage_dir: ctx.stage_dir,
+            skip_desktop_shortcut: ctx.skip_desktop_shortcut,
+            skip_start_menu_shortcuts: ctx.skip_start_menu_shortcuts,
+            clean_upgrade: ctx.clean_upgrade,
+            effective_scope_override: ctx.effective_scope_override,
+            force_allusers: ctx.force_allusers,
+            elevate: ctx.elevate,
+            auto_elevate: ctx.auto_elevate,
+            prefer_pwsh7: ctx.prefer_pwsh7,
+            inst_uninstall_cmd: ctx.inst_uninstall_cmd,
+            inst_install_loc: ctx.inst_install_loc,
+            inst_winget_id: ctx.inst_winget_id,
+            fallback_source: None,
+            prog_tx: ctx.prog_tx,
+        })
         .await,
     )
 }

@@ -99,10 +99,11 @@ pub use winget::{
     WingetPinEntry, WingetProvider, WingetSearchHit, WingetShowMetadata, classify_winget_status,
     extract_github_owner_repo, extract_mb_downloaded, extract_url_host,
     format_winget_error_message, is_chocolatey_winget_conflict, is_clean_upgrade_error,
-    parse_winget_installer_url, parse_winget_list_table, parse_winget_pin_table,
-    parse_winget_search_table, parse_winget_show_metadata, parse_winget_upgrade_table,
-    parse_winget_versions_table, read_msi_failure_detail, run_install_hook,
-    try_parse_winget_list_table, try_parse_winget_upgrade_table, winget_hresult_hint,
+    is_winget_package_missing_error, is_winget_scope_mismatch_error, parse_winget_installer_url,
+    parse_winget_list_table, parse_winget_pin_table, parse_winget_search_table,
+    parse_winget_show_metadata, parse_winget_upgrade_table, parse_winget_versions_table,
+    read_msi_failure_detail, run_install_hook, try_parse_winget_list_table,
+    try_parse_winget_upgrade_table, winget_hresult_hint,
 };
 
 use altair_core::{CatalogApp, InstallScope, InstalledApp};

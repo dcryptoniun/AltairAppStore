@@ -438,7 +438,6 @@ no_admin_required = false
 popularity_score = 83
 
 [apps.sources]
-winget = "StevenMayall.MusicBee"
 scoop = "extras/musicbee"
 choco = "musicbee"
 portable_available = true
@@ -1278,7 +1277,7 @@ no_admin_required = true
 popularity_score = 86
 
 [apps.sources]
-winget = "Homebrew.Jan"
+winget = "Jan.Jan"
 github_repo = "janhq/jan"
 portable_available = false
 
@@ -1353,7 +1352,6 @@ no_admin_required = false
 popularity_score = 85
 
 [apps.sources]
-winget = "FreeFileSync.FreeFileSync"
 scoop = "extras/freefilesync"
 choco = "freefilesync"
 portable_available = false
@@ -1940,7 +1938,7 @@ no_admin_required = true
 popularity_score = 88
 
 [apps.sources]
-winget = "DBeaver.DBeaver"
+winget = "DBeaver.DBeaver.Community"
 scoop = "extras/dbeaver"
 choco = "dbeaver"
 github_repo = "dbeaver/dbeaver"
@@ -2257,7 +2255,7 @@ tags = ["video", "cut", "ffmpeg", "lossless"]
 badges = ["foss", "verified", "portable", "no-admin"]
 license = "GPL-2.0"
 homepage = "https://mifi.no/losslesscut"
-repository = "https://github.com/mifi/losslesscut"
+repository = "https://github.com/mifi/lossless-cut"
 version = "3.64.0"
 size_mb = 118.0
 installer_type = "exe"
@@ -2266,9 +2264,9 @@ no_admin_required = true
 popularity_score = 86
 
 [apps.sources]
-winget = "mifi.losslesscut"
+winget = "ch.LosslessCut"
 scoop = "extras/losslesscut"
-github_repo = "mifi/losslesscut"
+github_repo = "mifi/lossless-cut"
 portable_available = true
 
 [[apps]]
@@ -2741,7 +2739,7 @@ no_admin_required = true
 popularity_score = 87
 
 [apps.sources]
-winget = "Armin2208.WindowsAutoNightMode"
+winget = "ArminOsaj.AutoDarkMode"
 scoop = "extras/auto-dark-mode"
 github_repo = "AutoDarkMode/Windows-Auto-Night-Mode"
 portable_available = false
@@ -3343,7 +3341,6 @@ no_admin_required = true
 popularity_score = 87
 
 [apps.sources]
-winget = "MintplexLabs.AnythingLLM"
 github_repo = "Mintplex-Labs/anything-llm"
 portable_available = false
 
@@ -3367,7 +3364,7 @@ no_admin_required = true
 popularity_score = 85
 
 [apps.sources]
-winget = "KangfenMao.CherryStudio"
+winget = "kangfenmao.CherryStudio"
 github_repo = "CherryHQ/cherry-studio"
 portable_available = true
 
@@ -3416,7 +3413,6 @@ no_admin_required = false
 popularity_score = 86
 
 [apps.sources]
-winget = "TimKosse.FileZilla.Client"
 scoop = "extras/filezilla"
 choco = "filezilla"
 portable_available = false

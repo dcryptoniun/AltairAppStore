@@ -45,6 +45,16 @@ impl WingetProvider {
 
     /// Builds exact `winget install` CLI arguments from `InstallRequest`.
     pub fn build_install_args(req: &InstallRequest) -> Vec<String> {
+        Self::build_install_args_with_scope(req, true)
+    }
+
+    /// Builds `winget install` CLI arguments without forcing `--scope` (for manifests that only
+    /// ship a default/machine or unscoped installer).
+    pub fn build_install_args_unscoped(req: &InstallRequest) -> Vec<String> {
+        Self::build_install_args_with_scope(req, false)
+    }
+
+    fn build_install_args_with_scope(req: &InstallRequest, include_scope: bool) -> Vec<String> {
         let mut args = vec![
             "install".into(),
             "--id".into(),
@@ -53,9 +63,11 @@ impl WingetProvider {
             "--accept-package-agreements".into(),
             "--accept-source-agreements".into(),
             "--disable-interactivity".into(),
-            "--scope".into(),
-            req.scope.as_winget_arg().into(),
         ];
+        if include_scope {
+            args.push("--scope".into());
+            args.push(req.scope.as_winget_arg().into());
+        }
         args.push(if req.interactive {
             "--interactive".into()
         } else {
@@ -195,6 +207,21 @@ impl WingetProvider {
             prefer_portable: false,
         };
         Self::run_streaming(Self::build_install_args(&req), tx).await
+    }
+
+    /// Runs `winget install` without forcing `--scope` so packages with unscoped or
+    /// machine-only manifests can select their native installer.
+    pub async fn install_unscoped(
+        &self,
+        req: &InstallRequest,
+        tx: mpsc::Sender<ProgressEvent>,
+    ) -> Result<()> {
+        let mut clean_req = req.clone();
+        clean_req.package_id = validate_package_identifier(&req.package_id, "package ID")?;
+        if let Some(ver) = &req.version {
+            clean_req.version = Some(validate_package_identifier(ver, "version")?);
+        }
+        Self::run_streaming(Self::build_install_args_unscoped(&clean_req), tx).await
     }
 
     /// Queries the live WinGet catalog via `winget search`.
@@ -1100,6 +1127,7 @@ pub(crate) fn is_winget_failure_line(line: &str) -> bool {
         || lower.contains("0x80072ee7")
         || lower.contains("0x80072efd")
         || lower.contains("0x8a15000f")
+        || lower.contains("0x8a150010")
         || lower.contains("0x8a150011")
         || lower.contains("0x8a150014")
         || lower.contains("0x8a15002b")
@@ -1164,12 +1192,16 @@ pub fn winget_hresult_hint(code: i32, hint: Option<&str>) -> Option<&'static str
         )
     } else if combined.contains("0x8a15000f") {
         Some("no compatible installer found for your Windows architecture or OS version.")
+    } else if combined.contains("0x8a150010") || combined.contains("no applicable installer") {
+        Some(
+            "no applicable installer matched the requested scope/architecture (package may require Machine scope or Administrator privileges).",
+        )
     } else if combined.contains("0x8a150011") {
         Some(
             "installer SHA-256 hash mismatch — the vendor may have updated the download; retry shortly.",
         )
     } else if combined.contains("0x8a150014") {
-        Some("WinGet could not find an uninstaller or matched multiple packages.")
+        Some("WinGet could not find a matching installer/uninstaller or matched multiple packages.")
     } else if combined.contains("0x8a15002b") {
         Some("package is already installed at the target version.")
     } else if combined.contains("0x8a150114") {
@@ -1179,6 +1211,25 @@ pub fn winget_hresult_hint(code: i32, hint: Option<&str>) -> Option<&'static str
     } else {
         None
     }
+}
+
+/// Returns `true` when WinGet failed because no installer matched the requested scope (e.g.
+/// passing `--scope user` to a package such as `Ray-lea.Argus` that only publishes a Machine
+/// or default-scope installer).
+pub fn is_winget_scope_mismatch_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("no applicable installer")
+        || lower.contains("0x8a150010")
+        || lower.contains("-1978335216")
+        || (lower.contains("0x8a150014") && !lower.contains("no package found"))
+}
+
+/// Returns `true` when WinGet could not locate the requested package ID upstream.
+pub fn is_winget_package_missing_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("no package found")
+        || (lower.contains("0x8a150014") && !lower.contains("applicable installer"))
+        || lower.contains("-1978335212")
 }
 
 /// Returns `true` when `Chocolatey.Chocolatey` failed under WinGet with `0x8A150114` (`-1978334956`)
@@ -1804,5 +1855,37 @@ Obsidian                            Obsidian.Obsidian            1.6.7          
         let _guard = ChildJobGuard::attach(&child);
         drop(child);
         drop(_guard);
+    }
+
+    #[test]
+    fn unscoped_install_args_and_scope_mismatch_detection_work() {
+        let req = InstallRequest {
+            package_id: "Ray-lea.Argus".into(),
+            source: PackageSourceKind::Winget,
+            scope: InstallScope::User,
+            arch: TargetArch::Auto,
+            interactive: false,
+            custom_location: None,
+            custom_args: None,
+            version: None,
+            skip_hash_check: false,
+            prefer_portable: false,
+        };
+        let scoped = WingetProvider::build_install_args(&req);
+        assert!(scoped.windows(2).any(|w| w == ["--scope", "user"]));
+        let unscoped = WingetProvider::build_install_args_unscoped(&req);
+        assert!(!unscoped.iter().any(|a| a == "--scope"));
+        assert!(unscoped.windows(2).any(|w| w == ["--id", "Ray-lea.Argus"]));
+
+        assert!(is_winget_scope_mismatch_error(
+            "No applicable installer found; see logs for more details."
+        ));
+        assert!(is_winget_scope_mismatch_error(
+            "winget exited with code 0x8A150010"
+        ));
+        assert!(!is_winget_scope_mismatch_error("Cancelled by user"));
+        assert!(is_winget_package_missing_error(
+            "No package found matching input criteria."
+        ));
     }
 }
