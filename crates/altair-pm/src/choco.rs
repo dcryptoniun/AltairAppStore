@@ -243,6 +243,16 @@ impl PackageProvider for ChocoProvider {
             args.push("--version".into());
             args.push(clean_ver);
         }
+        if req.skip_hash_check {
+            args.push("--ignore-checksums".into());
+        }
+        if let Some(extra) = &req.custom_args {
+            let clean_extra = extra.trim();
+            if !clean_extra.is_empty() && !clean_extra.chars().any(char::is_control) {
+                args.push("--install-arguments".into());
+                args.push(clean_extra.to_string());
+            }
+        }
         Self::run_streaming(args, tx).await
     }
 

@@ -55,9 +55,9 @@ pub(super) fn render_detail_tab_body(
                         .find_installed_for_app(app)
                         .map(|inst| (inst.source, inst.effective_package_id().to_string(), true))
                         .or_else(|| {
-                            app.sources
-                                .preferred(&state.settings.source_priority)
-                                .map(|(src, id)| (src, id.to_string(), false))
+                            state
+                                .resolve_install_source_for_app(app, false)
+                                .map(|(src, id)| (src, id, false))
                         }),
                     |this, (src, id, is_installed)| {
                         let action = if is_installed {
@@ -68,6 +68,9 @@ pub(super) fn render_detail_tab_body(
                                 ),
                                 PackageSourceKind::Scoop => format!("scoop update {id}"),
                                 PackageSourceKind::Chocolatey => format!("choco upgrade {id} -y"),
+                                PackageSourceKind::GitHub => format!(
+                                    "Download & install update from github.com/{id}/releases"
+                                ),
                                 _ => format!("{src}: {id}"),
                             }
                         } else {
@@ -78,6 +81,9 @@ pub(super) fn render_detail_tab_body(
                                 ),
                                 PackageSourceKind::Scoop => format!("scoop install {id}"),
                                 PackageSourceKind::Chocolatey => format!("choco install {id} -y"),
+                                PackageSourceKind::GitHub => format!(
+                                    "Download & install release asset from github.com/{id}/releases"
+                                ),
                                 _ => format!("{src}: {id}"),
                             }
                         };
@@ -639,11 +645,25 @@ pub(super) fn render_detail_tab_body(
                     cx,
                 ))
                 .child(spec_line(
-                    "Silent Command",
-                    &format!(
-                        "winget install --id {} --exact --silent",
-                        app.sources.winget.as_deref().unwrap_or(&app.slug)
-                    ),
+                    "Install Mechanism",
+                    &match state.resolve_install_source_for_app(app, false) {
+                        Some((PackageSourceKind::Winget, id)) => {
+                            format!("winget install --id {id} --exact --silent")
+                        }
+                        Some((PackageSourceKind::Scoop, id)) => {
+                            format!("scoop install {id}")
+                        }
+                        Some((PackageSourceKind::Chocolatey, id)) => {
+                            format!("choco install {id} -y")
+                        }
+                        Some((PackageSourceKind::GitHub, repo)) => {
+                            format!("GitHub Release ({repo}) -> Auto MSI / EXE / Portable ZIP")
+                        }
+                        _ => format!(
+                            "winget install --id {} --exact --silent",
+                            app.sources.winget.as_deref().unwrap_or(&app.slug)
+                        ),
+                    },
                     cx,
                 )),
         ),

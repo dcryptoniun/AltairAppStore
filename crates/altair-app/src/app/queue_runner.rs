@@ -185,7 +185,7 @@ impl AltairApp {
             .filter(|app| {
                 let key = app.effective_package_id();
                 self.state.selected_library_ids.contains(key)
-                    && app.source != PackageSourceKind::Unknown
+                    && (app.source != PackageSourceKind::Unknown || app.uninstall_command.is_some())
             })
             .map(|a| {
                 (
@@ -226,15 +226,8 @@ impl AltairApp {
         let mut pending_installs = Vec::new();
         let mut pending_upgrades = Vec::new();
         for app in selected {
-            let (source, pkg_id) = if self.state.settings.prefer_portable_scoop
-                && let Some(scoop_id) = &app.sources.scoop
-            {
-                (PackageSourceKind::Scoop, scoop_id.clone())
-            } else if let Some((src, id)) =
-                app.sources.preferred(&self.state.settings.source_priority)
-            {
-                (src, id.to_string())
-            } else {
+            let Some((source, pkg_id)) = self.state.resolve_install_source_for_app(&app, false)
+            else {
                 continue;
             };
 
@@ -294,15 +287,8 @@ impl AltairApp {
             if let Some(app) = self.resolve_catalog_app(slug)
                 && self.state.find_installed_for_app(&app).is_none()
             {
-                let (source, pkg_id) = if self.state.settings.prefer_portable_scoop
-                    && let Some(scoop_id) = &app.sources.scoop
-                {
-                    (PackageSourceKind::Scoop, scoop_id.clone())
-                } else if let Some((src, id)) =
-                    app.sources.preferred(&self.state.settings.source_priority)
-                {
-                    (src, id.to_string())
-                } else {
+                let Some((source, pkg_id)) = self.state.resolve_install_source_for_app(&app, false)
+                else {
                     continue;
                 };
                 items.push(PendingInstallItem {
@@ -455,14 +441,8 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (source, pkg_id) = if (prefer_scoop || self.state.settings.prefer_portable_scoop)
-            && let Some(scoop_id) = &app.sources.scoop
-        {
-            (PackageSourceKind::Scoop, scoop_id.clone())
-        } else if let Some((src, id)) = app.sources.preferred(&self.state.settings.source_priority)
-        {
-            (src, id.to_string())
-        } else {
+        let Some((source, pkg_id)) = self.state.resolve_install_source_for_app(app, prefer_scoop)
+        else {
             self.push_toast(
                 None,
                 format!("No supported package source for {}", app.name),
@@ -861,14 +841,10 @@ impl AltairApp {
         let Some(app) = self.resolve_catalog_app(slug) else {
             return;
         };
-        let (source, pkg_id) = if (prefer_scoop || self.state.settings.prefer_portable_scoop)
-            && let Some(scoop_id) = &app.sources.scoop
-        {
-            (PackageSourceKind::Scoop, scoop_id.clone())
-        } else if let Some((src, id)) = app.sources.preferred(&self.state.settings.source_priority)
-        {
-            (src, id.to_string())
-        } else {
+        let Some((source, pkg_id)) = self
+            .state
+            .resolve_install_source_for_app(&app, prefer_scoop)
+        else {
             self.push_toast(
                 None,
                 format!("No supported package source for {}", app.name),
@@ -879,6 +855,10 @@ impl AltairApp {
         };
         let _ = window;
 
+        let saved_opts = self
+            .state
+            .saved_options_for_app(&app, &pkg_id)
+            .unwrap_or_default();
         let custom_loc = {
             let v = self
                 .detail_location_input
@@ -886,7 +866,7 @@ impl AltairApp {
                 .value()
                 .trim()
                 .to_string();
-            (!v.is_empty()).then_some(v)
+            (!v.is_empty()).then_some(v).or(saved_opts.custom_location)
         };
         let custom_args = {
             let v = self
@@ -895,7 +875,7 @@ impl AltairApp {
                 .value()
                 .trim()
                 .to_string();
-            (!v.is_empty()).then_some(v)
+            (!v.is_empty()).then_some(v).or(saved_opts.custom_args)
         };
         let version = self.state.selected_install_version.clone();
 
@@ -1243,7 +1223,29 @@ impl AltairApp {
                 || (is_tech_mismatch
                     && detected_scope == Some(altair_core::InstallScope::Machine)));
         if needs_admin {
-            self.enqueue_tasks_elevated(vec![task], window, cx);
+            if matches!(
+                task.source,
+                PackageSourceKind::GitHub | PackageSourceKind::Unknown
+            ) {
+                self.enqueue_package_op_inner(
+                    task.app_slug,
+                    task.app_name,
+                    task.package_id,
+                    task.source,
+                    task.kind,
+                    false,
+                    PackageOpOptions {
+                        previous_version: task.previous_version,
+                        scope_override: detected_scope,
+                        clean_upgrade: is_tech_mismatch,
+                        elevate: true,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            } else {
+                self.enqueue_tasks_elevated(vec![task], window, cx);
+            }
             return;
         }
         self.enqueue_package_op_inner(
@@ -1323,7 +1325,82 @@ impl AltairApp {
             self.retry_task(task_id, window, cx);
             return;
         }
+        if matches!(
+            task.source,
+            PackageSourceKind::GitHub | PackageSourceKind::Unknown
+        ) {
+            self.enqueue_package_op_inner(
+                task.app_slug,
+                task.app_name,
+                task.package_id,
+                task.source,
+                task.kind,
+                false,
+                PackageOpOptions {
+                    previous_version: task.previous_version,
+                    elevate: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+            return;
+        }
         self.enqueue_tasks_elevated(vec![task], window, cx);
+    }
+
+    /// Retries a failed catalog install/update task using an alternate enabled source.
+    pub fn retry_task_with_fallback_source(
+        &mut self,
+        task_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
+            return;
+        };
+        let Some(app) = task
+            .app_slug
+            .as_deref()
+            .and_then(|s| self.resolve_catalog_app(s))
+        else {
+            return;
+        };
+        let Some((alt_source, alt_id)) = self
+            .state
+            .fallback_install_source_for_app(&app, task.source)
+        else {
+            return;
+        };
+        self.remove_queue_task(task_id, cx);
+        if matches!(task.kind, QueueTaskKind::Install | QueueTaskKind::Adopt) {
+            self.enqueue_detected_installs(
+                vec![PendingInstallItem {
+                    app_slug: Some(app.slug),
+                    app_name: app.name,
+                    package_id: alt_id,
+                    source: alt_source,
+                    no_admin_required: app.no_admin_required,
+                    custom_args: None,
+                    version: None,
+                }],
+                window,
+                cx,
+            );
+        } else {
+            self.enqueue_package_op_inner(
+                Some(app.slug),
+                app.name,
+                alt_id,
+                alt_source,
+                task.kind,
+                false,
+                PackageOpOptions {
+                    previous_version: task.previous_version,
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
     }
 
     /// Retries all unique failed tasks normally without forcing elevation.
@@ -1686,6 +1763,7 @@ impl AltairApp {
             scope_override,
             force_allusers,
             clean_upgrade,
+            elevate,
         } = opts;
         if self.state.queue.iter().any(|q| {
             q.status.is_active()
@@ -1713,6 +1791,7 @@ impl AltairApp {
                         a.sources.winget.as_deref(),
                         a.sources.scoop.as_deref(),
                         a.sources.choco.as_deref(),
+                        a.sources.github_repo.as_deref(),
                     ]
                     .into_iter()
                     .flatten()
@@ -1727,21 +1806,41 @@ impl AltairApp {
                 .map(|a| a.slug.clone())
         });
 
-        let leftover_publisher = self
+        let catalog_app = resolved_slug
+            .as_deref()
+            .and_then(|s| self.resolve_catalog_app(s));
+        let inst_rec = self
             .state
             .find_installed_by_source_and_id(source, &package_id)
-            .or_else(|| self.state.find_installed_by_package_id(&package_id))
-            .map(|i| i.publisher.clone())
             .or_else(|| {
-                resolved_slug
-                    .as_deref()
-                    .and_then(|s| self.resolve_catalog_app(s))
-                    .map(|c| c.publisher)
+                catalog_app
+                    .as_ref()
+                    .and_then(|c| self.state.find_installed_for_app(c))
             })
+            .or_else(|| self.state.find_installed_by_package_id(&package_id))
+            .cloned();
+
+        let leftover_publisher = inst_rec
+            .as_ref()
+            .map(|i| i.publisher.clone())
+            .or_else(|| catalog_app.as_ref().map(|c| c.publisher.clone()))
             .unwrap_or_default();
+        let inst_uninstall_cmd = inst_rec.as_ref().and_then(|i| i.uninstall_command.clone());
+        let inst_install_loc = inst_rec.as_ref().and_then(|i| i.install_location.clone());
+        let inst_winget_id = inst_rec
+            .as_ref()
+            .and_then(|i| i.winget_id.clone())
+            .or_else(|| catalog_app.as_ref().and_then(|c| c.sources.winget.clone()));
+        let github_fallback_source = catalog_app.as_ref().and_then(|c| {
+            self.state
+                .fallback_install_source_for_app(c, PackageSourceKind::GitHub)
+        });
+        let effective_opts = self
+            .state
+            .effective_options_for_app(catalog_app.as_ref(), &package_id);
 
         let task_id = self.state.push_task(
-            resolved_slug,
+            resolved_slug.clone(),
             app_name.clone(),
             package_id.clone(),
             source,
@@ -1758,7 +1857,6 @@ impl AltairApp {
         let rt = self.state.runtime.clone();
         let sem = self.state.download_semaphore.clone();
         let paused_flag = self.queue_paused_flag.clone();
-        let effective_opts = self.state.settings.effective_package_options(&package_id);
         let scope = effective_opts
             .scope
             .unwrap_or(self.state.settings.install_scope);
@@ -1769,13 +1867,10 @@ impl AltairApp {
         let clean_scan = self.state.settings.clean_uninstall_scan;
         let skip_desktop_shortcut = effective_opts.no_desktop_shortcut;
         let skip_start_menu_shortcuts = effective_opts.no_start_menu_shortcuts;
+        let skip_hash_check = effective_opts.skip_hash_check;
+        let prefer_portable = effective_opts.prefer_portable;
         let effective_interactive = interactive || effective_opts.interactive;
-        let effective_scope_override = scope_override.or_else(|| {
-            self.state
-                .settings
-                .package_options_for(&package_id)
-                .and_then(|p| p.scope)
-        });
+        let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
         let custom_location = override_location.or(effective_opts.custom_location);
         let hooks_enabled = self.state.settings.enable_install_hooks
@@ -1856,6 +1951,8 @@ impl AltairApp {
                         custom_location,
                         custom_args: effective_custom_args,
                         version,
+                        skip_hash_check,
+                        prefer_portable,
                     };
 
                     let shortcut_snap = matches!(
@@ -1866,6 +1963,8 @@ impl AltairApp {
                     .filter(|_| skip_desktop_shortcut || skip_start_menu_shortcuts)
                     .map(|_| altair_pm::capture_shortcut_snapshot());
 
+                    let slug_for_op = resolved_slug.clone();
+                    let publisher_for_op = leftover_publisher.clone();
                     let op_fut = async {
                         if let Some(script) = pre_hook.as_deref() {
                             altair_pm::run_install_hook(
@@ -1878,168 +1977,45 @@ impl AltairApp {
                             )
                             .await?;
                         }
-                        match source {
-                            PackageSourceKind::Scoop => {
-                                let p = ScoopProvider::new();
-                                match kind {
-                                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                        p.install(&req, prog_tx.clone()).await?;
-                                    }
-                                    QueueTaskKind::Update => {
-                                        p.upgrade(&package_id, prog_tx.clone()).await?
-                                    }
-                                    QueueTaskKind::Uninstall => {
-                                        p.uninstall(&package_id, prog_tx.clone()).await?;
-                                    }
-                                }
-                            }
-                            PackageSourceKind::Chocolatey => {
-                                let p = ChocoProvider::new();
-                                match kind {
-                                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                        p.install(&req, prog_tx.clone()).await?;
-                                    }
-                                    QueueTaskKind::Update => {
-                                        p.upgrade(&package_id, prog_tx.clone()).await?
-                                    }
-                                    QueueTaskKind::Uninstall => {
-                                        p.uninstall(&package_id, prog_tx.clone()).await?;
-                                    }
-                                }
-                            }
-                            PackageSourceKind::GitHub => {
-                                if !github_enabled {
-                                    anyhow::bail!(
-                                        "GitHub Releases source is disabled in Settings → Packages & Hooks."
-                                    );
-                                }
-                                match kind {
-                                    QueueTaskKind::Uninstall => {
-                                        anyhow::bail!(
-                                            "Uninstall via Windows Installed Apps or Settings when an app has no WinGet/Scoop ID."
-                                        );
-                                    }
-                                    QueueTaskKind::Install | QueueTaskKind::Update | QueueTaskKind::Adopt => {
-                                        let _ = prog_tx
-                                            .send(ProgressEvent::LogLine(format!(
-                                                "[github] Querying latest release for {package_id} via HTTPS API (no git.exe required)..."
-                                            )))
-                                            .await;
-                                        let release =
-                                            altair_pm::fetch_latest_release(&github_http, &package_id)
-                                                .await?;
-                                        let asset = altair_pm::pick_windows_asset(&release)
-                                            .cloned()
-                                            .ok_or_else(|| {
-                                                anyhow::anyhow!(
-                                                    "Latest GitHub release {} for {package_id} has no compatible Windows x64 (.msi / .exe / .zip) asset.",
-                                                    release.tag_name
-                                                )
-                                            })?;
-                                        let _ = prog_tx
-                                            .send(ProgressEvent::LogLine(format!(
-                                                "[github] Selected asset: {} ({:.1} MB)",
-                                                asset.name,
-                                                asset.size as f64 / (1024.0 * 1024.0)
-                                            )))
-                                            .await;
-                                        let _ = prog_tx
-                                            .send(ProgressEvent::Status(
-                                                "Downloading GitHub release asset...".into(),
-                                            ))
-                                            .await;
-                                        let _ = prog_tx
-                                            .send(ProgressEvent::Progress {
-                                                percent: 25.0,
-                                                speed_mbps: None,
-                                            })
-                                            .await;
-                                        let sha = altair_pm::resolve_release_asset_sha256(
-                                            &github_http,
-                                            &release,
-                                            &asset,
-                                        )
-                                        .await;
-                                        if let Some((ref hex_digest, ref sum_src)) = sha {
-                                            let _ = prog_tx
-                                                .send(ProgressEvent::LogLine(format!(
-                                                    "[github] Found SHA-256 ({sum_src}): {}…",
-                                                    &hex_digest[..12.min(hex_digest.len())]
-                                                )))
-                                                .await;
-                                        } else {
-                                            let _ = prog_tx
-                                                .send(ProgressEvent::LogLine(
-                                                    "[github] Warning: no companion SHA-256 checksum asset published in this release.".to_string(),
-                                                ))
-                                                .await;
-                                        }
-                                        let dest_dir = github_stage_dir.join(
-                                            package_id.replace(['/', '\\', ':'], "_"),
-                                        );
-                                        let downloaded = altair_pm::download_github_release_asset(
-                                            &github_http,
-                                            &asset,
-                                            &dest_dir,
-                                            sha.as_ref().map(|(h, _)| h.as_str()),
-                                        )
-                                        .await?;
-                                        let _ = prog_tx
-                                            .send(ProgressEvent::LogLine(format!(
-                                                "[github] Verified download saved to {}",
-                                                downloaded.display()
-                                            )))
-                                            .await;
-                                        let _ = prog_tx
-                                            .send(ProgressEvent::Status(
-                                                "Installing GitHub release...".into(),
-                                            ))
-                                            .await;
-                                        let _ = prog_tx
-                                            .send(ProgressEvent::Progress {
-                                                percent: 80.0,
-                                                speed_mbps: None,
-                                            })
-                                            .await;
-                                        run_github_downloaded_installer(
-                                            &downloaded,
-                                            effective_interactive,
-                                            &prog_tx,
-                                        )
-                                        .await?;
-                                    }
-                                }
-                            }
-                            _ => {
-                                let p = WingetProvider::new();
-                                match kind {
-                                    QueueTaskKind::Install | QueueTaskKind::Adopt => {
-                                        p.install(&req, prog_tx.clone()).await?;
-                                    }
-                                    QueueTaskKind::Update => {
-                                        if clean_upgrade {
-                                            p.clean_upgrade(
-                                                &package_id,
-                                                effective_scope_override.unwrap_or(scope),
-                                                prog_tx.clone(),
-                                            )
-                                            .await?
-                                        } else {
-                                            p.upgrade_with_options(
-                                                &package_id,
-                                                effective_scope_override,
-                                                force_allusers,
-                                                false,
-                                                prog_tx.clone(),
-                                            )
-                                            .await?
-                                        }
-                                    }
-                                    QueueTaskKind::Uninstall => {
-                                        p.uninstall(&package_id, prog_tx.clone()).await?;
-                                    }
-                                }
-                            }
+                        if source == PackageSourceKind::GitHub {
+                            run_github_package_op(GitHubOpContext {
+                                kind,
+                                package_id: &package_id,
+                                app_slug: slug_for_op.as_deref(),
+                                app_name: &app_name_bg,
+                                publisher: &publisher_for_op,
+                                req: &req,
+                                github_enabled,
+                                http: &github_http,
+                                stage_dir: &github_stage_dir,
+                                skip_start_menu_shortcuts,
+                                elevate,
+                                inst_uninstall_cmd: inst_uninstall_cmd.as_deref(),
+                                inst_install_loc: inst_install_loc.as_deref(),
+                                inst_winget_id: inst_winget_id.as_deref(),
+                                fallback_source: github_fallback_source.as_ref(),
+                                clean_upgrade,
+                                effective_scope_override,
+                                force_allusers,
+                                prog_tx: &prog_tx,
+                            })
+                            .await?;
+                        } else {
+                            run_standard_provider_op(
+                                source,
+                                kind,
+                                &package_id,
+                                &app_name_bg,
+                                &req,
+                                clean_upgrade,
+                                effective_scope_override,
+                                force_allusers,
+                                elevate,
+                                inst_uninstall_cmd.as_deref(),
+                                inst_winget_id.as_deref(),
+                                &prog_tx,
+                            )
+                            .await?;
                         }
                         if let Some(snap) = &shortcut_snap {
                             tokio::time::sleep(Duration::from_millis(150)).await;
@@ -2306,6 +2282,8 @@ fn build_elevated_command_spec(
             .previous_version
             .clone()
             .filter(|_| task.kind == QueueTaskKind::Install),
+        skip_hash_check: false,
+        prefer_portable: false,
     };
     match task.source {
         PackageSourceKind::Chocolatey => {
@@ -2447,89 +2425,706 @@ fn apply_progress_event_to_task(task: &mut QueueTask, ev: ProgressEvent) {
     }
 }
 
-async fn run_github_downloaded_installer(
-    path: &std::path::Path,
-    interactive: bool,
+struct GitHubOpContext<'a> {
+    kind: QueueTaskKind,
+    package_id: &'a str,
+    app_slug: Option<&'a str>,
+    app_name: &'a str,
+    publisher: &'a str,
+    req: &'a InstallRequest,
+    github_enabled: bool,
+    http: &'a reqwest::Client,
+    stage_dir: &'a std::path::Path,
+    skip_start_menu_shortcuts: bool,
+    elevate: bool,
+    inst_uninstall_cmd: Option<&'a str>,
+    inst_install_loc: Option<&'a str>,
+    inst_winget_id: Option<&'a str>,
+    fallback_source: Option<&'a (PackageSourceKind, String)>,
+    clean_upgrade: bool,
+    effective_scope_override: Option<altair_core::InstallScope>,
+    force_allusers: bool,
+    prog_tx: &'a mpsc::Sender<ProgressEvent>,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_standard_provider_op(
+    source: PackageSourceKind,
+    kind: QueueTaskKind,
+    package_id: &str,
+    app_name: &str,
+    req: &InstallRequest,
+    clean_upgrade: bool,
+    effective_scope_override: Option<altair_core::InstallScope>,
+    force_allusers: bool,
+    elevate: bool,
+    inst_uninstall_cmd: Option<&str>,
+    inst_winget_id: Option<&str>,
     prog_tx: &mpsc::Sender<ProgressEvent>,
 ) -> anyhow::Result<()> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    if ext == "zip" {
-        let dest_root = dirs_portable_extract_root();
-        let folder_name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("github-app")
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '-'
+    match source {
+        PackageSourceKind::Scoop => {
+            let p = ScoopProvider::new();
+            match kind {
+                QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                    p.install(req, prog_tx.clone()).await?;
                 }
-            })
-            .collect::<String>();
-        let extract_dir = dest_root.join(folder_name.trim_matches('-'));
-        let path_owned = path.to_path_buf();
-        let extract_owned = extract_dir.clone();
-        let count = tokio::task::spawn_blocking(move || {
-            altair_pm::extract_github_portable_zip(&path_owned, &extract_owned)
-        })
-        .await??;
-        let _ = prog_tx
-            .send(ProgressEvent::LogLine(format!(
-                "[github] Extracted {count} portable file(s) to {}",
-                extract_dir.display()
-            )))
+                QueueTaskKind::Update => p.upgrade(package_id, prog_tx.clone()).await?,
+                QueueTaskKind::Uninstall => p.uninstall(package_id, prog_tx.clone()).await?,
+            }
+        }
+        PackageSourceKind::Chocolatey => {
+            let p = ChocoProvider::new();
+            match kind {
+                QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                    p.install(req, prog_tx.clone()).await?;
+                }
+                QueueTaskKind::Update => p.upgrade(package_id, prog_tx.clone()).await?,
+                QueueTaskKind::Uninstall => p.uninstall(package_id, prog_tx.clone()).await?,
+            }
+        }
+        PackageSourceKind::Unknown => {
+            if kind == QueueTaskKind::Uninstall {
+                if let Some(cmd) = inst_uninstall_cmd {
+                    altair_pm::execute_arp_uninstall(cmd, req.interactive, elevate, prog_tx)
+                        .await?;
+                } else if let Some(wid) = inst_winget_id {
+                    WingetProvider::new()
+                        .uninstall(wid, prog_tx.clone())
+                        .await?;
+                } else {
+                    anyhow::bail!("No uninstall command or package ID recorded for {app_name}.");
+                }
+            } else {
+                anyhow::bail!("Unknown package source for {app_name}.");
+            }
+        }
+        _ => {
+            let p = WingetProvider::new();
+            match kind {
+                QueueTaskKind::Install | QueueTaskKind::Adopt => {
+                    p.install(req, prog_tx.clone()).await?;
+                }
+                QueueTaskKind::Update => {
+                    if clean_upgrade {
+                        p.clean_upgrade(
+                            package_id,
+                            effective_scope_override.unwrap_or(req.scope),
+                            prog_tx.clone(),
+                        )
+                        .await?
+                    } else {
+                        p.upgrade_with_options(
+                            package_id,
+                            effective_scope_override,
+                            force_allusers,
+                            false,
+                            prog_tx.clone(),
+                        )
+                        .await?
+                    }
+                }
+                QueueTaskKind::Uninstall => {
+                    if let Err(err) = p.uninstall(package_id, prog_tx.clone()).await {
+                        if let Some(cmd) = inst_uninstall_cmd {
+                            let _ = prog_tx
+                                .send(ProgressEvent::LogLine(format!(
+                                    "[winget] WinGet uninstall failed ({err}); falling back to Windows uninstall command..."
+                                )))
+                                .await;
+                            altair_pm::execute_arp_uninstall(
+                                cmd,
+                                req.interactive,
+                                elevate,
+                                prog_tx,
+                            )
+                            .await?;
+                        } else {
+                            return Err(err);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn try_github_fallback_source(
+    ctx: &GitHubOpContext<'_>,
+    reason: &str,
+) -> Option<anyhow::Result<()>> {
+    let (alt_src, alt_id) = ctx.fallback_source?;
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::LogLine(format!(
+            "[github] {reason} — automatically falling back to {alt_src:?} ({alt_id})..."
+        )))
+        .await;
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::Status(format!(
+            "Falling back to {alt_src:?}..."
+        )))
+        .await;
+    let mut alt_req = ctx.req.clone();
+    alt_req.package_id = alt_id.clone();
+    alt_req.source = *alt_src;
+    alt_req.version = None;
+    Some(
+        run_standard_provider_op(
+            *alt_src,
+            ctx.kind,
+            alt_id,
+            ctx.app_name,
+            &alt_req,
+            ctx.clean_upgrade,
+            ctx.effective_scope_override,
+            ctx.force_allusers,
+            ctx.elevate,
+            ctx.inst_uninstall_cmd,
+            ctx.inst_winget_id,
+            ctx.prog_tx,
+        )
+        .await,
+    )
+}
+
+async fn run_github_package_op(ctx: GitHubOpContext<'_>) -> anyhow::Result<()> {
+    if ctx.kind == QueueTaskKind::Uninstall {
+        let _ = ctx
+            .prog_tx
+            .send(ProgressEvent::Status(
+                "Uninstalling GitHub package...".into(),
+            ))
             .await;
-        return Ok(());
+        if altair_pm::uninstall_github_portable_app(ctx.package_id, ctx.inst_install_loc)? {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[github] Removed portable installation and Start Menu shortcut for {}.",
+                    ctx.app_name
+                )))
+                .await;
+            return Ok(());
+        }
+        if let Some(cmd) = ctx.inst_uninstall_cmd {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[github] Running registered Windows uninstaller for {}...",
+                    ctx.app_name
+                )))
+                .await;
+            return altair_pm::execute_arp_uninstall(
+                cmd,
+                ctx.req.interactive,
+                ctx.elevate,
+                ctx.prog_tx,
+            )
+            .await;
+        }
+        if let Some(wid) = ctx
+            .inst_winget_id
+            .filter(|w| !w.eq_ignore_ascii_case(ctx.package_id))
+        {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[github] No local ARP uninstall string found; delegating uninstall to WinGet ({wid})..."
+                )))
+                .await;
+            return WingetProvider::new()
+                .uninstall(wid, ctx.prog_tx.clone())
+                .await;
+        }
+        anyhow::bail!(
+            "Could not find a portable receipt, Windows ARP uninstall command, or WinGet ID for {}. Remove it manually via Windows Installed Apps if it was installed outside Altair.",
+            ctx.app_name
+        );
     }
 
-    let mut cmd = if ext == "msi" {
-        let mut c = tokio::process::Command::new("msiexec.exe");
-        let mode_flag = if interactive { "/passive" } else { "/qn" };
-        c.args(["/i"]).arg(path).args([mode_flag, "/norestart"]);
-        c
-    } else {
-        tokio::process::Command::new(path)
+    if !ctx.github_enabled {
+        anyhow::bail!("GitHub Releases source is disabled in Settings → Packages & Hooks.");
+    }
+
+    let requested_tag = ctx
+        .req
+        .version
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::LogLine(match requested_tag {
+            Some(tag) => format!(
+                "[github] Querying release tag {tag} for {} via HTTPS API...",
+                ctx.package_id
+            ),
+            None => format!(
+                "[github] Querying latest release for {} via HTTPS API (with pre-release fallback)...",
+                ctx.package_id
+            ),
+        }))
+        .await;
+
+    let release = match requested_tag {
+        Some(tag) => altair_pm::fetch_release_by_tag(ctx.http, ctx.package_id, tag).await,
+        None => altair_pm::fetch_latest_release(ctx.http, ctx.package_id).await,
     };
+    let release = match release {
+        Ok(rel) => rel,
+        Err(err) => {
+            if requested_tag.is_none()
+                && let Some(fallback_res) = try_github_fallback_source(
+                    &ctx,
+                    &format!("GitHub release lookup failed ({err})"),
+                )
+                .await
+            {
+                return fallback_res;
+            }
+            return Err(err);
+        }
+    };
+
+    let candidates =
+        altair_pm::list_compatible_windows_assets(&release, ctx.req.arch, ctx.req.prefer_portable);
+    if candidates.is_empty() {
+        let msg = format!(
+            "GitHub release {} for {} has no compatible Windows (.msi / .msix / .exe / .zip) asset.",
+            release.tag_name, ctx.package_id
+        );
+        if let Some(fallback_res) = try_github_fallback_source(&ctx, &msg).await {
+            return fallback_res;
+        }
+        anyhow::bail!(msg);
+    }
+
+    let dest_dir = ctx
+        .stage_dir
+        .join(ctx.package_id.replace(['/', '\\', ':'], "_"));
+    let mut downloaded_asset = None;
+    let mut last_download_err = None;
+    for (idx, asset) in candidates.iter().enumerate() {
+        let kind = altair_pm::classify_github_asset(&asset.name);
+        let _ = ctx
+            .prog_tx
+            .send(ProgressEvent::LogLine(format!(
+                "[github] Selected asset{}: {} [{}] ({:.1} MB)",
+                if idx > 0 { " (fallback)" } else { "" },
+                asset.name,
+                kind.display_label(),
+                asset.size as f64 / (1024.0 * 1024.0)
+            )))
+            .await;
+        let _ = ctx
+            .prog_tx
+            .send(ProgressEvent::Status(format!(
+                "Downloading {}...",
+                asset.name
+            )))
+            .await;
+
+        let expected_sha = if ctx.req.skip_hash_check {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(
+                    "[github] SHA-256 checksum verification skipped by package option.".to_string(),
+                ))
+                .await;
+            None
+        } else {
+            let sha = altair_pm::resolve_release_asset_sha256(ctx.http, &release, asset).await;
+            if let Some((ref hex_digest, ref sum_src)) = sha {
+                let _ = ctx
+                    .prog_tx
+                    .send(ProgressEvent::LogLine(format!(
+                        "[github] Found SHA-256 ({sum_src}): {}…",
+                        &hex_digest[..12.min(hex_digest.len())]
+                    )))
+                    .await;
+            } else {
+                let _ = ctx
+                    .prog_tx
+                    .send(ProgressEvent::LogLine(
+                        "[github] Info: no companion SHA-256 checksum asset published in this release."
+                            .to_string(),
+                    ))
+                    .await;
+            }
+            sha
+        };
+
+        match altair_pm::download_github_release_asset_with_progress(
+            ctx.http,
+            asset,
+            &dest_dir,
+            expected_sha.as_ref().map(|(h, _)| h.as_str()),
+            Some(ctx.prog_tx),
+        )
+        .await
+        {
+            Ok(path) => {
+                let _ = ctx
+                    .prog_tx
+                    .send(ProgressEvent::LogLine(format!(
+                        "[github] Verified download saved to {}",
+                        path.display()
+                    )))
+                    .await;
+                downloaded_asset = Some(((*asset).clone(), kind, path));
+                break;
+            }
+            Err(err) => {
+                let _ = ctx
+                    .prog_tx
+                    .send(ProgressEvent::LogLine(format!(
+                        "[github] Download/verification failed for {}: {err}",
+                        asset.name
+                    )))
+                    .await;
+                last_download_err = Some(err);
+            }
+        }
+    }
+
+    let Some((_, asset_kind, downloaded_path)) = downloaded_asset else {
+        let reason = last_download_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "All compatible release asset downloads failed.".to_string());
+        if let Some(fallback_res) = try_github_fallback_source(&ctx, &reason).await {
+            return fallback_res;
+        }
+        anyhow::bail!(reason);
+    };
+
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::Status("Installing GitHub release...".into()))
+        .await;
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::Progress {
+            percent: 82.0,
+            speed_mbps: None,
+        })
+        .await;
+
+    let install_res =
+        run_github_downloaded_installer(&ctx, &release.tag_name, asset_kind, &downloaded_path)
+            .await;
+    if let Err(err) = install_res {
+        if let Some(fallback_res) =
+            try_github_fallback_source(&ctx, &format!("GitHub installer failed ({err})")).await
+        {
+            return fallback_res;
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+async fn install_github_portable_dir(
+    ctx: &GitHubOpContext<'_>,
+    release_tag: &str,
+    install_dir: &std::path::Path,
+) -> anyhow::Result<()> {
+    let exe_path =
+        altair_pm::find_primary_portable_exe(install_dir, ctx.app_name).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Portable package extracted to {}, but no runnable .exe was found inside.",
+                install_dir.display()
+            )
+        })?;
+    let shortcut_path = if !ctx.skip_start_menu_shortcuts {
+        let name_owned = ctx.app_name.to_string();
+        let exe_owned = exe_path.clone();
+        tokio::task::spawn_blocking(move || {
+            altair_pm::create_start_menu_shortcut(&name_owned, &exe_owned)
+        })
+        .await
+        .unwrap_or(None)
+    } else {
+        None
+    };
+    let receipt = altair_pm::PortableAppReceipt {
+        slug: ctx
+            .app_slug
+            .map(str::to_string)
+            .unwrap_or_else(|| altair_pm::sanitize_portable_folder_name(ctx.package_id)),
+        name: ctx.app_name.to_string(),
+        publisher: if ctx.publisher.is_empty() {
+            ctx.package_id
+                .split('/')
+                .next()
+                .unwrap_or("GitHub")
+                .to_string()
+        } else {
+            ctx.publisher.to_string()
+        },
+        version: release_tag.trim_start_matches(['v', 'V']).to_string(),
+        github_repo: ctx.package_id.to_string(),
+        exe_path: exe_path.to_string_lossy().to_string(),
+        shortcut_path: shortcut_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string()),
+        install_dir: install_dir.to_string_lossy().to_string(),
+        installed_at: Utc::now().to_rfc3339(),
+    };
+    let _ = altair_pm::write_portable_receipt(&receipt)?;
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::LogLine(format!(
+            "[github] Registered portable app ({}) → {}{}",
+            receipt.version,
+            exe_path.display(),
+            shortcut_path
+                .as_ref()
+                .map(|p| format!(" (Start Menu shortcut: {})", p.display()))
+                .unwrap_or_default()
+        )))
+        .await;
+    Ok(())
+}
+
+async fn run_exe_with_optional_elevation(
+    program: &std::path::Path,
+    args: &[String],
+    interactive: bool,
+    force_elevate: bool,
+    prog_tx: &mpsc::Sender<ProgressEvent>,
+) -> anyhow::Result<i32> {
+    if force_elevate {
+        return altair_pm::run_elevated_executable(program, args, interactive).await;
+    }
+
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args);
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000);
     }
-
-    let _ = prog_tx
-        .send(ProgressEvent::LogLine(format!(
-            "[github] Launching {} installer...",
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("package")
-        )))
-        .await;
     let status = cmd.status().await?;
     let code = status.code().unwrap_or(-1);
-    if status.success() || code == 3010 {
-        if code == 3010 {
-            let _ = prog_tx
+    // Win32 740 = ERROR_ELEVATION_REQUIRED, 5 = access denied, 1625 = MSI policy block.
+    if matches!(code, 740 | 5 | 1625) && !altair_pm::is_running_elevated() {
+        let _ = prog_tx
+            .send(ProgressEvent::LogLine(format!(
+                "[github] Installer requested Administrator privileges (exit {code}); prompting UAC elevation..."
+            )))
+            .await;
+        return altair_pm::run_elevated_executable(program, args, interactive).await;
+    }
+    Ok(code)
+}
+
+async fn run_github_downloaded_installer(
+    ctx: &GitHubOpContext<'_>,
+    release_tag: &str,
+    asset_kind: altair_pm::GitHubAssetKind,
+    path: &std::path::Path,
+) -> anyhow::Result<()> {
+    let custom_location = ctx
+        .req
+        .custom_location
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let custom_args = ctx
+        .req
+        .custom_args
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let canonical_portable_dir = || {
+        if let Some(loc) = custom_location {
+            std::path::PathBuf::from(loc)
+        } else {
+            let folder =
+                altair_pm::sanitize_portable_folder_name(ctx.app_slug.unwrap_or(ctx.app_name));
+            altair_pm::default_portable_root().join(folder)
+        }
+    };
+
+    match asset_kind {
+        altair_pm::GitHubAssetKind::PortableZip => {
+            let extract_dir = canonical_portable_dir();
+            let path_owned = path.to_path_buf();
+            let extract_owned = extract_dir.clone();
+            let count = tokio::task::spawn_blocking(move || {
+                altair_pm::extract_github_portable_zip(&path_owned, &extract_owned)
+            })
+            .await??;
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[github] Extracted {count} portable file(s) to {}",
+                    extract_dir.display()
+                )))
+                .await;
+            return install_github_portable_dir(ctx, release_tag, &extract_dir).await;
+        }
+        altair_pm::GitHubAssetKind::Msix => {
+            let _ = ctx
+                .prog_tx
                 .send(ProgressEvent::LogLine(
-                    "[github] Installer completed cleanly (exit 3010: restart recommended)."
+                    "[github] Installing MSIX/AppX package via PowerShell Add-AppxPackage..."
                         .to_string(),
                 ))
                 .await;
+            let mut cmd = tokio::process::Command::new("powershell.exe");
+            cmd.env("ALTAIR_APPX_PATH", path);
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-AppxPackage -LiteralPath $env:ALTAIR_APPX_PATH",
+            ]);
+            #[cfg(windows)]
+            {
+                cmd.creation_flags(0x0800_0000);
+            }
+            let status = cmd.status().await?;
+            let code = status.code().unwrap_or(-1);
+            if status.success() {
+                return Ok(());
+            }
+            anyhow::bail!("Add-AppxPackage exited with code {code}");
         }
-        return Ok(());
+        altair_pm::GitHubAssetKind::Msi => {
+            let mut args = vec![
+                "/i".to_string(),
+                path.to_string_lossy().to_string(),
+                if ctx.req.interactive {
+                    "/passive".to_string()
+                } else {
+                    "/qn".to_string()
+                },
+                "/norestart".to_string(),
+            ];
+            if ctx.req.scope == altair_core::InstallScope::Machine {
+                args.push("ALLUSERS=1".to_string());
+            }
+            if let Some(loc) = custom_location {
+                args.push(format!("INSTALLDIR={loc}"));
+            }
+            if let Some(extra) = custom_args {
+                args.extend(altair_pm::split_cli_args_safe(extra));
+            }
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[github] Running msiexec.exe with {}...",
+                    args.get(2).map(String::as_str).unwrap_or("/qn")
+                )))
+                .await;
+            let code = run_exe_with_optional_elevation(
+                std::path::Path::new("msiexec.exe"),
+                &args,
+                ctx.req.interactive,
+                ctx.elevate,
+                ctx.prog_tx,
+            )
+            .await?;
+            if matches!(code, 0 | 3010) {
+                return Ok(());
+            }
+            anyhow::bail!("GitHub MSI installer exited with code {code}");
+        }
+        altair_pm::GitHubAssetKind::InstallerExe | altair_pm::GitHubAssetKind::PortableExe => {}
     }
-    anyhow::bail!("GitHub release installer exited with code {code}")
-}
 
-fn dirs_portable_extract_root() -> std::path::PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Programs")
-        .join("AltairPortable")
+    let path_owned = path.to_path_buf();
+    let flavor =
+        tokio::task::spawn_blocking(move || altair_pm::detect_exe_installer_flavor(&path_owned))
+            .await
+            .unwrap_or(altair_pm::ExeInstallerFlavor::Unknown);
+    let _ = ctx
+        .prog_tx
+        .send(ProgressEvent::LogLine(format!(
+            "[github] Detected executable profile: {}",
+            flavor.display_label()
+        )))
+        .await;
+
+    if flavor == altair_pm::ExeInstallerFlavor::PortableStandalone
+        || (asset_kind == altair_pm::GitHubAssetKind::PortableExe
+            && flavor == altair_pm::ExeInstallerFlavor::Unknown
+            && ctx.req.prefer_portable)
+    {
+        let install_dir = canonical_portable_dir();
+        std::fs::create_dir_all(&install_dir)?;
+        let exe_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("app.exe");
+        let target_exe = install_dir.join(exe_name);
+        std::fs::copy(path, &target_exe)?;
+        let _ = ctx
+            .prog_tx
+            .send(ProgressEvent::LogLine(format!(
+                "[github] Installed standalone portable binary to {}",
+                target_exe.display()
+            )))
+            .await;
+        return install_github_portable_dir(ctx, release_tag, &install_dir).await;
+    }
+
+    let candidates = altair_pm::build_exe_installer_arg_candidates(
+        flavor,
+        ctx.req.interactive,
+        ctx.req.scope,
+        custom_location,
+        custom_args,
+    );
+    let mut last_code = -1;
+    for (idx, args) in candidates.iter().enumerate() {
+        let preview = if args.is_empty() {
+            "(interactive GUI)".to_string()
+        } else {
+            args.join(" ")
+        };
+        let _ = ctx
+            .prog_tx
+            .send(ProgressEvent::LogLine(format!(
+                "[github] Launching {}{} [{}]",
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("installer.exe"),
+                if idx > 0 {
+                    " (retry with fallback flags)"
+                } else {
+                    ""
+                },
+                preview
+            )))
+            .await;
+
+        let code = run_exe_with_optional_elevation(
+            path,
+            args,
+            ctx.req.interactive || args.is_empty(),
+            ctx.elevate,
+            ctx.prog_tx,
+        )
+        .await?;
+        last_code = code;
+        if matches!(code, 0 | 3010) {
+            if code == 3010 {
+                let _ = ctx
+                    .prog_tx
+                    .send(ProgressEvent::LogLine(
+                        "[github] Installer completed cleanly (exit 3010: restart recommended)."
+                            .to_string(),
+                    ))
+                    .await;
+            }
+            return Ok(());
+        }
+    }
+
+    anyhow::bail!("GitHub release installer exited with code {last_code}")
 }

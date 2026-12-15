@@ -532,6 +532,33 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
 
                                                         let v_retry = view.clone();
                                                         let v_admin = view.clone();
+                                                        let v_alt = view.clone();
+                                                        let fallback_source = (task.status
+                                                            == QueueTaskStatus::Failed
+                                                            && matches!(
+                                                                task.kind,
+                                                                QueueTaskKind::Install
+                                                                    | QueueTaskKind::Update
+                                                                    | QueueTaskKind::Adopt
+                                                            ))
+                                                        .then(|| {
+                                                            task.app_slug
+                                                                .as_deref()
+                                                                .and_then(|slug| {
+                                                                    state
+                                                                        .curated_apps
+                                                                        .iter()
+                                                                        .find(|a| a.slug == slug)
+                                                                })
+                                                                .and_then(|cat_app| {
+                                                                    state
+                                                                        .fallback_install_source_for_app(
+                                                                            cat_app,
+                                                                            task.source,
+                                                                        )
+                                                                })
+                                                        })
+                                                        .flatten();
                                                         let show_admin = can_elevate
                                                             && task.status == QueueTaskStatus::Failed;
                                                         let is_tech_mismatch =
@@ -556,6 +583,27 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                                 });
                                                             }),
                                                         )
+                                                        .when_some(fallback_source, |b, (alt_src, _)| {
+                                                            b.child(
+                                                                Button::new(SharedString::from(
+                                                                    format!("q-alt-{tid}"),
+                                                                ))
+                                                                .outline()
+                                                                .xsmall()
+                                                                .icon(IconName::RefreshCw)
+                                                                .label(format!("Try {alt_src}"))
+                                                                .tooltip(format!(
+                                                                    "Retry this package using alternate source {alt_src}"
+                                                                ))
+                                                                .on_click(move |_, window, cx| {
+                                                                    v_alt.update(cx, |app, cx| {
+                                                                        app.retry_task_with_fallback_source(
+                                                                            tid, window, cx,
+                                                                        );
+                                                                    });
+                                                                }),
+                                                            )
+                                                        })
                                                         .when(show_admin, |b| {
                                                             b.child(
                                                                 Button::new(SharedString::from(

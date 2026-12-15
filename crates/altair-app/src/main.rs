@@ -165,6 +165,7 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             })
             .unwrap_or_default();
         let reg_apps = altair_pm::scan_registry_installed_apps();
+        pm_installed.extend(altair_pm::scan_portable_github_apps());
         let mut merged =
             altair_pm::merge_installed_inventory(pm_installed, pm_updates, reg_apps, &curated);
 
@@ -455,10 +456,10 @@ fn main() {
                 ..Default::default()
             };
 
-            gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| AltairApp::new(window, start_minimized, open_uri_target, cx))
             })
-            .expect("Failed to open Altair App Store window");
+            .detach_and_log_err(cx);
         });
 }
 

@@ -496,7 +496,26 @@ impl PackageProvider for ScoopProvider {
         } else {
             pkg.to_string()
         };
-        Self::run_streaming(vec!["install".into(), target], tx).await
+        let mut args = vec!["install".into(), target];
+        match req.arch {
+            altair_core::TargetArch::X64 => {
+                args.push("--arch".into());
+                args.push("64bit".into());
+            }
+            altair_core::TargetArch::Arm64 => {
+                args.push("--arch".into());
+                args.push("arm64".into());
+            }
+            altair_core::TargetArch::X86 => {
+                args.push("--arch".into());
+                args.push("32bit".into());
+            }
+            altair_core::TargetArch::Auto => {}
+        }
+        if req.skip_hash_check {
+            args.push("--skip-hash-check".into());
+        }
+        Self::run_streaming(args, tx).await
     }
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
@@ -597,6 +616,8 @@ mod tests {
             custom_location: None,
             custom_args: None,
             version: None,
+            skip_hash_check: false,
+            prefer_portable: false,
         };
         let err = ScoopProvider::new().install(&req, tx).await.unwrap_err();
         assert!(matches!(

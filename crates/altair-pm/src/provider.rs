@@ -78,6 +78,8 @@ pub struct InstallRequest {
     pub custom_location: Option<String>,
     pub custom_args: Option<String>,
     pub version: Option<String>,
+    pub skip_hash_check: bool,
+    pub prefer_portable: bool,
 }
 
 /// Available update reported by a package manager.

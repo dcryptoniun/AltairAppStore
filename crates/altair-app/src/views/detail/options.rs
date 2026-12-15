@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{animate_pop_in, badge_pill, filter_chip};
 use crate::toasts::ToastLevel;
-use altair_core::{InstallScope, PackageInstallOptions, TargetArch};
+use altair_core::{CatalogApp, InstallScope, PackageInstallOptions, PackageSourceKind, TargetArch};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
@@ -12,8 +12,9 @@ use gpui_kit::*;
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_detail_options_panel(
     app_root: &AltairApp,
+    app: &CatalogApp,
+    effective_source: PackageSourceKind,
     pid: &str,
-    winget_id: Option<&str>,
     saved_pkg_opts: Option<&PackageInstallOptions>,
     is_installed: bool,
     view: Entity<AltairApp>,
@@ -21,16 +22,69 @@ pub(super) fn render_detail_options_panel(
 ) -> AnyElement {
     let state = &app_root.state;
     let cur_opts = saved_pkg_opts.cloned().unwrap_or_default();
-    let versions = winget_id
-        .and_then(|id| state.available_versions.get(id))
-        .cloned()
-        .unwrap_or_default();
-    let loading_vers = winget_id.is_some_and(|id| state.loading_versions.as_deref() == Some(id));
+    let effective_arch = cur_opts.arch.unwrap_or(state.settings.target_arch);
+    let winget_id = app.sources.winget.as_deref();
+    let (versions, loading_vers, version_prefix) = match effective_source {
+        PackageSourceKind::GitHub => (
+            state.github_versions.get(pid).cloned().unwrap_or_default(),
+            state.loading_github_versions.as_deref() == Some(pid),
+            "Latest Release",
+        ),
+        PackageSourceKind::Winget => (
+            winget_id
+                .and_then(|id| state.available_versions.get(id))
+                .cloned()
+                .unwrap_or_default(),
+            winget_id.is_some_and(|id| state.loading_versions.as_deref() == Some(id)),
+            "Latest",
+        ),
+        _ => (Vec::new(), false, "Latest"),
+    };
+
+    let available_sources: Vec<(PackageSourceKind, String)> = app
+        .sources
+        .all_entries()
+        .into_iter()
+        .filter(|(src, _)| match src {
+            PackageSourceKind::Scoop => state.settings.enable_scoop,
+            PackageSourceKind::Chocolatey => state.settings.enable_chocolatey,
+            PackageSourceKind::GitHub => state.settings.enable_github_releases,
+            PackageSourceKind::Winget => state.settings.enable_winget,
+            PackageSourceKind::Unknown => false,
+        })
+        .map(|(src, id)| (src, id.to_string()))
+        .collect();
+
+    let resolved_github_asset = (effective_source == PackageSourceKind::GitHub)
+        .then(|| {
+            state.release_notes.get(&app.slug).and_then(|rel| {
+                altair_pm::pick_windows_asset_with_options(
+                    rel,
+                    effective_arch,
+                    cur_opts.prefer_portable,
+                )
+                .map(|asset| {
+                    (
+                        rel.tag_name.clone(),
+                        asset.name.clone(),
+                        altair_pm::classify_github_asset(&asset.name),
+                    )
+                })
+            })
+        })
+        .flatten();
+    let is_github_portable = effective_source == PackageSourceKind::GitHub
+        && (cur_opts.prefer_portable
+            || resolved_github_asset
+                .as_ref()
+                .is_some_and(|(_, _, kind)| kind.is_portable()));
+
     let v_clear_ver = view.clone();
     let v_save = view.clone();
     let v_reset = view.clone();
     let pid_save = pid.to_string();
     let pid_reset = pid.to_string();
+    let slug_reset = app.slug.clone();
 
     let panel = div()
         .p_4()
@@ -53,7 +107,7 @@ pub(super) fn render_detail_options_panel(
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
                                 .child(format!(
-                                    "Install & Update Options for {pid} (remembered across updates)"
+                                    "Install & Update Options for {pid} ({effective_source}) — remembered across updates"
                                 )),
                         )
                         .child(
@@ -61,7 +115,11 @@ pub(super) fn render_detail_options_panel(
                                 .gap_1p5()
                                 .when(loading_vers, |b| {
                                     b.child(badge_pill(
-                                        "Loading versions...",
+                                        if effective_source == PackageSourceKind::GitHub {
+                                            "Loading releases..."
+                                        } else {
+                                            "Loading versions..."
+                                        },
                                         cx.theme().accent,
                                         cx.theme().accent.opacity(0.14),
                                     ))
@@ -72,7 +130,14 @@ pub(super) fn render_detail_options_panel(
                                         .xsmall()
                                         .label("Reset Defaults")
                                         .on_click(move |_, window, cx| {
+                                            let slug_r = slug_reset.clone();
                                             v_reset.update(cx, |this, cx| {
+                                                this.save_detail_package_options(
+                                                    &slug_r,
+                                                    |o| o.preferred_source = None,
+                                                    None,
+                                                    cx,
+                                                );
                                                 this.reset_detail_package_options(
                                                     &pid_reset, window, cx,
                                                 );
@@ -105,84 +170,259 @@ pub(super) fn render_detail_options_panel(
                                 ),
                         ),
                 )
+                .when(!is_installed && available_sources.len() > 1, |b| {
+                    let v_auto = view.clone();
+                    let slug_auto = app.slug.clone();
+                    b.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Source:"),
+                            )
+                            .child(filter_chip(
+                                "det-src-auto",
+                                "Auto (Global Priority)",
+                                cur_opts.preferred_source.is_none(),
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    let slug_c = slug_auto.clone();
+                                    v_auto.update(cx, |this, cx| {
+                                        this.save_detail_package_options(
+                                            &slug_c,
+                                            |o| o.preferred_source = None,
+                                            None,
+                                            cx,
+                                        );
+                                        this.state.selected_install_version = None;
+                                    });
+                                },
+                            ))
+                            .children(available_sources.into_iter().map(|(src, src_id)| {
+                                let v_src = view.clone();
+                                let slug_s = app.slug.clone();
+                                let id_sync = src_id.clone();
+                                let active = cur_opts.preferred_source == Some(src);
+                                filter_chip(
+                                    &format!("det-src-{src:?}"),
+                                    &src.to_string(),
+                                    active,
+                                    None,
+                                    cx,
+                                    move |window, cx| {
+                                        let slug_c = slug_s.clone();
+                                        let id_c = id_sync.clone();
+                                        v_src.update(cx, |this, cx| {
+                                            this.save_detail_package_options(
+                                                &slug_c,
+                                                |o| o.preferred_source = Some(src),
+                                                None,
+                                                cx,
+                                            );
+                                            this.state.selected_install_version = None;
+                                            this.sync_detail_option_inputs(&id_c, window, cx);
+                                            if src == PackageSourceKind::GitHub {
+                                                this.fetch_github_versions(&id_c, cx);
+                                                this.fetch_release_notes_if_needed(
+                                                    &slug_c, &id_c, cx,
+                                                );
+                                            }
+                                        });
+                                    },
+                                )
+                            })),
+                    )
+                })
+                .when(effective_source == PackageSourceKind::GitHub && !is_installed, |b| {
+                    let v_auto_mode = view.clone();
+                    let v_port_mode = view.clone();
+                    let pid_auto = pid.to_string();
+                    let pid_port = pid.to_string();
+                    b.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Asset Mode:"),
+                            )
+                            .child(filter_chip(
+                                "det-gh-auto",
+                                "Auto (Installer / Best Match)",
+                                !cur_opts.prefer_portable,
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    let p = pid_auto.clone();
+                                    v_auto_mode.update(cx, |this, cx| {
+                                        this.save_detail_package_options(
+                                            &p,
+                                            |o| o.prefer_portable = false,
+                                            None,
+                                            cx,
+                                        );
+                                    });
+                                },
+                            ))
+                            .child(filter_chip(
+                                "det-gh-portable",
+                                "Prefer Portable (ZIP / Standalone)",
+                                cur_opts.prefer_portable,
+                                None,
+                                cx,
+                                move |_, cx| {
+                                    let p = pid_port.clone();
+                                    v_port_mode.update(cx, |this, cx| {
+                                        this.save_detail_package_options(
+                                            &p,
+                                            |o| o.prefer_portable = true,
+                                            None,
+                                            cx,
+                                        );
+                                    });
+                                },
+                            ))
+                            .when_some(resolved_github_asset.clone(), |row, (tag, name, kind)| {
+                                row.child(badge_pill(
+                                    &format!("{tag}: {name} [{}]", kind.display_label()),
+                                    cx.theme().accent,
+                                    cx.theme().accent.opacity(0.14),
+                                ))
+                            })
+                            .when(resolved_github_asset.is_none(), |row| {
+                                let has_alt = app
+                                    .sources
+                                    .all_entries()
+                                    .into_iter()
+                                    .any(|(s, _)| s != PackageSourceKind::GitHub);
+                                row.child(badge_pill(
+                                    if state.release_notes.contains_key(&app.slug) {
+                                        if has_alt {
+                                            "No direct Windows asset in latest release (will auto-fallback)"
+                                        } else {
+                                            "No compatible Windows asset detected"
+                                        }
+                                    } else {
+                                        "Release asset will resolve on install"
+                                    },
+                                    cx.theme().muted_foreground,
+                                    cx.theme().background,
+                                ))
+                            }),
+                    )
+                })
                 .child(
                     h_flex()
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Scope:"),
-                        )
-                        .children(
-                            [
-                                ("Global Default", None),
-                                ("User", Some(InstallScope::User)),
-                                ("Machine", Some(InstallScope::Machine)),
-                            ]
-                            .into_iter()
-                            .map(|(lbl, sc)| {
-                                let v = view.clone();
-                                let pid_sc = pid.to_string();
-                                filter_chip(
-                                    &format!("det-scope-{lbl}"),
-                                    lbl,
-                                    cur_opts.scope == sc,
-                                    None,
-                                    cx,
-                                    move |_, cx| {
-                                        let p = pid_sc.clone();
-                                        v.update(cx, |this, cx| {
-                                            this.save_detail_package_options(
-                                                &p,
-                                                |o| o.scope = sc,
-                                                None,
-                                                cx,
-                                            );
-                                        });
-                                    },
+                        .when(
+                            matches!(
+                                effective_source,
+                                PackageSourceKind::Winget
+                                    | PackageSourceKind::Chocolatey
+                                    | PackageSourceKind::GitHub
+                            ) && !is_github_portable,
+                            |row| {
+                                row.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Scope:"),
                                 )
-                            }),
-                        )
-                        .child(
-                            div()
-                                .ml_3()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Arch:"),
-                        )
-                        .children(
-                            [
-                                ("Global Default", None),
-                                ("x64", Some(TargetArch::X64)),
-                                ("arm64", Some(TargetArch::Arm64)),
-                            ]
-                            .into_iter()
-                            .map(|(lbl, ar)| {
-                                let v = view.clone();
-                                let pid_ar = pid.to_string();
-                                filter_chip(
-                                    &format!("det-arch-{lbl}"),
-                                    lbl,
-                                    cur_opts.arch == ar,
-                                    None,
-                                    cx,
-                                    move |_, cx| {
-                                        let p = pid_ar.clone();
-                                        v.update(cx, |this, cx| {
-                                            this.save_detail_package_options(
-                                                &p,
-                                                |o| o.arch = ar,
-                                                None,
-                                                cx,
-                                            );
-                                        });
-                                    },
+                                .children(
+                                    [
+                                        ("Global Default", None),
+                                        ("User", Some(InstallScope::User)),
+                                        ("Machine", Some(InstallScope::Machine)),
+                                    ]
+                                    .into_iter()
+                                    .map(|(lbl, sc)| {
+                                        let v = view.clone();
+                                        let pid_sc = pid.to_string();
+                                        filter_chip(
+                                            &format!("det-scope-{lbl}"),
+                                            lbl,
+                                            cur_opts.scope == sc,
+                                            None,
+                                            cx,
+                                            move |_, cx| {
+                                                let p = pid_sc.clone();
+                                                v.update(cx, |this, cx| {
+                                                    this.save_detail_package_options(
+                                                        &p,
+                                                        |o| o.scope = sc,
+                                                        None,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    }),
                                 )
-                            }),
-                        ),
+                            },
+                        )
+                        .when(effective_source == PackageSourceKind::Scoop, |row| {
+                            row.child(badge_pill(
+                                "User Scope (Scoop Portable)",
+                                cx.theme().muted_foreground,
+                                cx.theme().background,
+                            ))
+                        })
+                        .when(is_github_portable, |row| {
+                            row.child(badge_pill(
+                                "Per-User Portable Folder",
+                                cx.theme().muted_foreground,
+                                cx.theme().background,
+                            ))
+                        })
+                        .when(effective_source != PackageSourceKind::Chocolatey, |row| {
+                            row.child(
+                                div()
+                                    .ml_2()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Arch:"),
+                            )
+                            .children(
+                                [
+                                    ("Global Default", None),
+                                    ("x64", Some(TargetArch::X64)),
+                                    ("arm64", Some(TargetArch::Arm64)),
+                                ]
+                                .into_iter()
+                                .map(|(lbl, ar)| {
+                                    let v = view.clone();
+                                    let pid_ar = pid.to_string();
+                                    filter_chip(
+                                        &format!("det-arch-{lbl}"),
+                                        lbl,
+                                        cur_opts.arch == ar,
+                                        None,
+                                        cx,
+                                        move |_, cx| {
+                                            let p = pid_ar.clone();
+                                            v.update(cx, |this, cx| {
+                                                this.save_detail_package_options(
+                                                    &p,
+                                                    |o| o.arch = ar,
+                                                    None,
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    )
+                                }),
+                            )
+                        }),
                 )
                 .child(
                     h_flex()
@@ -258,28 +498,31 @@ pub(super) fn render_detail_options_panel(
                                 },
                             )
                         })
-                        .child({
-                            let v = view.clone();
-                            let p = pid.to_string();
-                            filter_chip(
-                                "det-opt-interactive",
-                                "Always Interactive",
-                                cur_opts.interactive,
-                                None,
-                                cx,
-                                move |_, cx| {
-                                    let id = p.clone();
-                                    v.update(cx, |this, cx| {
-                                        this.save_detail_package_options(
-                                            &id,
-                                            |o| o.interactive = !o.interactive,
-                                            None,
-                                            cx,
-                                        );
-                                    });
-                                },
-                            )
-                        }),
+                        .when(
+                            effective_source != PackageSourceKind::Scoop && !is_github_portable,
+                            |row| {
+                                let v = view.clone();
+                                let p = pid.to_string();
+                                row.child(filter_chip(
+                                    "det-opt-interactive",
+                                    "Always Interactive",
+                                    cur_opts.interactive,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        let id = p.clone();
+                                        v.update(cx, |this, cx| {
+                                            this.save_detail_package_options(
+                                                &id,
+                                                |o| o.interactive = !o.interactive,
+                                                None,
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                ))
+                            },
+                        ),
                 )
                 .when(!is_installed && !versions.is_empty(), |b| {
                     let total_versions = versions.len();
@@ -293,7 +536,7 @@ pub(super) fn render_detail_options_panel(
                             .items_center()
                             .child(filter_chip(
                                 "ver-latest",
-                                "Latest",
+                                version_prefix,
                                 state.selected_install_version.is_none(),
                                 None,
                                 cx,
@@ -345,6 +588,28 @@ pub(super) fn render_detail_options_panel(
                             }),
                     )
                 })
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(match effective_source {
+                            PackageSourceKind::GitHub if is_github_portable => {
+                                "Custom Location sets the portable extract folder (default: %LOCALAPPDATA%\\Programs\\AltairPortable). Custom Flags are ignored for portable archives."
+                            }
+                            PackageSourceKind::GitHub => {
+                                "Custom Location sets INSTALLDIR/destination where supported. Custom Flags override automatic Inno/NSIS/MSI/Burn silent arguments."
+                            }
+                            PackageSourceKind::Scoop => {
+                                "Scoop manages its own app directory automatically. Custom Flags are optional."
+                            }
+                            PackageSourceKind::Chocolatey => {
+                                "Custom Flags are passed to Chocolatey via --install-arguments."
+                            }
+                            _ => {
+                                "WinGet passes Custom Location via --location and Custom Flags via --override."
+                            }
+                        }),
+                )
                 .child(
                     div()
                         .grid()

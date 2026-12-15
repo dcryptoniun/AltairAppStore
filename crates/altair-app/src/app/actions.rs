@@ -37,6 +37,7 @@ impl AltairApp {
             }
             if let Some(repo) = &app.sources.github_repo {
                 self.fetch_release_notes_if_needed(&app.slug, repo, cx);
+                self.fetch_github_versions(repo, cx);
             }
             if self.state.settings.auto_fetch_screenshots {
                 self.fetch_app_screenshots(&app, false, cx);

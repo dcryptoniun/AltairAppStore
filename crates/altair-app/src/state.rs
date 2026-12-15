@@ -305,6 +305,8 @@ pub struct AltairState {
     pub loading_release: Option<String>,
     pub available_versions: HashMap<String, Vec<String>>,
     pub loading_versions: Option<String>,
+    pub github_versions: HashMap<String, Vec<String>>,
+    pub loading_github_versions: Option<String>,
     pub detail_options_open: bool,
     pub detail_versions_show_all: bool,
     pub selected_install_version: Option<String>,
@@ -530,11 +532,12 @@ impl AltairState {
 
         let http = build_http_client(settings.proxy_url.as_deref());
 
-        // Instant startup inventory from Windows Registry ARP before WinGet finishes
+        // Instant startup inventory from Windows Registry ARP + AltairPortable before WinGet finishes
         let reg_apps = altair_pm::scan_registry_installed_apps();
+        let portable_gh = altair_pm::scan_portable_github_apps();
         let registry_github_hints = altair_pm::scan_registry_github_hints();
         let initial_installed =
-            altair_pm::merge_installed_inventory(Vec::new(), Vec::new(), reg_apps, &curated_apps);
+            altair_pm::merge_installed_inventory(portable_gh, Vec::new(), reg_apps, &curated_apps);
 
         let sidebar_collapsed = settings.sidebar_collapsed;
         let browse_raw_sources = settings.raw_search_all_sources;
@@ -590,6 +593,8 @@ impl AltairState {
             loading_release: None,
             available_versions: HashMap::new(),
             loading_versions: None,
+            github_versions: HashMap::new(),
+            loading_github_versions: None,
             detail_options_open: false,
             detail_versions_show_all: false,
             selected_install_version: None,
@@ -930,6 +935,51 @@ impl AltairState {
             .get(&inst.id.to_ascii_lowercase())
             .or_else(|| self.registry_github_hints.get(&norm))
             .map(String::as_str)
+    }
+
+    /// Returns saved per-app overrides, merging `app.slug` (e.g. `preferred_source`)
+    /// with overrides saved under `active_pkg_id`.
+    pub fn saved_options_for_app(
+        &self,
+        app: &CatalogApp,
+        active_pkg_id: &str,
+    ) -> Option<altair_core::PackageInstallOptions> {
+        saved_options_from_settings(&self.settings, app, active_pkg_id)
+    }
+
+    /// Resolves effective options for `active_pkg_id`, combining global defaults with
+    /// both `app.slug` and `active_pkg_id` overrides.
+    pub fn effective_options_for_app(
+        &self,
+        app: Option<&CatalogApp>,
+        active_pkg_id: &str,
+    ) -> altair_core::PackageInstallOptions {
+        let mut eff = self.settings.effective_package_options(active_pkg_id);
+        if let Some(slug_opts) = app.and_then(|c| self.settings.package_options_for(&c.slug))
+            && eff.preferred_source.is_none()
+        {
+            eff.preferred_source = slug_opts.preferred_source;
+        }
+        eff
+    }
+
+    /// Resolves the active `(PackageSourceKind, package_id)` for installing `app`, honoring
+    /// Scoop portable preference, per-app `preferred_source` overrides, enabled sources, and priority.
+    pub fn resolve_install_source_for_app(
+        &self,
+        app: &CatalogApp,
+        prefer_scoop: bool,
+    ) -> Option<(PackageSourceKind, String)> {
+        resolve_install_source_with_settings(&self.settings, app, prefer_scoop)
+    }
+
+    /// Returns the next enabled alternate `(PackageSourceKind, package_id)` for `app` if `failed_source` fails.
+    pub fn fallback_install_source_for_app(
+        &self,
+        app: &CatalogApp,
+        failed_source: PackageSourceKind,
+    ) -> Option<(PackageSourceKind, String)> {
+        fallback_install_source_with_settings(&self.settings, app, failed_source)
     }
 
     /// Resolves a curated/SQLite slug or registers a synthesized `CatalogApp` for any installed app
@@ -1709,13 +1759,18 @@ fn catalog_app_matches_installed(app: &CatalogApp, inst: &InstalledApp) -> bool 
     let choco_match = app.sources.choco.as_deref().is_some_and(|ch| {
         inst.source == PackageSourceKind::Chocolatey && inst.id.eq_ignore_ascii_case(ch)
     });
+    let github_match = app.sources.github_repo.as_deref().is_some_and(|gh| {
+        inst.source == PackageSourceKind::GitHub && inst.id.eq_ignore_ascii_case(gh)
+    });
     inst.catalog_slug.as_deref() == Some(app.slug.as_str())
         || (wg_lower.is_some()
             && inst.source != PackageSourceKind::Scoop
             && inst.source != PackageSourceKind::Chocolatey
+            && inst.source != PackageSourceKind::GitHub
             && inst.winget_id.as_deref().map(str::to_ascii_lowercase) == wg_lower)
         || scoop_match
         || choco_match
+        || github_match
         || inst.id.eq_ignore_ascii_case(&app.slug)
         || installed_synthetic_slug(inst) == app.slug
 }
@@ -1877,6 +1932,122 @@ fn truncate_chip_name(name: &str, max_chars: usize) -> String {
     }
     let prefix: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
     format!("{prefix}…")
+}
+
+/// Merges saved per-app overrides from `app.slug` (e.g. `preferred_source`) and `active_pkg_id`.
+pub fn saved_options_from_settings(
+    settings: &AltairSettings,
+    app: &CatalogApp,
+    active_pkg_id: &str,
+) -> Option<altair_core::PackageInstallOptions> {
+    let slug_opts = settings.package_options_for(&app.slug);
+    let id_opts = settings.package_options_for(active_pkg_id);
+    match (slug_opts, id_opts) {
+        (None, None) => None,
+        (Some(s), None) => (!s.is_empty()).then(|| s.clone()),
+        (None, Some(i)) => (!i.is_empty()).then(|| i.clone()),
+        (Some(s), Some(i)) => {
+            let mut merged = i.clone();
+            if merged.preferred_source.is_none() {
+                merged.preferred_source = s.preferred_source;
+            }
+            (!merged.is_empty()).then_some(merged)
+        }
+    }
+}
+
+fn settings_source_enabled(settings: &AltairSettings, kind: PackageSourceKind) -> bool {
+    match kind {
+        PackageSourceKind::Winget => settings.enable_winget,
+        PackageSourceKind::Scoop => settings.enable_scoop,
+        PackageSourceKind::Chocolatey => settings.enable_chocolatey,
+        PackageSourceKind::GitHub => settings.enable_github_releases,
+        PackageSourceKind::Unknown => false,
+    }
+}
+
+/// Resolves the active `(PackageSourceKind, package_id)` for installing `app` under `settings`.
+pub fn resolve_install_source_with_settings(
+    settings: &AltairSettings,
+    app: &CatalogApp,
+    prefer_scoop: bool,
+) -> Option<(PackageSourceKind, String)> {
+    if (prefer_scoop || settings.prefer_portable_scoop)
+        && settings.enable_scoop
+        && let Some(scoop_id) = &app.sources.scoop
+    {
+        return Some((PackageSourceKind::Scoop, scoop_id.clone()));
+    }
+
+    let preferred_override = settings
+        .package_options_for(&app.slug)
+        .and_then(|o| o.preferred_source)
+        .or_else(|| {
+            app.sources
+                .preferred(&settings.source_priority)
+                .and_then(|(_, id)| settings.package_options_for(id))
+                .and_then(|o| o.preferred_source)
+        });
+
+    if let Some(src) = preferred_override
+        && settings_source_enabled(settings, src)
+        && let Some(id) = app.sources.id_for(src)
+    {
+        return Some((src, id.to_string()));
+    }
+
+    for &kind in &settings.source_priority {
+        if settings_source_enabled(settings, kind)
+            && let Some(id) = app.sources.id_for(kind)
+        {
+            return Some((kind, id.to_string()));
+        }
+    }
+    for kind in [
+        PackageSourceKind::Winget,
+        PackageSourceKind::Scoop,
+        PackageSourceKind::GitHub,
+        PackageSourceKind::Chocolatey,
+    ] {
+        if settings_source_enabled(settings, kind)
+            && let Some(id) = app.sources.id_for(kind)
+        {
+            return Some((kind, id.to_string()));
+        }
+    }
+    app.sources
+        .preferred(&settings.source_priority)
+        .map(|(k, id)| (k, id.to_string()))
+}
+
+/// Returns the next enabled alternate `(PackageSourceKind, package_id)` if `failed_source` fails.
+pub fn fallback_install_source_with_settings(
+    settings: &AltairSettings,
+    app: &CatalogApp,
+    failed_source: PackageSourceKind,
+) -> Option<(PackageSourceKind, String)> {
+    for &kind in &settings.source_priority {
+        if kind != failed_source
+            && settings_source_enabled(settings, kind)
+            && let Some(id) = app.sources.id_for(kind)
+        {
+            return Some((kind, id.to_string()));
+        }
+    }
+    for kind in [
+        PackageSourceKind::Winget,
+        PackageSourceKind::Scoop,
+        PackageSourceKind::GitHub,
+        PackageSourceKind::Chocolatey,
+    ] {
+        if kind != failed_source
+            && settings_source_enabled(settings, kind)
+            && let Some(id) = app.sources.id_for(kind)
+        {
+            return Some((kind, id.to_string()));
+        }
+    }
+    None
 }
 
 /// Immediately updates `installed` entries for a completed queue item prior to full PM re-scan.
@@ -2161,5 +2332,80 @@ mod tests {
         assert!(summary.label.contains("Downloading Git for Windows"));
         assert!(summary.label.contains("42%"));
         assert!(summary.tooltip.contains("2 active queue item(s) total"));
+    }
+
+    #[test]
+    fn resolve_and_fallback_install_sources_honor_overrides() {
+        let mut settings = AltairSettings {
+            source_priority: vec![
+                PackageSourceKind::Winget,
+                PackageSourceKind::GitHub,
+                PackageSourceKind::Scoop,
+            ],
+            ..Default::default()
+        };
+        settings.set_package_options(
+            "argus",
+            altair_core::PackageInstallOptions {
+                preferred_source: Some(PackageSourceKind::GitHub),
+                ..Default::default()
+            },
+        );
+        settings.set_package_options(
+            "Ray-lea/Argus",
+            altair_core::PackageInstallOptions {
+                prefer_portable: true,
+                ..Default::default()
+            },
+        );
+
+        let app = CatalogApp {
+            slug: "argus".into(),
+            name: "Argus".into(),
+            publisher: "Ray-lea".into(),
+            summary: String::new(),
+            description: String::new(),
+            categories: Vec::new(),
+            tags: Vec::new(),
+            badges: Vec::new(),
+            license: String::new(),
+            homepage: String::new(),
+            repository: None,
+            version: "1.0.0".into(),
+            size_mb: None,
+            installer_type: String::new(),
+            self_updating: false,
+            no_admin_required: true,
+            sources: PackageSources {
+                winget: Some("Ray-lea.Argus".into()),
+                scoop: None,
+                choco: None,
+                github_repo: Some("Ray-lea/Argus".into()),
+                portable_available: false,
+            },
+            media: AppMedia::default(),
+            is_curated: true,
+            popularity_score: 0,
+            updated_at: None,
+        };
+
+        let resolved = resolve_install_source_with_settings(&settings, &app, false).unwrap();
+        assert_eq!(
+            resolved,
+            (PackageSourceKind::GitHub, "Ray-lea/Argus".into())
+        );
+
+        let fallback =
+            fallback_install_source_with_settings(&settings, &app, PackageSourceKind::GitHub)
+                .unwrap();
+        assert_eq!(
+            fallback,
+            (PackageSourceKind::Winget, "Ray-lea.Argus".into())
+        );
+
+        let merged =
+            saved_options_from_settings(&settings, &app, "Ray-lea/Argus").expect("merged options");
+        assert_eq!(merged.preferred_source, Some(PackageSourceKind::GitHub));
+        assert!(merged.prefer_portable);
     }
 }

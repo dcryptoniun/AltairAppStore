@@ -125,6 +125,7 @@ pub(super) struct PackageOpOptions {
     pub(super) scope_override: Option<altair_core::InstallScope>,
     pub(super) force_allusers: bool,
     pub(super) clean_upgrade: bool,
+    pub(super) elevate: bool,
 }
 
 impl AltairApp {

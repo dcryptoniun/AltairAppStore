@@ -178,6 +178,40 @@ impl AltairApp {
         .detach();
     }
 
+    pub fn fetch_github_versions(&mut self, repo: &str, cx: &mut Context<Self>) {
+        let key = repo.trim().to_ascii_lowercase();
+        if key.is_empty()
+            || !self.state.settings.enable_github_releases
+            || !self.state.is_effective_online()
+            || self.state.github_versions.contains_key(&key)
+            || self.state.loading_github_versions.as_deref() == Some(key.as_str())
+        {
+            return;
+        }
+        self.state.loading_github_versions = Some(key.clone());
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let repo_owned = repo.trim().to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let res = altair_pm::fetch_github_releases(&http, &repo_owned, 15).await;
+            let tags = res.map(|rels| rels.into_iter().map(|r| r.tag_name).collect::<Vec<_>>());
+            let _ = tx.send((key, tags));
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((key, res)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.loading_github_versions = None;
+                    if let Ok(tags) = res {
+                        app.state.github_versions.insert(key, tags);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn toggle_update_notes(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
         if !self.state.expanded_update_notes.remove(pkg_id) {
             self.state.expanded_update_notes.insert(pkg_id.to_string());
@@ -1680,16 +1714,18 @@ impl AltairApp {
                 }
             }
 
-            let (reg, reg_hints, guards, procs) = tokio::task::spawn_blocking(move || {
+            let (reg, reg_hints, portable_gh, guards, procs) = tokio::task::spawn_blocking(move || {
                 (
                     altair_pm::scan_registry_installed_apps(),
                     altair_pm::scan_registry_github_hints(),
+                    altair_pm::scan_portable_github_apps(),
                     altair_pm::evaluate_guards(&settings_snapshot),
                     altair_pm::running_process_names(),
                 )
             })
             .await
             .unwrap_or_default();
+            extra_installed.extend(portable_gh);
             provider_entries.push(ProviderDiagnosticEntry {
                 source: PackageSourceKind::Unknown,
                 label: "Windows Registry (ARP)".to_string(),
@@ -2188,34 +2224,28 @@ impl AltairApp {
         .detach();
     }
 
-    /// Background check across all user-linked GitHub repositories (e.g., Unmanaged ARP apps).
+    /// Background check across all user-linked and Altair-installed GitHub repositories.
     pub fn check_custom_github_updates(&mut self, cx: &mut Context<Self>) {
-        if !self.state.settings.enable_github_releases
-            || !self.state.is_effective_online()
-            || self.state.settings.custom_github_repos.is_empty()
-        {
+        if !self.state.settings.enable_github_releases || !self.state.is_effective_online() {
             return;
         }
 
         let mut targets: Vec<(String, String, String, String)> = Vec::new();
         for inst in &self.state.installed {
             let eff_id = inst.effective_package_id().to_string();
-            if let Some(repo) = self
+            let repo_opt = self
                 .state
                 .settings
                 .custom_github_repo_for(&eff_id)
                 .or_else(|| self.state.settings.custom_github_repo_for(&inst.id))
-            {
+                .map(str::to_string)
+                .or_else(|| (inst.source == PackageSourceKind::GitHub).then(|| inst.id.clone()));
+            if let Some(repo) = repo_opt {
                 let slug = inst
                     .catalog_slug
                     .clone()
                     .unwrap_or_else(|| crate::state::installed_synthetic_slug(inst));
-                targets.push((
-                    eff_id,
-                    repo.to_string(),
-                    inst.installed_version.clone(),
-                    slug,
-                ));
+                targets.push((eff_id, repo, inst.installed_version.clone(), slug));
             }
         }
         if targets.is_empty() {
@@ -2366,8 +2396,11 @@ fn apply_github_check_outcome(
                 if inst.effective_package_id().eq_ignore_ascii_case(pkg_key)
                     || inst.id.eq_ignore_ascii_case(pkg_key)
                 {
-                    if inst.available_version.is_none() || inst.source == PackageSourceKind::Unknown
-                    {
+                    let is_gh_tracked = matches!(
+                        inst.source,
+                        PackageSourceKind::Unknown | PackageSourceKind::GitHub
+                    );
+                    if inst.available_version.is_none() || is_gh_tracked {
                         inst.available_version = Some(latest_version.clone());
                     }
                     let app_name = inst.name.clone();
@@ -2375,7 +2408,7 @@ fn apply_github_check_outcome(
                     if !state.updates.iter().any(|u| {
                         u.source == PackageSourceKind::GitHub
                             && u.package_id.eq_ignore_ascii_case(pkg_key)
-                    }) && inst.source == PackageSourceKind::Unknown
+                    }) && is_gh_tracked
                     {
                         state.updates.push(altair_pm::PackageUpdateInfo {
                             package_id: pkg_key.to_string(),

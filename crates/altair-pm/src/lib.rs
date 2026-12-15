@@ -36,14 +36,22 @@ pub use deps::{
     PackageManagerKind, PackageManagerStatus, check_package_manager_dependencies,
     install_or_update_package_manager, parse_pm_version_output,
 };
-pub use elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
+pub use elevated::{
+    ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch, run_elevated_executable,
+};
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use github::{
-    GitHubCheckOutcome, GitHubReleaseAsset, GitHubReleaseInfo, GitHubRepoSearchHit,
-    check_github_repo_update, download_github_release_asset, extract_github_portable_zip,
-    extract_sha256_from_release_body, fetch_latest_release, fetch_trusted_release_bytes,
-    find_checksum_asset, is_version_newer_loose, parse_winget_installer_sha256, pick_windows_asset,
-    resolve_release_asset_sha256, search_github_repositories,
+    ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubReleaseAsset, GitHubReleaseInfo,
+    GitHubRepoSearchHit, PortableAppReceipt, build_exe_installer_arg_candidates,
+    check_github_repo_update, classify_github_asset, create_start_menu_shortcut,
+    default_portable_root, detect_exe_installer_flavor, download_github_release_asset,
+    download_github_release_asset_with_progress, extract_github_portable_zip,
+    extract_sha256_from_release_body, fetch_github_releases, fetch_latest_release,
+    fetch_release_by_tag, fetch_trusted_release_bytes, find_checksum_asset,
+    find_primary_portable_exe, is_version_newer_loose, list_compatible_windows_assets,
+    parse_winget_installer_sha256, pick_windows_asset, pick_windows_asset_with_options,
+    resolve_release_asset_sha256, sanitize_portable_folder_name, scan_portable_github_apps,
+    search_github_repositories, uninstall_github_portable_app, write_portable_receipt,
 };
 pub use guards::{
     ConnectivityState, GuardBlock, GuardStatus, check_internet_connectivity, evaluate_guards,
@@ -56,7 +64,11 @@ pub use provider::{
     InstallRequest, InventoryScanReport, PackageProvider, PackageUpdateInfo, ProgressEvent,
     ProviderDiagnosticEntry, ProviderError, ProviderHealthState, concise_error,
 };
-pub use registry::{normalize_app_name, scan_registry_github_hints, scan_registry_installed_apps};
+pub use registry::{
+    build_quiet_arp_uninstall_command, execute_arp_uninstall, normalize_app_name,
+    parse_windows_command_line, scan_registry_github_hints, scan_registry_installed_apps,
+    split_cli_args_safe,
+};
 pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
 pub use scoop::ScoopProvider;
 pub use self_update::{
@@ -198,6 +210,7 @@ pub fn merge_installed_inventory(
     let mut catalog_by_winget: HashMap<String, &CatalogApp> = HashMap::new();
     let mut catalog_by_scoop: HashMap<String, &CatalogApp> = HashMap::new();
     let mut catalog_by_choco: HashMap<String, &CatalogApp> = HashMap::new();
+    let mut catalog_by_github: HashMap<String, &CatalogApp> = HashMap::new();
     let mut catalog_by_norm_name: HashMap<String, &CatalogApp> = HashMap::new();
     for app in curated_apps {
         if let Some(wg) = &app.sources.winget {
@@ -212,6 +225,9 @@ pub fn merge_installed_inventory(
         }
         if let Some(ch) = &app.sources.choco {
             catalog_by_choco.insert(ch.to_ascii_lowercase(), app);
+        }
+        if let Some(gh) = &app.sources.github_repo {
+            catalog_by_github.insert(gh.to_ascii_lowercase(), app);
         }
         catalog_by_norm_name.insert(normalize_app_name(&app.name), app);
     }
@@ -266,7 +282,9 @@ pub fn merge_installed_inventory(
         }
         let is_non_winget_pm = matches!(
             app.source,
-            altair_core::PackageSourceKind::Scoop | altair_core::PackageSourceKind::Chocolatey
+            altair_core::PackageSourceKind::Scoop
+                | altair_core::PackageSourceKind::Chocolatey
+                | altair_core::PackageSourceKind::GitHub
         );
         let native_key = app.id.to_ascii_lowercase();
         let matched_cat = match app.source {
@@ -275,6 +293,10 @@ pub fn merge_installed_inventory(
                 .copied()
                 .or_else(|| catalog_by_norm_name.get(&norm).copied()),
             altair_core::PackageSourceKind::Chocolatey => catalog_by_choco
+                .get(&native_key)
+                .copied()
+                .or_else(|| catalog_by_norm_name.get(&norm).copied()),
+            altair_core::PackageSourceKind::GitHub => catalog_by_github
                 .get(&native_key)
                 .copied()
                 .or_else(|| catalog_by_norm_name.get(&norm).copied()),

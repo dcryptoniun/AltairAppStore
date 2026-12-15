@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-15
+
+### Added
+- **End-to-End GitHub Releases Install, Portable Receipts & Uninstall Engine (`altair-pm/src/{github,registry,elevated}.rs`, `altair-app/src/{app/queue_runner,main,state}.rs`):**
+  - Added canonical `%LOCALAPPDATA%\Programs\AltairPortable\<slug>` tracking with JSON receipts (`altair-portable.json`), automatic primary `.exe` discovery, optional Start Menu `.lnk` creation (respecting **Skip Start Menu Shortcut**), clean portable uninstall, and Startup/Library inventory merging (`PackageSourceKind::GitHub`).
+  - Added executable installer flavor detection (`Inno Setup`, `NSIS`, `Squirrel / Velopack`, `WiX Burn`, `InstallShield`, `Portable Standalone`) with automatic silent/interactive flag candidate retries, MSI/MSIX (`Add-AppxPackage`) support, custom install directory/arguments support, and on-demand Win32 `ShellExecuteExW("runas")` UAC elevation fallback when installers return access/elevation exit codes (`740`, `5`, `1625`).
+  - Added Windows Registry ARP `QuietUninstallString` / safe argument parser (`execute_arp_uninstall`) to uninstall both GitHub-installed setups, portable apps, and `Unmanaged` ARP entries with an uninstall string, plus ARP fallback when `WinGet` uninstall fails.
+- **Multi-Source & Per-Asset Install Fallbacks (`altair-pm/src/github.rs`, `altair-app/src/{state,app/queue_runner,views/queue}.rs`):**
+  - Added `fetch_latest_release` pre-release fallback (`GET /releases?per_page=10`), `fetch_release_by_tag` for installing pinned GitHub release tags, live streaming download progress (`%` + `MB/s` + automatic retry), `./` normalization in `SHA256SUMS.txt` matching, and multi-asset compatibility ranking across architecture (`x64`/`arm64`) and asset mode (`Auto` vs `Prefer Portable`).
+  - Automatically falls back to the app's alternate enabled catalog source (`WinGet`, `Scoop`, `Chocolatey`) if GitHub release lookup, asset selection, download, or installer execution fails, and adds a **Try `<Source>`** action on failed Queue tasks.
+- **Source- & Installer-Type-Aware App Detail Options (`altair-app/src/views/detail/{mod,options,tabs}.rs`, `altair-core/src/{models,settings}.rs`):**
+  - Dynamically adapts the App Detail **Install & Update Options** panel, CLI/mechanism previews, and `Specs` tab to the active source (`WinGet`, `GitHub`, `Scoop`, `Chocolatey`) and resolved asset type — adding per-app **Source** selector chips (`Auto (Global Priority)` or explicit backend), GitHub **Asset Mode** (`Auto` vs `Prefer Portable`), live selected asset badge preview, and GitHub release tag picker chips alongside wired `--ignore-security-hash` / `--skip-hash-check` / `--ignore-checksums` / `--arch` flags across providers.
+
+### Changed
+- **Upgraded `gpui-kit` Dependency (`Cargo.toml`, `Cargo.lock`, `crates/altair-app/src/main.rs`):** Migrated `gpui-kit` from `0.12.0` to `0.13.0` (updating window initialization for async `gpui_kit::open_window`, migrating #41).
+- **Library Uninstall Availability (`views/library.rs`, `app/queue_runner.rs`):** Enabled single and bulk Uninstall controls whenever an `Unmanaged` Windows Registry entry carries a valid uninstall command string or local portable receipt.
+
+### Fixed
+- **GitHub Downloads Hanging, Missing Arch/Variant Assets & Failing Unattended Installs:** Fixed GitHub `.exe` installers launching with no silent flags in unattended mode (which could hang awaiting GUI clicks), prevented `"source"` inside app names (such as `SourceGit`) from falsely rejecting valid Windows assets, allowed `arm64` GitHub release asset matching when configured, and ensured GitHub `PackageSourceKind` updates use tracked GitHub versions rather than WinGet-only fallback paths.
+- **GitHub Task Retry & Elevation Routing (`app/queue_runner.rs`):** Prevented **Retry as Admin** from sending GitHub or ARP tasks through `winget`, routing them instead to native UAC-elevated execution.
+
 ## [0.5.7] - 2026-12-13
 
 ### Added
@@ -265,7 +286,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.7...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.8...HEAD
+[0.5.8]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.4...v0.5.5

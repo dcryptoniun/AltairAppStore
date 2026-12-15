@@ -1229,7 +1229,9 @@ fn render_library_row(
                                 }),
                         )
                         .when(
-                            active_task.is_none() && src != PackageSourceKind::Unknown,
+                            active_task.is_none()
+                                && (src != PackageSourceKind::Unknown
+                                    || app.uninstall_command.is_some()),
                             |this| {
                                 this.child(
                                     Button::new(SharedString::from(format!("lib-uninst-{key}")))

@@ -218,6 +218,19 @@ impl PackageSources {
             PackageSourceKind::Unknown => None,
         }
     }
+
+    /// Returns all configured `(PackageSourceKind, identifier)` pairs in canonical order.
+    pub fn all_entries(&self) -> Vec<(PackageSourceKind, &str)> {
+        [
+            PackageSourceKind::Winget,
+            PackageSourceKind::Scoop,
+            PackageSourceKind::GitHub,
+            PackageSourceKind::Chocolatey,
+        ]
+        .into_iter()
+        .filter_map(|kind| self.id_for(kind).map(|id| (kind, id)))
+        .collect()
+    }
 }
 
 /// Media paths or URLs associated with a curated app entry.
@@ -409,7 +422,10 @@ impl InstalledApp {
             InstallerTech::Msix
         } else if cmd.contains("uninstall.exe") || cmd.contains("nsis") {
             InstallerTech::Nsis
-        } else if loc.contains("portable") || loc.contains("\\scoop\\") {
+        } else if loc.contains("portable")
+            || loc.contains("\\scoop\\")
+            || (self.source == PackageSourceKind::GitHub && cmd.is_empty() && !loc.is_empty())
+        {
             InstallerTech::Portable
         } else {
             InstallerTech::StandardExe
@@ -442,12 +458,14 @@ impl InstalledApp {
 
     /// Returns the package identifier appropriate for this entry's native `source`.
     ///
-    /// Scoop and Chocolatey must always use their native slug (`id`), never an adopted
-    /// `winget_id`. WinGet/Registry entries prefer `winget_id` when present.
+    /// Scoop, Chocolatey, and GitHub portable entries must always use their native ID,
+    /// never an adopted `winget_id`. WinGet/Registry entries prefer `winget_id` when present.
     pub fn effective_package_id(&self) -> &str {
         match self.source {
-            PackageSourceKind::Scoop | PackageSourceKind::Chocolatey => &self.id,
-            PackageSourceKind::Winget | PackageSourceKind::GitHub | PackageSourceKind::Unknown => {
+            PackageSourceKind::Scoop
+            | PackageSourceKind::Chocolatey
+            | PackageSourceKind::GitHub => &self.id,
+            PackageSourceKind::Winget | PackageSourceKind::Unknown => {
                 self.winget_id.as_deref().unwrap_or(&self.id)
             }
         }

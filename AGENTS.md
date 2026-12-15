@@ -5,7 +5,7 @@ Follow these rules whenever modifying or extending this repository:
 ## Project Stack & Architecture
 
 - **Language:** Pure Rust (Edition 2024), strictly statically typed.
-- **UI Framework:** `gpui-kit` (`0.12.x` — GPUI + `gpui-component` + `gpui-base` + `gpui-kit-assets`). Zero WebView/Electron.
+- **UI Framework:** `gpui-kit` (`0.13.x` — GPUI + `gpui-component` + `gpui-base` + `gpui-kit-assets`). Zero WebView/Electron.
 - **Async Runtime Bridge:** `altair-app` runs GPUI's UI executor alongside a shared `tokio::runtime::Runtime` (`state.runtime`). Never call `tokio::process` or `reqwest` directly inside `cx.spawn` without running inside `state.runtime.spawn(...)` and bridging back via `tokio::sync::oneshot` or `mpsc::unbounded_channel`.
 - **Workspace Layout & Strict Dependency Graph (Acyclic DAG):**
   - `crates/altair-core`: Domain models, settings, `.toml` themes, `.toml` bundles, `fluent-bundle` i18n. Keep free of GUI/process/SQLite/network dependencies.

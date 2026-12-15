@@ -80,6 +80,9 @@ impl WingetProvider {
             args.push("--override".into());
             args.push(extra.clone());
         }
+        if req.skip_hash_check {
+            args.push("--ignore-security-hash".into());
+        }
         args
     }
 
@@ -176,6 +179,8 @@ impl WingetProvider {
             custom_location: None,
             custom_args: None,
             version: None,
+            skip_hash_check: false,
+            prefer_portable: false,
         };
         Self::run_streaming(Self::build_install_args(&req), tx).await
     }
@@ -1438,6 +1443,8 @@ mod tests {
             custom_location: None,
             custom_args: None,
             version: None,
+            skip_hash_check: false,
+            prefer_portable: false,
         };
         let err = WingetProvider::new()
             .install(&req, tx.clone())

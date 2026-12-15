@@ -21,6 +21,8 @@ pub struct ToolCustomPaths {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PackageInstallOptions {
+    pub preferred_source: Option<PackageSourceKind>,
+    pub prefer_portable: bool,
     pub scope: Option<InstallScope>,
     pub arch: Option<TargetArch>,
     pub custom_location: Option<String>,
@@ -34,7 +36,9 @@ pub struct PackageInstallOptions {
 impl PackageInstallOptions {
     /// Returns `true` when all fields match clean empty defaults (so an entry can be pruned).
     pub fn is_empty(&self) -> bool {
-        self.scope.is_none()
+        self.preferred_source.is_none()
+            && !self.prefer_portable
+            && self.scope.is_none()
             && self.arch.is_none()
             && self
                 .custom_location
@@ -743,6 +747,8 @@ impl AltairSettings {
     pub fn effective_package_options(&self, package_id: &str) -> PackageInstallOptions {
         let saved = self.package_options_for(package_id);
         PackageInstallOptions {
+            preferred_source: saved.and_then(|s| s.preferred_source),
+            prefer_portable: saved.is_some_and(|s| s.prefer_portable),
             scope: saved.and_then(|s| s.scope).or(Some(self.install_scope)),
             arch: saved.and_then(|s| s.arch).or(Some(self.target_arch)),
             custom_location: saved
@@ -912,6 +918,8 @@ mod tests {
         settings.set_package_options(
             "Mozilla.Firefox",
             PackageInstallOptions {
+                preferred_source: Some(PackageSourceKind::Winget),
+                prefer_portable: false,
                 scope: Some(InstallScope::Machine),
                 arch: Some(TargetArch::X64),
                 custom_location: Some(r"D:\Apps\Firefox".to_string()),

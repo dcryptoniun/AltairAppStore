@@ -134,8 +134,13 @@ pub fn parse_sha256sums_for(raw: &str, asset_name: &str) -> Option<String> {
         let Some(file) = parts.next() else {
             continue;
         };
-        let clean_file = file.trim_start_matches('*').to_ascii_lowercase();
-        if is_valid_sha256_hex(hash) && clean_file == target {
+        let clean_file = file
+            .trim_start_matches('*')
+            .trim_start_matches("./")
+            .trim_start_matches(".\\")
+            .to_ascii_lowercase();
+        let file_base = clean_file.rsplit(['/', '\\']).next().unwrap_or(&clean_file);
+        if is_valid_sha256_hex(hash) && (clean_file == target || file_base == target) {
             return Some(hash.to_ascii_lowercase());
         }
     }

@@ -766,6 +766,117 @@ pub async fn run_elevated_batch(
     }
 }
 
+/// Escapes a single argument according to Windows `CommandLineToArgvW` quoting rules.
+pub fn quote_win32_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| c.is_whitespace() || c == '"') {
+        return arg.to_string();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                out.push('\\');
+            }
+            out.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+/// Launches `program` with `args` under UAC Administrator elevation (`ShellExecuteExW` `"runas"`)
+/// and waits for its exit code.
+#[cfg(windows)]
+pub async fn run_elevated_executable(
+    program: &Path,
+    args: &[String],
+    show_ui: bool,
+) -> Result<i32> {
+    let prog = program.to_path_buf();
+    let args_owned = args.to_vec();
+    tokio::task::spawn_blocking(move || {
+        use windows::Win32::System::Threading::{
+            GetExitCodeProcess, INFINITE, WaitForSingleObject,
+        };
+        use windows::Win32::UI::Shell::{
+            SEE_MASK_NO_CONSOLE, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+        use windows::core::{PCWSTR, w};
+
+        let exe_wide: Vec<u16> = prog
+            .as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let params = args_owned
+            .iter()
+            .map(|a| quote_win32_arg(a))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let params_wide: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
+
+        let mut sei = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE,
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(exe_wide.as_ptr()),
+            lpParameters: if params.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(params_wide.as_ptr())
+            },
+            nShow: if show_ui { SW_SHOWNORMAL.0 } else { SW_HIDE.0 },
+            ..Default::default()
+        };
+
+        // SAFETY: Valid null-terminated UTF-16 strings and properly initialized SHELLEXECUTEINFOW.
+        unsafe {
+            ShellExecuteExW(&mut sei).map_err(|e| {
+                ProviderError::Cancelled(format!(
+                    "Administrator elevation (UAC) was cancelled or failed: {e}"
+                ))
+            })?;
+        }
+        if sei.hProcess.is_invalid() {
+            anyhow::bail!("Elevated process did not return a process handle.");
+        }
+        let handle = OwnedWinHandle(sei.hProcess.0 as isize);
+        // SAFETY: Valid Win32 process handle owned exclusively by `handle`.
+        unsafe {
+            WaitForSingleObject(handle.raw(), INFINITE);
+            let mut code = 1u32;
+            let _ = GetExitCodeProcess(handle.raw(), &mut code);
+            Ok(code as i32)
+        }
+    })
+    .await?
+}
+
+#[cfg(not(windows))]
+pub async fn run_elevated_executable(
+    _program: &Path,
+    _args: &[String],
+    _show_ui: bool,
+) -> Result<i32> {
+    anyhow::bail!("Administrator elevation is only supported on Windows")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

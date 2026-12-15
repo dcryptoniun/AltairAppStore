@@ -61,15 +61,20 @@ pub fn render_app_detail(
     let app_slug3 = app.slug.clone();
     let app_slug4 = app.slug.clone();
     let winget_id = app.sources.winget.clone();
-    let preferred_pkg_id = app
-        .sources
-        .preferred(&state.settings.source_priority)
-        .map(|(_, id)| id.to_string())
-        .or_else(|| winget_id.clone());
+    let (active_source, preferred_pkg_id) = if let Some(inst) = installed {
+        (
+            Some(inst.source),
+            Some(inst.effective_package_id().to_string()),
+        )
+    } else {
+        match state.resolve_install_source_for_app(&app, false) {
+            Some((src, id)) => (Some(src), Some(id)),
+            None => (None, winget_id.clone()),
+        }
+    };
     let saved_pkg_opts = preferred_pkg_id
         .as_deref()
-        .and_then(|id| state.settings.package_options_for(id))
-        .cloned();
+        .and_then(|id| state.saved_options_for_app(&app, id));
     let has_custom_pkg_opts = saved_pkg_opts.is_some();
     let sha_info = state
         .release_sha256
@@ -591,6 +596,8 @@ pub fn render_app_detail(
                                             )
                                             .when_some(preferred_pkg_id.clone(), |this, pid| {
                                                 let pid_sync = pid;
+                                                let src_sync = active_source;
+                                                let slug_sync = app.slug.clone();
                                                 this.child(
                                                     Button::new("detail-opts-toggle")
                                                         .ghost()
@@ -603,9 +610,10 @@ pub fn render_app_detail(
                                                         } else {
                                                             "Install Options"
                                                         })
-                                                        .tooltip("Customize & remember per-package scope, arch, flags, and shortcut rules across updates")
+                                                        .tooltip("Customize & remember per-package source, mode, scope, arch, flags, and shortcut rules across updates")
                                                         .on_click(move |_, window, cx| {
                                                             let pid_inner = pid_sync.clone();
+                                                            let slug_inner = slug_sync.clone();
                                                             v_opts.update(cx, |this, cx| {
                                                                 this.state.detail_options_open =
                                                                     !this.state.detail_options_open;
@@ -613,6 +621,14 @@ pub fn render_app_detail(
                                                                     this.sync_detail_option_inputs(
                                                                         &pid_inner, window, cx,
                                                                     );
+                                                                    if src_sync == Some(PackageSourceKind::GitHub) {
+                                                                        this.fetch_github_versions(&pid_inner, cx);
+                                                                        this.fetch_release_notes_if_needed(
+                                                                            &slug_inner,
+                                                                            &pid_inner,
+                                                                            cx,
+                                                                        );
+                                                                    }
                                                                 } else {
                                                                     cx.notify();
                                                                 }
@@ -635,11 +651,12 @@ pub fn render_app_detail(
                 ),
         )
         .when(state.detail_options_open, |this| {
-            if let Some(pid) = preferred_pkg_id.as_deref() {
+            if let (Some(src), Some(pid)) = (active_source, preferred_pkg_id.as_deref()) {
                 this.child(render_detail_options_panel(
                     app_root,
+                    &app,
+                    src,
                     pid,
-                    winget_id.as_deref(),
                     saved_pkg_opts.as_ref(),
                     installed.is_some(),
                     view.clone(),
@@ -666,6 +683,7 @@ pub fn render_app_detail(
                             1 => {
                                 if let Some(r) = &repo {
                                     this.fetch_release_notes_if_needed(&slug, r, cx);
+                                    this.fetch_github_versions(r, cx);
                                 }
                                 AppDetailTab::WhatsNew
                             }
