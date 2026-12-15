@@ -687,9 +687,13 @@ mod tests {
 
     #[test]
     fn classifies_safe_shared_in_use_and_programdata_leftovers() {
-        let base =
+        let raw_base =
             std::env::temp_dir().join(format!("altair_cleanup_safety_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&raw_base);
+        std::fs::create_dir_all(&raw_base).unwrap();
+        // Expand Windows 8.3 short names (e.g. RUNNER~1 -> runneradmin) so path assertions
+        // match canonicalized LeftoverEntry paths on CI runners.
+        let base = normalize_verbatim_path(&std::fs::canonicalize(&raw_base).unwrap());
         let user_root = base.join("AppDataRoaming");
         let program_data = base.join("ProgramData");
         let app_dir = user_root.join("AcmeReader");
