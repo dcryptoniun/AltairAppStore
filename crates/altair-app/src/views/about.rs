@@ -575,6 +575,75 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                         ),
                 ),
         )
+        // Related Repositories Section (above collapsible panels)
+        .child(
+            div()
+                .p_4()
+                .rounded(px(14.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(border)
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            Icon::new(IconName::Github)
+                                                .small()
+                                                .text_color(primary),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(state.t("about-repos-heading")),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(state.t("about-repos-subtitle")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .grid()
+                                .grid_cols(2)
+                                .gap_3()
+                                .child(related_repo_card(
+                                    "about-repo-website",
+                                    IconName::Globe,
+                                    &state.t("about-repo-website-title"),
+                                    "dcryptoniun/altair-website",
+                                    &state.t("about-repo-website-desc"),
+                                    &state.t("about-repo-open-btn"),
+                                    "https://github.com/dcryptoniun/altair-website",
+                                    cx,
+                                ))
+                                .child(related_repo_card(
+                                    "about-repo-catalog",
+                                    IconName::Package,
+                                    &state.t("about-repo-catalog-title"),
+                                    "dcryptoniun/altair-catalog",
+                                    &state.t("about-repo-catalog-desc"),
+                                    &state.t("about-repo-open-btn"),
+                                    "https://github.com/dcryptoniun/altair-catalog",
+                                    cx,
+                                )),
+                        ),
+                ),
+        )
         // Expandable Release Changelog Section
         .child(
             div()
@@ -959,6 +1028,77 @@ fn info_tile(label: &str, value: &str, sub: &str, cx: &App) -> Div {
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(sub.to_string()),
+                ),
+        )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn related_repo_card(
+    id: &'static str,
+    icon: IconName,
+    title: &str,
+    slug: &'static str,
+    description: &str,
+    open_label: &str,
+    url: &'static str,
+    cx: &App,
+) -> Div {
+    let primary = cx.theme().primary;
+    div()
+        .p_3p5()
+        .rounded(px(12.0))
+        .bg(cx.theme().secondary)
+        .border_1()
+        .border_color(cx.theme().border.opacity(0.75))
+        .child(
+            v_flex()
+                .gap_2()
+                .justify_between()
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .child(Icon::new(icon).xsmall().text_color(primary))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(title.to_string()),
+                                        ),
+                                )
+                                .child(badge_pill(
+                                    slug,
+                                    cx.theme().muted_foreground,
+                                    cx.theme().popover,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(description.to_string()),
+                        ),
+                )
+                .child(
+                    h_flex().justify_end().child(
+                        Button::new(SharedString::from(format!("{id}-btn")))
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::Github)
+                            .label(open_label.to_string())
+                            .tooltip(url)
+                            .on_click(move |_, _, cx| cx.open_url(url)),
+                    ),
                 ),
         )
 }
