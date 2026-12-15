@@ -1,7 +1,11 @@
 name: Curated App Request
-description: Suggest an application to add to Altair's curated catalog
+description: Suggest a verified, high-quality Windows application for Altair's curated catalog
 labels: ["catalog"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Please verify exact package identifiers and install behavior before submitting. Low-effort stubs, adware/PUP installers, unattributed third-party repacks, or broken links will be declined.
   - type: input
     id: app-name
     attributes:
@@ -10,21 +14,68 @@ body:
     validations:
       required: true
   - type: input
-    id: winget-id
+    id: summary
     attributes:
-      label: WinGet Package ID
-      placeholder: e.g., ShareX.ShareX
+      label: One-Line Summary
+      description: Concise description of what the app does on Windows.
+      placeholder: e.g., Open-source screen capture, file sharing, and productivity toolkit.
     validations:
       required: true
   - type: input
+    id: winget-id
+    attributes:
+      label: Exact WinGet Package ID (from `winget show --id <Id> --exact`)
+      description: Case-sensitive ID verified via WinGet (leave as `None` only if distributed exclusively via Scoop or GitHub Releases).
+      placeholder: e.g., ShareX.ShareX
+    validations:
+      required: true
+  - type: dropdown
+    id: scope-support
+    attributes:
+      label: Install Scope & Admin Requirement (`winget show --id <Id> --scope user`)
+      description: Verify whether a per-user (no-UAC) installer exists or if Machine / Admin privileges are required.
+      options:
+        - User scope supported (`--scope user` works / no admin needed)
+        - Machine / Admin scope required (`--scope user` returns No applicable installer)
+        - Scoop / Portable user-space install only (no UAC)
+        - Unknown (needs maintainer check)
+    validations:
+      required: true
+  - type: input
+    id: alt-sources
+    attributes:
+      label: Other Package Sources (Scoop `bucket/pkg`, Chocolatey ID, GitHub `owner/repo`)
+      description: Include bucket prefix for Scoop (`extras/sharex`, `main/git`, `games/steam`). For GitHub, specify `owner/repo` with native Windows `.exe`/`.msi`/`.zip` releases.
+      placeholder: "scoop: extras/sharex | github_repo: ShareX/ShareX"
+  - type: input
     id: homepage
     attributes:
-      label: Official Homepage or GitHub Repo
+      label: Official Upstream Homepage (HTTPS)
       placeholder: https://getsharex.com/
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: License (SPDX or Proprietary/Freeware)
+      placeholder: e.g., GPL-3.0, MIT, Apache-2.0, Freeware
     validations:
       required: true
   - type: textarea
     id: notes
     attributes:
-      label: Category & Badges
-      description: Suggested category and verified badges (FOSS, Portable, No Telemetry, etc.).
+      label: Suggested Categories, Trust Badges & Why It Belongs
+      description: "Valid badges (verified only): foss, portable, verified, no-telemetry, self-updating, no-admin. Briefly explain why users benefit from having this app curated."
+    validations:
+      required: true
+  - type: checkboxes
+    id: quality-checks
+    attributes:
+      label: Quality & Accuracy Checklist
+      options:
+        - label: This is the official upstream publisher source (no repacks, crack/mod sites, or bundled adware/PUP).
+          required: true
+        - label: I tested installing or verified `winget show --id <Id> --exact` / Scoop / GitHub Windows assets exist and are actively maintained.
+          required: true
+        - label: I confirmed the `no-admin` badge is only requested if per-user/portable installation actually works without UAC.
+          required: true
