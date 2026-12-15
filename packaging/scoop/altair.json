@@ -1,12 +1,12 @@
 {
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "Fast, GPU-accelerated, 100% open-source Windows App Store built in pure Rust with GPUI.",
   "homepage": "https://altair.gerstudio.com",
   "license": "MIT|Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.7/altair-v0.5.7-windows-x64-portable.zip",
-      "hash": "63da6af3016ff558d83933f0c57f4cc3c664f26f8436c393680371636e98b1e1"
+      "url": "https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.5.8/altair-v0.5.8-windows-x64-portable.zip",
+      "hash": "843fe4a35d36d5082db2d88ef54135cfce2c7c87ed816dab39bc26dfebb84eb6"
     }
   },
   "bin": [
