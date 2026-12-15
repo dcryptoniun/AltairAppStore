@@ -72,6 +72,7 @@ pub struct AltairApp {
     pub gist_url_input: Entity<InputState>,
     pub detail_location_input: Entity<InputState>,
     pub detail_override_input: Entity<InputState>,
+    pub detail_github_repo_input: Entity<InputState>,
     pub proxy_url_input: Entity<InputState>,
     pub pre_hook_input: Entity<InputState>,
     pub post_hook_input: Entity<InputState>,
@@ -178,6 +179,9 @@ impl AltairApp {
         let detail_override_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Optional installer flags (--override)")
         });
+        let detail_github_repo_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("owner/repo or https://github.com/owner/repo")
+        });
         let init_proxy = state.settings.proxy_url.clone().unwrap_or_default();
         let init_pre = state.settings.pre_install_hook.clone().unwrap_or_default();
         let init_post = state.settings.post_install_hook.clone().unwrap_or_default();
@@ -254,6 +258,9 @@ impl AltairApp {
                         this.state.screen = Screen::Browse;
                     }
                     this.trigger_live_winget_search(&q, 350, cx);
+                    if this.state.browse_source == Some(PackageSourceKind::GitHub) {
+                        this.trigger_live_github_search(&q, 350, cx);
+                    }
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
@@ -264,6 +271,9 @@ impl AltairApp {
                         this.navigate(Screen::Browse, cx);
                     }
                     this.trigger_live_winget_search(&q, 0, cx);
+                    if this.state.browse_source == Some(PackageSourceKind::GitHub) {
+                        this.trigger_live_github_search(&q, 0, cx);
+                    }
                     cx.notify();
                 }
                 _ => {}
@@ -385,6 +395,7 @@ impl AltairApp {
             gist_url_input,
             detail_location_input,
             detail_override_input,
+            detail_github_repo_input,
             proxy_url_input,
             pre_hook_input,
             post_hook_input,

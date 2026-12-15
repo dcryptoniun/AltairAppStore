@@ -717,6 +717,9 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     .and_then(|slug| state.icon_paths.get(slug))
                                     .map(|p| p.as_path());
                                 let is_running = state.is_installed_app_running(app);
+                                let linked_gh = (app.source == PackageSourceKind::Unknown)
+                                    .then(|| state.custom_or_catalog_github_repo(app))
+                                    .flatten();
 
                                 let row_el = div()
                                     .id(SharedString::from(format!("lib-vrow-{row_idx}")))
@@ -730,6 +733,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                         failed_task_id,
                                         is_running,
                                         unmanaged_tip,
+                                        linked_gh.as_deref(),
                                         density,
                                         view_ent.clone(),
                                         cx,
@@ -859,6 +863,7 @@ fn render_library_row(
     failed_task_id: Option<u64>,
     is_running: bool,
     unmanaged_tip: &'static str,
+    linked_github_repo: Option<&str>,
     density: CardDensity,
     view: Entity<AltairApp>,
     cx: &App,
@@ -1036,21 +1041,69 @@ fn render_library_row(
                         .items_center()
                         .child(
                         if app.source == PackageSourceKind::Unknown {
-                            h_flex()
-                                .id(SharedString::from(format!("lib-unm-tip-{key}")))
-                                .child(badge_pill(
-                                    app.source.display_name(),
-                                    cx.theme().warning,
-                                    cx.theme().secondary,
-                                ))
-                                .tooltip({
-                                    let why = SharedString::from(unmanaged_tip);
-                                    move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(why.clone())
+                            if let Some(repo) = linked_github_repo {
+                                let repo_tip = SharedString::from(format!(
+                                    "Unmanaged app tracked via GitHub Releases ({repo}) — HTTPS API"
+                                ));
+                                h_flex()
+                                    .id(SharedString::from(format!("lib-gh-tip-{key}")))
+                                    .child(badge_pill(
+                                        "GitHub",
+                                        cx.theme().accent,
+                                        cx.theme().secondary,
+                                    ))
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(repo_tip.clone())
                                             .build(window, cx)
-                                    }
-                                })
-                                .into_any_element()
+                                    })
+                                    .into_any_element()
+                            } else {
+                                let v_track = view.clone();
+                                let inst_track = app.clone();
+                                h_flex()
+                                    .id(SharedString::from(format!("lib-unm-tip-{key}")))
+                                    .gap_1()
+                                    .items_center()
+                                    .child(badge_pill(
+                                        app.source.display_name(),
+                                        cx.theme().warning,
+                                        cx.theme().secondary,
+                                    ))
+                                    .child(
+                                        Button::new(SharedString::from(format!("lib-track-gh-{key}")))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Github)
+                                            .tooltip("Link a GitHub repository to check updates for this unmanaged app")
+                                            .on_click(move |_, window, cx| {
+                                                let inst = inst_track.clone();
+                                                v_track.update(cx, |this, cx| {
+                                                    let slug = this.state.register_installed_detail_app(&inst);
+                                                    let hint = this
+                                                        .state
+                                                        .suggested_github_hint_for(&inst)
+                                                        .map(str::to_string);
+                                                    let pkg = inst.effective_package_id().to_string();
+                                                    this.state.detail_tab = crate::state::AppDetailTab::Sources;
+                                                    this.sync_detail_github_input(
+                                                        &pkg,
+                                                        hint.as_deref(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                    this.open_app_detail(&slug, cx);
+                                                });
+                                            }),
+                                    )
+                                    .tooltip({
+                                        let why = SharedString::from(unmanaged_tip);
+                                        move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(why.clone())
+                                                .build(window, cx)
+                                        }
+                                    })
+                                    .into_any_element()
+                            }
                         } else {
                             badge_pill(
                                 app.source.display_name(),

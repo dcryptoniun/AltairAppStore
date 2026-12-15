@@ -182,20 +182,14 @@ pub async fn check_for_altair_update(
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
         .ok_or_else(|| anyhow!("Release verification unavailable: SHA256SUMS.txt is missing"))?;
-    let sums_url = validate_release_asset_url(&sums_asset.browser_download_url)?;
-    let sums_resp = client
-        .get(sums_url)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .context("Failed to download SHA256SUMS.txt for release verification")?
-        .error_for_status()
-        .context("GitHub returned error fetching SHA256SUMS.txt")?;
-    validate_release_asset_url(sums_resp.url().as_str())?;
-    let sums_text = sums_resp
-        .text()
-        .await
-        .context("Failed to decode SHA256SUMS.txt")?;
+    let sums_bytes = crate::github::fetch_trusted_release_bytes(
+        client,
+        &sums_asset.browser_download_url,
+        512 * 1024,
+    )
+    .await
+    .context("Failed to download SHA256SUMS.txt for release verification")?;
+    let sums_text = String::from_utf8(sums_bytes).context("Failed to decode SHA256SUMS.txt")?;
 
     let expected_sha256 = parse_sha256sums_for(&sums_text, &asset.name).ok_or_else(|| {
         anyhow!(
@@ -779,6 +773,8 @@ mod tests {
             body: None,
             html_url: String::new(),
             published_at: None,
+            prerelease: false,
+            draft: false,
             assets: vec![
                 GitHubReleaseAsset {
                     name: "altair-v0.5.5-windows-x64-portable.zip".into(),

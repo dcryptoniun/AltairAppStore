@@ -259,3 +259,6 @@ support-activity-logs-desc = アプリの導入・更新・削除・設定変更
 support-activity-logs-open = アクティビティログを開く
 about-tile-help-sub = 不具合報告・操作履歴・診断
 settings-btn-open-folder = フォルダを開く
+settings-audit-retention-label = ログの自動削除期間
+support-faq-title = よくある質問 (FAQ)
+support-faq-subtitle = SmartScreen、管理者権限(UAC)、GitHub Releases 追跡、未管理アプリの更新確認、クリーンアンインストールについての解説です。

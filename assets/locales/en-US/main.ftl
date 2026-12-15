@@ -264,3 +264,6 @@ support-activity-logs-desc = Persistent history of your app installs, updates, u
 support-activity-logs-open = Open Activity Logs
 about-tile-help-sub = Issues, Activity Logs & Diagnostics
 settings-btn-open-folder = Open Folder
+settings-audit-retention-label = Auto-Remove Logs
+support-faq-title = Frequently Asked Questions (FAQ)
+support-faq-subtitle = Quick answers about SmartScreen, UAC elevation, GitHub Releases tracking, Unmanaged apps, and Clean Uninstall.

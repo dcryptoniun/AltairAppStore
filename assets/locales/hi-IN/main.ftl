@@ -259,3 +259,6 @@ support-activity-logs-desc = आपके ऐप इंस्टॉल, अप�
 support-activity-logs-open = एक्टिविटी लॉग खोलें
 about-tile-help-sub = समस्याएँ, एक्टिविटी लॉग व डायग्नोस्टिक्स
 settings-btn-open-folder = फ़ोल्डर खोलें
+settings-audit-retention-label = पुराने लॉग अपने-आप हटाएँ
+support-faq-title = अक्सर पूछे जाने वाले सवाल (FAQ)
+support-faq-subtitle = SmartScreen, एडमिन अनुमति (UAC), GitHub Releases ट्रैकिंग, Unmanaged ऐप्स और क्लीन अनइंस्टॉल से जुड़े त्वरित उत्तर।

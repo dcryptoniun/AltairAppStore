@@ -124,6 +124,46 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
     apps
 }
 
+/// Scans ARP Registry `URLInfoAbout` and `HelpLink` fields for GitHub repository URLs
+/// (`https://github.com/owner/repo`), keyed by lowercase ARP key and normalized app name.
+pub fn scan_registry_github_hints() -> std::collections::HashMap<String, String> {
+    let mut hints = std::collections::HashMap::new();
+    for &(subkey_path, hive) in UNINSTALL_SUBKEYS {
+        let root = RegKey::predef(hive);
+        let Ok(uninstall_key) = root.open_subkey_with_flags(subkey_path, KEY_READ) else {
+            continue;
+        };
+        for key_name in uninstall_key.enum_keys().flatten() {
+            let Ok(entry) = uninstall_key.open_subkey_with_flags(&key_name, KEY_READ) else {
+                continue;
+            };
+            let Ok(name) = entry.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            for field in ["URLInfoAbout", "HelpLink", "URLUpdateInfo"] {
+                if let Ok(raw_url) = entry.get_value::<String, _>(field)
+                    && let Some(repo) =
+                        altair_core::AltairSettings::parse_github_repo_slug(&raw_url)
+                    && raw_url.to_ascii_lowercase().contains("github.com/")
+                {
+                    hints
+                        .entry(key_name.to_ascii_lowercase())
+                        .or_insert_with(|| repo.clone());
+                    hints
+                        .entry(normalize_app_name(name))
+                        .or_insert_with(|| repo);
+                    break;
+                }
+            }
+        }
+    }
+    hints
+}
+
 /// Normalizes an application display name for fuzzy matching against curated entries.
 pub fn normalize_app_name(name: &str) -> String {
     name.chars()

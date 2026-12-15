@@ -1,7 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::{
-    altair_logo, badge_pill, dev_build_badge, hover_card_div, isolated_scroll_box, sticky_page,
-};
+use crate::components::{altair_logo, badge_pill, dev_build_badge, hover_card_div, sticky_page};
 use crate::state::{AltairState, Screen, SelfUpdateStatus};
 use crate::views::changelog::{
     BUNDLED_CHANGELOG, parse_changelog_sections, render_self_update_actions,
@@ -17,7 +15,6 @@ use gpui_kit::*;
 
 struct LibraryCredit {
     name: &'static str,
-    version: &'static str,
     license: &'static str,
     purpose: &'static str,
 }
@@ -35,31 +32,26 @@ const THIRD_PARTY_LIBRARIES: &[LibraryCategory] = &[
         items: &[
             LibraryCredit {
                 name: "gpui-kit",
-                version: "0.12.0",
                 license: "Apache-2.0",
                 purpose: "GPU-accelerated desktop UI framework and theme facade",
             },
             LibraryCredit {
                 name: "gpui-component / gpui-base",
-                version: "0.12.0",
                 license: "Apache-2.0",
                 purpose: "Buttons, switches, tabs, dropdowns, virtual lists, and scrollbars",
             },
             LibraryCredit {
                 name: "gpui-kit-assets",
-                version: "0.12.0",
                 license: "Apache-2.0",
                 purpose: "Embedded Lucide vector UI icons",
             },
             LibraryCredit {
                 name: "image",
-                version: "0.25.10",
                 license: "MIT / Apache-2.0",
                 purpose: "PNG icon & tray badge decoding and compositing",
             },
             LibraryCredit {
                 name: "raw-window-handle",
-                version: "0.6.2",
                 license: "MIT / Apache-2.0 / Zlib",
                 purpose: "Native Win32 HWND window handle interoperability",
             },
@@ -71,13 +63,11 @@ const THIRD_PARTY_LIBRARIES: &[LibraryCategory] = &[
         items: &[
             LibraryCredit {
                 name: "tokio",
-                version: "1.54.1",
                 license: "MIT",
                 purpose: "Multi-threaded async runtime, process streaming, and timers",
             },
             LibraryCredit {
                 name: "reqwest (rustls)",
-                version: "0.13.5",
                 license: "MIT / Apache-2.0",
                 purpose: "HTTPS client for catalog sync, icons, and GitHub Releases",
             },
@@ -89,25 +79,21 @@ const THIRD_PARTY_LIBRARIES: &[LibraryCategory] = &[
         items: &[
             LibraryCredit {
                 name: "rusqlite (SQLite + FTS5)",
-                version: "0.43.0",
                 license: "MIT",
                 purpose: "Embedded local catalog database and full-text search index",
             },
             LibraryCredit {
                 name: "zstd",
-                version: "0.14.5",
                 license: "BSD-3-Clause",
                 purpose: "High-ratio streaming decompression for catalog.sqlite.zst",
             },
             LibraryCredit {
                 name: "zip",
-                version: "9.9.0",
                 license: "MIT",
                 purpose: "source2.msix & portable self-update ZIP extraction",
             },
             LibraryCredit {
                 name: "sha2 & hex",
-                version: "0.11.3 / 0.4.3",
                 license: "MIT / Apache-2.0",
                 purpose: "Fail-closed SHA-256 checksum verification",
             },
@@ -119,25 +105,21 @@ const THIRD_PARTY_LIBRARIES: &[LibraryCategory] = &[
         items: &[
             LibraryCredit {
                 name: "windows",
-                version: "0.101.0",
                 license: "MIT / Apache-2.0",
                 purpose: "Win32 ShellExecute UAC, NLA connectivity, power, and Toast notifications",
             },
             LibraryCredit {
                 name: "winreg & winresource",
-                version: "0.56.0 / 0.1.34",
                 license: "MIT",
                 purpose: "Windows ARP Registry scanner, PATH registration, and EXE manifests",
             },
             LibraryCredit {
                 name: "Inno Setup",
-                version: "7.1.1",
                 license: "Inno Setup License",
                 purpose: "64-bit native Windows installer compiler",
             },
             LibraryCredit {
                 name: "WinGet / Scoop / Chocolatey",
-                version: "System CLIs",
                 license: "MIT / Apache-2.0",
                 purpose: "Package installation, upgrades, pins, and repository sources",
             },
@@ -149,43 +131,36 @@ const THIRD_PARTY_LIBRARIES: &[LibraryCategory] = &[
         items: &[
             LibraryCredit {
                 name: "fluent-bundle & unic-langid",
-                version: "0.15.3 / 0.9.6",
                 license: "MIT / Apache-2.0",
                 purpose: "Project Fluent (.ftl) multi-language localization engine",
             },
             LibraryCredit {
                 name: "serde / serde_json / toml",
-                version: "1.0.229 / 1.0.157 / 1.2.3",
                 license: "MIT / Apache-2.0",
                 purpose: "Settings, themes, Starter Pack bundles, and manifest parsing",
             },
             LibraryCredit {
                 name: "chrono & semver",
-                version: "0.4.45 / 1.0.28",
                 license: "MIT / Apache-2.0",
                 purpose: "Timestamps, elapsed timers, and semantic version comparisons",
             },
             LibraryCredit {
                 name: "anyhow & thiserror",
-                version: "1.0.105 / 2.0.21",
                 license: "MIT / Apache-2.0",
                 purpose: "Structured domain and provider error handling",
             },
             LibraryCredit {
                 name: "tracing & tracing-subscriber",
-                version: "0.1.44 / 0.3.23",
                 license: "MIT",
                 purpose: "Diagnostic logging and telemetry-free troubleshooting traces",
             },
             LibraryCredit {
                 name: "directories",
-                version: "6.0.0",
                 license: "MIT / Apache-2.0",
                 purpose: "Windows KnownFolders & portable data directory resolution",
             },
             LibraryCredit {
                 name: "rust-embed",
-                version: "8.14.0",
                 license: "MIT",
                 purpose: "Compile-time embedded icons, themes, and localization bundles",
             },
@@ -782,12 +757,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                     )
                                 }));
 
-                            this.child(isolated_scroll_box(
-                                "about-changelog-inner-scroll",
-                                px(380.0),
-                                state.effective_reduced_motion(),
-                                release_list,
-                            ))
+                            this.child(release_list)
                         }),
                 ),
         )
@@ -923,11 +893,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                                                                     cx.theme()
                                                                                         .foreground,
                                                                                 )
-                                                                                .child(format!(
-                                                                                    "{} v{}",
-                                                                                    lib.name,
-                                                                                    lib.version
-                                                                                )),
+                                                                                .child(lib.name),
                                                                         )
                                                                         .child(badge_pill(
                                                                             lib.license,
@@ -950,12 +916,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                         )
                                 }));
 
-                            this.child(isolated_scroll_box(
-                                "about-libs-inner-scroll",
-                                px(380.0),
-                                state.effective_reduced_motion(),
-                                libs_list,
-                            ))
+                            this.child(libs_list)
                         }),
                 ),
         );

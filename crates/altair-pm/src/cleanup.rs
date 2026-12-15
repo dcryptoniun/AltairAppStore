@@ -753,4 +753,44 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn revalidation_rejects_post_scan_junction_swap_before_delete() {
+        use std::os::windows::process::CommandExt;
+
+        let base = std::env::temp_dir().join(format!("altair_toctou_test_{}", std::process::id()));
+        let victim =
+            std::env::temp_dir().join(format!("altair_toctou_victim_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&victim);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&victim).unwrap();
+        std::fs::write(victim.join("keep.txt"), b"important").unwrap();
+
+        let dir = base.join("DemoApp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let scanned = scan_leftovers_in_roots("DemoApp", "Vendor", std::slice::from_ref(&base));
+        assert_eq!(scanned.len(), 1);
+
+        // Simulate TOCTOU replacement of scanned dir with a junction before deletion.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&dir)
+            .arg(&victim)
+            .creation_flags(0x0800_0000)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert!(
+            validate_candidate_within_roots(&scanned[0].path, std::slice::from_ref(&base)).is_err()
+        );
+        assert!(victim.join("keep.txt").exists());
+
+        let _ = std::fs::remove_dir(&dir);
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&victim);
+    }
 }

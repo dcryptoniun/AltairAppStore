@@ -4,7 +4,8 @@ use crate::state::{AltairState, Screen};
 use crate::toasts::ToastLevel;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const BUG_REPORT_URL: &str =
@@ -147,6 +148,14 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             &format!("{event_count} events"),
                                             cx.theme().primary,
                                             cx.theme().primary.opacity(0.14),
+                                        ))
+                                        .child(badge_pill(
+                                            &match state.settings.audit_log_retention_days {
+                                                0 => "Retention: Manual".to_string(),
+                                                d => format!("Auto-prune: {d}d"),
+                                            },
+                                            cx.theme().muted_foreground,
+                                            cx.theme().secondary,
                                         )),
                                 )
                                 .child(
@@ -243,7 +252,8 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                             h_flex()
                                 .gap_2()
                                 .flex_wrap()
-                                .child(
+                                .child({
+                                    let v_diag = view.clone();
                                     Button::new("sup-copy-diag")
                                         .outline()
                                         .small()
@@ -254,7 +264,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             cx.write_to_clipboard(ClipboardItem::new_string(
                                                 diag_text.clone(),
                                             ));
-                                            view.update(cx, |app, cx| {
+                                            v_diag.update(cx, |app, cx| {
                                                 app.push_toast(
                                                     None,
                                                     "Copied diagnostic summary to clipboard",
@@ -262,8 +272,8 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                                     cx,
                                                 );
                                             });
-                                        }),
-                                )
+                                        })
+                                })
                                 .child(
                                     Button::new("sup-open-logs")
                                         .outline()
@@ -299,7 +309,141 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 ),
                         ),
                 ),
-        );
+        )
+        .child({
+            let faqs: &[(&str, &str)] = &[
+                (
+                    "Why does Windows Defender SmartScreen or an antivirus flag Altair?",
+                    "Altair App Store is 100% open-source and currently unsigned until OV/Trusted code signing is funded. Every official release is scanned by ClamAV and VirusTotal v3 in GitHub Actions and ships with SHA256SUMS.txt plus GitHub SLSA Build Provenance attestations so you can verify exact binary hashes before running.",
+                ),
+                (
+                    "Why do some apps ask for UAC Admin while Scoop installs do not?",
+                    "Machine-wide installers (Chocolatey or All-Users WinGet installers) require Administrator privileges, which Altair batches cleanly through a single UAC prompt using altair-elevator.exe. User-scoped Scoop packages install cleanly into your user folder without touching Administrator permissions.",
+                ),
+                (
+                    "What are 'Unmanaged' apps and how can I track updates via GitHub?",
+                    "Unmanaged apps are programs found in Windows Add/Remove Programs that weren't matched to WinGet, Scoop, or Chocolatey. Open any Unmanaged app's Details page (or click Track GitHub in Library) to link its GitHub repository (owner/repo). GitHub Releases checks use HTTPS directly—Git for Windows does not need to be installed.",
+                ),
+                (
+                    "What is the difference between Queue Terminal, Activity Logs, and Diagnostic Logs?",
+                    "The Activity Queue Terminal shows live streaming CLI output for active tasks; Persistent Activity Logs (auto-pruned after 15 days by default, configurable in Settings → Logs & Queue) record historical installs, updates, and setting edits; Diagnostic Logs store runtime crash/tracing files.",
+                ),
+                (
+                    "Why did a package fail with 0x8A150114 or warn '! Host Changed'?",
+                    "WinGet error 0x8A150114 means the publisher's manifest sets UpgradeBehavior: deny—use Clean Upgrade in the Queue row to replace cleanly. '! Host Changed' alerts you when a Scoop or WinGet package's download domain changed between versions.",
+                ),
+                (
+                    "How does Clean Uninstall protect shared apps and user folders?",
+                    "After uninstalling an app, Altair scans AppData and read-only ProgramData while cross-checking remaining installed software and running processes. NTFS junctions and symlinks are always refused, shared publisher directories default unchecked, and only your checked Safe folders are removed.",
+                ),
+            ];
+
+            div()
+                .p_5()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(state.t("support-faq-title")),
+                                        )
+                                        .child(badge_pill(
+                                            &format!("{} topics", faqs.len()),
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.14),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(state.t("support-faq-subtitle")),
+                                ),
+                        )
+                        .children(faqs.iter().enumerate().map(|(idx, (q, a))| {
+                            let expanded = state.support_faq_expanded == Some(idx);
+                            let v_faq = view.clone();
+                            let border = cx.theme().border;
+                            let accent = cx.theme().accent;
+                            div()
+                                .id(SharedString::from(format!("sup-faq-{idx}")))
+                                .p_3p5()
+                                .rounded(px(10.0))
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(if expanded {
+                                    accent.opacity(0.55)
+                                } else {
+                                    border.opacity(0.75)
+                                })
+                                .cursor_pointer()
+                                .hover(move |s| s.border_color(accent.opacity(0.5)))
+                                .on_click(move |_, _, cx| {
+                                    v_faq.update(cx, |app, cx| {
+                                        app.state.support_faq_expanded =
+                                            if app.state.support_faq_expanded == Some(idx) {
+                                                None
+                                            } else {
+                                                Some(idx)
+                                            };
+                                        cx.notify();
+                                    });
+                                })
+                                .child(
+                                    v_flex()
+                                        .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .justify_between()
+                                                .items_center()
+                                                .gap_3()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .text_sm()
+                                                        .font_medium()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(*q),
+                                                )
+                                                .child(
+                                                    Icon::new(if expanded {
+                                                        IconName::ChevronUp
+                                                    } else {
+                                                        IconName::ChevronDown
+                                                    })
+                                                    .xsmall()
+                                                    .text_color(cx.theme().muted_foreground),
+                                                ),
+                                        )
+                                        .when(expanded, |this| {
+                                            this.child(
+                                                div()
+                                                    .pt_1()
+                                                    .border_t_1()
+                                                    .border_color(border.opacity(0.5))
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(*a),
+                                            )
+                                        }),
+                                )
+                        })),
+                )
+        });
 
     sticky_page(
         "scroll-support",

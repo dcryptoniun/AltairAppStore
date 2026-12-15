@@ -12,8 +12,9 @@ pub use sync::{
     sync_from_manifest, validate_sync_url, verify_and_install_zst,
 };
 pub use winget_index::{
-    WINGET_SOURCE2_URL, WingetIndexPackage, download_and_import_source2,
-    extract_db_from_msix_bytes, find_local_winget_db, parse_winget_sqlite,
+    MAX_SOURCE2_MSIX_BYTES, WINGET_SOURCE2_URL, WingetIndexPackage, download_and_import_source2,
+    download_and_parse_source2, download_bounded_winget_msix, extract_db_from_msix_bytes,
+    find_local_winget_db, parse_winget_sqlite,
 };
 
 #[cfg(test)]

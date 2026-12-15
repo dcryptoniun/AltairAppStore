@@ -39,9 +39,11 @@ pub use deps::{
 pub use elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use github::{
-    GitHubReleaseAsset, GitHubReleaseInfo, extract_sha256_from_release_body, fetch_latest_release,
-    find_checksum_asset, parse_winget_installer_sha256, pick_windows_asset,
-    resolve_release_asset_sha256,
+    GitHubCheckOutcome, GitHubReleaseAsset, GitHubReleaseInfo, GitHubRepoSearchHit,
+    check_github_repo_update, download_github_release_asset, extract_github_portable_zip,
+    extract_sha256_from_release_body, fetch_latest_release, fetch_trusted_release_bytes,
+    find_checksum_asset, is_version_newer_loose, parse_winget_installer_sha256, pick_windows_asset,
+    resolve_release_asset_sha256, search_github_repositories,
 };
 pub use guards::{
     ConnectivityState, GuardBlock, GuardStatus, check_internet_connectivity, evaluate_guards,
@@ -54,7 +56,7 @@ pub use provider::{
     InstallRequest, InventoryScanReport, PackageProvider, PackageUpdateInfo, ProgressEvent,
     ProviderDiagnosticEntry, ProviderError, ProviderHealthState, concise_error,
 };
-pub use registry::{normalize_app_name, scan_registry_installed_apps};
+pub use registry::{normalize_app_name, scan_registry_github_hints, scan_registry_installed_apps};
 pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
 pub use scoop::ScoopProvider;
 pub use self_update::{

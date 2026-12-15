@@ -259,3 +259,6 @@ support-activity-logs-desc = Dauerhafter Verlauf über App-Installationen, Updat
 support-activity-logs-open = Aktivitätsprotokoll öffnen
 about-tile-help-sub = Probleme, Aktivitätslogs & Diagnose
 settings-btn-open-folder = Ordner öffnen
+settings-audit-retention-label = Logs automatisch löschen
+support-faq-title = Häufig gestellte Fragen (FAQ)
+support-faq-subtitle = Schnelle Antworten zu SmartScreen, Admin-Rechten, GitHub Releases, nicht verwalteten Apps und sauberer Deinstallation.

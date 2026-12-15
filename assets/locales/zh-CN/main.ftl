@@ -259,3 +259,6 @@ support-activity-logs-desc = 持久保存的应用安装、更新、卸载、设
 support-activity-logs-open = 打开活动日志
 about-tile-help-sub = 反馈、活动日志与诊断
 settings-btn-open-folder = 打开文件夹
+settings-audit-retention-label = 日志自动清理周期
+support-faq-title = 常见问题解答 (FAQ)
+support-faq-subtitle = 关于 SmartScreen 提示、UAC 管理员权限、GitHub Releases 追踪、未托管应用更新与干净卸载的常见说明。

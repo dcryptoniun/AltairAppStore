@@ -2,14 +2,20 @@ use anyhow::{Context, Result, anyhow};
 use rusqlite::Connection;
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use zip::ZipArchive;
 
 use crate::db::CatalogDb;
 
 /// Official Microsoft WinGet CDN index package (`source2.msix`).
 pub const WINGET_SOURCE2_URL: &str = "https://cdn.winget.microsoft.com/cache/source2.msix";
+/// Bounded compressed MSIX download limit (`64 MiB`).
+pub const MAX_SOURCE2_MSIX_BYTES: usize = 64 * 1024 * 1024;
+/// Bounded extracted SQLite DB size limit (`256 MiB`).
+pub const MAX_SOURCE2_DB_BYTES: u64 = 256 * 1024 * 1024;
+const SOURCE2_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Minimal package record extracted from WinGet's SQLite index.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +46,15 @@ pub fn find_local_winget_db() -> Option<PathBuf> {
 }
 
 /// Extracts the inner SQLite index (`Public/index.db` or `*.db`) from a `source2.msix` ZIP archive.
+/// Stages into `db.tmp`, enforces decompression caps, verifies SQLite integrity, and atomically replaces
+/// `dest_db_path` so corrupted archives never overwrite the last known-good index.
 pub fn extract_db_from_msix_bytes(bytes: &[u8], dest_db_path: &Path) -> Result<PathBuf> {
+    if bytes.len() > MAX_SOURCE2_MSIX_BYTES {
+        return Err(anyhow!(
+            "WinGet source2.msix exceeds size limit ({} > {MAX_SOURCE2_MSIX_BYTES} bytes)",
+            bytes.len()
+        ));
+    }
     if let Some(parent) = dest_db_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -51,6 +65,9 @@ pub fn extract_db_from_msix_bytes(bytes: &[u8], dest_db_path: &Path) -> Result<P
     let mut target_index = None;
     for idx in 0..archive.len() {
         let file = archive.by_index(idx)?;
+        if file.is_dir() || file.enclosed_name().is_none() {
+            continue;
+        }
         let name = file.name()?.to_ascii_lowercase();
         if name.ends_with("index.db") || name.ends_with(".db") {
             target_index = Some(idx);
@@ -61,16 +78,99 @@ pub fn extract_db_from_msix_bytes(bytes: &[u8], dest_db_path: &Path) -> Result<P
     }
 
     let idx = target_index.ok_or_else(|| anyhow!("No .db file found inside source2.msix"))?;
-    let mut entry = archive.by_index(idx)?;
-    let tmp_path = dest_db_path.with_extension("db.tmp");
-    {
-        let mut out = File::create(&tmp_path)?;
-        let mut buf = Vec::new();
-        entry.read_to_end(&mut buf)?;
-        std::io::Write::write_all(&mut out, &buf)?;
+    let entry = archive.by_index(idx)?;
+    if entry.size() > MAX_SOURCE2_DB_BYTES {
+        return Err(anyhow!(
+            "Extracted WinGet index.db exceeds size limit ({} > {MAX_SOURCE2_DB_BYTES} bytes)",
+            entry.size()
+        ));
     }
-    std::fs::rename(&tmp_path, dest_db_path)?;
+
+    let tmp_path = dest_db_path.with_extension("db.tmp");
+    let extract_res: Result<()> = (|| {
+        let mut bounded = entry.take(MAX_SOURCE2_DB_BYTES + 1);
+        let mut out = File::create(&tmp_path)?;
+        let copied = std::io::copy(&mut bounded, &mut out)?;
+        if copied > MAX_SOURCE2_DB_BYTES || copied == 0 {
+            return Err(anyhow!(
+                "Extracted WinGet index.db had invalid size ({copied} bytes)"
+            ));
+        }
+        out.flush()?;
+        out.sync_all()?;
+
+        let check_conn = Connection::open_with_flags(
+            &tmp_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let status: String = check_conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        if !status.eq_ignore_ascii_case("ok") {
+            return Err(anyhow!(
+                "Extracted WinGet SQLite failed integrity check: {status}"
+            ));
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = extract_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = altair_core::atomic_replace_file(&tmp_path, dest_db_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
     Ok(dest_db_path.to_path_buf())
+}
+
+/// Streams a bounded `source2.msix` payload over HTTPS with explicit size and timeout caps.
+pub async fn download_bounded_winget_msix(client: &reqwest::Client) -> Result<Vec<u8>> {
+    let mut resp = client
+        .get(WINGET_SOURCE2_URL)
+        .timeout(SOURCE2_DOWNLOAD_TIMEOUT)
+        .send()
+        .await
+        .context("Failed to fetch WinGet source2.msix")?
+        .error_for_status()
+        .context("WinGet CDN returned HTTP error")?;
+
+    if let Some(len) = resp.content_length()
+        && len > MAX_SOURCE2_MSIX_BYTES as u64
+    {
+        return Err(anyhow!(
+            "WinGet source2.msix content-length exceeds limit ({len} > {MAX_SOURCE2_MSIX_BYTES} bytes)"
+        ));
+    }
+
+    let cap = resp
+        .content_length()
+        .map(|l| (l as usize).min(MAX_SOURCE2_MSIX_BYTES))
+        .unwrap_or(8 * 1024 * 1024);
+    let mut buf = Vec::with_capacity(cap);
+    while let Some(chunk) = resp.chunk().await? {
+        if buf.len().saturating_add(chunk.len()) > MAX_SOURCE2_MSIX_BYTES {
+            return Err(anyhow!(
+                "WinGet source2.msix download exceeded {MAX_SOURCE2_MSIX_BYTES} byte limit"
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    if buf.is_empty() {
+        return Err(anyhow!("Downloaded WinGet source2.msix is empty"));
+    }
+    Ok(buf)
+}
+
+/// Downloads `source2.msix` (bounded), extracts & validates `index.db`, and parses packages without touching `CatalogDb`.
+pub async fn download_and_parse_source2(
+    client: &reqwest::Client,
+    dest_db_path: &Path,
+    limit: Option<usize>,
+) -> Result<Vec<WingetIndexPackage>> {
+    let bytes = download_bounded_winget_msix(client).await?;
+    let extracted_path = extract_db_from_msix_bytes(&bytes, dest_db_path)?;
+    parse_winget_sqlite(&extracted_path, limit)
 }
 
 /// Parses WinGet packages from a WinGet index SQLite file (`source2.msix` or legacy `source.msix`).
@@ -193,16 +293,7 @@ pub async fn download_and_import_source2(
     catalog_db: &mut CatalogDb,
     limit: Option<usize>,
 ) -> Result<usize> {
-    let resp = client
-        .get(WINGET_SOURCE2_URL)
-        .send()
-        .await
-        .context("Failed to fetch WinGet source2.msix")?
-        .error_for_status()
-        .context("WinGet CDN returned HTTP error")?;
-    let bytes = resp.bytes().await?;
-    let extracted_path = extract_db_from_msix_bytes(&bytes, dest_db_path)?;
-    let packages = parse_winget_sqlite(&extracted_path, limit)?;
+    let packages = download_and_parse_source2(client, dest_db_path, limit).await?;
     catalog_db.upsert_winget_packages(&packages)
 }
 
@@ -225,4 +316,42 @@ fn list_columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {
         set.insert(r?.to_ascii_lowercase());
     }
     Ok(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_msix_preserves_existing_winget_db_without_leftover_tmp() {
+        let dir = std::env::temp_dir().join(format!(
+            "altair_msix_preserve_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("winget_source2.db");
+        std::fs::write(&db_path, b"known-good-placeholder").unwrap();
+
+        assert!(extract_db_from_msix_bytes(b"not-a-zip", &db_path).is_err());
+        assert_eq!(std::fs::read(&db_path).unwrap(), b"known-good-placeholder");
+        assert!(!db_path.with_extension("db.tmp").exists());
+
+        // Zip with invalid sqlite file must fail integrity check and leave existing DB untouched
+        let cursor = Cursor::new(Vec::new());
+        let mut zw = zip::ZipWriter::new(cursor);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("Public/index.db", opts).unwrap();
+        zw.write_all(b"corrupt sqlite bytes").unwrap();
+        let bad_zip = zw.finish().unwrap().into_inner();
+
+        assert!(extract_db_from_msix_bytes(&bad_zip, &db_path).is_err());
+        assert_eq!(std::fs::read(&db_path).unwrap(), b"known-good-placeholder");
+        assert!(!db_path.with_extension("db.tmp").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

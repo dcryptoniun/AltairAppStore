@@ -50,8 +50,63 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 cx,
             ))
         })
+        .when(state.searching_github, |this| {
+            this.child(loading_banner(
+                &format!(
+                    "Searching GitHub repositories via HTTPS for \"{}\" (no git.exe needed)...",
+                    state.search_text.trim()
+                ),
+                cx,
+            ))
+        })
         .when(
-            !state.syncing_index && !state.searching_winget && state.scanning_inventory,
+            state.browse_source == Some(PackageSourceKind::GitHub)
+                && !state.settings.enable_github_releases,
+            |this| {
+                let v_en_gh = view.clone();
+                this.child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .px_4()
+                        .py_2p5()
+                        .rounded(px(10.0))
+                        .bg(cx.theme().warning.opacity(0.14))
+                        .border_1()
+                        .border_color(cx.theme().warning.opacity(0.45))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child("GitHub Releases discovery is disabled in Settings → Packages & Hooks (HTTPS API — works without git.exe)."),
+                        )
+                        .child(
+                            Button::new("browse-enable-gh")
+                                .primary()
+                                .xsmall()
+                                .label("Enable GitHub Releases")
+                                .on_click(move |_, _, cx| {
+                                    v_en_gh.update(cx, |app, cx| {
+                                        app.set_package_source_enabled(
+                                            PackageSourceKind::GitHub,
+                                            true,
+                                            cx,
+                                        );
+                                        let q = app.state.search_text.clone();
+                                        if q.trim().len() >= 2 {
+                                            app.trigger_live_github_search(&q, 0, cx);
+                                        }
+                                    });
+                                }),
+                        ),
+                )
+            },
+        )
+        .when(
+            !state.syncing_index
+                && !state.searching_winget
+                && !state.searching_github
+                && state.scanning_inventory,
             |this| {
                 this.child(loading_banner(
                     "Refreshing local installed package inventory...",
@@ -421,6 +476,8 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                         .text_color(cx.theme().foreground)
                         .child(if state.searching_winget {
                             "Searching WinGet catalog..."
+                        } else if state.searching_github {
+                            "Searching GitHub repositories..."
                         } else {
                             "No matching applications found"
                         }),
@@ -430,7 +487,14 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(
-                            "Searches curated apps and live WinGet packages automatically. Clear restrictive filters or search live WinGet below.",
+                            state
+                                .live_github_error
+                                .as_deref()
+                                .filter(|_| state.browse_source == Some(PackageSourceKind::GitHub))
+                                .unwrap_or(
+                                    "Searches curated apps, live WinGet packages, and GitHub repositories automatically. Clear restrictive filters or search below.",
+                                )
+                                .to_string(),
                         ),
                 )
                 .child(
@@ -465,6 +529,8 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                             )
                         })
                         .when(live_q.len() >= 2, |this| {
+                            let q_gh = live_q.clone();
+                            let v_gh = v_live.clone();
                             this.child(
                                 Button::new("browse-live-search")
                                     .outline()
@@ -476,6 +542,21 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                         let q = live_q.clone();
                                         v_live.update(cx, |app, cx| {
                                             app.trigger_live_winget_search(&q, 0, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("browse-live-github")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Github)
+                                    .loading(state.searching_github)
+                                    .label(format!("Search GitHub for \"{q_gh}\""))
+                                    .on_click(move |_, _, cx| {
+                                        let q = q_gh.clone();
+                                        v_gh.update(cx, |app, cx| {
+                                            app.state.browse_source = Some(PackageSourceKind::GitHub);
+                                            app.trigger_live_github_search(&q, 0, cx);
                                         });
                                     }),
                             )
@@ -642,6 +723,12 @@ fn render_source_cycle_chip(
                     Some(PackageSourceKind::GitHub) => Some(PackageSourceKind::Chocolatey),
                     _ => None,
                 };
+                if app.state.browse_source == Some(PackageSourceKind::GitHub) {
+                    let q = app.state.search_text.clone();
+                    if q.trim().len() >= 2 {
+                        app.trigger_live_github_search(&q, 0, cx);
+                    }
+                }
                 app.state.refresh_browse_results();
                 cx.notify();
             });

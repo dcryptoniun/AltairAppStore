@@ -259,3 +259,6 @@ support-activity-logs-desc = Historial persistente de instalaciones, actualizaci
 support-activity-logs-open = Abrir Registro de Actividad
 about-tile-help-sub = Incidencias, Actividad y Diagnósticos
 settings-btn-open-folder = Abrir carpeta
+settings-audit-retention-label = Borrar registros tras
+support-faq-title = Preguntas frecuentes (FAQ)
+support-faq-subtitle = Respuestas rápidas sobre SmartScreen, permisos UAC, seguimiento de GitHub Releases, apps no gestionadas y desinstalación limpia.

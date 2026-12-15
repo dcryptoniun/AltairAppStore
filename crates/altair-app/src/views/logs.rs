@@ -79,17 +79,31 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                                 ),
                         )
                         .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(state.tf(
-                                    "logs-subtitle",
-                                    &[(
-                                        "count",
-                                        altair_core::FluentValue::from(
-                                            state.audit_logs.len() as i64
-                                        ),
-                                    )],
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(state.tf(
+                                            "logs-subtitle",
+                                            &[(
+                                                "count",
+                                                altair_core::FluentValue::from(
+                                                    state.audit_logs.len() as i64,
+                                                ),
+                                            )],
+                                        )),
+                                )
+                                .child(badge_pill(
+                                    &match state.settings.audit_log_retention_days {
+                                        0 => "Retention: Manual".to_string(),
+                                        d => format!("Auto-prune: {d}d"),
+                                    },
+                                    cx.theme().primary,
+                                    cx.theme().primary.opacity(0.14),
                                 )),
                         ),
                 )

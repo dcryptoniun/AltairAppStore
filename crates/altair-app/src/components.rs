@@ -212,9 +212,7 @@ pub fn attach_smooth_scroll<E: StatefulInteractiveElement>(
 struct SmoothVerticalContainer {
     id: ElementId,
     reduced_motion: bool,
-    fixed_height: Option<Pixels>,
     top_padding: bool,
-    isolate_scroll: bool,
     body: AnyElement,
 }
 
@@ -260,16 +258,11 @@ impl RenderOnce for SmoothVerticalContainer {
             .id(self.id.clone())
             .relative()
             .w_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .map(|this| match self.fixed_height {
-                Some(h) => this.h(h).flex_shrink_0(),
-                None => this.flex_1().min_h_0(),
-            })
-            .when(self.isolate_scroll, |this| {
-                this.on_scroll(|_, _, cx| cx.stop_propagation())
-            })
             .child(gpui_kit::base::ScrollBounce::new(
                 (self.id, "bounce"),
                 &scroll_handle,
@@ -277,24 +270,6 @@ impl RenderOnce for SmoothVerticalContainer {
             ))
             .vertical_scrollbar(&scroll_handle)
     }
-}
-
-/// Renders an independently smooth-scrolling bounded panel that keeps wheel events isolated from outer page scroll.
-pub fn isolated_scroll_box(
-    scroll_id: &'static str,
-    height: Pixels,
-    reduced_motion: bool,
-    body: impl IntoElement,
-) -> AnyElement {
-    SmoothVerticalContainer {
-        id: ElementId::Name(SharedString::from(scroll_id)),
-        reduced_motion,
-        fixed_height: Some(height),
-        top_padding: false,
-        isolate_scroll: true,
-        body: body.into_any_element(),
-    }
-    .into_any_element()
 }
 
 /// Layouts any screen with a pinned non-scrolling header above a screen-isolated smooth-scrolling body.
@@ -364,9 +339,7 @@ pub fn sticky_page_with_footer(
         .child(SmoothVerticalContainer {
             id: ElementId::Name(SharedString::from(scroll_id)),
             reduced_motion,
-            fixed_height: None,
             top_padding: true,
-            isolate_scroll: false,
             body: body.into_any_element(),
         })
         .when_some(footer, |this, footer_el| {

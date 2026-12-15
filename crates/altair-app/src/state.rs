@@ -362,6 +362,15 @@ pub struct AltairState {
     pub live_winget_query: String,
     pub live_winget_results: Vec<CatalogApp>,
     pub live_search_seq: u64,
+    pub searching_github: bool,
+    pub live_github_query: String,
+    pub live_github_results: Vec<CatalogApp>,
+    pub live_github_error: Option<String>,
+    pub github_search_seq: u64,
+    pub registry_github_hints: HashMap<String, String>,
+    pub github_repo_statuses: HashMap<String, String>,
+    pub checking_github_repo: Option<String>,
+    pub support_faq_expanded: Option<usize>,
     pub last_refresh_at: Option<String>,
     pub capturing_shortcut: Option<ShortcutAction>,
     pub settings_tab: SettingsTab,
@@ -523,6 +532,7 @@ impl AltairState {
 
         // Instant startup inventory from Windows Registry ARP before WinGet finishes
         let reg_apps = altair_pm::scan_registry_installed_apps();
+        let registry_github_hints = altair_pm::scan_registry_github_hints();
         let initial_installed =
             altair_pm::merge_installed_inventory(Vec::new(), Vec::new(), reg_apps, &curated_apps);
 
@@ -530,7 +540,11 @@ impl AltairState {
         let browse_raw_sources = settings.raw_search_all_sources;
         let guard_status = altair_pm::evaluate_guards(&settings);
         let running_processes = altair_pm::running_process_names();
-        let audit_logs = load_audit_entries(&paths.audit_log_path());
+        let audit_logs = altair_core::prune_audit_log_by_age(
+            &paths.audit_log_path(),
+            settings.audit_log_retention_days,
+        )
+        .unwrap_or_else(|_| load_audit_entries(&paths.audit_log_path()));
         let next_audit_id = audit_logs.iter().map(|e| e.id).max().unwrap_or(0) + 1;
         let os_locale = altair_pm::system_locale_tag();
         let localizer = Localizer::new(
@@ -631,6 +645,15 @@ impl AltairState {
             live_winget_query: String::new(),
             live_winget_results: Vec::new(),
             live_search_seq: 0,
+            searching_github: false,
+            live_github_query: String::new(),
+            live_github_results: Vec::new(),
+            live_github_error: None,
+            github_search_seq: 0,
+            registry_github_hints,
+            github_repo_statuses: HashMap::new(),
+            checking_github_repo: None,
+            support_faq_expanded: None,
             last_refresh_at: None,
             capturing_shortcut: None,
             settings_tab: SettingsTab::General,
@@ -743,6 +766,40 @@ impl AltairState {
             }
         }
 
+        if has_query
+            && matches!(self.browse_source, Some(PackageSourceKind::GitHub))
+            && self.browse_category.is_none()
+            && !self.filter_foss
+            && !self.filter_portable
+            && !self.filter_no_admin
+            && !self.filter_verified
+        {
+            let mut seen_gh: HashSet<String> = self
+                .browse_results
+                .iter()
+                .filter_map(|a| {
+                    a.sources
+                        .github_repo
+                        .as_deref()
+                        .map(str::to_ascii_lowercase)
+                })
+                .collect();
+            for live in &self.live_github_results {
+                if !catalog_app_matches_query(live, trimmed) {
+                    continue;
+                }
+                let gh_key = live
+                    .sources
+                    .github_repo
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_else(|| live.slug.clone());
+                if seen_gh.insert(gh_key) {
+                    self.browse_results.push(live.clone());
+                }
+            }
+        }
+
         if !self.settings.show_installed_on_browse {
             self.browse_results.retain(|app| {
                 !self
@@ -832,6 +889,12 @@ impl AltairState {
                     .find(|a| a.slug == slug)
                     .cloned()
             })
+            .or_else(|| {
+                self.live_github_results
+                    .iter()
+                    .find(|a| a.slug == slug)
+                    .cloned()
+            })
             .or_else(|| self.synthesized_detail_apps.get(slug).cloned())
             .or_else(|| {
                 self.db
@@ -839,6 +902,34 @@ impl AltairState {
                     .ok()
                     .and_then(|db| db.get_by_slug(slug).ok().flatten())
             })
+    }
+
+    /// Returns an effective GitHub `owner/repo` linked to `inst` (user custom override, then catalog).
+    pub fn custom_or_catalog_github_repo(&self, inst: &InstalledApp) -> Option<String> {
+        let eff_id = inst.effective_package_id();
+        if let Some(custom) = self
+            .settings
+            .custom_github_repo_for(eff_id)
+            .or_else(|| self.settings.custom_github_repo_for(&inst.id))
+        {
+            return Some(custom.to_string());
+        }
+        if let Some(slug) = &inst.catalog_slug
+            && let Some(app) = self.curated_app_by_slug(slug)
+            && let Some(repo) = &app.sources.github_repo
+        {
+            return Some(repo.clone());
+        }
+        None
+    }
+
+    /// Returns an ARP Registry URL hint (`github.com/owner/repo`) for an unmanaged installed app if present.
+    pub fn suggested_github_hint_for(&self, inst: &InstalledApp) -> Option<&str> {
+        let norm = altair_pm::normalize_app_name(&inst.name);
+        self.registry_github_hints
+            .get(&inst.id.to_ascii_lowercase())
+            .or_else(|| self.registry_github_hints.get(&norm))
+            .map(String::as_str)
     }
 
     /// Resolves a curated/SQLite slug or registers a synthesized `CatalogApp` for any installed app
@@ -862,7 +953,11 @@ impl AltairState {
         }) {
             return curated.slug.clone();
         }
-        let synth = installed_app_to_catalog_app(inst);
+        let mut synth = installed_app_to_catalog_app(inst);
+        if let Some(repo) = self.custom_or_catalog_github_repo(inst) {
+            synth.repository = Some(format!("https://github.com/{repo}"));
+            synth.sources.github_repo = Some(repo);
+        }
         let slug = synth.slug.clone();
         self.synthesized_detail_apps.insert(slug.clone(), synth);
         slug
@@ -1483,6 +1578,60 @@ pub fn installed_app_to_catalog_app(inst: &InstalledApp) -> CatalogApp {
         is_curated: false,
         popularity_score: 50,
         updated_at: inst.install_date.clone(),
+    }
+}
+
+/// Converts a live GitHub repository search hit into a browsable & installable `CatalogApp`.
+pub fn github_hit_to_catalog_app(hit: altair_pm::GitHubRepoSearchHit) -> CatalogApp {
+    let slug_clean: String = hit
+        .full_name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let slug = format!("gh-{}", slug_clean.trim_matches('-'));
+    let summary = if hit.description.trim().is_empty() {
+        format!("GitHub repository {} ({} ★)", hit.full_name, hit.stars)
+    } else {
+        hit.description.clone()
+    };
+    let mut tags = vec!["github".to_string()];
+    tags.extend(hit.topics.into_iter().take(6));
+    let mut badges = vec![BadgeKind::Foss];
+    if hit.stars >= 500 {
+        badges.push(BadgeKind::Verified);
+    }
+    CatalogApp {
+        slug,
+        name: hit.name,
+        publisher: hit.owner,
+        summary,
+        description: format!(
+            "Live GitHub repository discovery: {} ({} stars). Inspect the What's New or Sources tab to check releases & download verified Windows assets (HTTPS API — no git.exe required).",
+            hit.full_name, hit.stars
+        ),
+        categories: vec!["utilities".to_string()],
+        tags,
+        badges,
+        license: hit.license_spdx.unwrap_or_default(),
+        homepage: hit.homepage.unwrap_or_else(|| hit.html_url.clone()),
+        repository: Some(hit.html_url),
+        version: String::new(),
+        size_mb: None,
+        installer_type: "GitHub Release".to_string(),
+        self_updating: false,
+        no_admin_required: false,
+        sources: PackageSources {
+            winget: None,
+            scoop: None,
+            choco: None,
+            github_repo: Some(hit.full_name),
+            portable_available: true,
+        },
+        media: AppMedia::default(),
+        is_curated: false,
+        popularity_score: hit.stars.min(100_000),
+        updated_at: None,
     }
 }
 

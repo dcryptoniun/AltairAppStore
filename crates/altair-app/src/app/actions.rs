@@ -1754,6 +1754,178 @@ impl AltairApp {
         cx.notify();
     }
 
+    /// Updates the age retention policy (in days, 0 = manual) for persistent Activity Logs and
+    /// immediately prunes expired entries on disk and in memory.
+    pub fn set_audit_log_retention_days(&mut self, days: u16, cx: &mut Context<Self>) {
+        self.state.settings.audit_log_retention_days = days;
+        self.state.save_settings();
+        let before = self.state.audit_logs.len();
+        if days > 0
+            && let Ok(kept) =
+                altair_core::prune_audit_log_by_age(&self.state.paths.audit_log_path(), days)
+        {
+            self.state.audit_logs = kept;
+        }
+        let pruned = before.saturating_sub(self.state.audit_logs.len());
+        let label = if days == 0 {
+            "Manual (Keep Forever)".to_string()
+        } else {
+            format!("{days} days")
+        };
+        self.audit_setting_change("Activity Log Retention", &label);
+        if pruned > 0 {
+            self.push_toast(
+                None,
+                format!("Activity Log retention set to {label} ({pruned} older event(s) pruned)."),
+                Some(ToastLevel::Success),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Populates the App Detail GitHub repository input field from saved overrides or ARP hints.
+    pub fn sync_detail_github_input(
+        &mut self,
+        package_key: &str,
+        suggestion: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .state
+            .settings
+            .custom_github_repo_for(package_key)
+            .map(str::to_string)
+            .or_else(|| suggestion.map(str::to_string))
+            .unwrap_or_default();
+        self.detail_github_repo_input
+            .update(cx, |inp, cx| inp.set_value(current, window, cx));
+        cx.notify();
+    }
+
+    /// Links, updates, or clears a custom GitHub `owner/repo` tracker for an app (e.g. Unmanaged ARP entries).
+    pub fn set_custom_github_repo_link(
+        &mut self,
+        package_key: &str,
+        slug: &str,
+        installed_version: &str,
+        explicit_repo: Option<&str>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let raw_val = match explicit_repo {
+            Some(v) => Some(v.to_string()),
+            None => Some(self.detail_github_repo_input.read(cx).value().to_string()),
+        };
+        let target_key = self
+            .state
+            .find_installed_by_package_id(package_key)
+            .map(|inst| inst.effective_package_id().to_string())
+            .unwrap_or_else(|| package_key.to_string());
+
+        match self
+            .state
+            .settings
+            .set_custom_github_repo(&target_key, raw_val.as_deref())
+        {
+            Ok(Some(normalized)) => {
+                self.state.save_settings();
+                if let Some(w) = window {
+                    self.detail_github_repo_input
+                        .update(cx, |inp, cx| inp.set_value(normalized.clone(), w, cx));
+                }
+                if let Some(synth) = self.state.synthesized_detail_apps.get_mut(slug) {
+                    synth.repository = Some(format!("https://github.com/{normalized}"));
+                    synth.sources.github_repo = Some(normalized.clone());
+                }
+                self.state.release_notes.remove(slug);
+                self.state.release_sha256.remove(slug);
+                self.audit_setting_change(
+                    "Linked GitHub Repo",
+                    &format!("{target_key} -> {normalized}"),
+                );
+                self.push_toast(
+                    None,
+                    format!("Linked GitHub repo {normalized} — checking latest release..."),
+                    Some(ToastLevel::Success),
+                    cx,
+                );
+                self.check_single_github_repo_update(
+                    &target_key,
+                    &normalized,
+                    installed_version,
+                    slug,
+                    cx,
+                );
+            }
+            Ok(None) => {
+                self.state.save_settings();
+                if let Some(w) = window {
+                    self.detail_github_repo_input
+                        .update(cx, |inp, cx| inp.set_value(String::new(), w, cx));
+                }
+                if let Some(synth) = self.state.synthesized_detail_apps.get_mut(slug) {
+                    synth.repository = None;
+                    synth.sources.github_repo = None;
+                }
+                for inst in &mut self.state.installed {
+                    if (inst
+                        .effective_package_id()
+                        .eq_ignore_ascii_case(&target_key)
+                        || inst.id.eq_ignore_ascii_case(&target_key))
+                        && inst.source == PackageSourceKind::Unknown
+                    {
+                        inst.available_version = None;
+                    }
+                }
+                self.state.updates.retain(|u| {
+                    !(u.source == PackageSourceKind::GitHub
+                        && (u.package_id.eq_ignore_ascii_case(&target_key)
+                            || u.package_id
+                                .eq_ignore_ascii_case(&raw_val.clone().unwrap_or_default())))
+                });
+                self.state.github_repo_statuses.remove(&target_key);
+                self.state.release_notes.remove(slug);
+                self.state.release_sha256.remove(slug);
+                self.state.refresh_discover_cache();
+                self.sync_tray_status();
+                self.audit_setting_change("Unlinked GitHub Repo", &target_key);
+                self.push_toast(
+                    None,
+                    format!("Removed custom GitHub repo link for {target_key}."),
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(msg) => {
+                self.push_toast(None, msg.to_string(), Some(ToastLevel::Warning), cx);
+            }
+        }
+    }
+
+    /// Jumps to Browse filtered by `Source: GitHub` with `query` prefilled to discover matching repos.
+    pub fn search_github_for_app_name(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clean = query.trim().to_string();
+        self.state.browse_category = None;
+        self.state.browse_source = Some(PackageSourceKind::GitHub);
+        self.state.search_text = clean.clone();
+        self.search_input
+            .update(cx, |inp, cx| inp.set_value(clean.clone(), window, cx));
+        self.state.refresh_browse_results();
+        self.navigate(Screen::Browse, cx);
+        if clean.len() >= 2 {
+            self.trigger_live_github_search(&clean, 0, cx);
+        }
+        cx.notify();
+    }
+
     /// Exports visible audit log entries to a user-selected `.txt` or `.jsonl` file.
     pub fn export_audit_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let export_entries = self.state.audit_logs.clone();

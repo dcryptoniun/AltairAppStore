@@ -456,6 +456,10 @@ const fn default_status_banner_duration() -> u8 {
     6
 }
 
+const fn default_audit_log_retention_days() -> u16 {
+    15
+}
+
 /// Which finished Activity Queue entries are eligible for automatic interval removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -582,6 +586,8 @@ pub struct AltairSettings {
     pub queue_auto_clear_minutes: u32,
     #[serde(default)]
     pub queue_auto_clear_scope: QueueAutoClearScope,
+    #[serde(default = "default_audit_log_retention_days")]
+    pub audit_log_retention_days: u16,
     #[serde(default)]
     pub self_update_mode: SelfUpdateMode,
     #[serde(default)]
@@ -598,6 +604,9 @@ pub struct AltairSettings {
     pub package_options: BTreeMap<String, PackageInstallOptions>,
     #[serde(default)]
     pub installer_hosts: BTreeMap<String, String>,
+    /// User-linked GitHub `owner/repo` overrides (e.g. for Unmanaged Registry apps or custom forks).
+    #[serde(default)]
+    pub custom_github_repos: BTreeMap<String, String>,
 }
 
 impl Default for AltairSettings {
@@ -677,6 +686,7 @@ impl Default for AltairSettings {
             always_show_queue_terminal: true,
             queue_auto_clear_minutes: 0,
             queue_auto_clear_scope: QueueAutoClearScope::CompletedOnly,
+            audit_log_retention_days: default_audit_log_retention_days(),
             self_update_mode: SelfUpdateMode::AutoDownloadPrompt,
             skipped_self_version: None,
             window_placement: None,
@@ -687,6 +697,7 @@ impl Default for AltairSettings {
             skipped_versions: Vec::new(),
             package_options: BTreeMap::new(),
             installer_hosts: BTreeMap::new(),
+            custom_github_repos: BTreeMap::new(),
         }
     }
 }
@@ -786,6 +797,85 @@ impl AltairSettings {
         Ok(toml::from_str(&raw)?)
     }
 
+    /// Parses & normalizes a GitHub `owner/repo` slug or GitHub URL (`https://github.com/owner/repo`).
+    pub fn parse_github_repo_slug(raw: &str) -> Option<String> {
+        let mut s = raw.trim();
+        if s.is_empty() {
+            return None;
+        }
+        for prefix in [
+            "https://github.com/",
+            "http://github.com/",
+            "github.com/",
+            "https://www.github.com/",
+            "http://www.github.com/",
+        ] {
+            if let Some(rest) = s
+                .get(..prefix.len())
+                .filter(|p| p.eq_ignore_ascii_case(prefix))
+                .map(|_| &s[prefix.len()..])
+            {
+                s = rest;
+                break;
+            }
+        }
+        let s = s.trim_start_matches('/').trim_end_matches('/');
+        let mut parts = s.split('/');
+        let owner = parts.next()?.trim();
+        let repo_raw = parts.next()?.trim();
+        let repo = repo_raw.strip_suffix(".git").unwrap_or(repo_raw);
+        let valid_seg = |seg: &str| {
+            !seg.is_empty()
+                && seg != "."
+                && seg != ".."
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        if !valid_seg(owner) || !valid_seg(repo) {
+            return None;
+        }
+        Some(format!("{owner}/{repo}"))
+    }
+
+    /// Returns custom GitHub `owner/repo` override linked for `package_id` (case-insensitive).
+    pub fn custom_github_repo_for(&self, package_id: &str) -> Option<&str> {
+        let needle = package_id.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return None;
+        }
+        self.custom_github_repos
+            .get(&needle)
+            .map(String::as_str)
+            .or_else(|| {
+                self.custom_github_repos
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(&needle))
+                    .map(|(_, v)| v.as_str())
+            })
+    }
+
+    /// Links or removes a custom GitHub `owner/repo` override for `package_id`.
+    pub fn set_custom_github_repo(
+        &mut self,
+        package_id: &str,
+        raw_repo: Option<&str>,
+    ) -> std::result::Result<Option<String>, &'static str> {
+        let key = package_id.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return Err("Invalid package identifier");
+        }
+        let Some(raw) = raw_repo.map(str::trim).filter(|s| !s.is_empty()) else {
+            self.custom_github_repos.remove(&key);
+            return Ok(None);
+        };
+        let normalized = Self::parse_github_repo_slug(raw).ok_or(
+            "Enter a valid GitHub repo like 'owner/repo' or 'https://github.com/owner/repo'",
+        )?;
+        self.custom_github_repos.insert(key, normalized.clone());
+        Ok(Some(normalized))
+    }
+
     /// Saves settings atomically via a temporary file rename.
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
@@ -793,8 +883,16 @@ impl AltairSettings {
         }
         let serialized = toml::to_string_pretty(self)?;
         let tmp_path = path.with_extension("toml.tmp");
-        fs::write(&tmp_path, serialized)?;
-        fs::rename(&tmp_path, path)?;
+        {
+            use std::io::Write;
+            let mut file = fs::File::create(&tmp_path)?;
+            file.write_all(serialized.as_bytes())?;
+            file.sync_all()?;
+        }
+        if let Err(err) = crate::audit::atomic_replace_file(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
         Ok(())
     }
 }

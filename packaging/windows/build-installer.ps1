@@ -22,8 +22,8 @@ try {
     $Tag = "v$Version"
 
     if (-not $SkipBuild) {
-        Write-Host "Building release binary (cargo build --release -p altair-app)..." -ForegroundColor Cyan
-        cargo build --release -p altair-app
+        Write-Host "Building release binary (cargo build --release --locked -p altair-app)..." -ForegroundColor Cyan
+        cargo build --release --locked -p altair-app
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 

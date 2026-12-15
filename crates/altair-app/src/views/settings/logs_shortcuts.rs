@@ -169,6 +169,39 @@ pub(super) fn render_logs_queue_tab(
                 .child(
                     h_flex()
                         .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(field_label(&state.t("settings-audit-retention-label"), cx))
+                        .children(
+                            [
+                                (0u16, "Manual (Keep)"),
+                                (3, "3 days"),
+                                (7, "7 days"),
+                                (15, "15 days"),
+                                (30, "30 days"),
+                            ]
+                            .into_iter()
+                            .map(|(days, lbl)| {
+                                let v = view.clone();
+                                filter_chip_with_hint(
+                                    &format!("audit-ret-{days}"),
+                                    lbl,
+                                    s.audit_log_retention_days == days,
+                                    None,
+                                    Some("Automatically prune persistent Activity Logs older than this many days (default: 15 days)"),
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.set_audit_log_retention_days(days, cx);
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
                         .flex_wrap()
                         .child(
                             Button::new("set-open-logs")
