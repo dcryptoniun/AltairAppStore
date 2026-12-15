@@ -25,11 +25,18 @@ pub(super) fn render_detail_options_panel(
     let effective_arch = cur_opts.arch.unwrap_or(state.settings.target_arch);
     let winget_id = app.sources.winget.as_deref();
     let (versions, loading_vers, version_prefix) = match effective_source {
-        PackageSourceKind::GitHub => (
-            state.github_versions.get(pid).cloned().unwrap_or_default(),
-            state.loading_github_versions.as_deref() == Some(pid),
-            "Latest Release",
-        ),
+        PackageSourceKind::GitHub => {
+            let gh_key = pid.trim().to_ascii_lowercase();
+            (
+                state
+                    .github_versions
+                    .get(&gh_key)
+                    .cloned()
+                    .unwrap_or_default(),
+                state.loading_github_versions.as_deref() == Some(gh_key.as_str()),
+                "Latest Release",
+            )
+        }
         PackageSourceKind::Winget => (
             winget_id
                 .and_then(|id| state.available_versions.get(id))

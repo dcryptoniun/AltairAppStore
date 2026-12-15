@@ -33,14 +33,27 @@ impl AltairApp {
         self.state.selected_install_version = None;
         if let Some(app) = self.state.resolve_catalog_app(slug) {
             if let Some(winget_id) = &app.sources.winget {
-                self.fetch_package_versions(winget_id, cx);
+                self.fetch_package_versions_for_slug(Some(&app.slug), winget_id, cx);
             }
-            if let Some(repo) = &app.sources.github_repo {
+            let effective_repo = app
+                .sources
+                .github_repo
+                .clone()
+                .or_else(|| self.state.discovered_github_repos.get(&app.slug).cloned())
+                .or_else(|| altair_pm::extract_github_owner_repo(&app.homepage));
+            if let Some(repo) = &effective_repo {
+                self.state
+                    .discovered_github_repos
+                    .entry(app.slug.clone())
+                    .or_insert_with(|| repo.clone());
                 self.fetch_release_notes_if_needed(&app.slug, repo, cx);
                 self.fetch_github_versions(repo, cx);
             }
-            if self.state.settings.auto_fetch_screenshots {
-                self.fetch_app_screenshots(&app, false, cx);
+            let want_shots = self.state.settings.auto_fetch_screenshots;
+            let need_readme = !self.state.readme_descriptions.contains_key(&app.slug)
+                && (effective_repo.is_some() || app.homepage.starts_with("http"));
+            if want_shots || need_readme {
+                self.fetch_app_media_overview(&app, false, want_shots, cx);
             }
         }
         self.navigate(Screen::AppDetail(slug.to_string()), cx);

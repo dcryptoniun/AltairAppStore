@@ -1,6 +1,6 @@
 use crate::process::{
     BoundedOutputTail, CREATE_NO_WINDOW, ChildJobGuard, MAX_CAPTURED_LOG_BYTES,
-    validate_package_identifier,
+    join_pipe_reader_with_grace, validate_package_identifier,
 };
 use crate::provider::{
     InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError,
@@ -8,9 +8,21 @@ use crate::provider::{
 use altair_core::{InstallScope, InstalledApp, PackageSourceKind, TargetArch};
 use anyhow::{Context, Result, anyhow};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
+
+/// Structured metadata parsed from `winget show --id ...` output.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WingetShowMetadata {
+    pub description: Option<String>,
+    pub short_description: Option<String>,
+    pub homepage: Option<String>,
+    pub publisher: Option<String>,
+    pub github_repo: Option<String>,
+    pub sha256: Option<String>,
+}
 
 /// A live search hit returned by `winget search`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,26 +361,31 @@ impl WingetProvider {
         let stdout = child.stdout.take().context("Missing stdout")?;
         let stderr = child.stderr.take().context("Missing stderr")?;
 
+        let out_state = Arc::new(Mutex::new((
+            Option::<String>::None,
+            Option::<String>::None,
+            BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2),
+        )));
+        let out_state_bg = Arc::clone(&out_state);
         let tx_out = tx.clone();
         let out_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
             let mut prev_sample: Option<(f32, std::time::Instant)> = None;
-            let mut failure_hint: Option<String> = None;
-            let mut installer_log: Option<String> = None;
-            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
             while let Ok(Some(chunk)) = read_cr_or_lf_chunk(&mut reader, &mut buf).await {
                 let lossy = String::from_utf8_lossy(chunk);
                 let clean = lossy.trim();
                 if clean.is_empty() || is_spinner_noise(clean) {
                     continue;
                 }
-                tail.push(clean.to_string());
-                if let Some(path) = extract_installer_log_path(clean) {
-                    installer_log = Some(path.to_string());
-                }
-                if is_winget_failure_line(clean) {
-                    failure_hint = Some(clean.to_string());
+                if let Ok(mut guard) = out_state_bg.lock() {
+                    guard.2.push(clean.to_string());
+                    if let Some(path) = extract_installer_log_path(clean) {
+                        guard.1 = Some(path.to_string());
+                    }
+                    if is_winget_failure_line(clean) {
+                        guard.0 = Some(clean.to_string());
+                    }
                 }
                 if let Some(status_label) = classify_winget_status(clean) {
                     let _ = tx_out
@@ -401,15 +418,17 @@ impl WingetProvider {
                 }
                 let _ = tx_out.send(ProgressEvent::LogLine(clean.to_string())).await;
             }
-            (failure_hint, installer_log, tail)
         });
 
+        let err_state = Arc::new(Mutex::new((
+            Option::<String>::None,
+            BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2),
+        )));
+        let err_state_bg = Arc::clone(&err_state);
         let tx_err = tx.clone();
         let err_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut buf = Vec::new();
-            let mut last_err: Option<String> = None;
-            let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES / 2);
             while let Ok(n) = reader.read_until(b'\n', &mut buf).await {
                 if n == 0 {
                     break;
@@ -417,23 +436,39 @@ impl WingetProvider {
                 let lossy = String::from_utf8_lossy(&buf);
                 let clean = lossy.trim();
                 if !clean.is_empty() {
-                    last_err = Some(clean.to_string());
-                    tail.push(clean.to_string());
+                    if let Ok(mut guard) = err_state_bg.lock() {
+                        guard.0 = Some(clean.to_string());
+                        guard.1.push(clean.to_string());
+                    }
                     let _ = tx_err
                         .send(ProgressEvent::LogLine(format!("[stderr] {clean}")))
                         .await;
                 }
                 buf.clear();
             }
-            (last_err, tail)
         });
 
         let status = child.wait().await?;
-        let (out_hint, installer_log, out_tail) = out_task
-            .await
+        join_pipe_reader_with_grace(out_task, 600).await;
+        join_pipe_reader_with_grace(err_task, 400).await;
+        let (out_hint, installer_log, out_tail) = out_state
+            .lock()
+            .map(|mut g| {
+                (
+                    g.0.take(),
+                    g.1.take(),
+                    std::mem::replace(&mut g.2, BoundedOutputTail::new(1024)),
+                )
+            })
             .unwrap_or_else(|_| (None, None, BoundedOutputTail::new(1024)));
-        let (err_hint, err_tail) = err_task
-            .await
+        let (err_hint, err_tail) = err_state
+            .lock()
+            .map(|mut g| {
+                (
+                    g.0.take(),
+                    std::mem::replace(&mut g.1, BoundedOutputTail::new(1024)),
+                )
+            })
             .unwrap_or_else(|_| (None, BoundedOutputTail::new(1024)));
 
         if !status.success() {
@@ -1410,6 +1445,104 @@ pub fn extract_url_host(raw_url: &str) -> Option<String> {
     Some(normalized)
 }
 
+/// Extracts `owner/repo` from any GitHub URL if present.
+pub fn extract_github_owner_repo(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    let idx = trimmed.to_ascii_lowercase().find("github.com/")?;
+    let rest = &trimmed[idx + "github.com/".len()..];
+    let mut segs = rest.split(['/', '?', '#']).filter(|s| !s.is_empty());
+    let owner = segs.next()?;
+    let repo = segs.next()?;
+    if matches!(
+        owner.to_ascii_lowercase().as_str(),
+        "orgs" | "topics" | "collections" | "features" | "sponsors" | "settings" | "explore"
+    ) {
+        return None;
+    }
+    let clean_repo = repo.strip_suffix(".git").unwrap_or(repo);
+    if owner.is_empty() || clean_repo.is_empty() {
+        return None;
+    }
+    Some(format!("{owner}/{clean_repo}"))
+}
+
+/// Parses structured description, homepage, publisher, GitHub repo, and SHA-256 from `winget show` output.
+pub fn parse_winget_show_metadata(show_output: &str) -> WingetShowMetadata {
+    let mut meta = WingetShowMetadata {
+        sha256: crate::github::parse_winget_installer_sha256(show_output),
+        ..Default::default()
+    };
+    let mut in_description_block = false;
+    let mut desc_lines: Vec<String> = Vec::new();
+    let mut candidate_github_urls: Vec<String> = Vec::new();
+
+    for raw_line in show_output.lines() {
+        let trimmed = raw_line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let is_indented = raw_line.starts_with("  ") || raw_line.starts_with('\t');
+
+        if in_description_block {
+            let starts_new_field = !is_indented
+                && trimmed.split_once(':').is_some_and(|(k, _)| {
+                    !k.is_empty()
+                        && k.len() <= 32
+                        && k.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
+                });
+            if !starts_new_field {
+                if !trimmed.is_empty() {
+                    desc_lines.push(trimmed.to_string());
+                } else if !desc_lines.is_empty() {
+                    desc_lines.push(String::new());
+                }
+                continue;
+            }
+            in_description_block = false;
+        }
+
+        if let Some((key_raw, val_raw)) = trimmed.split_once(':') {
+            let key = key_raw.trim().to_ascii_lowercase();
+            let val = val_raw.trim();
+            match key.as_str() {
+                "description" => {
+                    if !val.is_empty() {
+                        desc_lines.push(val.to_string());
+                    }
+                    in_description_block = true;
+                }
+                "short description" | "shortdescription" if !val.is_empty() => {
+                    meta.short_description = Some(val.to_string());
+                }
+                "publisher" if !val.is_empty() => {
+                    meta.publisher = Some(val.to_string());
+                }
+                "homepage" if extract_url_host(val).is_some() => {
+                    meta.homepage = Some(val.to_string());
+                    candidate_github_urls.push(val.to_string());
+                }
+                "package url" | "publisher url" | "publisher support url" | "release notes url"
+                    if extract_url_host(val).is_some() =>
+                {
+                    candidate_github_urls.push(val.to_string());
+                }
+                _ => {}
+            }
+        } else if lower.contains("github.com/") {
+            candidate_github_urls.push(trimmed.to_string());
+        }
+    }
+
+    if !desc_lines.is_empty() {
+        let joined = desc_lines.join("\n").trim().to_string();
+        if !joined.is_empty() {
+            meta.description = Some(joined);
+        }
+    }
+    meta.github_repo = candidate_github_urls
+        .into_iter()
+        .find_map(|u| extract_github_owner_repo(&u));
+    meta
+}
+
 /// Extracts `Installer Url:` from `winget show --id ...` output when present.
 pub fn parse_winget_installer_url(show_output: &str) -> Option<String> {
     for line in show_output.lines() {
@@ -1484,6 +1617,29 @@ mod tests {
             .as_deref(),
             Some("github.com")
         );
+    }
+
+    #[test]
+    fn parses_winget_show_metadata_description_and_github_repo() {
+        let sample = concat!(
+            "Found PowerToys [Microsoft.PowerToys]\n",
+            "Publisher: Microsoft Corporation\n",
+            "Description:\n",
+            "  Microsoft PowerToys is a set of utilities for power users to tune and\n",
+            "  streamline their Windows experience for greater productivity.\n",
+            "Homepage: https://github.com/microsoft/PowerToys\n",
+            "Installer SHA256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
+        );
+        let meta = parse_winget_show_metadata(sample);
+        assert!(
+            meta.description
+                .as_deref()
+                .unwrap()
+                .contains("Microsoft PowerToys is a set of utilities")
+        );
+        assert_eq!(meta.publisher.as_deref(), Some("Microsoft Corporation"));
+        assert_eq!(meta.github_repo.as_deref(), Some("microsoft/PowerToys"));
+        assert!(meta.sha256.is_some());
     }
 
     #[test]

@@ -8,7 +8,8 @@ use crate::components::{
     altair_logo, animate_enter, animate_fade, animate_pop_in, badge_pill, dev_build_badge,
 };
 use crate::media::{
-    cache_files_need_refresh, dir_size_bytes, extract_screenshot_urls, validate_image_bytes,
+    cache_files_need_refresh, dir_size_bytes, extract_html_description, extract_readme_summary,
+    extract_screenshot_urls, validate_image_bytes,
 };
 use crate::notifications::NotificationTarget;
 use crate::state::{

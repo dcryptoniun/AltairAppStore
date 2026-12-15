@@ -164,23 +164,31 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             }
         };
         let msi_log = Arc::new(Mutex::new(None));
-        let stdout_handle = child.stdout.take().map(|out| {
+        let (out_done_tx, out_done_rx) = std::sync::mpsc::channel();
+        let (err_done_tx, err_done_rx) = std::sync::mpsc::channel();
+        if let Some(out) = child.stdout.take() {
             let log_c = Arc::clone(&log_file);
             let msi_c = Arc::clone(&msi_log);
-            std::thread::spawn(move || stream_elevated_pipe(out, log_c, msi_c))
-        });
-        let stderr_handle = child.stderr.take().map(|err_p| {
+            std::thread::spawn(move || {
+                stream_elevated_pipe(out, log_c, msi_c);
+                let _ = out_done_tx.send(());
+            });
+        } else {
+            let _ = out_done_tx.send(());
+        }
+        if let Some(err_p) = child.stderr.take() {
             let log_c = Arc::clone(&log_file);
             let msi_c = Arc::clone(&msi_log);
-            std::thread::spawn(move || stream_elevated_pipe(err_p, log_c, msi_c))
-        });
+            std::thread::spawn(move || {
+                stream_elevated_pipe(err_p, log_c, msi_c);
+                let _ = err_done_tx.send(());
+            });
+        } else {
+            let _ = err_done_tx.send(());
+        }
         let status = child.wait();
-        if let Some(h) = stdout_handle {
-            let _ = h.join();
-        }
-        if let Some(h) = stderr_handle {
-            let _ = h.join();
-        }
+        let _ = out_done_rx.recv_timeout(std::time::Duration::from_millis(600));
+        let _ = err_done_rx.recv_timeout(std::time::Duration::from_millis(400));
         let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
         let captured_msi = msi_log.lock().ok().and_then(|g| g.clone());
         (code, captured_msi)

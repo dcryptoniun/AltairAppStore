@@ -137,13 +137,22 @@ impl AltairApp {
         .detach();
     }
 
-    pub fn fetch_package_versions(&mut self, pkg_id: &str, cx: &mut Context<Self>) {
+    pub fn fetch_package_versions_for_slug(
+        &mut self,
+        app_slug: Option<&str>,
+        pkg_id: &str,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.available_versions.contains_key(pkg_id)
             || self.state.loading_versions.as_deref() == Some(pkg_id)
         {
             return;
         }
         let id = pkg_id.to_string();
+        let slug_opt = app_slug.map(str::to_string);
+        if let Some(s) = &slug_opt {
+            self.state.loading_descriptions.insert(s.clone());
+        }
         self.state.loading_versions = Some(id.clone());
         let rt = self.state.runtime.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -151,25 +160,56 @@ impl AltairApp {
         rt.spawn(async move {
             let winget = WingetProvider::new();
             let res = winget.list_versions(&id_bg).await;
-            let show_sha = winget
+            let show_meta = winget
                 .fetch_show_info(&id_bg)
                 .await
                 .ok()
-                .and_then(|txt| altair_pm::parse_winget_installer_sha256(&txt));
-            let _ = tx.send((id_bg, res, show_sha));
+                .map(|txt| altair_pm::parse_winget_show_metadata(&txt));
+            let _ = tx.send((id_bg, slug_opt, res, show_meta));
         });
         cx.spawn(async move |this, cx| {
-            if let Ok((pkg, res, show_sha)) = rx.await {
+            if let Ok((pkg, slug_opt, res, show_meta)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.loading_versions = None;
+                    if let Some(s) = &slug_opt {
+                        app.state.loading_descriptions.remove(s);
+                    }
                     if let Ok(versions) = res {
                         app.state.available_versions.insert(pkg.clone(), versions);
                     }
-                    if let Some(digest) = show_sha {
-                        app.state
-                            .release_sha256
-                            .entry(pkg)
-                            .or_insert((digest, "WinGet manifest".to_string()));
+                    if let Some(meta) = show_meta {
+                        if let Some(digest) = meta.sha256 {
+                            app.state
+                                .release_sha256
+                                .entry(pkg.clone())
+                                .or_insert((digest, "WinGet manifest".to_string()));
+                        }
+                        if let Some(slug) = slug_opt {
+                            if let Some(desc) = meta.description.or(meta.short_description) {
+                                app.state
+                                    .fetched_descriptions
+                                    .entry(slug.clone())
+                                    .or_insert(desc);
+                            }
+                            if let Some(repo) = meta.github_repo {
+                                let newly_found =
+                                    !app.state.discovered_github_repos.contains_key(&slug);
+                                app.state
+                                    .discovered_github_repos
+                                    .entry(slug.clone())
+                                    .or_insert_with(|| repo.clone());
+                                if newly_found {
+                                    app.fetch_release_notes_if_needed(&slug, &repo, cx);
+                                    app.fetch_github_versions(&repo, cx);
+                                    if let Some(cat_app) = app.state.resolve_catalog_app(&slug) {
+                                        let want_shots = app.state.settings.auto_fetch_screenshots;
+                                        app.fetch_app_media_overview(
+                                            &cat_app, false, want_shots, cx,
+                                        );
+                                    }
+                                }
+                            }
+                        }
                     }
                     cx.notify();
                 });
@@ -378,49 +418,88 @@ impl AltairApp {
         .detach();
     }
 
-    /// Lazily fetches and caches app screenshots on demand when viewing App Detail.
+    /// Lazily fetches and caches app screenshots (and README/homepage descriptions) on demand.
     pub fn fetch_app_screenshots(
         &mut self,
         app: &CatalogApp,
         force_refresh: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.state.settings.auto_fetch_screenshots && !force_refresh {
+        self.fetch_app_media_overview(app, force_refresh, true, cx);
+    }
+
+    pub fn fetch_app_media_overview(
+        &mut self,
+        app: &CatalogApp,
+        force_refresh: bool,
+        fetch_images: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !fetch_images && !self.state.is_effective_online() {
+            return;
+        }
+        if fetch_images
+            && !self.state.settings.auto_fetch_screenshots
+            && !force_refresh
+            && self.state.readme_descriptions.contains_key(&app.slug)
+        {
             return;
         }
         if self.state.loading_screenshots.as_deref() == Some(&app.slug) {
             return;
         }
         const SCREENSHOT_MAX_AGE_SECS: u64 = 7 * 24 * 3600;
-        if !force_refresh
-            && let Some(existing) = self.state.cached_screenshots.get(&app.slug)
-            && !cache_files_need_refresh(existing, SCREENSHOT_MAX_AGE_SECS)
-        {
-            return;
-        }
-        let shots_root = self.state.paths.screenshots_cache_dir();
-        let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
-        if dir_size_bytes(&shots_root) >= max_bytes {
+        let shots_fresh = !force_refresh
+            && self
+                .state
+                .cached_screenshots
+                .get(&app.slug)
+                .is_some_and(|existing| {
+                    !cache_files_need_refresh(existing, SCREENSHOT_MAX_AGE_SECS)
+                });
+        let readme_fresh = !force_refresh && self.state.readme_descriptions.contains_key(&app.slug);
+        if (!fetch_images || shots_fresh) && readme_fresh {
             return;
         }
 
+        let shots_root = self.state.paths.screenshots_cache_dir();
+        let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
+        let allow_shot_write =
+            fetch_images && (!shots_fresh) && dir_size_bytes(&shots_root) < max_bytes;
+
         let slug = app.slug.clone();
-        self.state.loading_screenshots = Some(slug.clone());
+        if allow_shot_write {
+            self.state.loading_screenshots = Some(slug.clone());
+        }
+        self.state.loading_descriptions.insert(slug.clone());
         let seeded_urls = app.media.screenshots.clone();
         let homepage = app.homepage.clone();
-        let github_repo = app.sources.github_repo.clone();
+        let github_repo = app
+            .sources
+            .github_repo
+            .clone()
+            .or_else(|| self.state.discovered_github_repos.get(&app.slug).cloned())
+            .or_else(|| altair_pm::extract_github_owner_repo(&app.homepage));
+        let need_readme = !readme_fresh;
         let rt = self.state.runtime.clone();
         let http = self.state.http.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel::<(String, Vec<std::path::PathBuf>)>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<(
+            String,
+            Vec<std::path::PathBuf>,
+            Option<String>,
+            Option<String>,
+        )>();
 
         rt.spawn(async move {
             let mut urls: Vec<String> = seeded_urls
                 .into_iter()
                 .filter(|u| u.starts_with("http"))
                 .collect();
+            let mut readme_summary: Option<String> = None;
+            let mut fallback_desc: Option<String> = None;
 
-            if urls.is_empty()
-                && let Some(repo) = github_repo.as_deref()
+            if let Some(repo) = github_repo.as_deref()
+                && (need_readme || (allow_shot_write && urls.is_empty()))
             {
                 let api_url = format!("https://api.github.com/repos/{repo}/readme");
                 if let Ok(resp) = http
@@ -431,62 +510,81 @@ impl AltairApp {
                     && resp.status().is_success()
                     && let Ok(md) = resp.text().await
                 {
-                    let base = format!("https://raw.githubusercontent.com/{repo}/HEAD/");
-                    urls.extend(extract_screenshot_urls(Some(&base), &md));
+                    if need_readme {
+                        readme_summary = extract_readme_summary(&md);
+                    }
+                    if allow_shot_write && urls.is_empty() {
+                        let base = format!("https://raw.githubusercontent.com/{repo}/HEAD/");
+                        urls.extend(extract_screenshot_urls(Some(&base), &md));
+                    }
                 }
-                if urls.is_empty() {
+                if allow_shot_write && urls.is_empty() {
                     urls.push(format!("https://opengraph.githubassets.com/1/{repo}"));
                 }
             }
 
-            if urls.is_empty()
+            if (urls.is_empty() && allow_shot_write || (need_readme && readme_summary.is_none()))
                 && homepage.starts_with("http")
                 && let Ok(resp) = http.get(&homepage).send().await
                 && resp.status().is_success()
                 && let Ok(html) = resp.text().await
             {
-                urls.extend(extract_screenshot_urls(Some(&homepage), &html));
+                if allow_shot_write && urls.is_empty() {
+                    urls.extend(extract_screenshot_urls(Some(&homepage), &html));
+                }
+                if readme_summary.is_none() {
+                    fallback_desc = extract_html_description(&html);
+                }
             }
 
-            let app_dir = shots_root.join(&slug);
-            if force_refresh {
-                let _ = std::fs::remove_dir_all(&app_dir);
-            }
             let mut saved = Vec::new();
-            for url in urls.into_iter().take(6) {
-                if saved.len() >= 4 {
-                    break;
+            if allow_shot_write {
+                let app_dir = shots_root.join(&slug);
+                if force_refresh {
+                    let _ = std::fs::remove_dir_all(&app_dir);
                 }
-                let Ok(resp) = http.get(&url).send().await else {
-                    continue;
-                };
-                if !resp.status().is_success() {
-                    continue;
-                }
-                let Ok(bytes) = resp.bytes().await else {
-                    continue;
-                };
-                if let Some(ext) = validate_image_bytes(&bytes) {
-                    if std::fs::create_dir_all(&app_dir).is_err() {
+                for url in urls.into_iter().take(6) {
+                    if saved.len() >= 4 {
                         break;
                     }
-                    let dest = app_dir.join(format!("{}.{ext}", saved.len()));
-                    if std::fs::write(&dest, &bytes).is_ok() {
-                        saved.push(dest);
+                    let Ok(resp) = http.get(&url).send().await else {
+                        continue;
+                    };
+                    if !resp.status().is_success() {
+                        continue;
+                    }
+                    let Ok(bytes) = resp.bytes().await else {
+                        continue;
+                    };
+                    if let Some(ext) = validate_image_bytes(&bytes) {
+                        if std::fs::create_dir_all(&app_dir).is_err() {
+                            break;
+                        }
+                        let dest = app_dir.join(format!("{}.{ext}", saved.len()));
+                        if std::fs::write(&dest, &bytes).is_ok() {
+                            saved.push(dest);
+                        }
                     }
                 }
             }
-            let _ = tx.send((slug, saved));
+            let _ = tx.send((slug, saved, readme_summary, fallback_desc));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((slug, paths)) = rx.await {
+            if let Ok((slug, paths, readme_summary, fallback_desc)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     if app.state.loading_screenshots.as_deref() == Some(&slug) {
                         app.state.loading_screenshots = None;
                     }
+                    app.state.loading_descriptions.remove(&slug);
                     if !paths.is_empty() {
-                        app.state.cached_screenshots.insert(slug, paths);
+                        app.state.cached_screenshots.insert(slug.clone(), paths);
+                    }
+                    if let Some(summary) = readme_summary {
+                        app.state.readme_descriptions.insert(slug.clone(), summary);
+                    }
+                    if let Some(desc) = fallback_desc {
+                        app.state.fetched_descriptions.entry(slug).or_insert(desc);
                     }
                     cx.notify();
                 });

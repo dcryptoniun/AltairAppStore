@@ -2242,7 +2242,24 @@ impl AltairApp {
                         Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
                             done_rx = Some(drx);
                         }
-                        Err(_) => break,
+                        Err(_) => {
+                            let _ = this.update(cx, |app, cx| {
+                                app.cancel_flags.remove(&task_id);
+                                if let Some(t) =
+                                    app.state.queue.iter_mut().find(|q| q.id == task_id)
+                                    && t.status.is_active()
+                                {
+                                    t.finished_at = Some(Utc::now());
+                                    t.status = QueueTaskStatus::Failed;
+                                    t.error = Some(
+                                        "Background operation terminated unexpectedly.".to_string(),
+                                    );
+                                    t.speed_mbps = None;
+                                    cx.notify();
+                                }
+                            });
+                            break;
+                        }
                     }
                 }
                 cx.background_executor()
@@ -2900,7 +2917,10 @@ async fn run_exe_with_optional_elevation(
     }
 
     let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000);

@@ -43,8 +43,23 @@ impl BoundedOutputTail {
         self.lines.back().map(String::as_str)
     }
 
+    /// Returns all lines concatenated with newlines.
     pub fn join(&self) -> String {
         self.lines.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// Awaits a stdout/stderr streaming task briefly after the parent child exits so pipe
+/// buffers drain cleanly without hanging if a launched installer child keeps pipe handles open.
+pub(crate) async fn join_pipe_reader_with_grace(
+    mut handle: tokio::task::JoinHandle<()>,
+    grace_ms: u64,
+) {
+    if tokio::time::timeout(std::time::Duration::from_millis(grace_ms), &mut handle)
+        .await
+        .is_err()
+    {
+        handle.abort();
     }
 }
 
