@@ -453,9 +453,23 @@ fn diagnostic_summary_redacts_secrets_and_username() {
     assert!(redacted.contains("https://<redacted>@proxy.corp:8080/"));
 }
 
+fn bootstrap_isolated_state(label: &str) -> (std::path::PathBuf, AltairState) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "altair_state_test_{label}_{}_{nanos}",
+        std::process::id()
+    ));
+    let paths = AppPaths::from_root(&root).expect("isolated test paths");
+    let state = AltairState::bootstrap_with_paths(paths).expect("isolated bootstrap");
+    (root, state)
+}
+
 #[test]
 fn custom_github_link_and_altair_promote_from_unmanaged() {
-    let mut state = AltairState::bootstrap().expect("bootstrap");
+    let (root, mut state) = bootstrap_isolated_state("custom_gh");
     state.installed = vec![
         InstalledApp {
             id: "arp::altair app store".into(),
@@ -515,11 +529,12 @@ fn custom_github_link_and_altair_promote_from_unmanaged() {
         .unwrap();
     state.sync_installed_flags();
     assert_eq!(state.installed[1].source, PackageSourceKind::Unknown);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn sync_installed_flags_refreshes_browse_and_matches_msstore_entries() {
-    let mut state = AltairState::bootstrap().expect("bootstrap");
+    let (root, mut state) = bootstrap_isolated_state("msstore_browse");
     state.installed.clear();
     state.search_text.clear();
     state.settings.show_installed_on_browse = false;
@@ -561,6 +576,7 @@ fn sync_installed_flags_refreshes_browse_and_matches_msstore_entries() {
     assert!(state.find_installed_for_app(&vlc_app).is_some());
     assert!(!state.browse_results.iter().any(|a| a.slug == "vlc"));
     assert!(state.browse_results.iter().any(|a| a.slug == "blender"));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

@@ -17,7 +17,11 @@ pub use types::*;
 impl AltairState {
     /// Initializes persistent paths, settings, SQLite catalog, and Tokio runtime.
     pub fn bootstrap() -> anyhow::Result<Self> {
-        let paths = AppPaths::resolve()?;
+        Self::bootstrap_with_paths(AppPaths::resolve()?)
+    }
+
+    /// Initializes state using an explicit `AppPaths` root (used by tests to avoid shared AppData locks).
+    pub(crate) fn bootstrap_with_paths(paths: AppPaths) -> anyhow::Result<Self> {
         let outcome = AltairSettings::load_with_recovery(&paths.config_path());
         let settings = outcome.settings;
         let settings_recovery_warning = outcome.recovery_warning;
