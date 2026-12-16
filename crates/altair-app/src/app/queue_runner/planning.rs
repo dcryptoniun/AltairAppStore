@@ -91,6 +91,7 @@ impl AltairApp {
             .map(|a| {
                 let pkg_id = a.effective_package_id().to_string();
                 let pkg_lower = pkg_id.trim().to_ascii_lowercase();
+                let upd_src = a.effective_update_source();
                 let is_choco_msi = pkg_lower == "chocolatey.chocolatey";
                 let is_self_altair = a.is_altair_app();
                 let expects_uac = if is_self_altair {
@@ -100,8 +101,7 @@ impl AltairApp {
                 } else {
                     auto_elevate
                         && !is_elevated
-                        && a.likely_requires_admin()
-                        && !matches!(a.source, PackageSourceKind::Scoop)
+                        && altair_pm::source_requires_elevation(upd_src, &pkg_id, a.install_scope)
                 };
                 let host_change = self.state.installer_host_changes.get(&pkg_lower).cloned();
                 let is_running = !is_self_altair && self.state.is_installed_app_running(&a);
@@ -112,6 +112,12 @@ impl AltairApp {
                     ))
                 } else if is_choco_msi {
                     Some("WinGet marks Chocolatey.Chocolatey as UpgradeBehavior: deny — update via Settings → Dependencies (choco upgrade chocolatey) and Pin/Ignore here.".to_string())
+                } else if upd_src != a.source {
+                    Some(format!(
+                        "Installed via {} — updating via linked {} release fallback.",
+                        a.source.display_name(),
+                        upd_src.display_name()
+                    ))
                 } else {
                     None
                 };
@@ -120,6 +126,7 @@ impl AltairApp {
                     app_name: a.name.clone(),
                     package_id: pkg_id,
                     source: a.source,
+                    update_source: upd_src,
                     installed_version: if a.installed_version.is_empty() {
                         "?".to_string()
                     } else {
@@ -146,7 +153,7 @@ impl AltairApp {
         let mut include_altair = false;
         let mut items: Vec<PendingUpgradeItem> = Vec::new();
         for e in entries.into_iter().filter(|e| e.selected) {
-            if altair_core::is_altair_target(Some(e.source), &e.package_id) {
+            if altair_core::is_altair_target(Some(e.update_source), &e.package_id) {
                 include_altair = true;
                 continue;
             }
@@ -154,7 +161,7 @@ impl AltairApp {
                 app_slug: e.app_slug,
                 app_name: e.app_name,
                 package_id: e.package_id,
-                source: e.source,
+                source: e.update_source,
                 previous_version: (e.installed_version != "?").then_some(e.installed_version),
             });
         }
@@ -237,7 +244,7 @@ impl AltairApp {
                         app_slug: Some(app.slug.clone()),
                         app_name: app.name.clone(),
                         package_id: inst.effective_package_id().to_string(),
-                        source: inst.source,
+                        source: inst.effective_update_source(),
                         previous_version: (!inst.installed_version.is_empty())
                             .then_some(inst.installed_version),
                     });
@@ -493,12 +500,14 @@ impl AltairApp {
             let resolved = inst
                 .as_ref()
                 .map(|i| {
-                    if i.source == PackageSourceKind::Unknown
+                    let eff_src = i.effective_update_source();
+                    if (i.source == PackageSourceKind::Unknown
+                        || eff_src == PackageSourceKind::GitHub)
                         && let Some(repo) = self.state.custom_or_catalog_github_repo(i)
                     {
                         (PackageSourceKind::GitHub, repo)
                     } else {
-                        (i.source, i.effective_package_id().to_string())
+                        (eff_src, i.effective_package_id().to_string())
                     }
                 })
                 .or_else(|| {

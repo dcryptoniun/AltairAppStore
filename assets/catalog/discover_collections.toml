@@ -1,0 +1,134 @@
+schema_version = 1
+
+[[collections]]
+id = "essential-upgrades"
+order = 10
+max_items = 6
+icon = "sparkles"
+title = "Essential Windows Upgrades"
+subtitle = "Clean replacements for everyday Windows tasks"
+priority_slugs = [
+    "powertoys",
+    "everything",
+    "nanazip",
+    "vlc",
+    "localsend",
+    "sharex",
+    "bitwarden",
+    "obsidian",
+    "greenshot",
+    "flow-launcher",
+    "eartrumpet",
+    "notepadplusplus",
+]
+category_slugs = ["utilities", "media", "browsers"]
+required_badges = []
+backfill_from_curated = true
+
+[collections.i18n.de-DE]
+title = "Wichtige Windows-Upgrades"
+subtitle = "Saubere Alternativen für alltägliche Windows-Aufgaben"
+
+[collections.i18n.es-ES]
+title = "Mejoras esenciales para Windows"
+subtitle = "Reemplazos limpios para tareas diarias de Windows"
+
+[collections.i18n.fr-FR]
+title = "Améliorations Windows essentielles"
+subtitle = "Des remplaçants efficaces pour les tâches Windows du quotidien"
+
+[collections.i18n.hi-IN]
+title = "आवश्यक विंडोज़ अपग्रेड"
+subtitle = "दैनिक विंडोज़ कार्यों के लिए स्वच्छ और तेज़ विकल्प"
+
+[collections.i18n.ja-JP]
+title = "定番 Windows アップグレード"
+subtitle = "日常の Windows 作業を快適にする実用ツール"
+
+[collections.i18n.pt-BR]
+title = "Upgrades Essenciais para Windows"
+subtitle = "Substitutos limpos para tarefas diárias do Windows"
+
+[collections.i18n.zh-CN]
+title = "Windows 必备升级"
+subtitle = "日常 Windows 任务的清爽高效替代工具"
+
+[[collections]]
+id = "foss-picks"
+order = 20
+max_items = 6
+icon = "shield-check"
+title = "100% Open Source Picks"
+subtitle = "Auditable, community-maintained software"
+priority_slugs = []
+category_slugs = []
+required_badges = ["foss"]
+backfill_from_curated = true
+
+[collections.i18n.de-DE]
+title = "100 % Open-Source-Tipps"
+subtitle = "Prüfbare, von der Community gepflegte Software"
+
+[collections.i18n.es-ES]
+title = "Selección 100% Open Source"
+subtitle = "Software auditable mantenido por la comunidad"
+
+[collections.i18n.fr-FR]
+title = "Sélection 100 % Open Source"
+subtitle = "Logiciels auditables maintenus par la communauté"
+
+[collections.i18n.hi-IN]
+title = "100% ओपन सोर्स चयन"
+subtitle = "समुदाय द्वारा अनुरक्षित और पारदर्शी सॉफ़्टवेयर"
+
+[collections.i18n.ja-JP]
+title = "100% オープンソース厳選"
+subtitle = "監査可能でコミュニティが維持するソフトウェア"
+
+[collections.i18n.pt-BR]
+title = "Destaques 100% Open Source"
+subtitle = "Software auditável mantido pela comunidade"
+
+[collections.i18n.zh-CN]
+title = "100% 开源精选"
+subtitle = "可审计、由社区持续维护的开源软件"
+
+[[collections]]
+id = "ai-dev-workstation"
+order = 30
+max_items = 6
+icon = "terminal"
+title = "AI & Developer Workstation"
+subtitle = "Local LLMs, Rust editors, and CLI tools"
+priority_slugs = []
+category_slugs = ["ai", "developer"]
+required_badges = []
+backfill_from_curated = true
+
+[collections.i18n.de-DE]
+title = "KI- & Entwickler-Arbeitsplatz"
+subtitle = "Lokale LLMs, schnelle Editoren und CLI-Werkzeuge"
+
+[collections.i18n.es-ES]
+title = "Estación de IA y desarrollo"
+subtitle = "LLM locales, editores modernos y herramientas CLI"
+
+[collections.i18n.fr-FR]
+title = "Poste IA et développement"
+subtitle = "LLM locaux, éditeurs modernes et outils en ligne de commande"
+
+[collections.i18n.hi-IN]
+title = "AI और डेवलपर वर्कस्टेशन"
+subtitle = "लोकल LLM, तेज़ एडिटर और CLI टूल"
+
+[collections.i18n.ja-JP]
+title = "AI・開発ワークステーション"
+subtitle = "ローカル LLM、高速エディタ、CLI ツール"
+
+[collections.i18n.pt-BR]
+title = "Estação de IA e Desenvolvimento"
+subtitle = "LLMs locais, editores modernos e ferramentas CLI"
+
+[collections.i18n.zh-CN]
+title = "AI 与开发者工作站"
+subtitle = "本地大模型、现代编辑器与命令行工具"

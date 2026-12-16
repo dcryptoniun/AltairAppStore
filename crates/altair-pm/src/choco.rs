@@ -202,6 +202,7 @@ impl PackageProvider for ChocoProvider {
                     installed_version: ver.trim().to_string(),
                     available_version: None,
                     source: PackageSourceKind::Chocolatey,
+                    update_source: None,
                     winget_id: None,
                     catalog_slug: None,
                     install_location: None,
@@ -302,12 +303,20 @@ pub fn parse_choco_outdated_output(output: &str) -> Vec<PackageUpdateInfo> {
         let pinned = parts
             .get(3)
             .is_some_and(|p| p.trim().eq_ignore_ascii_case("true"));
-        if id.is_empty()
-            || current.is_empty()
-            || available.is_empty()
-            || pinned
-            || current == available
-        {
+        if id.is_empty() || altair_core::is_placeholder_version(available) || pinned {
+            continue;
+        }
+        let is_newer = altair_core::is_placeholder_version(current)
+            || match altair_core::compare_versions_clean(current, available) {
+                altair_core::VersionComparison::Newer => true,
+                altair_core::VersionComparison::Older | altair_core::VersionComparison::Equal => {
+                    false
+                }
+                altair_core::VersionComparison::Incomparable => {
+                    !altair_core::versions_match_clean(current, available)
+                }
+            };
+        if !is_newer {
             continue;
         }
         updates.push(PackageUpdateInfo {

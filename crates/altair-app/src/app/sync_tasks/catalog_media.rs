@@ -88,6 +88,7 @@ impl AltairApp {
                             app.state.settings.synced_catalog_version = Some(version.clone());
                             app.state.save_settings();
                             if let Ok(db) = db_reload.lock() {
+                                let tax = db.load_taxonomy().unwrap_or_default();
                                 if let Ok(apps) = db.query(&altair_core::CatalogQuery {
                                     limit: 500,
                                     ..Default::default()
@@ -97,9 +98,10 @@ impl AltairApp {
                                 if let Ok(packs) = db.starter_packs() {
                                     app.state.starter_packs = packs;
                                 }
-                                if let Ok(counts) = db.category_counts() {
+                                if let Ok(counts) = db.category_counts(&tax) {
                                     app.state.category_counts = counts;
                                 }
+                                app.state.taxonomy = tax;
                                 if let Ok(stats) = db.stats() {
                                     app.state.catalog_stats = stats;
                                 }

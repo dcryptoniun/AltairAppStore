@@ -20,7 +20,7 @@ cargo run --locked -p altair-app
 - **Crate Boundaries:**
   - `altair-core`: Pure domain structs, settings, `.toml` themes, `.toml` bundles (no GUI/WinGet subprocess dependencies).
   - `altair-catalog`: SQLite + FTS5 queries, `source2.msix` parsing, and catalog sync.
-  - `altair-pm`: Package manager backends (`WinGet`, `Scoop`, `Chocolatey`, `GitHub Releases`), Windows Registry ARP detection, and leftover cleanup scanning.
+  - `altair-pm`: Package manager backends (`WinGet`, `Scoop`, `Chocolatey`, `GitHub Releases`, opt-in global `npm` / `pipx` / `uv tool` / `.NET`), Windows Credential Manager token helpers, Registry ARP detection, and leftover cleanup scanning.
   - `altair-app`: GPUI + `gpui-kit` UI, state wiring, and theming.
 - **Formatting & Lints:** Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked` before opening a pull request. Commit `Cargo.lock` only when updating dependencies intentionally.
 
@@ -63,9 +63,8 @@ To propose a new curated application (recommended 1-PR path via [**dcryptoniun/a
 2. **Minimum Quality & Safety Bar:**
    - Must come from the **official publisher/upstream source** (no third-party repacks, bundleware/adware installers, or unmaintained/abandonware mirrors).
    - Provide an accurate `https://` homepage, clear summary (`12+` characters), valid category slug(s), and verified trust badges only (`foss`, `portable`, `verified`, `no-telemetry`, `self-updating`, `no-admin`).
-3. Add a file under `catalog/apps/<slug>.toml` in `dcryptoniun/altair-catalog` (or an `[[apps]]` block in `assets/catalog/curated.toml`) using one or more of the 16 valid category slugs:
-   - `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `customization`, `hardware`, `gaming`, `security`, `communication`, `ai`, `cloud`, `education`, `finance`, `foss-gems`
-4. Run `python3 scripts/build_catalog.py --check` (in `dcryptoniun/altair-catalog`) or `cargo test --workspace` (in `AltairAppStore`) to verify TOML schema, URL/identifier rules, and starter pack integrity.
+3. Add a file under `catalog/apps/<slug>.toml` in `dcryptoniun/altair-catalog` (or an `[[apps]]` block in `assets/catalog/curated.toml`) using any active category slug defined in `catalog/categories.toml` (for example `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `customization`, `hardware`, `gaming`, `security`, `communication`, `ai`, `cloud`, `education`, `finance`, `foss-gems`). Category, Discover collection, and Starter Pack metadata + translations live in `catalog/{categories,discover_collections,starter_packs}.toml`.
+4. Run `python3 scripts/build_catalog.py --check` (in `dcryptoniun/altair-catalog`) or `cargo test --workspace` (in `AltairAppStore`) to verify TOML schema, taxonomy/collection integrity, URL/identifier rules, and starter pack checks.
 
 ## Adding a Built-in Theme (`assets/themes/`)
 

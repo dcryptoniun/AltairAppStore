@@ -20,7 +20,7 @@ pub use winget_index::{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use altair_core::{CatalogQuery, Category};
+    use altair_core::CatalogQuery;
     use rusqlite::Connection;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
@@ -41,7 +41,7 @@ mod tests {
 
         let foss_dev = db
             .query(&CatalogQuery {
-                category: Some(Category::DeveloperTerminal),
+                category: Some("developer".into()),
                 foss_only: true,
                 ..Default::default()
             })
@@ -63,7 +63,7 @@ mod tests {
 
         let custom_apps = db
             .query(&CatalogQuery {
-                category: Some(Category::CustomizationTheming),
+                category: Some("customization".into()),
                 ..Default::default()
             })
             .unwrap();
@@ -72,6 +72,20 @@ mod tests {
                 .iter()
                 .any(|a| a.slug == "windhawk" || a.slug == "powertoys")
         );
+
+        let tax = db.load_taxonomy().unwrap();
+        assert_eq!(tax.categories.len(), 16);
+        let counts = db.category_counts(&tax).unwrap();
+        assert!(counts.get("developer").copied().unwrap_or(0) > 0);
+
+        db.set_meta(
+            "categories_json",
+            r#"[{"slug":"custom-remote","aliases":[],"icon":"wrench","order":1,"quick_discover":true,"display_name":"Remote Tools","short_name":"Remote","description":"","i18n":{}}]"#,
+        )
+        .unwrap();
+        let remote_tax = db.load_taxonomy().unwrap();
+        assert_eq!(remote_tax.categories.len(), 1);
+        assert_eq!(remote_tax.categories[0].slug, "custom-remote");
     }
 
     #[test]

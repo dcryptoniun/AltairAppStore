@@ -33,7 +33,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         .w_full()
         .when(state.scanning_inventory, |this| {
             this.child(loading_banner(
-                "Scanning WinGet, Scoop, Chocolatey, and Windows Registry...",
+                "Scanning WinGet, Scoop, Chocolatey, enabled dev tools, and Windows Registry...",
                 cx,
             ))
         })
@@ -139,7 +139,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     state.t("library-rescan")
                                 })
                                 .tooltip(
-                                    "Rescan Windows Registry, WinGet, Scoop, and Chocolatey (F5)",
+                                    "Rescan Windows Registry, WinGet, Scoop, Chocolatey, and enabled dev tools (F5)",
                                 )
                                 .on_click(move |_, _, cx| {
                                     v_rescan.update(cx, |app, cx| {
@@ -169,8 +169,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             cx,
                         ))
                         .child(lib_filter_chip(
-                            "Managed (WinGet/Scoop)",
-                            "Apps managed by WinGet, Scoop, or Chocolatey",
+                            "Managed",
+                            "Apps managed by WinGet, Scoop, Chocolatey, GitHub, or enabled global dev tools",
                             LibraryFilter::Managed,
                             state,
                             view.clone(),
@@ -716,9 +716,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     .and_then(|slug| state.icon_paths.get(slug))
                                     .map(|p| p.as_path());
                                 let is_running = state.is_installed_app_running(app);
-                                let linked_gh = (app.source == PackageSourceKind::Unknown)
-                                    .then(|| state.custom_or_catalog_github_repo(app))
-                                    .flatten();
+                                let linked_gh = state.custom_or_catalog_github_repo(app);
 
                                 let row_el = div()
                                     .id(SharedString::from(format!("lib-vrow-{row_idx}")))

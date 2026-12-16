@@ -336,6 +336,18 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                     "How does Clean Uninstall protect shared apps and user folders?",
                     "After uninstalling an app, Altair scans AppData and read-only ProgramData while cross-checking remaining installed software and running processes. NTFS junctions and symlinks are always refused, shared publisher directories default unchecked, and only your checked Safe folders are removed.",
                 ),
+                (
+                    "Why add a GitHub Token (PAT), how do I create one, and how is it stored?",
+                    "Unauthenticated GitHub API requests share a 60 requests/hour IP limit, which can rate-limit users tracking many GitHub repositories. Creating a Fine-Grained read-only PAT raises this quota to 5,000 requests/hour and skips redundant downloads using HTTP ETag caching.\n\nSteps to create one safely:\n1. In Settings → Updates & Packages (or github.com/settings/personal-access-tokens/new), open the GitHub Fine-Grained Token page.\n2. Give it a name (e.g. Altair) and pick an expiration.\n3. Under Repository access, select \"Public Repositories (read-only)\" — leave all Account and Write permissions disabled.\n4. Generate the token, paste it into GitHub API Authentication, and click Save Token. Altair stores it encrypted in Windows Credential Manager (never in plaintext config files).",
+                ),
+                (
+                    "How do Dual-Source updates (e.g. WinGet + GitHub) choose which updater runs?",
+                    "Altair tracks where an app was originally installed (Installed via WinGet/ARP) separately from where a newer release was found (Update via GitHub). Native package managers (WinGet, Scoop, Chocolatey) always take precedence when they already publish an update; GitHub Releases acts as a clean fallback—or takes priority only when you explicitly set GitHub as that app's Preferred Source in Install Options.",
+                ),
+                (
+                    "How do Global Developer Tools (npm, pipx, uv tool, .NET CLI) work?",
+                    "Developer CLI tool providers in Settings → Updates & Packages are opt-in and scan only global toolchains (`npm -g`, `pipx`, `uv tool`, `dotnet tool --global`). Altair never touches project-local node_modules, virtualenvs, or .config/dotnet-tools.json files. If a runtime is marked Not Installed, click Install right next to the toggle before enabling it.",
+                ),
             ];
 
             div()

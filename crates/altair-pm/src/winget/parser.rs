@@ -39,17 +39,28 @@ fn rows_to_installed_apps(rows: Vec<ParsedRow>) -> Vec<InstalledApp> {
         };
         let publisher = id.split('.').next().unwrap_or("").to_string();
 
+        let installed_version = if altair_core::is_placeholder_version(&row.version) {
+            String::new()
+        } else {
+            row.version.trim().to_string()
+        };
+        let available_version = (!altair_core::is_placeholder_version(&row.available))
+            .then(|| row.available.trim().to_string())
+            .filter(|avail| {
+                altair_core::is_placeholder_version(&installed_version)
+                    || (!altair_core::versions_match_clean(&installed_version, avail)
+                        && altair_core::compare_versions_clean(&installed_version, avail)
+                            != altair_core::VersionComparison::Older)
+            });
+
         apps.push(InstalledApp {
             id,
             name: row.name,
             publisher,
-            installed_version: row.version,
-            available_version: if row.available.is_empty() {
-                None
-            } else {
-                Some(row.available)
-            },
+            installed_version,
+            available_version: available_version.clone(),
             source,
+            update_source: available_version.as_ref().map(|_| source),
             winget_id,
             catalog_slug: None,
             install_location: None,
@@ -80,11 +91,23 @@ pub fn parse_winget_upgrade_table(output: &str) -> Vec<PackageUpdateInfo> {
 
 fn rows_to_updates(rows: Vec<ParsedRow>) -> Vec<PackageUpdateInfo> {
     rows.into_iter()
-        .filter(|r| !r.id.is_empty() && !r.available.is_empty())
+        .filter(|r| !r.id.is_empty() && !altair_core::is_placeholder_version(&r.available))
+        .filter(|r| {
+            if altair_core::is_placeholder_version(&r.version) {
+                return true;
+            }
+            !altair_core::versions_match_clean(&r.version, &r.available)
+                && altair_core::compare_versions_clean(&r.version, &r.available)
+                    != altair_core::VersionComparison::Older
+        })
         .map(|r| PackageUpdateInfo {
             package_id: r.id,
             name: r.name,
-            current_version: r.version,
+            current_version: if altair_core::is_placeholder_version(&r.version) {
+                String::new()
+            } else {
+                r.version
+            },
             available_version: r.available,
             source: PackageSourceKind::Winget,
         })

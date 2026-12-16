@@ -252,12 +252,12 @@ impl AltairApp {
                         if auto_install {
                             app.install_bundle_apps(&bundle, false, win, cx);
                         } else {
+                            let total = bundle.apps.len() + bundle.dev_tools.len();
                             app.push_toast(
                                 None,
                                 format!(
-                                    "Imported '{}' ({} apps) — ready to install in one click.",
-                                    bundle.meta.name,
-                                    bundle.apps.len()
+                                    "Imported '{}' ({total} packages) — ready to install in one click.",
+                                    bundle.meta.name
                                 ),
                                 Some(ToastLevel::Success),
                                 cx,
@@ -290,7 +290,7 @@ impl AltairApp {
         cx: &mut Context<Self>,
     ) {
         let mut items = Vec::new();
-        for entry in &bundle.apps {
+        for entry in bundle.all_entries() {
             let already_installed = self.state.installed.iter().any(|i| {
                 i.effective_package_id()
                     .eq_ignore_ascii_case(&entry.package_id)
@@ -363,11 +363,12 @@ impl AltairApp {
             match bundle.save_to_file(&path) {
                 Ok(()) => {
                     let path_str = path.display().to_string();
+                    let total = bundle.apps.len() + bundle.dev_tools.len();
                     let _ = this.update_in(window, |app, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(path_str.clone()));
                         app.push_toast(
                             None,
-                            format!("Exported {} apps to {path_str}", bundle.apps.len()),
+                            format!("Exported {total} packages to {path_str}"),
                             Some(ToastLevel::Success),
                             cx,
                         );

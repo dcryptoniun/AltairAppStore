@@ -239,6 +239,111 @@ impl Drop for ChildJobGuard {
     }
 }
 
+#[cfg(not(windows))]
+impl Drop for ChildJobGuard {
+    fn drop(&mut self) {}
+}
+
+/// Runs a package-manager command with `ChildJobGuard`, `CREATE_NO_WINDOW`, bounded stdout/stderr
+/// log retention, ANSI stripping, and streaming `ProgressEvent::LogLine` emission.
+pub async fn run_streaming_provider_command(
+    program: &std::path::Path,
+    args: &[String],
+    fresh_path: Option<&str>,
+    log_prefix: &str,
+    tx: &tokio::sync::mpsc::Sender<crate::provider::ProgressEvent>,
+    timeout: std::time::Duration,
+) -> Result<(std::process::ExitStatus, BoundedOutputTail)> {
+    use anyhow::Context as _;
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(p) = fresh_path
+        && !p.trim().is_empty()
+    {
+        cmd.env("PATH", p);
+    }
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("Failed to spawn {}", program.display()))?;
+    let _job = ChildJobGuard::attach(&child);
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+    let out_task = stdout.map(|s| {
+        let ltx = line_tx.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(s).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let _ = ltx.send(line);
+            }
+        })
+    });
+    let err_task = stderr.map(|s| {
+        let ltx = line_tx.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(s).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let _ = ltx.send(line);
+            }
+        })
+    });
+    drop(line_tx);
+
+    let mut tail = BoundedOutputTail::new(MAX_CAPTURED_LOG_BYTES);
+    let collect_fut = async {
+        while let Some(raw_line) = line_rx.recv().await {
+            let clean = strip_ansi_escapes(&raw_line).trim().to_string();
+            if !clean.is_empty() {
+                let _ = tx
+                    .send(crate::provider::ProgressEvent::LogLine(format!(
+                        "[{log_prefix}] {clean}"
+                    )))
+                    .await;
+                tail.push(clean);
+            }
+        }
+        child.wait().await
+    };
+
+    let status = match tokio::time::timeout(timeout, collect_fut).await {
+        Ok(res) => res.with_context(|| format!("Failed waiting for {}", program.display()))?,
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err(ProviderError::CommandFailed {
+                program: program.to_string_lossy().into_owned(),
+                code: None,
+                summary: format!(
+                    "{log_prefix} command timed out after {}s",
+                    timeout.as_secs()
+                ),
+                detail: tail.join(),
+            }
+            .into());
+        }
+    };
+
+    if let Some(h) = out_task {
+        join_pipe_reader_with_grace(h, 500).await;
+    }
+    if let Some(h) = err_task {
+        join_pipe_reader_with_grace(h, 500).await;
+    }
+
+    Ok((status, tail))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

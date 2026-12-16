@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -228,6 +228,40 @@ pub fn render_startup_section(
                             }),
                     )
                 }),
+        )
+        .child(
+            h_flex()
+                .gap_2p5()
+                .items_start()
+                .px_3p5()
+                .py_2p5()
+                .rounded(px(10.0))
+                .bg(cx.theme().warning.opacity(0.08))
+                .border_1()
+                .border_color(cx.theme().warning.opacity(0.32))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .small()
+                        .text_color(cx.theme().warning),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Startup Safety & Windows Protection Guide"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("• Protected OS & Store tasks (\\Microsoft\\Windows\\* & MSIX StartupTask) are sandbox-protected or Windows-managed; core OS sign-in tasks remain read-only for stability. • All Users (HKLM / System Scheduled Tasks) prompt UAC Administrator permission when toggled or removed. • Missing Target marks orphaned autostart entries whose executable was uninstalled or moved — Altair moves deleted entries safely to Recycle Bin / backup history before removal."),
+                        ),
+                ),
         )
         .when(!state.selected_startup_ids.is_empty(), |this| {
             let count = state.selected_startup_ids.len();

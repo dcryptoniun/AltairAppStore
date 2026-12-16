@@ -1,19 +1,146 @@
 use crate::provider::ProgressEvent;
 use crate::self_update::validate_release_asset_url;
+use altair_core::{VersionComparison, compare_versions_clean, normalize_version_clean};
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const GITHUB_API_TIMEOUT: Duration = Duration::from_secs(15);
 const GITHUB_ASSET_META_TIMEOUT: Duration = Duration::from_secs(20);
 const GITHUB_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+const GITHUB_CACHE_TTL: Duration = Duration::from_secs(300);
+const GITHUB_CACHE_MAX_ENTRIES: usize = 512;
 const MAX_CHECKSUM_BYTES: usize = 512 * 1024;
 const MAX_API_JSON_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RELEASE_ASSET_BYTES: u64 = 250 * 1024 * 1024;
+
+/// Configuration for GitHub REST API requests (injectable base URL for offline tests + optional PAT).
+#[derive(Debug, Clone)]
+pub struct GitHubClientConfig {
+    pub api_base_url: String,
+    pub token: Option<String>,
+    pub bypass_cache: bool,
+}
+
+impl Default for GitHubClientConfig {
+    fn default() -> Self {
+        Self {
+            api_base_url: "https://api.github.com".to_string(),
+            token: None,
+            bypass_cache: false,
+        }
+    }
+}
+
+impl GitHubClientConfig {
+    /// Builds a config targeting `https://api.github.com` and loading any saved Credential Manager PAT.
+    pub fn from_saved_credentials() -> Self {
+        Self {
+            api_base_url: "https://api.github.com".to_string(),
+            token: crate::secrets::load_github_token(),
+            bypass_cache: false,
+        }
+    }
+
+    pub fn with_bypass_cache(mut self, bypass: bool) -> Self {
+        self.bypass_cache = bypass;
+        self
+    }
+
+    fn base(&self) -> &str {
+        self.api_base_url.trim_end_matches('/')
+    }
+}
+
+/// Snapshot of the latest observed GitHub REST API rate-limit headers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitHubRateLimitStatus {
+    pub limit: Option<u32>,
+    pub remaining: Option<u32>,
+    pub reset_hint: Option<String>,
+    pub authenticated: bool,
+}
+
+#[derive(Debug, Clone)]
+struct CachedReleaseEntry {
+    etag: Option<String>,
+    cached_at: Instant,
+    release: GitHubReleaseInfo,
+}
+
+static RELEASE_CACHE: OnceLock<Mutex<HashMap<String, CachedReleaseEntry>>> = OnceLock::new();
+static RATE_LIMIT_STATE: OnceLock<Mutex<GitHubRateLimitStatus>> = OnceLock::new();
+
+fn release_cache() -> &'static Mutex<HashMap<String, CachedReleaseEntry>> {
+    RELEASE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn rate_limit_store() -> &'static Mutex<GitHubRateLimitStatus> {
+    RATE_LIMIT_STATE.get_or_init(|| Mutex::new(GitHubRateLimitStatus::default()))
+}
+
+/// Clears the in-memory ETag/TTL cache for GitHub release metadata.
+pub fn clear_github_release_cache() {
+    if let Ok(mut map) = release_cache().lock() {
+        map.clear();
+    }
+}
+
+/// Returns the most recently observed GitHub API rate-limit status.
+pub fn last_github_rate_limit_status() -> GitHubRateLimitStatus {
+    rate_limit_store()
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+fn record_rate_limit_headers(headers: &reqwest::header::HeaderMap, authenticated: bool) {
+    let limit = headers
+        .get("x-ratelimit-limit")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u32>().ok());
+    let remaining = headers
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u32>().ok());
+    let reset_hint = rate_limit_hint(headers);
+    if (limit.is_some() || remaining.is_some() || reset_hint.is_some())
+        && let Ok(mut guard) = rate_limit_store().lock()
+    {
+        guard.limit = limit.or(guard.limit);
+        guard.remaining = remaining.or(guard.remaining);
+        guard.reset_hint = reset_hint.or_else(|| guard.reset_hint.clone());
+        guard.authenticated = authenticated;
+    }
+}
+
+fn apply_github_headers(
+    req: reqwest::RequestBuilder,
+    config: &GitHubClientConfig,
+) -> reqwest::RequestBuilder {
+    let mut b = req
+        .timeout(GITHUB_API_TIMEOUT)
+        .header(
+            "User-Agent",
+            concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
+        )
+        .header("Accept", "application/vnd.github+json");
+    if let Some(tok) = config
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        b = b.header("Authorization", format!("Bearer {tok}"));
+    }
+    b
+}
 
 /// Latest release information fetched from GitHub Releases API for an app's "What's New" tab.
 #[derive(Debug, Clone, Deserialize)]
@@ -261,28 +388,36 @@ pub async fn search_github_repositories(
     client: &reqwest::Client,
     query: &str,
 ) -> Result<Vec<GitHubRepoSearchHit>> {
+    search_github_repositories_with_config(
+        client,
+        query,
+        &GitHubClientConfig::from_saved_credentials(),
+    )
+    .await
+}
+
+/// Configurable variant of [`search_github_repositories`] supporting optional PAT and mocked base URLs.
+pub async fn search_github_repositories_with_config(
+    client: &reqwest::Client,
+    query: &str,
+    config: &GitHubClientConfig,
+) -> Result<Vec<GitHubRepoSearchHit>> {
     let trimmed = query.trim();
     if trimmed.len() < 2 {
         return Ok(Vec::new());
     }
-    let mut url = reqwest::Url::parse("https://api.github.com/search/repositories")?;
+    let mut url = reqwest::Url::parse(&format!("{}/search/repositories", config.base()))?;
     url.query_pairs_mut()
         .append_pair("q", &format!("{trimmed} in:name,description"))
         .append_pair("sort", "stars")
         .append_pair("order", "desc")
         .append_pair("per_page", "15");
 
-    let resp = client
-        .get(url)
-        .timeout(GITHUB_API_TIMEOUT)
-        .header(
-            "User-Agent",
-            concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
-        )
-        .header("Accept", "application/vnd.github+json")
+    let resp = apply_github_headers(client.get(url), config)
         .send()
         .await
         .context("GitHub repository search request failed")?;
+    record_rate_limit_headers(resp.headers(), config.token.is_some());
 
     let status = resp.status();
     if matches!(
@@ -321,21 +456,34 @@ pub async fn fetch_github_releases(
     repo: &str,
     per_page: usize,
 ) -> Result<Vec<GitHubReleaseInfo>> {
+    fetch_github_releases_with_config(
+        client,
+        repo,
+        per_page,
+        &GitHubClientConfig::from_saved_credentials(),
+    )
+    .await
+}
+
+/// Configurable variant of [`fetch_github_releases`].
+pub async fn fetch_github_releases_with_config(
+    client: &reqwest::Client,
+    repo: &str,
+    per_page: usize,
+    config: &GitHubClientConfig,
+) -> Result<Vec<GitHubReleaseInfo>> {
     let clean_repo = altair_core::AltairSettings::parse_github_repo_slug(repo)
         .ok_or_else(|| anyhow!("Invalid GitHub repository slug: {repo}"))?;
     let count = per_page.clamp(1, 30);
-    let url = format!("https://api.github.com/repos/{clean_repo}/releases?per_page={count}");
-    let resp = client
-        .get(&url)
-        .timeout(GITHUB_API_TIMEOUT)
-        .header(
-            "User-Agent",
-            concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
-        )
-        .header("Accept", "application/vnd.github+json")
+    let url = format!(
+        "{}/repos/{clean_repo}/releases?per_page={count}",
+        config.base()
+    );
+    let resp = apply_github_headers(client.get(&url), config)
         .send()
         .await
         .context("Failed to reach GitHub Releases API")?;
+    record_rate_limit_headers(resp.headers(), config.token.is_some());
 
     if matches!(
         resp.status(),
@@ -356,25 +504,38 @@ pub async fn fetch_release_by_tag(
     repo: &str,
     tag_or_version: &str,
 ) -> Result<GitHubReleaseInfo> {
+    fetch_release_by_tag_with_config(
+        client,
+        repo,
+        tag_or_version,
+        &GitHubClientConfig::from_saved_credentials(),
+    )
+    .await
+}
+
+/// Configurable variant of [`fetch_release_by_tag`].
+pub async fn fetch_release_by_tag_with_config(
+    client: &reqwest::Client,
+    repo: &str,
+    tag_or_version: &str,
+    config: &GitHubClientConfig,
+) -> Result<GitHubReleaseInfo> {
     let clean_repo = altair_core::AltairSettings::parse_github_repo_slug(repo)
         .ok_or_else(|| anyhow!("Invalid GitHub repository slug: {repo}"))?;
     let wanted = tag_or_version.trim();
     if wanted.is_empty() {
-        return fetch_latest_release(client, &clean_repo).await;
+        return fetch_latest_release_with_config(client, &clean_repo, config).await;
     }
 
-    let direct_url = format!("https://api.github.com/repos/{clean_repo}/releases/tags/{wanted}");
-    let resp = client
-        .get(&direct_url)
-        .timeout(GITHUB_API_TIMEOUT)
-        .header(
-            "User-Agent",
-            concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
-        )
-        .header("Accept", "application/vnd.github+json")
+    let direct_url = format!(
+        "{}/repos/{clean_repo}/releases/tags/{wanted}",
+        config.base()
+    );
+    let resp = apply_github_headers(client.get(&direct_url), config)
         .send()
         .await
         .context("Failed to reach GitHub Releases API")?;
+    record_rate_limit_headers(resp.headers(), config.token.is_some());
 
     if matches!(
         resp.status(),
@@ -392,7 +553,7 @@ pub async fn fetch_release_by_tag(
     }
 
     let wanted_norm = normalize_version_display(wanted);
-    let releases = fetch_github_releases(client, &clean_repo, 20).await?;
+    let releases = fetch_github_releases_with_config(client, &clean_repo, 20, config).await?;
     releases
         .into_iter()
         .find(|r| {
@@ -403,26 +564,28 @@ pub async fn fetch_release_by_tag(
 }
 
 /// Fetches the latest GitHub release notes and Windows installer assets for `owner/repo`.
-/// Falls back cleanly to `/releases?per_page=10` if `/releases/latest` is 404 (pre-release-only
-/// repos) or lacks a compatible Windows asset.
 pub async fn fetch_latest_release(
     client: &reqwest::Client,
     repo: &str,
 ) -> Result<GitHubReleaseInfo> {
+    fetch_latest_release_with_config(client, repo, &GitHubClientConfig::from_saved_credentials())
+        .await
+}
+
+/// Configurable variant of [`fetch_latest_release`].
+pub async fn fetch_latest_release_with_config(
+    client: &reqwest::Client,
+    repo: &str,
+    config: &GitHubClientConfig,
+) -> Result<GitHubReleaseInfo> {
     let clean_repo = altair_core::AltairSettings::parse_github_repo_slug(repo)
         .ok_or_else(|| anyhow!("Invalid GitHub repository slug: {repo}"))?;
-    let url = format!("https://api.github.com/repos/{clean_repo}/releases/latest");
-    let resp = client
-        .get(&url)
-        .timeout(GITHUB_API_TIMEOUT)
-        .header(
-            "User-Agent",
-            concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
-        )
-        .header("Accept", "application/vnd.github+json")
+    let url = format!("{}/repos/{clean_repo}/releases/latest", config.base());
+    let resp = apply_github_headers(client.get(&url), config)
         .send()
         .await
         .context("Failed to reach GitHub Releases API")?;
+    record_rate_limit_headers(resp.headers(), config.token.is_some());
 
     if matches!(
         resp.status(),
@@ -444,7 +607,7 @@ pub async fn fetch_latest_release(
         Some(info)
     };
 
-    if let Ok(releases) = fetch_github_releases(client, &clean_repo, 10).await {
+    if let Ok(releases) = fetch_github_releases_with_config(client, &clean_repo, 10, config).await {
         if let Some(stable_win) = releases
             .iter()
             .find(|r| !r.prerelease && pick_windows_asset(r).is_some())
@@ -471,28 +634,71 @@ pub async fn fetch_latest_release(
 }
 
 /// Checks a linked GitHub repository against `installed_version`, diagnosing every failure or
-/// partial state (`RepoNotFound`, `NoReleasesPublished`, `PrereleaseOnly`, `RateLimited`,
-/// `NoCompatibleWindowsAsset`, `UnknownInstalledVersion`, `UpToDate`, `UpdateAvailable`).
+/// partial state using saved credentials + conditional `ETag`/TTL caching.
 pub async fn check_github_repo_update(
     client: &reqwest::Client,
     repo: &str,
     installed_version: &str,
 ) -> Result<GitHubCheckOutcome> {
+    check_github_repo_update_with_config(
+        client,
+        repo,
+        installed_version,
+        &GitHubClientConfig::from_saved_credentials(),
+    )
+    .await
+}
+
+/// Configurable variant of [`check_github_repo_update`] with `ETag`/`If-None-Match` caching,
+/// injectable base URL for offline tests, and optional GitHub PAT authentication.
+pub async fn check_github_repo_update_with_config(
+    client: &reqwest::Client,
+    repo: &str,
+    installed_version: &str,
+    config: &GitHubClientConfig,
+) -> Result<GitHubCheckOutcome> {
     let clean_repo = altair_core::AltairSettings::parse_github_repo_slug(repo)
         .ok_or_else(|| anyhow!("Invalid GitHub repository slug: {repo}"))?;
+    let cache_key = format!("{}|{}", config.base(), clean_repo.to_ascii_lowercase());
 
-    let latest_url = format!("https://api.github.com/repos/{clean_repo}/releases/latest");
-    let resp = client
-        .get(&latest_url)
-        .timeout(GITHUB_API_TIMEOUT)
-        .header(
-            "User-Agent",
-            concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
-        )
-        .header("Accept", "application/vnd.github+json")
+    let cached_entry = if !config.bypass_cache {
+        release_cache()
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&cache_key).cloned())
+    } else {
+        None
+    };
+
+    if let Some(entry) = &cached_entry
+        && entry.cached_at.elapsed() < GITHUB_CACHE_TTL
+    {
+        return evaluate_release_against_installed(client, &entry.release, installed_version).await;
+    }
+
+    let latest_url = format!("{}/repos/{clean_repo}/releases/latest", config.base());
+    let mut req = apply_github_headers(client.get(&latest_url), config);
+    if let Some(entry) = &cached_entry
+        && let Some(etag) = entry.etag.as_deref()
+    {
+        req = req.header("If-None-Match", etag);
+    }
+
+    let resp = req
         .send()
         .await
         .context("Failed to contact GitHub Releases API")?;
+    record_rate_limit_headers(resp.headers(), config.token.is_some());
+
+    if resp.status() == reqwest::StatusCode::NOT_MODIFIED
+        && let Some(mut entry) = cached_entry
+    {
+        entry.cached_at = Instant::now();
+        if let Ok(mut map) = release_cache().lock() {
+            map.insert(cache_key, entry.clone());
+        }
+        return evaluate_release_against_installed(client, &entry.release, installed_version).await;
+    }
 
     if matches!(
         resp.status(),
@@ -504,60 +710,83 @@ pub async fn check_github_repo_update(
     }
 
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
-        // Distinguish between nonexistent/private repo vs repo with zero stable releases (or only prereleases).
-        let repo_check = client
-            .get(format!("https://api.github.com/repos/{clean_repo}"))
-            .timeout(GITHUB_API_TIMEOUT)
-            .header(
-                "User-Agent",
-                concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
-            )
-            .header("Accept", "application/vnd.github+json")
-            .send()
-            .await;
-        if let Ok(r) = repo_check
-            && r.status() == reqwest::StatusCode::NOT_FOUND
-        {
-            return Ok(GitHubCheckOutcome::RepoNotFound);
+        let repo_check = apply_github_headers(
+            client.get(format!("{}/repos/{clean_repo}", config.base())),
+            config,
+        )
+        .send()
+        .await;
+        if let Ok(r) = repo_check {
+            record_rate_limit_headers(r.headers(), config.token.is_some());
+            if r.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(GitHubCheckOutcome::RepoNotFound);
+            }
         }
 
-        let list_resp = client
-            .get(format!(
-                "https://api.github.com/repos/{clean_repo}/releases?per_page=3"
-            ))
-            .timeout(GITHUB_API_TIMEOUT)
-            .header(
-                "User-Agent",
-                concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")),
-            )
-            .header("Accept", "application/vnd.github+json")
-            .send()
-            .await;
-        if let Ok(lr) = list_resp
-            && lr.status().is_success()
-            && let Ok(bytes) = read_bounded_bytes(lr, MAX_API_JSON_BYTES).await
-            && let Ok(releases) = serde_json::from_slice::<Vec<GitHubReleaseInfo>>(&bytes)
-            && let Some(first) = releases.into_iter().find(|r| !r.draft)
-        {
-            return Ok(GitHubCheckOutcome::PrereleaseOnly {
-                latest_tag: first.tag_name.clone(),
-                release: first,
-            });
+        let list_resp = apply_github_headers(
+            client.get(format!(
+                "{}/repos/{clean_repo}/releases?per_page=3",
+                config.base()
+            )),
+            config,
+        )
+        .send()
+        .await;
+        if let Ok(lr) = list_resp {
+            record_rate_limit_headers(lr.headers(), config.token.is_some());
+            if lr.status().is_success()
+                && let Ok(bytes) = read_bounded_bytes(lr, MAX_API_JSON_BYTES).await
+                && let Ok(releases) = serde_json::from_slice::<Vec<GitHubReleaseInfo>>(&bytes)
+                && let Some(first) = releases.into_iter().find(|r| !r.draft)
+            {
+                return Ok(GitHubCheckOutcome::PrereleaseOnly {
+                    latest_tag: first.tag_name.clone(),
+                    release: first,
+                });
+            }
         }
         return Ok(GitHubCheckOutcome::NoReleasesPublished);
     }
 
+    let etag = resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let ok_resp = resp.error_for_status()?;
     let bytes = read_bounded_bytes(ok_resp, MAX_API_JSON_BYTES).await?;
     let release: GitHubReleaseInfo = serde_json::from_slice(&bytes)?;
+
+    if let Ok(mut map) = release_cache().lock() {
+        if map.len() >= GITHUB_CACHE_MAX_ENTRIES {
+            map.clear();
+        }
+        map.insert(
+            cache_key,
+            CachedReleaseEntry {
+                etag,
+                cached_at: Instant::now(),
+                release: release.clone(),
+            },
+        );
+    }
+
+    evaluate_release_against_installed(client, &release, installed_version).await
+}
+
+async fn evaluate_release_against_installed(
+    client: &reqwest::Client,
+    release: &GitHubReleaseInfo,
+    installed_version: &str,
+) -> Result<GitHubCheckOutcome> {
     let latest_version = normalize_version_display(&release.tag_name);
-    let asset = pick_windows_asset(&release).cloned();
+    let asset = pick_windows_asset(release).cloned();
 
     let clean_installed = installed_version.trim();
     if clean_installed.is_empty() {
         return Ok(GitHubCheckOutcome::UnknownInstalledVersion {
             latest_version,
-            release,
+            release: release.clone(),
             asset,
         });
     }
@@ -566,17 +795,17 @@ pub async fn check_github_repo_update(
         if asset.is_none() {
             return Ok(GitHubCheckOutcome::NoCompatibleWindowsAsset {
                 latest_version,
-                release,
+                release: release.clone(),
             });
         }
         let sha256 = if let Some(a) = &asset {
-            resolve_release_asset_sha256(client, &release, a).await
+            resolve_release_asset_sha256(client, release, a).await
         } else {
             None
         };
         return Ok(GitHubCheckOutcome::UpdateAvailable {
             latest_version,
-            release,
+            release: release.clone(),
             asset,
             sha256,
         });
@@ -585,46 +814,18 @@ pub async fn check_github_repo_update(
     Ok(GitHubCheckOutcome::UpToDate {
         current_version: normalize_version_display(clean_installed),
         latest_version,
-        release,
+        release: release.clone(),
     })
 }
 
 fn normalize_version_display(raw: &str) -> String {
-    raw.trim()
-        .trim_start_matches(['v', 'V', 'r', 'R'])
-        .trim_start_matches('-')
-        .to_string()
+    normalize_version_clean(raw)
 }
 
-fn numeric_version_parts(raw: &str) -> Option<Vec<u64>> {
-    let clean = normalize_version_display(raw);
-    let core = clean.split(['-', '+']).next().unwrap_or(&clean);
-    let mut parts = Vec::new();
-    for seg in core.split('.') {
-        if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        parts.push(seg.parse::<u64>().ok()?);
-    }
-    (!parts.is_empty()).then_some(parts)
-}
-
-/// Compares two version/tag strings (`v1.2.3` vs `1.2.4`, `2.0` vs `2.0.1`), using SemVer first
-/// and falling back safely to numeric dotted component comparison.
+/// Compares two version/tag strings (`v1.2.3` vs `1.2.4`, `2.0` vs `2.0.1`, `app-v1.2.3`),
+/// using SemVer precedence and returning `false` for incomparable non-SemVer tags.
 pub fn is_version_newer_loose(installed: &str, candidate: &str) -> bool {
-    if crate::self_update::is_newer_version(installed, candidate) {
-        return true;
-    }
-    if let (Some(mut a), Some(mut b)) = (
-        numeric_version_parts(installed),
-        numeric_version_parts(candidate),
-    ) {
-        let len = a.len().max(b.len());
-        a.resize(len, 0);
-        b.resize(len, 0);
-        return b > a;
-    }
-    false
+    compare_versions_clean(installed, candidate) == VersionComparison::Newer
 }
 
 /// Streams a GitHub release asset over HTTPS into `dest_dir`, validating initial and final hosts,

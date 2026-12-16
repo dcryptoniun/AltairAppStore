@@ -134,14 +134,15 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                     ))
                                 })
                                 .when(has_upd, |this| {
-                                    let inst_v = if app.installed_version.is_empty() {
-                                        "?"
-                                    } else {
-                                        &app.installed_version
-                                    };
-                                    let avail_v = app.available_version.as_deref().unwrap_or("");
+                                    let inst_v = altair_core::normalize_display_version(
+                                        &app.installed_version,
+                                    );
+                                    let inst_disp = if inst_v.is_empty() { "?" } else { &inst_v };
+                                    let avail_v = altair_core::normalize_display_version(
+                                        app.available_version.as_deref().unwrap_or(""),
+                                    );
                                     this.child(badge_pill(
-                                        &format!("Update: v{inst_v} → v{avail_v}"),
+                                        &format!("Update: v{inst_disp} → v{avail_v}"),
                                         cx.theme().accent,
                                         cx.theme().accent.opacity(0.16),
                                     ))
@@ -186,18 +187,31 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                     } else {
                                         &app.publisher
                                     };
-                                    let inst_v = if app.installed_version.is_empty() {
-                                        "—"
-                                    } else {
-                                        &app.installed_version
-                                    };
+                                    let inst_v = altair_core::normalize_display_version(
+                                        &app.installed_version,
+                                    );
+                                    let inst_disp = if inst_v.is_empty() { "—" } else { &inst_v };
                                     let id_str = app.effective_package_id();
+                                    let eff_src = app.effective_update_source();
+                                    let upd_via = if has_upd && eff_src != src {
+                                        format!(" (via {})", eff_src.display_name())
+                                    } else {
+                                        String::new()
+                                    };
                                     if has_upd {
-                                        let avail_v =
-                                            app.available_version.as_deref().unwrap_or("—");
+                                        let avail_v = altair_core::normalize_display_version(
+                                            app.available_version.as_deref().unwrap_or(""),
+                                        );
+                                        let avail_disp = if avail_v.is_empty() {
+                                            "—"
+                                        } else {
+                                            &avail_v
+                                        };
                                         format!(
-                                            "{pub_str} • Installed: v{inst_v} • Update: v{avail_v} • {id_str}"
+                                            "{pub_str} • Installed: v{inst_disp} • Update: v{avail_disp}{upd_via} • {id_str}"
                                         )
+                                    } else if inst_v.is_empty() {
+                                        format!("{pub_str} • Installed: — • {id_str}")
                                     } else {
                                         format!("{pub_str} • Installed: v{inst_v} • {id_str}")
                                     }
@@ -225,14 +239,22 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                         .build(window, cx)
                                 })
                                 .into_any_element()
-                        } else if let Some(repo) = linked_github_repo {
+                        } else if let Some(repo) = linked_github_repo
+                            && (app.source == PackageSourceKind::Unknown
+                                || app.effective_update_source() == PackageSourceKind::GitHub)
+                        {
+                            let owner_label = if app.source == PackageSourceKind::Unknown {
+                                "GitHub".to_string()
+                            } else {
+                                format!("{} → GitHub", app.source.display_name())
+                            };
                             let repo_tip = SharedString::from(format!(
                                 "Tracked via GitHub Releases ({repo}) — HTTPS API"
                             ));
                             h_flex()
                                 .id(SharedString::from(format!("lib-gh-tip-{key}")))
                                 .child(badge_pill(
-                                    "GitHub",
+                                    &owner_label,
                                     cx.theme().accent,
                                     cx.theme().secondary,
                                 ))
@@ -302,22 +324,26 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                         .when(active_task.is_none() && has_upd, |this| {
                             let id = key_upd.clone();
                             let nm = name_upd.clone();
-                            let inst_v = if app.installed_version.is_empty() {
-                                "?"
-                            } else {
-                                &app.installed_version
-                            };
-                            let avail_v = app.available_version.as_deref().unwrap_or("");
+                            let inst_v =
+                                altair_core::normalize_display_version(&app.installed_version);
+                            let inst_disp = if inst_v.is_empty() { "?" } else { &inst_v };
+                            let avail_v = altair_core::normalize_display_version(
+                                app.available_version.as_deref().unwrap_or(""),
+                            );
+                            let eff_upd_src = app.effective_update_source();
                             this.child(
                                 Button::new(SharedString::from(format!("lib-upd-{key}")))
                                     .primary()
                                     .xsmall()
                                     .icon(IconName::ArrowUp)
                                     .label(format!("Update v{avail_v}"))
-                                    .tooltip(format!("Update from v{inst_v} to v{avail_v}"))
+                                    .tooltip(format!(
+                                        "Update from v{inst_disp} to v{avail_v} via {}",
+                                        eff_upd_src.display_name()
+                                    ))
                                     .on_click(move |_, window, cx| {
                                         v_upd.update(cx, |this, cx| {
-                                            this.enqueue_upgrade_raw(&nm, &id, src, window, cx)
+                                            this.enqueue_upgrade_raw(&nm, &id, eff_upd_src, window, cx)
                                         });
                                     }),
                             )

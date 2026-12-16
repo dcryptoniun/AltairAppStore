@@ -1,0 +1,721 @@
+schema_version = 1
+
+[[categories]]
+slug = "browsers"
+aliases = ["browsers-privacy", "privacy"]
+icon = "globe"
+order = 10
+quick_discover = true
+display_name = "Browsers & Privacy"
+short_name = "Browsers"
+description = "Privacy-first web browsers and tracking protection tools."
+
+[categories.i18n.de-DE]
+display_name = "Browser & Datenschutz"
+short_name = "Browser"
+description = "Datenschutzorientierte Webbrowser und Tracking-Schutz."
+
+[categories.i18n.es-ES]
+display_name = "Navegadores y privacidad"
+short_name = "Navegadores"
+description = "Navegadores centrados en la privacidad y protección contra rastreo."
+
+[categories.i18n.fr-FR]
+display_name = "Navigateurs et confidentialité"
+short_name = "Navigateurs"
+description = "Navigateurs axés sur la vie privée et la protection contre le pistage."
+
+[categories.i18n.hi-IN]
+display_name = "ब्राउज़र और गोपनीयता"
+short_name = "ब्राउज़र"
+description = "गोपनीयता-केंद्रित वेब ब्राउज़र और ट्रैकिंग सुरक्षा उपकरण।"
+
+[categories.i18n.ja-JP]
+display_name = "ブラウザとプライバシー"
+short_name = "ブラウザ"
+description = "プライバシー重視のブラウザとトラッキング対策ツール。"
+
+[categories.i18n.pt-BR]
+display_name = "Navegadores e Privacidade"
+short_name = "Navegadores"
+description = "Navegadores focados em privacidade e proteção contra rastreamento."
+
+[categories.i18n.zh-CN]
+display_name = "浏览器与隐私"
+short_name = "浏览器"
+description = "注重隐私的网页浏览器与防追踪工具。"
+
+[[categories]]
+slug = "developer"
+aliases = ["developer-terminal", "dev", "terminal"]
+icon = "terminal"
+order = 20
+quick_discover = true
+display_name = "Developer & Terminal"
+short_name = "Dev"
+description = "Code editors, terminals, Git clients, and developer CLI utilities."
+
+[categories.i18n.de-DE]
+display_name = "Entwicklung & Terminal"
+short_name = "Entwicklung"
+description = "Code-Editoren, Terminals, Git-Clients und Entwickler-CLI-Tools."
+
+[categories.i18n.es-ES]
+display_name = "Desarrollo y terminal"
+short_name = "Dev"
+description = "Editores de código, terminales, clientes Git y herramientas CLI."
+
+[categories.i18n.fr-FR]
+display_name = "Développement et terminal"
+short_name = "Dev"
+description = "Éditeurs de code, terminaux, clients Git et outils en ligne de commande."
+
+[categories.i18n.hi-IN]
+display_name = "डेवलपर और टर्मिनल"
+short_name = "डेव"
+description = "कोड एडिटर, टर्मिनल, Git क्लाइंट और डेवलपर CLI उपयोगिताएँ।"
+
+[categories.i18n.ja-JP]
+display_name = "開発とターミナル"
+short_name = "開発"
+description = "コードエディタ、ターミナル、Git クライアント、開発者向け CLI。"
+
+[categories.i18n.pt-BR]
+display_name = "Desenvolvimento e Terminal"
+short_name = "Dev"
+description = "Editores de código, terminais, clientes Git e utilitários CLI."
+
+[categories.i18n.zh-CN]
+display_name = "开发与终端"
+short_name = "开发"
+description = "代码编辑器、终端、Git 客户端及开发者命令行工具。"
+
+[[categories]]
+slug = "media"
+aliases = ["media-entertainment", "video", "audio"]
+icon = "play"
+order = 30
+quick_discover = true
+display_name = "Media & Entertainment"
+short_name = "Media"
+description = "Video players, streaming tools, audio editors, and converters."
+
+[categories.i18n.de-DE]
+display_name = "Medien & Unterhaltung"
+short_name = "Medien"
+description = "Videoplayer, Streaming-Tools, Audio-Editoren und Konverter."
+
+[categories.i18n.es-ES]
+display_name = "Multimedia y entretenimiento"
+short_name = "Multimedia"
+description = "Reproductores de video, streaming, editores de audio y conversores."
+
+[categories.i18n.fr-FR]
+display_name = "Médias et divertissement"
+short_name = "Médias"
+description = "Lecteurs vidéo, outils de streaming, éditeurs audio et convertisseurs."
+
+[categories.i18n.hi-IN]
+display_name = "मीडिया और मनोरंजन"
+short_name = "मीडिया"
+description = "वीडियो प्लेयर, स्ट्रीमिंग टूल, ऑडियो एडिटर और कनवर्टर।"
+
+[categories.i18n.ja-JP]
+display_name = "メディアとエンターテインメント"
+short_name = "メディア"
+description = "動画プレイヤー、配信ツール、音声編集および変換ソフト。"
+
+[categories.i18n.pt-BR]
+display_name = "Mídia e Entretenimento"
+short_name = "Mídia"
+description = "Reprodutores de vídeo, streaming, editores de áudio e conversores."
+
+[categories.i18n.zh-CN]
+display_name = "媒体与娱乐"
+short_name = "媒体"
+description = "视频播放器、推流工具、音频编辑与格式转换器。"
+
+[[categories]]
+slug = "design"
+aliases = ["design-creativity", "creative"]
+icon = "palette"
+order = 40
+quick_discover = false
+display_name = "Design & Creativity"
+short_name = "Design"
+description = "3D modeling, vector illustration, image editing, and digital painting."
+
+[categories.i18n.de-DE]
+display_name = "Design & Kreativität"
+short_name = "Design"
+description = "3D-Modellierung, Vektorgrafik, Bildbearbeitung und digitales Malen."
+
+[categories.i18n.es-ES]
+display_name = "Diseño y creatividad"
+short_name = "Diseño"
+description = "Modelado 3D, ilustración vectorial, edición de imagen y pintura digital."
+
+[categories.i18n.fr-FR]
+display_name = "Design et créativité"
+short_name = "Design"
+description = "Modélisation 3D, dessin vectoriel, retouche d'image et peinture numérique."
+
+[categories.i18n.hi-IN]
+display_name = "डिज़ाइन और रचनात्मकता"
+short_name = "डिज़ाइन"
+description = "3D मॉडलिंग, वेक्टर इलस्ट्रेशन, इमेज एडिटिंग और डिजिटल पेंटिंग।"
+
+[categories.i18n.ja-JP]
+display_name = "デザインとクリエイティブ"
+short_name = "デザイン"
+description = "3D モデリング、ベクター描画、画像編集、デジタルペイント。"
+
+[categories.i18n.pt-BR]
+display_name = "Design e Criatividade"
+short_name = "Design"
+description = "Modelagem 3D, ilustração vetorial, edição de imagem e pintura digital."
+
+[categories.i18n.zh-CN]
+display_name = "设计与创意"
+short_name = "设计"
+description = "3D 建模、矢量绘图、图像编辑与数字绘画工具。"
+
+[[categories]]
+slug = "productivity"
+aliases = ["productivity-notes", "notes"]
+icon = "file-text"
+order = 50
+quick_discover = false
+display_name = "Productivity & Notes"
+short_name = "Productivity"
+description = "Note-taking, knowledge bases, office suites, and task planners."
+
+[categories.i18n.de-DE]
+display_name = "Produktivität & Notizen"
+short_name = "Produktivität"
+description = "Notizen, Wissensdatenbanken, Office-Suiten und Aufgabenplaner."
+
+[categories.i18n.es-ES]
+display_name = "Productividad y notas"
+short_name = "Productividad"
+description = "Notas, bases de conocimiento, suites ofimáticas y gestores de tareas."
+
+[categories.i18n.fr-FR]
+display_name = "Productivité et notes"
+short_name = "Productivité"
+description = "Prise de notes, bases de connaissances, suites bureautiques et tâches."
+
+[categories.i18n.hi-IN]
+display_name = "उत्पादकता और नोट्स"
+short_name = "उत्पादकता"
+description = "नोट-टेकिंग, नॉलेज बेस, ऑफिस सुइट और कार्य योजनाकार।"
+
+[categories.i18n.ja-JP]
+display_name = "生産性とノート"
+short_name = "生産性"
+description = "ノート作成、ナレッジベース、オフィススイート、タスク管理。"
+
+[categories.i18n.pt-BR]
+display_name = "Produtividade e Notas"
+short_name = "Produtividade"
+description = "Anotações, bases de conhecimento, suítes de escritório e tarefas."
+
+[categories.i18n.zh-CN]
+display_name = "效率与笔记"
+short_name = "效率"
+description = "笔记记录、知识库、办公套件与任务规划工具。"
+
+[[categories]]
+slug = "utilities"
+aliases = ["system", "system-utilities"]
+icon = "wrench"
+order = 60
+quick_discover = true
+display_name = "System & Utilities"
+short_name = "Utilities"
+description = "File search, archivers, launchers, clipboard, and desktop helpers."
+
+[categories.i18n.de-DE]
+display_name = "System & Werkzeuge"
+short_name = "Werkzeuge"
+description = "Dateisuche, Archivprogramme, Launcher und Desktop-Helfer."
+
+[categories.i18n.es-ES]
+display_name = "Sistema y utilidades"
+short_name = "Utilidades"
+description = "Búsqueda de archivos, archivadores, lanzadores y utilidades de escritorio."
+
+[categories.i18n.fr-FR]
+display_name = "Système et utilitaires"
+short_name = "Utilitaires"
+description = "Recherche de fichiers, archiveurs, lanceurs et outils système."
+
+[categories.i18n.hi-IN]
+display_name = "सिस्टम और उपयोगिताएँ"
+short_name = "उपयोगिताएँ"
+description = "फ़ाइल खोज, आर्काइवर, लॉन्चर, क्लिपबोर्ड और डेस्कटॉप सहायक।"
+
+[categories.i18n.ja-JP]
+display_name = "システムとユーティリティ"
+short_name = "ユーティリティ"
+description = "ファイル検索、圧縮・解凍、ランチャー、デスクトップ補助。"
+
+[categories.i18n.pt-BR]
+display_name = "Sistema e Utilitários"
+short_name = "Utilitários"
+description = "Busca de arquivos, compactadores, inicializadores e helpers."
+
+[categories.i18n.zh-CN]
+display_name = "系统与实用工具"
+short_name = "工具"
+description = "文件搜索、压缩归档、快速启动器与桌面辅助工具。"
+
+[[categories]]
+slug = "customization"
+aliases = ["customization-theming", "themes", "ui", "tweaks"]
+icon = "sparkles"
+order = 70
+quick_discover = true
+display_name = "Customization & UI"
+short_name = "Themes & UI"
+description = "Taskbar tweaks, window managers, wallpaper engines, and shell skins."
+
+[categories.i18n.de-DE]
+display_name = "Anpassung & Oberfläche"
+short_name = "Themes & UI"
+description = "Taskleisten-Tweaks, Fenstermanager und Desktop-Anpassung."
+
+[categories.i18n.es-ES]
+display_name = "Personalización e interfaz"
+short_name = "Temas y UI"
+description = "Ajustes de barra de tareas, gestores de ventanas y personalización."
+
+[categories.i18n.fr-FR]
+display_name = "Personnalisation et interface"
+short_name = "Thèmes et UI"
+description = "Réglages de barre des tâches, gestionnaires de fenêtres et thèmes."
+
+[categories.i18n.hi-IN]
+display_name = "कस्टमाइज़ेशन और UI"
+short_name = "थीम व UI"
+description = "टास्कबार बदलाव, विंडो मैनेजर, वॉलपेपर और शेल कस्टमाइज़ेशन।"
+
+[categories.i18n.ja-JP]
+display_name = "カスタマイズと UI"
+short_name = "テーマ・UI"
+description = "タスクバー調整、ウィンドウ管理、壁紙やシェルの外観変更。"
+
+[categories.i18n.pt-BR]
+display_name = "Personalização e UI"
+short_name = "Temas e UI"
+description = "Ajustes de barra de tarefas, gerenciadores de janela e temas."
+
+[categories.i18n.zh-CN]
+display_name = "个性化与界面"
+short_name = "主题与界面"
+description = "任务栏美化、窗口平铺管理、壁纸与桌面外观定制。"
+
+[[categories]]
+slug = "hardware"
+aliases = ["hardware-drivers", "drivers", "diagnostics"]
+icon = "cpu"
+order = 80
+quick_discover = true
+display_name = "Hardware & Diagnostics"
+short_name = "Hardware"
+description = "Sensors, fan curves, drive SMART health, benchmarks, and USB tools."
+
+[categories.i18n.de-DE]
+display_name = "Hardware & Diagnose"
+short_name = "Hardware"
+description = "Sensoren, Lüftersteuerung, Laufwerksdiagnose und Benchmarks."
+
+[categories.i18n.es-ES]
+display_name = "Hardware y diagnóstico"
+short_name = "Hardware"
+description = "Sensores, control de ventiladores, salud de discos y pruebas."
+
+[categories.i18n.fr-FR]
+display_name = "Matériel et diagnostics"
+short_name = "Matériel"
+description = "Capteurs, contrôle des ventilateurs, santé des disques et benchmarks."
+
+[categories.i18n.hi-IN]
+display_name = "हार्डवेयर और निदान"
+short_name = "हार्डवेयर"
+description = "सेंसर, फैन कंट्रोल, ड्राइव SMART स्वास्थ्य और बेंचमार्क उपकरण।"
+
+[categories.i18n.ja-JP]
+display_name = "ハードウェアと診断"
+short_name = "ハードウェア"
+description = "温度・電圧センサー、ファン制御、ドライブ診断、ベンチマーク。"
+
+[categories.i18n.pt-BR]
+display_name = "Hardware e Diagnóstico"
+short_name = "Hardware"
+description = "Sensores, controle de ventoinhas, saúde SMART e benchmarks."
+
+[categories.i18n.zh-CN]
+display_name = "硬件与诊断"
+short_name = "硬件"
+description = "硬件传感器、风扇调速、磁盘健康检测与基准测试。"
+
+[[categories]]
+slug = "gaming"
+aliases = ["gaming-emulators", "games"]
+icon = "gamepad-2"
+order = 90
+quick_discover = false
+display_name = "Gaming & Emulators"
+short_name = "Gaming"
+description = "Game launchers, low-latency streaming, overlays, and emulators."
+
+[categories.i18n.de-DE]
+display_name = "Spiele & Emulatoren"
+short_name = "Gaming"
+description = "Spiele-Launcher, Low-Latency-Streaming und Emulatoren."
+
+[categories.i18n.es-ES]
+display_name = "Juegos y emuladores"
+short_name = "Juegos"
+description = "Lanzadores de juegos, streaming de baja latencia y emuladores."
+
+[categories.i18n.fr-FR]
+display_name = "Jeux et émulateurs"
+short_name = "Jeux"
+description = "Lanceurs de jeux, streaming à faible latence et émulateurs."
+
+[categories.i18n.hi-IN]
+display_name = "गेमिंग और एमुलेटर"
+short_name = "गेमिंग"
+description = "गेम लॉन्चर, लो-लेटेंसी स्ट्रीमिंग, ओवरले और एमुलेटर।"
+
+[categories.i18n.ja-JP]
+display_name = "ゲームとエミュレータ"
+short_name = "ゲーム"
+description = "ゲームランチャー、低遅延ストリーミング、各種エミュレータ。"
+
+[categories.i18n.pt-BR]
+display_name = "Jogos e Emuladores"
+short_name = "Jogos"
+description = "Launchers de jogos, streaming de baixa latência e emuladores."
+
+[categories.i18n.zh-CN]
+display_name = "游戏与模拟器"
+short_name = "游戏"
+description = "游戏启动器、低延迟串流及开源模拟器。"
+
+[[categories]]
+slug = "security"
+aliases = ["security-networking", "networking"]
+icon = "shield-check"
+order = 100
+quick_discover = true
+display_name = "Security & Networking"
+short_name = "Security"
+description = "Password managers, encryption, VPNs, firewalls, and packet tools."
+
+[categories.i18n.de-DE]
+display_name = "Sicherheit & Netzwerk"
+short_name = "Sicherheit"
+description = "Passwortmanager, Verschlüsselung, VPNs, Firewalls und Netzwerkanalyse."
+
+[categories.i18n.es-ES]
+display_name = "Seguridad y redes"
+short_name = "Seguridad"
+description = "Gestores de contraseñas, cifrado, VPN, cortafuegos y redes."
+
+[categories.i18n.fr-FR]
+display_name = "Sécurité et réseau"
+short_name = "Sécurité"
+description = "Gestionnaires de mots de passe, chiffrement, VPN et pare-feu."
+
+[categories.i18n.hi-IN]
+display_name = "सुरक्षा और नेटवर्किंग"
+short_name = "सुरक्षा"
+description = "पासवर्ड मैनेजर, एन्क्रिप्शन, VPN, फ़ायरवॉल और नेटवर्क टूल।"
+
+[categories.i18n.ja-JP]
+display_name = "セキュリティとネットワーク"
+short_name = "セキュリティ"
+description = "パスワード管理、暗号化、VPN、ファイアウォール、通信解析。"
+
+[categories.i18n.pt-BR]
+display_name = "Segurança e Redes"
+short_name = "Segurança"
+description = "Gerenciadores de senhas, criptografia, VPNs e análise de rede."
+
+[categories.i18n.zh-CN]
+display_name = "安全与网络"
+short_name = "安全"
+description = "密码管理器、磁盘加密、VPN、防火墙及抓包分析工具。"
+
+[[categories]]
+slug = "communication"
+aliases = ["chat", "messaging"]
+icon = "message-square"
+order = 110
+quick_discover = false
+display_name = "Communication"
+short_name = "Chat"
+description = "Encrypted messaging, email clients, voice chat, and team collaboration."
+
+[categories.i18n.de-DE]
+display_name = "Kommunikation"
+short_name = "Chat"
+description = "Verschlüsselte Messenger, E-Mail-Clients und Team-Kommunikation."
+
+[categories.i18n.es-ES]
+display_name = "Comunicación"
+short_name = "Chat"
+description = "Mensajería cifrada, clientes de correo y colaboración en equipo."
+
+[categories.i18n.fr-FR]
+display_name = "Communication"
+short_name = "Messagerie"
+description = "Messagerie chiffrée, clients mail et collaboration d'équipe."
+
+[categories.i18n.hi-IN]
+display_name = "संचार"
+short_name = "चैट"
+description = "एन्क्रिप्टेड मैसेजिंग, ईमेल क्लाइंट, वॉयस चैट और टीम सहयोग।"
+
+[categories.i18n.ja-JP]
+display_name = "コミュニケーション"
+short_name = "チャット"
+description = "暗号化メッセージ、メールクライアント、音声チャット、共同作業。"
+
+[categories.i18n.pt-BR]
+display_name = "Comunicação"
+short_name = "Chat"
+description = "Mensagens criptografadas, clientes de e-mail e colaboração."
+
+[categories.i18n.zh-CN]
+display_name = "通讯与协作"
+short_name = "聊天"
+description = "加密即时通讯、邮件客户端、语音通话与团队协作。"
+
+[[categories]]
+slug = "ai"
+aliases = ["ai-local-models", "llm"]
+icon = "bot"
+order = 120
+quick_discover = true
+display_name = "AI & Local Models"
+short_name = "AI"
+description = "Local LLM runners, inference frontends, and offline AI assistants."
+
+[categories.i18n.de-DE]
+display_name = "KI & lokale Modelle"
+short_name = "KI"
+description = "Lokale LLM-Runner, Inferenz-Oberflächen und Offline-KI-Assistenten."
+
+[categories.i18n.es-ES]
+display_name = "IA y modelos locales"
+short_name = "IA"
+description = "Ejecutores de LLM locales, interfaces de inferencia e IA sin conexión."
+
+[categories.i18n.fr-FR]
+display_name = "IA et modèles locaux"
+short_name = "IA"
+description = "Exécuteurs de LLM locaux, interfaces d'inférence et IA hors ligne."
+
+[categories.i18n.hi-IN]
+display_name = "AI और लोकल मॉडल"
+short_name = "AI"
+description = "लोकल LLM रनर, इन्फरेंस फ्रंटएंड और ऑफ़लाइन AI सहायक।"
+
+[categories.i18n.ja-JP]
+display_name = "AI とローカルモデル"
+short_name = "AI"
+description = "ローカル LLM ランナー、推論 UI、オフライン AI アシスタント。"
+
+[categories.i18n.pt-BR]
+display_name = "IA e Modelos Locais"
+short_name = "IA"
+description = "Executores de LLM locais, interfaces de inferência e IA offline."
+
+[categories.i18n.zh-CN]
+display_name = "AI 与本地模型"
+short_name = "AI"
+description = "本地大模型运行器、推理前端与离线 AI 助手。"
+
+[[categories]]
+slug = "cloud"
+aliases = ["file-transfer", "file-transfer-cloud"]
+icon = "cloud"
+order = 130
+quick_discover = false
+display_name = "File Transfer & Cloud"
+short_name = "Transfer"
+description = "LAN file sharing, P2P sync, cloud mount clients, and SFTP/FTP tools."
+
+[categories.i18n.de-DE]
+display_name = "Dateitransfer & Cloud"
+short_name = "Transfer"
+description = "LAN-Dateifreigabe, P2P-Sync, Cloud-Clients und SFTP/FTP-Tools."
+
+[categories.i18n.es-ES]
+display_name = "Transferencia y nube"
+short_name = "Transferencia"
+description = "Compartición en red local, sincronización P2P, nube y SFTP/FTP."
+
+[categories.i18n.fr-FR]
+display_name = "Transfert et cloud"
+short_name = "Transfert"
+description = "Partage réseau local, synchronisation P2P, cloud et SFTP/FTP."
+
+[categories.i18n.hi-IN]
+display_name = "फ़ाइल ट्रांसफ़र और क्लाउड"
+short_name = "ट्रांसफ़र"
+description = "LAN फ़ाइल शेयरिंग, P2P सिंक, क्लाउड क्लाइंट और SFTP/FTP टूल।"
+
+[categories.i18n.ja-JP]
+display_name = "ファイル転送とクラウド"
+short_name = "転送"
+description = "LAN 共有、P2P 同期、クラウド連携、SFTP/FTP クライアント。"
+
+[categories.i18n.pt-BR]
+display_name = "Transferência e Nuvem"
+short_name = "Transferência"
+description = "Compartilhamento LAN, sincronização P2P, nuvem e SFTP/FTP."
+
+[categories.i18n.zh-CN]
+display_name = "文件传输与云存储"
+short_name = "传输"
+description = "局域网互传、P2P 同步、云盘挂载及 SFTP/FTP 客户端。"
+
+[[categories]]
+slug = "education"
+aliases = ["education-science", "science", "study"]
+icon = "graduation-cap"
+order = 140
+quick_discover = true
+display_name = "Education & Science"
+short_name = "Education"
+description = "Flashcards, scientific graphing, reference readers, and study tools."
+
+[categories.i18n.de-DE]
+display_name = "Bildung & Wissenschaft"
+short_name = "Bildung"
+description = "Lernkarten, wissenschaftliche Grafiken und Recherche-Tools."
+
+[categories.i18n.es-ES]
+display_name = "Educación y ciencia"
+short_name = "Educación"
+description = "Tarjetas de estudio, gráficos científicos y lectura técnica."
+
+[categories.i18n.fr-FR]
+display_name = "Éducation et sciences"
+short_name = "Éducation"
+description = "Fiches de révision, graphes scientifiques et outils d'étude."
+
+[categories.i18n.hi-IN]
+display_name = "शिक्षा और विज्ञान"
+short_name = "शिक्षा"
+description = "फ़्लैशकार्ड, वैज्ञानिक ग्राफ़िंग, संदर्भ रीडर और अध्ययन उपकरण।"
+
+[categories.i18n.ja-JP]
+display_name = "教育と科学"
+short_name = "教育"
+description = "暗記カード、科学グラフ、論文・資料ビューア、学習支援。"
+
+[categories.i18n.pt-BR]
+display_name = "Educação e Ciência"
+short_name = "Educação"
+description = "Cartões de estudo, gráficos científicos e leitura de referência."
+
+[categories.i18n.zh-CN]
+display_name = "教育与科学"
+short_name = "教育"
+description = "记忆卡片、科学绘图、文献阅读与学习研究工具。"
+
+[[categories]]
+slug = "finance"
+aliases = ["finance-crypto", "budgeting", "money", "crypto"]
+icon = "wallet"
+order = 150
+quick_discover = false
+display_name = "Finance & Budgeting"
+short_name = "Finance"
+description = "Personal accounting, local-first budgeting, and portfolio trackers."
+
+[categories.i18n.de-DE]
+display_name = "Finanzen & Budget"
+short_name = "Finanzen"
+description = "Persönliche Buchhaltung, Offline-Budgetplanung und Portfolio-Tracker."
+
+[categories.i18n.es-ES]
+display_name = "Finanzas y presupuesto"
+short_name = "Finanzas"
+description = "Contabilidad personal, presupuestos locales y seguimiento de cartera."
+
+[categories.i18n.fr-FR]
+display_name = "Finances et budget"
+short_name = "Finances"
+description = "Comptabilité personnelle, gestion de budget locale et portefeuilles."
+
+[categories.i18n.hi-IN]
+display_name = "वित्त और बजट"
+short_name = "वित्त"
+description = "व्यक्तिगत लेखांकन, लोकल-फ़र्स्ट बजट और पोर्टफोलियो ट्रैकर।"
+
+[categories.i18n.ja-JP]
+display_name = "家計とファイナンス"
+short_name = "ファイナンス"
+description = "個人会計、ローカル家計簿、資産・ポートフォリオ管理。"
+
+[categories.i18n.pt-BR]
+display_name = "Finanças e Orçamento"
+short_name = "Finanças"
+description = "Contabilidade pessoal, orçamento local e controle de carteira."
+
+[categories.i18n.zh-CN]
+display_name = "财务与记账"
+short_name = "财务"
+description = "个人记账、本地预算管理与资产追踪工具。"
+
+[[categories]]
+slug = "foss-gems"
+aliases = ["open-source-gems", "foss"]
+icon = "gem"
+order = 160
+quick_discover = true
+display_name = "Open Source Gems"
+short_name = "FOSS Gems"
+description = "Standout indie and community-maintained open-source Windows apps."
+
+[categories.i18n.de-DE]
+display_name = "Open-Source-Perlen"
+short_name = "FOSS-Perlen"
+description = "Herausragende Indie- und Community-Open-Source-Apps für Windows."
+
+[categories.i18n.es-ES]
+display_name = "Joyas Open Source"
+short_name = "Joyas FOSS"
+description = "Aplicaciones de código abierto destacadas e independientes para Windows."
+
+[categories.i18n.fr-FR]
+display_name = "Pépites Open Source"
+short_name = "Pépites FOSS"
+description = "Applications open source indépendantes remarquables pour Windows."
+
+[categories.i18n.hi-IN]
+display_name = "ओपन सोर्स रत्न"
+short_name = "FOSS रत्न"
+description = "विंडोज़ के लिए उत्कृष्ट स्वतंत्र और समुदाय-संचालित ओपन-सोर्स ऐप।"
+
+[categories.i18n.ja-JP]
+display_name = "注目オープンソース"
+short_name = "FOSS 選"
+description = "コミュニティが支える優れた Windows 向けオープンソースアプリ。"
+
+[categories.i18n.pt-BR]
+display_name = "Joias Open Source"
+short_name = "Joias FOSS"
+description = "Aplicativos open source independentes em destaque para Windows."
+
+[categories.i18n.zh-CN]
+display_name = "开源精品"
+short_name = "开源精品"
+description = "社区维护的优秀独立开源 Windows 应用。"

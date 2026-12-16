@@ -11,6 +11,11 @@ pub enum ToolId {
     Scoop,
     Chocolatey,
     Git,
+    Node,
+    Npm,
+    Pipx,
+    Uv,
+    DotNet,
 }
 
 static CUSTOM_TOOL_PATHS: OnceLock<RwLock<ToolCustomPaths>> = OnceLock::new();
@@ -246,6 +251,11 @@ pub fn resolve_tool_candidates(
         ToolId::Scoop => custom.scoop.as_deref(),
         ToolId::Chocolatey => custom.chocolatey.as_deref(),
         ToolId::Git => custom.git.as_deref(),
+        ToolId::Node => custom.node.as_deref(),
+        ToolId::Npm => custom.npm.as_deref(),
+        ToolId::Pipx => custom.pipx.as_deref(),
+        ToolId::Uv => custom.uv.as_deref(),
+        ToolId::DotNet => custom.dotnet.as_deref(),
     };
     if let Some(raw) = override_str.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(expand_env_vars_with_map(raw, env));
@@ -271,6 +281,11 @@ pub fn resolve_tool_candidates(
         ToolId::Scoop => &["scoop.ps1", "scoop.cmd", "scoop.exe"],
         ToolId::Chocolatey => &["choco.exe"],
         ToolId::Git => &["git.exe"],
+        ToolId::Node => &["node.exe"],
+        ToolId::Npm => &["npm.cmd", "npm.exe"],
+        ToolId::Pipx => &["pipx.exe"],
+        ToolId::Uv => &["uv.exe"],
+        ToolId::DotNet => &["dotnet.exe"],
     };
 
     if let Some(path_env) = env.get("PATH") {
@@ -422,9 +437,120 @@ pub fn resolve_tool_candidates(
                 push_unique(&mut out, &mut seen, root.join("shims").join("git.exe"));
             }
         }
+        ToolId::Node | ToolId::Npm => {
+            let exe = if tool == ToolId::Node {
+                "node.exe"
+            } else {
+                "npm.cmd"
+            };
+            for var in ["PROGRAMFILES", "PROGRAMW6432", "PROGRAMFILES(X86)"] {
+                if let Some(pf) = env.get(var) {
+                    push_unique(
+                        &mut out,
+                        &mut seen,
+                        PathBuf::from(pf).join("nodejs").join(exe),
+                    );
+                }
+            }
+            if let Some(nvm_sym) = env.get("NVM_SYMLINK") {
+                push_unique(&mut out, &mut seen, PathBuf::from(nvm_sym).join(exe));
+            }
+            if let Some(local) = env.get("LOCALAPPDATA") {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    PathBuf::from(local).join("Volta").join("bin").join(exe),
+                );
+            }
+            for root in resolve_scoop_roots(custom.scoop.as_deref(), env) {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    root.join("apps").join("nodejs").join("current").join(exe),
+                );
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    root.join("apps")
+                        .join("nodejs-lts")
+                        .join("current")
+                        .join(exe),
+                );
+                push_unique(&mut out, &mut seen, root.join("shims").join(exe));
+            }
+        }
+        ToolId::Pipx | ToolId::Uv => {
+            let exe = if tool == ToolId::Pipx {
+                "pipx.exe"
+            } else {
+                "uv.exe"
+            };
+            if let Some(profile) = env.get("USERPROFILE") {
+                let p = PathBuf::from(profile);
+                push_unique(&mut out, &mut seen, p.join(".local").join("bin").join(exe));
+                push_unique(&mut out, &mut seen, p.join(".cargo").join("bin").join(exe));
+            }
+            if let Some(local) = env.get("LOCALAPPDATA") {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    PathBuf::from(local).join("Programs").join("uv").join(exe),
+                );
+            }
+            for root in resolve_scoop_roots(custom.scoop.as_deref(), env) {
+                push_unique(&mut out, &mut seen, root.join("shims").join(exe));
+            }
+        }
+        ToolId::DotNet => {
+            for var in ["PROGRAMFILES", "PROGRAMW6432", "PROGRAMFILES(X86)"] {
+                if let Some(pf) = env.get(var) {
+                    push_unique(
+                        &mut out,
+                        &mut seen,
+                        PathBuf::from(pf).join("dotnet").join("dotnet.exe"),
+                    );
+                }
+            }
+            if let Some(profile) = env.get("USERPROFILE") {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    PathBuf::from(profile).join(".dotnet").join("dotnet.exe"),
+                );
+            }
+        }
     }
 
     out
+}
+
+/// Resolves `(node.exe, npm-cli.js)` so Altair can invoke `npm` directly without `cmd /C`.
+pub fn resolve_npm_node_and_cli(
+    custom: &ToolCustomPaths,
+    env: &HashMap<String, String>,
+) -> Option<(PathBuf, PathBuf)> {
+    let npm_candidates = resolve_tool_candidates(ToolId::Npm, custom, env);
+    let node_candidates = resolve_tool_candidates(ToolId::Node, custom, env);
+    for npm_path in &npm_candidates {
+        let Some(npm_dir) = npm_path.parent() else {
+            continue;
+        };
+        let cli_js = npm_dir
+            .join("node_modules")
+            .join("npm")
+            .join("bin")
+            .join("npm-cli.js");
+        if cli_js.is_file() {
+            let local_node = npm_dir.join("node.exe");
+            if local_node.is_file() {
+                return Some((local_node, cli_js));
+            }
+            if let Some(node_exe) = node_candidates.first() {
+                return Some((node_exe.clone(), cli_js));
+            }
+        }
+    }
+    None
 }
 
 /// Resolves the best WinGet executable string (`winget` fallback if not explicitly found).

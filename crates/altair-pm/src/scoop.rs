@@ -370,7 +370,23 @@ impl ScoopProvider {
                     continue;
                 };
 
-                if available_version != current_version {
+                let is_update = !altair_core::is_placeholder_version(available_version)
+                    && (altair_core::is_placeholder_version(current_version)
+                        || match altair_core::compare_versions_clean(
+                            current_version,
+                            available_version,
+                        ) {
+                            altair_core::VersionComparison::Newer => true,
+                            altair_core::VersionComparison::Older
+                            | altair_core::VersionComparison::Equal => false,
+                            altair_core::VersionComparison::Incomparable => {
+                                !altair_core::versions_match_clean(
+                                    current_version,
+                                    available_version,
+                                )
+                            }
+                        });
+                if is_update {
                     if let (Some(old_host), Some(new_host)) = (
                         Self::extract_scoop_manifest_host(&manifest_json),
                         Self::extract_scoop_manifest_host(&bucket_json),
@@ -458,6 +474,7 @@ impl PackageProvider for ScoopProvider {
                     installed_version: version,
                     available_version: None,
                     source: PackageSourceKind::Scoop,
+                    update_source: None,
                     winget_id: None,
                     catalog_slug: None,
                     install_location: Some(path.to_string_lossy().into_owned()),

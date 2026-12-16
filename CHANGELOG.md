@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+### Added
+- **Opt-In Global Developer-Tool Providers (`altair-core`, `altair-pm/src/providers/`, `altair-app`):**
+  - Added **npm Global** (`npm`), **pipx** (`pipx`), **uv tool** (`uv tool`), and **.NET Global Tools** (`dotnet tool --global`) behind explicit opt-in Settings toggles (all disabled by default), scoped strictly to global user tools without touching project-local `node_modules`, virtualenvs, or `.config/dotnet-tools.json`.
+  - Integrated capability-aware Browse discovery (live **npm** and **NuGet .NET Tool** search; exact-package install card for **pipx** and **uv tool**), App Detail CLI command previews, typed `[dev_tools]` support in Altair `.toml` bundles and `.ps1` exports (excluded from `winget import` JSON and `altair-catalog`), and headless CLI (`npm:`, `pipx:`, `uv:`, `dotnet:`, `@scope/pkg`) + `--background-check` parity.
+- **Externalized Catalog Taxonomy, Localized Collections & Fallback (`altair-core/src/taxonomy.rs`, `altair-catalog`, `assets/catalog/`, `dcryptoniun/altair-catalog`):**
+  - Replaced hardcoded `enum Category` with dynamic `String` category slugs and externalized `categories.toml`, `discover_collections.toml`, and 8-locale Starter Pack translations into SQLite `meta` JSON keys (`categories_json`, `discover_collections_json`, `starter_packs_i18n_json`) with 3-tier locale fallback (`active locale` -> `en-US` -> compiled fallback).
+  - Updated `altair-catalog/scripts/build_catalog.py` to derive categories dynamically, validate taxonomy/collection schemas, and emit non-blocking warnings when non-English translations are missing.
+- **Optional GitHub Personal Access Token & Rate-Limit Diagnostics (`altair-pm/src/{secrets,github}.rs`, `altair-app/src/{app,views/settings/updates_packages/providers}.rs`):**
+  - Added optional read-only GitHub PAT storage in **Windows Credential Manager** (`AltairAppStore:github_pat` / `AltairAppStoreDev:github_pat`) with step-by-step Fine-Grained Read-Only Token setup guidance, a direct link to GitHub's token generator, Save/Remove controls, and live API quota visibility (raising the unauthenticated `60 req/hr` IP quota to `5,000 req/hr`).
+- **Provider Availability Gating, Startup Safety Banner & Support FAQ (`views/{settings,startup,support}.rs`, `altair-pm/src/deps.rs`):**
+  - Marked missing runtimes (`WinGet`, `Scoop`, `Chocolatey`, `Node / npm`, `pipx`, `uv`, `.NET CLI`) as **Not Installed** with disabled toggles and inline **Install** buttons backed by multi-source fallback installers (WinGet, Scoop, pip, uv).
+  - Added a Windows Startup safety & protection guide banner (explaining OS/MSIX `Protected` items, `All Users` UAC elevation, and `Missing Target` cleanup) and expanded **Help & Support** FAQs with GitHub PAT instructions, Dual-Source precedence, and Opt-In Dev Tools guidance.
+
+### Changed
+- **Dual-Source Install vs. Update Model & Stale-Safe Partition Merging (`altair-core/src/{identity,models}.rs`, `altair-pm/src/update_merge.rs`, `views/{updates,library,detail}`, `app/mod.rs`):**
+  - Separated `InstalledApp.source` (owning installer/uninstaller) from `InstalledApp.update_source` (pending update delivery), enforcing **native-first / GitHub-fallback** precedence unless the user explicitly chooses `GitHub` as preferred source.
+  - Surfaced explicit dual-source indicators (e.g., `WinGet → Update via GitHub`) across **Updates**, **Review Update Plan**, **Library**, and **App Detail**, and preserved prior valid update records when a provider partition fails or hits rate limits.
+- **Provider-Aware Detail Actions & Hardened Fallbacks (`views/detail/{mod,options,tabs}.rs`, `app/queue_runner/workers.rs`):**
+  - Restyled secondary Detail action buttons (`Install Portable`, `Interactive Wizard`, `Track GitHub`, `Install Options`, `Pin Version`, `Ignore Updates`) as crisp buttons, adapted Detail `Install & Update Options` to each selected provider (`WinGet`, `Scoop`, `Chocolatey`, `GitHub`, and Dev CLI tools), and generalized WinGet/Scoop/Chocolatey fallback recovery and WinGet upgrade scope-mismatch retries.
+
+### Fixed
+- **Version Mismatch & Placeholder Deduplication Across Providers (`altair-core/src/identity.rs`, `altair-pm/src/{registry,lib,scoop,choco,winget/parser,update_merge}.rs`, `views/detail/{mod,tabs}.rs`):**
+  - Normalized display versions (`normalize_display_version`), deduplicated same-app Registry ARP entries by `(normalized_name, scope)` keeping the highest version, enriched placeholder `"Unknown"` `winget list` ARP rows with Registry `DisplayVersion`, filtered equal/older version false positives across WinGet/Scoop/Choco/Dev-tools, and surfaced distinct `Installed v…`, `Update v…`, and `Latest v…` / `Catalog Version` badges without showing stale lower catalog versions as current.
+- **Dev-Tool & Async GitHub Auto-Update Dispatch (`app/sync_tasks/{mod,github_search,self_update_deps}.rs`, `app/queue_runner/planning.rs`):**
+  - Routed silent/scheduled auto-updates through `effective_update_source()` and `source_requires_elevation(...)` (avoiding spurious UAC skips on `Scoop`, `pipx`, `uv`, `.NET`, and user-prefix `npm`), and invoked `maybe_apply_auto_update_policy` after single-provider retries and async GitHub update checks complete.
+- **Duplicate Self-Update Toggle & GitHub Release Detection (`views/settings/general.rs`, `altair-pm/src/{github,update_merge}.rs`, `app/sync_tasks/github_search.rs`, `cli.rs`, `main.rs`):**
+  - Removed the duplicate `Skip self-updating apps` toggle from Settings -> General (keeping it in Updates & Packages).
+  - Fixed silent suppression of GitHub release updates on WinGet, Scoop, and Chocolatey apps, stale pending update retention after `UpToDate` responses, missing `catalog_slug` alias matching in `custom_github_repos`, raw string-inequality version checks (now normalized via `compare_versions_clean` SemVer comparison), and serial uncached API calls—replacing them with `300s` `ETag`/`If-None-Match` conditional caching, bounded `Semaphore(4)` concurrency, rate-limit backoff, and 8 offline mocked HTTP tests.
+
 ## [0.5.9] - 2026-12-15
 
 ### Added
@@ -315,7 +346,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.9...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.9...v0.6.0
 [0.5.9]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.7...v0.5.8
 [0.5.7]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.6...v0.5.7

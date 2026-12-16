@@ -171,7 +171,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "altair-app"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "altair-catalog",
  "altair-core",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "altair-catalog"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "altair-core",
  "anyhow",
@@ -214,12 +214,13 @@ dependencies = [
 
 [[package]]
 name = "altair-core"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "directories",
  "fluent-bundle",
  "rust-embed",
+ "semver",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -229,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "altair-pm"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "altair-core",
  "anyhow",

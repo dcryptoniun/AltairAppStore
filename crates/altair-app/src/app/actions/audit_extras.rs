@@ -185,19 +185,25 @@ impl AltairApp {
                     synth.repository = None;
                     synth.sources.github_repo = None;
                 }
+                let aliases: Vec<String> = self
+                    .state
+                    .find_installed_by_package_id(&target_key)
+                    .map(altair_core::installed_aliases)
+                    .unwrap_or_else(|| vec![target_key.to_ascii_lowercase()]);
                 for inst in &mut self.state.installed {
-                    if (inst
-                        .effective_package_id()
-                        .eq_ignore_ascii_case(&target_key)
-                        || inst.id.eq_ignore_ascii_case(&target_key))
-                        && inst.source == PackageSourceKind::Unknown
+                    if altair_core::installed_aliases(inst)
+                        .iter()
+                        .any(|a| aliases.iter().any(|b| a == b))
+                        && (inst.source == PackageSourceKind::Unknown
+                            || inst.update_source == Some(PackageSourceKind::GitHub))
                     {
                         inst.available_version = None;
+                        inst.update_source = None;
                     }
                 }
                 self.state.updates.retain(|u| {
                     !(u.source == PackageSourceKind::GitHub
-                        && (u.package_id.eq_ignore_ascii_case(&target_key)
+                        && (aliases.iter().any(|a| u.package_id.eq_ignore_ascii_case(a))
                             || u.package_id
                                 .eq_ignore_ascii_case(&raw_val.clone().unwrap_or_default())))
                 });

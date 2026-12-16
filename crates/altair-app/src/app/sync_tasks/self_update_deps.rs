@@ -311,14 +311,25 @@ impl AltairApp {
                     if self.state.active_task_for_installed(app).is_some() {
                         continue;
                     }
+                    let eff_src = app.effective_update_source();
                     let pkg_id = app.effective_package_id().to_string();
+                    let target_pkg_id = if eff_src == PackageSourceKind::GitHub
+                        && app.source != PackageSourceKind::GitHub
+                    {
+                        self.state
+                            .custom_or_catalog_github_repo(app)
+                            .unwrap_or_else(|| pkg_id.clone())
+                    } else {
+                        pkg_id.clone()
+                    };
                     let stopped_previously = self
                         .state
                         .queue
                         .iter()
                         .find(|t| {
                             t.kind == QueueTaskKind::Update
-                                && t.package_id.eq_ignore_ascii_case(&pkg_id)
+                                && (t.package_id.eq_ignore_ascii_case(&pkg_id)
+                                    || t.package_id.eq_ignore_ascii_case(&target_pkg_id))
                         })
                         .is_some_and(|latest| {
                             matches!(
@@ -336,16 +347,19 @@ impl AltairApp {
                     let prev_ver =
                         (!app.installed_version.is_empty()).then(|| app.installed_version.clone());
                     let needs_admin = !is_elevated
-                        && app.likely_requires_admin()
-                        && !matches!(app.source, PackageSourceKind::Scoop);
+                        && altair_pm::source_requires_elevation(
+                            eff_src,
+                            &target_pkg_id,
+                            app.install_scope,
+                        );
                     if needs_admin {
                         if auto_elevate {
                             elevated_batch.push(QueueTask {
                                 id: 0,
                                 app_slug: app.catalog_slug.clone(),
                                 app_name: app.name.clone(),
-                                package_id: pkg_id,
-                                source: app.source,
+                                package_id: target_pkg_id,
+                                source: eff_src,
                                 kind: QueueTaskKind::Update,
                                 status: QueueTaskStatus::Queued,
                                 cancelling: false,
@@ -365,8 +379,8 @@ impl AltairApp {
                     to_queue.push((
                         app.catalog_slug.clone(),
                         app.name.clone(),
-                        pkg_id,
-                        app.source,
+                        target_pkg_id,
+                        eff_src,
                         prev_ver,
                         app.install_scope,
                     ));
@@ -936,6 +950,10 @@ impl AltairApp {
                         &mut app.state.settings.tool_custom_paths.chocolatey
                     }
                     PackageManagerKind::Git => &mut app.state.settings.tool_custom_paths.git,
+                    PackageManagerKind::Node => &mut app.state.settings.tool_custom_paths.node,
+                    PackageManagerKind::Pipx => &mut app.state.settings.tool_custom_paths.pipx,
+                    PackageManagerKind::Uv => &mut app.state.settings.tool_custom_paths.uv,
+                    PackageManagerKind::DotNet => &mut app.state.settings.tool_custom_paths.dotnet,
                 };
                 *target = Some(clean.clone());
                 altair_pm::set_tool_custom_paths(app.state.settings.tool_custom_paths.clone());
@@ -963,6 +981,10 @@ impl AltairApp {
             PackageManagerKind::Scoop => &mut self.state.settings.tool_custom_paths.scoop,
             PackageManagerKind::Chocolatey => &mut self.state.settings.tool_custom_paths.chocolatey,
             PackageManagerKind::Git => &mut self.state.settings.tool_custom_paths.git,
+            PackageManagerKind::Node => &mut self.state.settings.tool_custom_paths.node,
+            PackageManagerKind::Pipx => &mut self.state.settings.tool_custom_paths.pipx,
+            PackageManagerKind::Uv => &mut self.state.settings.tool_custom_paths.uv,
+            PackageManagerKind::DotNet => &mut self.state.settings.tool_custom_paths.dotnet,
         };
         *target = None;
         altair_pm::set_tool_custom_paths(self.state.settings.tool_custom_paths.clone());

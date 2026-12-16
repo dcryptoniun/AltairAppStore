@@ -91,7 +91,15 @@ pub fn installed_app_to_catalog_app(inst: &InstalledApp) -> CatalogApp {
     if inst.source != PackageSourceKind::Unknown {
         badges.push(BadgeKind::Verified);
     }
-    if inst.install_scope == Some(InstallScope::User) {
+    if inst.install_scope == Some(InstallScope::User)
+        || matches!(
+            inst.source,
+            PackageSourceKind::Scoop
+                | PackageSourceKind::Pipx
+                | PackageSourceKind::UvTool
+                | PackageSourceKind::DotNet
+        )
+    {
         badges.push(BadgeKind::NoAdminRequired);
     }
     if inst.is_self_updating {
@@ -111,7 +119,11 @@ pub fn installed_app_to_catalog_app(inst: &InstalledApp) -> CatalogApp {
             inst.source.display_name()
         ),
         description: details.join(" • "),
-        categories: vec!["utilities".to_string()],
+        categories: vec![if inst.source.is_dev_tool() {
+            "developer".to_string()
+        } else {
+            "utilities".to_string()
+        }],
         tags: vec![inst.source.display_name().to_ascii_lowercase()],
         badges,
         license: String::new(),
@@ -268,7 +280,120 @@ pub fn winget_hit_to_catalog_app(hit: WingetSearchHit) -> CatalogApp {
     }
 }
 
+/// Maps a live npm registry hit into a browsable & installable `CatalogApp`.
+pub fn npm_hit_to_catalog_app(hit: altair_pm::NpmPackageHit) -> CatalogApp {
+    let clean_slug: String = hit
+        .name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    CatalogApp {
+        slug: format!("npm-{}", clean_slug.trim_matches('-')),
+        name: hit.name.clone(),
+        publisher: hit.publisher,
+        summary: if hit.description.trim().is_empty() {
+            format!("Global npm CLI package `{}`", hit.name)
+        } else {
+            hit.description
+        },
+        description: format!(
+            "Live npm registry package `{}` (v{}). Installed globally via `npm install -g {}` without touching local node_modules.",
+            hit.name, hit.version, hit.name
+        ),
+        categories: vec!["developer".to_string()],
+        tags: vec!["npm".to_string(), hit.name],
+        badges: vec![BadgeKind::NoAdminRequired],
+        license: String::new(),
+        homepage: hit.homepage.unwrap_or_default(),
+        repository: None,
+        version: hit.version,
+        size_mb: None,
+        installer_type: "npm global".to_string(),
+        self_updating: false,
+        no_admin_required: true,
+        sources: PackageSources::default(),
+        media: AppMedia::default(),
+        is_curated: false,
+        popularity_score: 20,
+        updated_at: None,
+    }
+}
+
+/// Maps a live NuGet `.NET Tool` hit into a browsable & installable `CatalogApp`.
+pub fn dotnet_hit_to_catalog_app(hit: altair_pm::DotNetToolHit) -> CatalogApp {
+    let clean_slug: String = hit
+        .id
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    CatalogApp {
+        slug: format!("dotnet-{}", clean_slug.trim_matches('-')),
+        name: hit.id.clone(),
+        publisher: hit.authors,
+        summary: if hit.description.trim().is_empty() {
+            format!(".NET global tool `{}`", hit.id)
+        } else {
+            hit.description
+        },
+        description: format!(
+            "Live NuGet .NET global tool `{}` (v{}). Installed globally via `dotnet tool install --global {}`.",
+            hit.id, hit.version, hit.id
+        ),
+        categories: vec!["developer".to_string()],
+        tags: vec!["dotnet".to_string(), hit.id],
+        badges: vec![BadgeKind::NoAdminRequired],
+        license: String::new(),
+        homepage: hit.project_url.unwrap_or_default(),
+        repository: None,
+        version: hit.version,
+        size_mb: None,
+        installer_type: ".NET Tool".to_string(),
+        self_updating: false,
+        no_admin_required: true,
+        sources: PackageSources::default(),
+        media: AppMedia::default(),
+        is_curated: false,
+        popularity_score: 20,
+        updated_at: None,
+    }
+}
+
+/// Extracts `(PackageSourceKind, package_id)` for synthesized live dev-tool Browse items (`npm-...`, `dotnet-...`).
+pub fn dev_tool_source_and_id(app: &CatalogApp) -> Option<(PackageSourceKind, &str)> {
+    if app.slug.starts_with("npm-") {
+        Some((PackageSourceKind::Npm, &app.name))
+    } else if app.slug.starts_with("dotnet-") {
+        Some((PackageSourceKind::DotNet, &app.name))
+    } else if app.slug.starts_with("inst-") {
+        if app.tags.iter().any(|t| t.eq_ignore_ascii_case("npm")) {
+            Some((PackageSourceKind::Npm, &app.name))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("pipx")) {
+            Some((PackageSourceKind::Pipx, &app.name))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("uv tool")) {
+            Some((PackageSourceKind::UvTool, &app.name))
+        } else if app
+            .tags
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(".net tools"))
+        {
+            Some((PackageSourceKind::DotNet, &app.name))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
 pub(super) fn catalog_app_matches_installed(app: &CatalogApp, inst: &InstalledApp) -> bool {
+    if let Some((dev_src, dev_id)) = dev_tool_source_and_id(app) {
+        return inst.source == dev_src && inst.id.eq_ignore_ascii_case(dev_id);
+    }
+    if inst.source.is_dev_tool() {
+        return false;
+    }
     let wg_lower = app.sources.winget.as_deref().map(str::to_ascii_lowercase);
     let scoop_match = app.sources.scoop.as_deref().is_some_and(|sc| {
         inst.source == PackageSourceKind::Scoop
@@ -479,13 +604,7 @@ pub fn saved_options_from_settings(
 }
 
 fn settings_source_enabled(settings: &AltairSettings, kind: PackageSourceKind) -> bool {
-    match kind {
-        PackageSourceKind::Winget => settings.enable_winget,
-        PackageSourceKind::Scoop => settings.enable_scoop,
-        PackageSourceKind::Chocolatey => settings.enable_chocolatey,
-        PackageSourceKind::GitHub => settings.enable_github_releases,
-        PackageSourceKind::Unknown => false,
-    }
+    settings.is_source_enabled(kind)
 }
 
 /// Resolves the active `(PackageSourceKind, package_id)` for installing `app` under `settings`.
@@ -494,6 +613,9 @@ pub fn resolve_install_source_with_settings(
     app: &CatalogApp,
     prefer_scoop: bool,
 ) -> Option<(PackageSourceKind, String)> {
+    if let Some((dev_src, dev_id)) = dev_tool_source_and_id(app) {
+        return Some((dev_src, dev_id.to_string()));
+    }
     if (prefer_scoop || settings.prefer_portable_scoop)
         && settings.enable_scoop
         && let Some(scoop_id) = &app.sources.scoop
@@ -589,6 +711,7 @@ pub fn apply_completed_update_to_installed(
             } else {
                 inst.available_version = None;
             }
+            inst.update_source = None;
         }
     }
 }

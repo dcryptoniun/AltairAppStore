@@ -288,3 +288,11 @@ browse-src-curated = ソース: おすすめ
 browse-src-all = ソース: すべて
 browse-reset-filters = フィルターをリセット
 browse-select-visible = 表示中を選択
+
+## パッケージソース・開発ツール・GitHub PAT
+settings-sources-section = 有効なパッケージソースと GitHub 認証
+settings-sources-subtitle = デスクトップ用ソースや任意のグローバル開発ツールを切り替え、スキャン状態を確認します。
+settings-dev-tools-heading = グローバル開発ツールプロバイダー (オプトイン)
+settings-dev-tools-scope-note = グローバル領域のみ — Altair はプロジェクト固有の virtualenv、node_modules、.config/dotnet-tools.json を一切読み書きしません。原則として管理者権限不要です。
+settings-github-pat-heading = GitHub API 認証 (任意の PAT)
+settings-github-pat-info = 未認証の GitHub チェックは IP ごとに 60 回/時です。公開リポジトリ読み取り専用の PAT（Windows 資格情報マネージャーに暗号化保存）を設定すると 5,000 回/時に拡張されます。

@@ -27,6 +27,8 @@ pub(super) fn render_update_rows(
             let avail = app.available_version.clone().unwrap_or_default();
             let name = app.name.clone();
             let src = app.source;
+            let eff_src = app.effective_update_source();
+            let dual_source = eff_src != src;
             let icon_path = app
                 .catalog_slug
                 .as_deref()
@@ -165,6 +167,27 @@ pub(super) fn render_update_rows(
                                                     )
                                                 })
                                                 .child(badge_pill(
+                                                    &if dual_source {
+                                                        format!(
+                                                            "{} → Update via {}",
+                                                            src.display_name(),
+                                                            eff_src.display_name()
+                                                        )
+                                                    } else {
+                                                        src.display_name().to_string()
+                                                    },
+                                                    if dual_source {
+                                                        cx.theme().primary
+                                                    } else {
+                                                        cx.theme().muted_foreground
+                                                    },
+                                                    if dual_source {
+                                                        cx.theme().primary.opacity(0.14)
+                                                    } else {
+                                                        cx.theme().secondary
+                                                    },
+                                                ))
+                                                .child(badge_pill(
                                                     app.installer_tech().display_label(),
                                                     cx.theme().muted_foreground,
                                                     cx.theme().secondary,
@@ -216,15 +239,30 @@ pub(super) fn render_update_rows(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child(format!(
-                                                    "{pkg_id} • {} • Current: v{} • Update: v{avail}",
-                                                    src.display_name(),
-                                                    if app.installed_version.is_empty() {
+                                                .child({
+                                                    let inst_v = altair_core::normalize_display_version(
+                                                        &app.installed_version,
+                                                    );
+                                                    let inst_disp = if inst_v.is_empty() {
                                                         "?"
                                                     } else {
-                                                        &app.installed_version
+                                                        &inst_v
+                                                    };
+                                                    let avail_v =
+                                                        altair_core::normalize_display_version(&avail);
+                                                    if dual_source {
+                                                        format!(
+                                                            "{pkg_id} • Installed via {} • Update via {} • Current: v{inst_disp} • Update: v{avail_v}",
+                                                            src.display_name(),
+                                                            eff_src.display_name(),
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "{pkg_id} • {} • Current: v{inst_disp} • Update: v{avail_v}",
+                                                            src.display_name(),
+                                                        )
                                                     }
-                                                )),
+                                                }),
                                         )
                                 })
                                 .child(if let Some(task) = active_task {
@@ -336,7 +374,7 @@ pub(super) fn render_update_rows(
                                                 let n = name.clone();
                                                 v_upd.update(cx, |this, cx| {
                                                     this.enqueue_upgrade_raw(
-                                                        &n, &p, src, window, cx,
+                                                        &n, &p, eff_src, window, cx,
                                                     )
                                                 });
                                             }),

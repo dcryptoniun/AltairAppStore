@@ -517,40 +517,18 @@ impl AltairApp {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        let (audit_label, source_name) = match source {
-            PackageSourceKind::Winget => {
-                if self.state.settings.enable_winget == enabled {
-                    return;
-                }
-                self.state.settings.enable_winget = enabled;
-                ("Source: WinGet", "WinGet")
-            }
-            PackageSourceKind::Scoop => {
-                if self.state.settings.enable_scoop == enabled {
-                    return;
-                }
-                self.state.settings.enable_scoop = enabled;
-                ("Source: Scoop", "Scoop")
-            }
-            PackageSourceKind::Chocolatey => {
-                if self.state.settings.enable_chocolatey == enabled {
-                    return;
-                }
-                self.state.settings.enable_chocolatey = enabled;
-                ("Source: Chocolatey", "Chocolatey")
-            }
-            PackageSourceKind::GitHub => {
-                if self.state.settings.enable_github_releases == enabled {
-                    return;
-                }
-                self.state.settings.enable_github_releases = enabled;
-                ("Source: GitHub Releases", "GitHub Releases")
-            }
-            PackageSourceKind::Unknown => return,
-        };
+        if source == PackageSourceKind::Unknown {
+            return;
+        }
+        if self.state.settings.is_source_enabled(source) == enabled {
+            return;
+        }
+        self.state.settings.set_source_enabled(source, enabled);
+        let source_name = source.display_name();
+        let audit_label = format!("Source: {source_name}");
 
         self.state.save_settings();
-        self.audit_setting_change(audit_label, if enabled { "Enabled" } else { "Disabled" });
+        self.audit_setting_change(&audit_label, if enabled { "Enabled" } else { "Disabled" });
 
         if source != PackageSourceKind::GitHub {
             let new_state = if enabled {
@@ -575,8 +553,15 @@ impl AltairApp {
             }
 
             if !enabled {
+                self.state.provider_partitions.remove(&source);
                 self.state.updates.retain(|u| u.source != source);
                 self.state.installed.retain(|inst| inst.source != source);
+                if self.state.update_provider_filter == Some(source) {
+                    self.state.update_provider_filter = None;
+                }
+                if self.state.browse_source == Some(source) {
+                    self.state.browse_source = None;
+                }
             }
             self.state.sync_installed_flags();
             self.state.refresh_browse_results();
@@ -730,5 +715,82 @@ impl AltairApp {
         })
         .detach();
         cx.notify();
+    }
+
+    pub fn save_github_pat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let token = self.github_pat_input.read(cx).value().to_string();
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            self.push_toast(
+                None,
+                "Paste a read-only GitHub Personal Access Token before saving.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
+            return;
+        }
+        match altair_pm::save_github_token(trimmed) {
+            Ok(()) => {
+                self.state.github_token_configured = true;
+                self.state.refresh_github_rate_limit_info();
+                self.github_pat_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.log_audit(
+                    AuditCategory::System,
+                    AuditLevel::Success,
+                    "GitHub Token Saved",
+                    None,
+                    "Saved read-only GitHub PAT in Windows Credential Manager",
+                );
+                self.push_toast(
+                    None,
+                    "GitHub token saved securely in Windows Credential Manager (5,000 req/hr limit).",
+                    Some(ToastLevel::Success),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_toast(
+                    None,
+                    format!("Failed to save GitHub token: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub fn clear_github_pat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match altair_pm::clear_github_token() {
+            Ok(()) => {
+                self.state.github_token_configured = false;
+                self.state.refresh_github_rate_limit_info();
+                self.github_pat_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.log_audit(
+                    AuditCategory::System,
+                    AuditLevel::Info,
+                    "GitHub Token Removed",
+                    None,
+                    "Removed GitHub PAT from Windows Credential Manager",
+                );
+                self.push_toast(
+                    None,
+                    "GitHub token removed. Reverted to unauthenticated rate limit (60 req/hr).",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_toast(
+                    None,
+                    format!("Failed to clear GitHub token: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+            }
+        }
     }
 }

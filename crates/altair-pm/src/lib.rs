@@ -11,13 +11,16 @@ pub mod guards;
 pub mod powershell;
 pub mod process;
 pub mod provider;
+pub mod providers;
 pub mod registry;
 pub mod scheduler;
 pub mod scoop;
+pub mod secrets;
 pub mod self_update;
 pub mod shortcuts_guard;
 pub mod startup;
 pub mod tool_paths;
+pub mod update_merge;
 pub mod windows_startup;
 pub mod winget;
 
@@ -42,19 +45,21 @@ pub use elevated::{
 };
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use github::{
-    ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubReleaseAsset, GitHubReleaseInfo,
-    GitHubRepoSearchHit, PortableAppReceipt, build_exe_installer_arg_candidates,
-    check_github_repo_update, classify_github_asset, create_start_menu_shortcut,
-    default_portable_root, detect_exe_installer_flavor, download_github_release_asset,
-    download_github_release_asset_with_progress, extract_github_portable_zip,
-    extract_sha256_from_release_body, fetch_github_releases, fetch_latest_release,
-    fetch_release_by_tag, fetch_trusted_release_bytes, find_checksum_asset,
-    find_primary_portable_exe, github_asset_pattern_matches, is_version_newer_loose,
-    list_compatible_windows_assets, list_compatible_windows_assets_with_hints,
-    parse_winget_installer_sha256, pick_windows_asset, pick_windows_asset_with_hints,
-    pick_windows_asset_with_options, resolve_release_asset_sha256, sanitize_portable_folder_name,
-    scan_portable_github_apps, search_github_repositories, uninstall_github_portable_app,
-    write_portable_receipt,
+    ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubClientConfig,
+    GitHubRateLimitStatus, GitHubReleaseAsset, GitHubReleaseInfo, GitHubRepoSearchHit,
+    PortableAppReceipt, build_exe_installer_arg_candidates, check_github_repo_update,
+    check_github_repo_update_with_config, classify_github_asset, clear_github_release_cache,
+    create_start_menu_shortcut, default_portable_root, detect_exe_installer_flavor,
+    download_github_release_asset, download_github_release_asset_with_progress,
+    extract_github_portable_zip, extract_sha256_from_release_body, fetch_github_releases,
+    fetch_github_releases_with_config, fetch_latest_release, fetch_latest_release_with_config,
+    fetch_release_by_tag, fetch_release_by_tag_with_config, fetch_trusted_release_bytes,
+    find_checksum_asset, find_primary_portable_exe, github_asset_pattern_matches,
+    is_version_newer_loose, last_github_rate_limit_status, list_compatible_windows_assets,
+    list_compatible_windows_assets_with_hints, parse_winget_installer_sha256, pick_windows_asset,
+    pick_windows_asset_with_hints, pick_windows_asset_with_options, resolve_release_asset_sha256,
+    sanitize_portable_folder_name, scan_portable_github_apps, search_github_repositories,
+    search_github_repositories_with_config, uninstall_github_portable_app, write_portable_receipt,
 };
 pub use guards::{
     ConnectivityState, GuardBlock, GuardStatus, check_internet_connectivity, evaluate_guards,
@@ -69,6 +74,12 @@ pub use provider::{
     InstallRequest, InventoryScanReport, PackageProvider, PackageUpdateInfo, ProgressEvent,
     ProviderDiagnosticEntry, ProviderError, ProviderHealthState, concise_error,
 };
+pub use providers::{
+    DotNetToolHit, DotNetToolProvider, NpmPackageHit, NpmProvider, PipxProvider, UvToolProvider,
+    parse_dotnet_tool_list_global, parse_npm_ls_json, parse_npm_outdated_json,
+    parse_pipx_list_json, parse_uv_tool_list, validate_dotnet_tool_id, validate_npm_package_id,
+    validate_python_tool_name,
+};
 pub use registry::{
     build_quiet_arp_uninstall_command, execute_arp_uninstall, normalize_app_name,
     parse_windows_command_line, scan_registry_github_hints, scan_registry_installed_apps,
@@ -76,6 +87,9 @@ pub use registry::{
 };
 pub use scheduler::{BACKGROUND_TASK_NAME, os_animations_disabled, sync_background_scheduler};
 pub use scoop::ScoopProvider;
+pub use secrets::{
+    clear_github_token, has_github_token, load_github_token, mask_token_preview, save_github_token,
+};
 pub use self_update::{
     ALTAIR_GITHUB_REPO, AltairInstallChannel, SelfUpdateRelease, check_for_altair_update,
     cleanup_self_update_leftovers, current_altair_install_channel, detect_altair_install_channel,
@@ -95,6 +109,10 @@ pub use tool_paths::{
     ToolId, get_tool_custom_paths, read_fresh_windows_env, resolve_choco_program,
     resolve_scoop_roots, resolve_tool_candidates, resolve_winget_program, set_tool_custom_paths,
     system_locale_tag,
+};
+pub use update_merge::{
+    GitHubCheckTarget, MergedInventorySnapshot, ProviderScanPartition,
+    apply_github_outcome_to_state, collect_github_check_targets, merge_provider_partitions,
 };
 pub use windows_startup::{
     StartupAppEntry, StartupLocation, delete_startup_app_entry, encode_startup_approved_bytes,
@@ -139,6 +157,18 @@ pub fn source_requires_elevation(
         }
         altair_core::PackageSourceKind::Chocolatey => {
             ChocoProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::Npm => {
+            NpmProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::Pipx => {
+            PipxProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::UvTool => {
+            UvToolProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::DotNet => {
+            DotNetToolProvider::new().requires_elevation(package_id, scope)
         }
         _ => WingetProvider::new().requires_elevation(package_id, scope),
     }
@@ -202,15 +232,36 @@ pub fn merge_installed_inventory(
         updates_by_source_id.insert((upd.source, upd.package_id.to_ascii_lowercase()), upd);
     }
 
+    fn insert_reg_prefer_higher<'a>(
+        map: &mut HashMap<String, &'a InstalledApp>,
+        key: String,
+        reg: &'a InstalledApp,
+    ) {
+        map.entry(key)
+            .and_modify(|existing| {
+                let winner = altair_core::prefer_higher_version(
+                    &existing.installed_version,
+                    &reg.installed_version,
+                );
+                if winner == reg.installed_version.trim()
+                    && !altair_core::versions_match_clean(
+                        &existing.installed_version,
+                        &reg.installed_version,
+                    )
+                {
+                    *existing = reg;
+                }
+            })
+            .or_insert(reg);
+    }
+
     let mut reg_by_norm_name: HashMap<String, &InstalledApp> = HashMap::new();
     let mut reg_by_base_name: HashMap<String, &InstalledApp> = HashMap::new();
     for reg in &registry_installed {
-        reg_by_norm_name
-            .entry(normalize_app_name(&reg.name))
-            .or_insert(reg);
+        insert_reg_prefer_higher(&mut reg_by_norm_name, normalize_app_name(&reg.name), reg);
         let base = strip_trailing_version_norm(&reg.name);
         if base.len() >= 4 {
-            reg_by_base_name.entry(base).or_insert(reg);
+            insert_reg_prefer_higher(&mut reg_by_base_name, base, reg);
         }
     }
 
@@ -239,18 +290,56 @@ pub fn merge_installed_inventory(
         catalog_by_norm_name.insert(normalize_app_name(&app.name), app);
     }
 
+    fn is_valid_upgrade(installed_version: &str, available_version: &str) -> bool {
+        if altair_core::is_placeholder_version(available_version) {
+            return false;
+        }
+        if altair_core::is_placeholder_version(installed_version) {
+            return true;
+        }
+        !altair_core::versions_match_clean(installed_version, available_version)
+            && altair_core::compare_versions_clean(installed_version, available_version)
+                != altair_core::VersionComparison::Older
+    }
+
+    let (managed_installed, winget_arp_installed): (Vec<InstalledApp>, Vec<InstalledApp>) =
+        winget_installed
+            .into_iter()
+            .partition(|app| app.source != altair_core::PackageSourceKind::Unknown);
+
     let mut merged: Vec<InstalledApp> = Vec::new();
     let mut seen_norm_names = HashSet::new();
 
-    for mut app in winget_installed {
+    for mut app in managed_installed.into_iter().chain(winget_arp_installed) {
+        if altair_core::is_placeholder_version(&app.installed_version) {
+            app.installed_version.clear();
+        }
         let norm = normalize_app_name(&app.name);
         let base_norm = strip_trailing_version_norm(&app.name);
+        if app.source == altair_core::PackageSourceKind::Unknown && seen_norm_names.contains(&norm)
+        {
+            continue;
+        }
         seen_norm_names.insert(norm.clone());
+        if base_norm.len() >= 4 {
+            seen_norm_names.insert(base_norm.clone());
+        }
 
         if let Some(reg) = reg_by_norm_name
             .get(&norm)
             .or_else(|| reg_by_base_name.get(&base_norm))
         {
+            let should_take_reg_version =
+                !altair_core::is_placeholder_version(&reg.installed_version)
+                    && (altair_core::is_placeholder_version(&app.installed_version)
+                        || (app.source == altair_core::PackageSourceKind::Unknown
+                            && altair_core::compare_versions_clean(
+                                &app.installed_version,
+                                &reg.installed_version,
+                            ) == altair_core::VersionComparison::Newer));
+            if should_take_reg_version {
+                app.installed_version = reg.installed_version.clone();
+            }
             if app.install_location.is_none() {
                 app.install_location = reg.install_location.clone();
             }
@@ -284,8 +373,22 @@ pub fn merge_installed_inventory(
             }
         }
 
-        if let Some(upd) = updates_by_source_id.get(&(app.source, app.id.to_ascii_lowercase())) {
+        if let Some(avail) = app.available_version.clone() {
+            if is_valid_upgrade(&app.installed_version, &avail) {
+                if app.update_source.is_none() {
+                    app.update_source = Some(app.source);
+                }
+            } else {
+                app.available_version = None;
+                app.update_source = None;
+            }
+        }
+
+        if let Some(upd) = updates_by_source_id.get(&(app.source, app.id.to_ascii_lowercase()))
+            && is_valid_upgrade(&app.installed_version, &upd.available_version)
+        {
             app.available_version = Some(upd.available_version.clone());
+            app.update_source = Some(upd.source);
         }
         let is_non_winget_pm = matches!(
             app.source,
@@ -322,8 +425,10 @@ pub fn merge_installed_inventory(
         {
             if app.available_version.is_none()
                 && let Some(upd) = updates_by_id.get(&wg_id)
+                && is_valid_upgrade(&app.installed_version, &upd.available_version)
             {
                 app.available_version = Some(upd.available_version.clone());
+                app.update_source = Some(upd.source);
             }
             if is_known_self_updating_id(&wg_id) {
                 app.is_self_updating = true;
@@ -466,6 +571,7 @@ mod tests {
             installed_version: "3.0.21".to_string(),
             available_version: None,
             source: PackageSourceKind::Winget,
+            update_source: None,
             winget_id: Some("VideoLAN.VLC".to_string()),
             catalog_slug: None,
             install_location: None,
@@ -484,6 +590,7 @@ mod tests {
             installed_version: "3.0.21".to_string(),
             available_version: None,
             source: PackageSourceKind::Unknown,
+            update_source: None,
             winget_id: None,
             catalog_slug: None,
             install_location: Some(r"C:\Program Files\VideoLAN\VLC".to_string()),
@@ -582,6 +689,7 @@ mod tests {
             installed_version: "14.1.0".into(),
             available_version: None,
             source: PackageSourceKind::Scoop,
+            update_source: None,
             winget_id: None,
             catalog_slug: None,
             install_location: None,
@@ -600,6 +708,7 @@ mod tests {
             installed_version: "24.08".into(),
             available_version: None,
             source: PackageSourceKind::Chocolatey,
+            update_source: None,
             winget_id: None,
             catalog_slug: None,
             install_location: None,
@@ -685,6 +794,7 @@ mod tests {
             installed_version: "2.47.0".into(),
             available_version: Some("2.48.0".into()),
             source: PackageSourceKind::Scoop,
+            update_source: None,
             winget_id: None,
             catalog_slug: None,
             install_location: None,
@@ -703,6 +813,7 @@ mod tests {
             installed_version: "2.47.0".into(),
             available_version: Some("2.48.0".into()),
             source: PackageSourceKind::Winget,
+            update_source: None,
             winget_id: Some("Git.Git".into()),
             catalog_slug: None,
             install_location: None,
@@ -742,6 +853,7 @@ mod tests {
             installed_version: "0.5.7".into(),
             available_version: None,
             source,
+            update_source: None,
             winget_id: (source == PackageSourceKind::Winget).then(|| id.into()),
             catalog_slug: None,
             install_location: None,
@@ -796,5 +908,71 @@ mod tests {
         assert_eq!(merged[0].source, PackageSourceKind::GitHub);
         assert!(merged[0].is_self_updating);
         assert_eq!(merged[0].winget_id.as_deref(), Some("Mayank.Altair"));
+    }
+
+    #[test]
+    fn merge_enriches_unknown_version_and_deduplicates_arp_shadow_entries() {
+        let make = |id: &str, name: &str, ver: &str, source: PackageSourceKind| InstalledApp {
+            id: id.into(),
+            name: name.into(),
+            publisher: String::new(),
+            installed_version: ver.into(),
+            available_version: None,
+            source,
+            update_source: None,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: Some(InstallScope::User),
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+        let winget_rows = vec![
+            make(
+                r"ARP\User\X64\Anything",
+                "Anything",
+                "Unknown",
+                PackageSourceKind::Unknown,
+            ),
+            make(
+                "prash-p/Anything",
+                "Anything",
+                "",
+                PackageSourceKind::GitHub,
+            ),
+        ];
+        let registry_rows = vec![make(
+            "Anything",
+            "Anything",
+            "v0.9.0",
+            PackageSourceKind::Unknown,
+        )];
+        let updates = vec![
+            PackageUpdateInfo {
+                package_id: "prash-p/Anything".into(),
+                name: "Anything".into(),
+                current_version: "0.9.0".into(),
+                available_version: "v0.9.0".into(),
+                source: PackageSourceKind::GitHub,
+            },
+            PackageUpdateInfo {
+                package_id: "prash-p/Anything".into(),
+                name: "Anything".into(),
+                current_version: "0.9.0".into(),
+                available_version: "0.9.1".into(),
+                source: PackageSourceKind::GitHub,
+            },
+        ];
+
+        let merged = merge_installed_inventory(winget_rows, updates, registry_rows, &[]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].source, PackageSourceKind::GitHub);
+        assert_eq!(merged[0].installed_version, "v0.9.0");
+        assert_eq!(merged[0].available_version.as_deref(), Some("0.9.1"));
+        assert_eq!(merged[0].update_source, Some(PackageSourceKind::GitHub));
     }
 }

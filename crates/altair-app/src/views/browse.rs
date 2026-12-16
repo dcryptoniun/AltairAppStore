@@ -3,10 +3,12 @@ use crate::components::{
     CardAction, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
     loading_banner, render_app_card_with_selection, sticky_page_viewport,
 };
-use crate::state::BrowseInstallFilter;
-use altair_core::{CardDensity, CatalogSort, Category, PackageSourceKind};
+use crate::state::{AltairState, BrowseInstallFilter};
+use crate::toasts::ToastLevel;
+use altair_core::{CardDensity, CatalogSort, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex, v_virtual_list,
@@ -32,7 +34,8 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
         || !live_q.is_empty();
     let title = state
         .browse_category
-        .map(|c| c.display_name().to_string())
+        .as_deref()
+        .map(|slug| state.localized_category_name(slug))
         .unwrap_or_else(|| state.t("browse-title-all"));
 
     let v_foss = view.clone();
@@ -59,6 +62,19 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             this.child(loading_banner(
                 &format!(
                     "Searching live WinGet repository for \"{}\"...",
+                    state.search_text.trim()
+                ),
+                cx,
+            ))
+        })
+        .when(state.searching_dev_tools, |this| {
+            let tool_lbl = state
+                .browse_source
+                .map(|s| s.display_name())
+                .unwrap_or("developer tool");
+            this.child(loading_banner(
+                &format!(
+                    "Searching live {tool_lbl} registry for \"{}\"...",
                     state.search_text.trim()
                 ),
                 cx,
@@ -263,20 +279,31 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                         }
                     },
                 ))
-                .children(Category::all().iter().map(|&cat| {
-                    let count = state.category_counts.get(&cat).copied().unwrap_or(0);
-                    let active = state.browse_category == Some(cat);
+                .children(state.taxonomy.categories.iter().map(|cat| {
+                    let cat_slug = cat.slug.clone();
+                    let count = state.category_counts.get(&cat_slug).copied().unwrap_or(0);
+                    let active = state.browse_category.as_deref() == Some(cat_slug.as_str());
+                    let short_name = state.localized_category_short(&cat_slug);
+                    let display_name = state.localized_category_name(&cat_slug);
+                    let desc = state.localized_category_description(&cat_slug);
+                    let tip = if desc.is_empty() {
+                        display_name
+                    } else {
+                        format!("{display_name} — {desc}")
+                    };
+                    let icon = AltairState::category_icon(&cat.icon);
                     let v = view.clone();
                     filter_chip_with_hint(
-                        &format!("cat-{}", cat.slug()),
-                        &format!("{} ({count})", cat.short_name()),
+                        &format!("cat-{cat_slug}"),
+                        &format!("{short_name} ({count})"),
                         active,
-                        None,
-                        Some(cat.display_name()),
+                        Some(icon),
+                        Some(&tip),
                         cx,
                         move |_, cx| {
+                            let s = cat_slug.clone();
                             v.update(cx, |app, cx| {
-                                app.state.browse_category = if active { None } else { Some(cat) };
+                                app.state.browse_category = if active { None } else { Some(s) };
                                 app.state.refresh_browse_results();
                                 cx.notify();
                             });
@@ -451,6 +478,110 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                     )
                 }),
         )
+        .when(
+            matches!(
+                state.browse_source,
+                Some(PackageSourceKind::Pipx | PackageSourceKind::UvTool)
+            ),
+            |this| {
+                let src = state.browse_source.unwrap_or(PackageSourceKind::Pipx);
+                let v_inst_tool = view.clone();
+                let cmd_example = if src == PackageSourceKind::Pipx {
+                    "pipx install <package>"
+                } else {
+                    "uv tool install <package>"
+                };
+                this.child(
+                    h_flex()
+                        .gap_3()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .p_3()
+                        .rounded(px(10.0))
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().primary.opacity(0.35))
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(format!(
+                                            "Install global {} tool by exact PyPI package name",
+                                            src.display_name()
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "Global user scope only (`{cmd_example}`). Unprivileged — no Admin UAC required."
+                                        )),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(260.0))
+                                        .child(Input::new(&app_root.dev_tool_exact_input).small()),
+                                )
+                                .child(
+                                    Button::new("browse-dev-exact-install")
+                                        .primary()
+                                        .small()
+                                        .icon(IconName::Download)
+                                        .label(format!("Install via {}", src.display_name()))
+                                        .on_click(move |_, window, cx| {
+                                            v_inst_tool.update(cx, |app, cx| {
+                                                let raw = app
+                                                    .dev_tool_exact_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .to_string();
+                                                match altair_pm::validate_python_tool_name(&raw) {
+                                                    Ok(clean) => {
+                                                        app.dev_tool_exact_input.update(
+                                                            cx,
+                                                            |inp, cx| {
+                                                                inp.set_value("", window, cx)
+                                                            },
+                                                        );
+                                                        app.enqueue_package_op(
+                                                            None,
+                                                            clean.clone(),
+                                                            clean,
+                                                            src,
+                                                            altair_core::QueueTaskKind::Install,
+                                                            false,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                    Err(err) => {
+                                                        app.push_toast(
+                                                            None,
+                                                            format!("Invalid package name: {err}"),
+                                                            Some(ToastLevel::Warning),
+                                                            cx,
+                                                        );
+                                                    }
+                                                }
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
+            },
+        )
         .when(!state.selected_catalog_slugs.is_empty(), |this| {
             let count = state.selected_catalog_slugs.len();
             let v_inst = view.clone();
@@ -537,6 +668,8 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                             "Searching WinGet catalog..."
                         } else if state.searching_github {
                             "Searching GitHub repositories..."
+                        } else if state.searching_dev_tools {
+                            "Searching live package registry..."
                         } else {
                             "No matching applications found"
                         }),
@@ -550,8 +683,26 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                 .live_github_error
                                 .as_deref()
                                 .filter(|_| state.browse_source == Some(PackageSourceKind::GitHub))
+                                .or_else(|| {
+                                    state.live_dev_tool_error.as_deref().filter(|_| {
+                                        state.browse_source.is_some_and(|s| s.is_dev_tool())
+                                    })
+                                })
                                 .unwrap_or(
-                                    "Searches curated apps, live WinGet packages, and GitHub repositories automatically. Clear restrictive filters or search below.",
+                                    match state.browse_source {
+                                        Some(PackageSourceKind::Npm) => {
+                                            "Type 2+ characters above to search the live npm registry (global `npm install -g`)."
+                                        }
+                                        Some(PackageSourceKind::DotNet) => {
+                                            "Type 2+ characters above to search NuGet .NET global tools (`dotnet tool install --global`)."
+                                        }
+                                        Some(PackageSourceKind::Pipx | PackageSourceKind::UvTool) => {
+                                            "PyPI does not provide a live search API — enter the exact package name in the bar above to install globally."
+                                        }
+                                        _ => {
+                                            "Searches curated apps, live WinGet packages, and GitHub repositories automatically. Clear restrictive filters or search below."
+                                        }
+                                    },
                                 )
                                 .to_string(),
                         ),
@@ -800,32 +951,51 @@ fn render_source_cycle_chip(
 ) -> Stateful<Div> {
     let label = match current {
         None => state.t("browse-src-curated"),
-        Some(PackageSourceKind::Winget) => "Source: WinGet".to_string(),
-        Some(PackageSourceKind::Scoop) => "Source: Scoop".to_string(),
-        Some(PackageSourceKind::Chocolatey) => "Source: Chocolatey".to_string(),
-        Some(PackageSourceKind::GitHub) => "Source: GitHub".to_string(),
         Some(PackageSourceKind::Unknown) => state.t("browse-src-all"),
+        Some(src) => format!("Source: {}", src.display_name()),
     };
     filter_chip_with_hint(
         "flt-src",
         &label,
         current.is_some(),
         None,
-        Some("Cycle package source filter (WinGet, Scoop, GitHub, Chocolatey)"),
+        Some("Cycle package source filter (including enabled global developer-tool providers)"),
         cx,
         move |_, cx| {
             view.update(cx, |app, cx| {
-                app.state.browse_source = match app.state.browse_source {
-                    None => Some(PackageSourceKind::Winget),
-                    Some(PackageSourceKind::Winget) => Some(PackageSourceKind::Scoop),
-                    Some(PackageSourceKind::Scoop) => Some(PackageSourceKind::GitHub),
-                    Some(PackageSourceKind::GitHub) => Some(PackageSourceKind::Chocolatey),
-                    _ => None,
-                };
-                if app.state.browse_source == Some(PackageSourceKind::GitHub) {
-                    let q = app.state.search_text.clone();
-                    if q.trim().len() >= 2 {
-                        app.trigger_live_github_search(&q, 0, cx);
+                let mut cycle: Vec<Option<PackageSourceKind>> = vec![
+                    None,
+                    Some(PackageSourceKind::Winget),
+                    Some(PackageSourceKind::Scoop),
+                    Some(PackageSourceKind::GitHub),
+                    Some(PackageSourceKind::Chocolatey),
+                ];
+                for dev_src in [
+                    PackageSourceKind::Npm,
+                    PackageSourceKind::Pipx,
+                    PackageSourceKind::UvTool,
+                    PackageSourceKind::DotNet,
+                ] {
+                    if app.state.settings.is_source_enabled(dev_src) {
+                        cycle.push(Some(dev_src));
+                    }
+                }
+                let next_idx = cycle
+                    .iter()
+                    .position(|s| *s == app.state.browse_source)
+                    .map(|i| (i + 1) % cycle.len())
+                    .unwrap_or(0);
+                app.state.browse_source = cycle[next_idx];
+                let q = app.state.search_text.clone();
+                if q.trim().len() >= 2 {
+                    match app.state.browse_source {
+                        Some(PackageSourceKind::GitHub) => {
+                            app.trigger_live_github_search(&q, 0, cx);
+                        }
+                        Some(src @ (PackageSourceKind::Npm | PackageSourceKind::DotNet)) => {
+                            app.trigger_dev_tool_search(src, &q, 0, cx);
+                        }
+                        _ => {}
                     }
                 }
                 app.state.refresh_browse_results();

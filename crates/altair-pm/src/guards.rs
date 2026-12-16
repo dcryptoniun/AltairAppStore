@@ -506,6 +506,7 @@ mod tests {
             installed_version: "1.0.0".into(),
             available_version: Some("1.1.0".into()),
             source: PackageSourceKind::Winget,
+            update_source: None,
             winget_id: Some(id.into()),
             catalog_slug: Some(slug.into()),
             install_location: None,

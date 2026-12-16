@@ -15,6 +15,11 @@ pub struct ToolCustomPaths {
     pub scoop: Option<String>,
     pub chocolatey: Option<String>,
     pub git: Option<String>,
+    pub node: Option<String>,
+    pub npm: Option<String>,
+    pub pipx: Option<String>,
+    pub uv: Option<String>,
+    pub dotnet: Option<String>,
 }
 
 /// Persistent per-package install/upgrade overrides remembered across future updates.
@@ -58,7 +63,7 @@ impl PackageInstallOptions {
 }
 
 /// Preferred installation scope passed to WinGet / installers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InstallScope {
     #[default]
@@ -511,6 +516,14 @@ pub struct AltairSettings {
     pub enable_scoop: bool,
     pub enable_chocolatey: bool,
     pub enable_github_releases: bool,
+    #[serde(default)]
+    pub enable_npm: bool,
+    #[serde(default)]
+    pub enable_pipx: bool,
+    #[serde(default)]
+    pub enable_uv_tool: bool,
+    #[serde(default)]
+    pub enable_dotnet_tools: bool,
     pub source_priority: Vec<PackageSourceKind>,
     pub raw_search_all_sources: bool,
     #[serde(default)]
@@ -637,6 +650,10 @@ impl Default for AltairSettings {
             enable_scoop: true,
             enable_chocolatey: false,
             enable_github_releases: true,
+            enable_npm: false,
+            enable_pipx: false,
+            enable_uv_tool: false,
+            enable_dotnet_tools: false,
             source_priority: vec![
                 PackageSourceKind::Winget,
                 PackageSourceKind::Scoop,
@@ -715,6 +732,36 @@ impl AltairSettings {
     pub fn is_auto_update_enabled(&self) -> bool {
         self.update_mode != UpdateMode::Manual
             && (self.update_mode == UpdateMode::SilentAuto || self.auto_update_on_detection)
+    }
+
+    /// Returns whether a given [`PackageSourceKind`] is enabled in Settings.
+    pub const fn is_source_enabled(&self, source: PackageSourceKind) -> bool {
+        match source {
+            PackageSourceKind::Winget => self.enable_winget,
+            PackageSourceKind::Scoop => self.enable_scoop,
+            PackageSourceKind::Chocolatey => self.enable_chocolatey,
+            PackageSourceKind::GitHub => self.enable_github_releases,
+            PackageSourceKind::Npm => self.enable_npm,
+            PackageSourceKind::Pipx => self.enable_pipx,
+            PackageSourceKind::UvTool => self.enable_uv_tool,
+            PackageSourceKind::DotNet => self.enable_dotnet_tools,
+            PackageSourceKind::Unknown => false,
+        }
+    }
+
+    /// Updates the enablement flag for a given [`PackageSourceKind`].
+    pub fn set_source_enabled(&mut self, source: PackageSourceKind, enabled: bool) {
+        match source {
+            PackageSourceKind::Winget => self.enable_winget = enabled,
+            PackageSourceKind::Scoop => self.enable_scoop = enabled,
+            PackageSourceKind::Chocolatey => self.enable_chocolatey = enabled,
+            PackageSourceKind::GitHub => self.enable_github_releases = enabled,
+            PackageSourceKind::Npm => self.enable_npm = enabled,
+            PackageSourceKind::Pipx => self.enable_pipx = enabled,
+            PackageSourceKind::UvTool => self.enable_uv_tool = enabled,
+            PackageSourceKind::DotNet => self.enable_dotnet_tools = enabled,
+            PackageSourceKind::Unknown => {}
+        }
     }
 
     /// Returns case-insensitive persisted install/update overrides for `package_id`.
@@ -910,6 +957,16 @@ impl AltairSettings {
                     .find(|(k, _)| k.eq_ignore_ascii_case(&needle))
                     .map(|(_, v)| v.as_str())
             })
+    }
+
+    /// Resolves a linked GitHub `owner/repo` across an ordered list of package identity aliases.
+    pub fn custom_github_repo_for_aliases<'a>(&'a self, aliases: &[String]) -> Option<&'a str> {
+        for alias in aliases {
+            if let Some(repo) = self.custom_github_repo_for(alias) {
+                return Some(repo);
+            }
+        }
+        None
     }
 
     /// Links or removes a custom GitHub `owner/repo` override for `package_id`.

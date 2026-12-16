@@ -180,7 +180,7 @@ impl AltairApp {
                 app_slug: a.catalog_slug.clone(),
                 app_name: a.name.clone(),
                 package_id: a.effective_package_id().to_string(),
-                source: a.source,
+                source: a.effective_update_source(),
                 previous_version: (!a.installed_version.is_empty())
                     .then(|| a.installed_version.clone()),
             });
@@ -233,7 +233,13 @@ impl AltairApp {
                 && !is_elevated
                 && (inst.is_some_and(|a| a.likely_requires_admin())
                     || matches!(item.source, PackageSourceKind::Chocolatey))
-                && !matches!(item.source, PackageSourceKind::Scoop);
+                && !matches!(
+                    item.source,
+                    PackageSourceKind::Scoop
+                        | PackageSourceKind::Pipx
+                        | PackageSourceKind::UvTool
+                        | PackageSourceKind::DotNet
+                );
             if needs_admin {
                 elevated_batch.push(QueueTask {
                     id: 0,
@@ -330,7 +336,13 @@ impl AltairApp {
                 && !is_elevated
                 && (inst.as_ref().is_some_and(|a| a.likely_requires_admin())
                     || matches!(source, PackageSourceKind::Chocolatey))
-                && !matches!(source, PackageSourceKind::Scoop);
+                && !matches!(
+                    source,
+                    PackageSourceKind::Scoop
+                        | PackageSourceKind::Pipx
+                        | PackageSourceKind::UvTool
+                        | PackageSourceKind::DotNet
+                );
             queued += 1;
             if needs_admin {
                 elevated_batch.push(QueueTask {
@@ -483,7 +495,13 @@ impl AltairApp {
         let is_elevated = altair_pm::is_running_elevated();
         let needs_admin = !is_elevated
             && self.state.settings.auto_elevate_admin_packages
-            && task.source != PackageSourceKind::Scoop
+            && !matches!(
+                task.source,
+                PackageSourceKind::Scoop
+                    | PackageSourceKind::Pipx
+                    | PackageSourceKind::UvTool
+                    | PackageSourceKind::DotNet
+            )
             && (inst.is_some_and(|a| a.likely_requires_admin())
                 || (is_tech_mismatch
                     && detected_scope == Some(altair_core::InstallScope::Machine)));
@@ -581,10 +599,19 @@ impl AltairApp {
         let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
             return;
         };
-        if task.source == PackageSourceKind::Scoop {
+        if matches!(
+            task.source,
+            PackageSourceKind::Scoop
+                | PackageSourceKind::Pipx
+                | PackageSourceKind::UvTool
+                | PackageSourceKind::DotNet
+        ) {
             self.push_toast(
                 None,
-                "Scoop packages run per-user without Administrator elevation; retrying normally.",
+                format!(
+                    "{} packages run per-user without Administrator elevation; retrying normally.",
+                    task.source.display_name()
+                ),
                 Some(ToastLevel::Info),
                 cx,
             );

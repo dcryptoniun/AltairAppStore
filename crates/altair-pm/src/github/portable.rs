@@ -257,6 +257,7 @@ pub fn scan_portable_github_apps_in_root(root: &Path) -> Vec<InstalledApp> {
             installed_version: receipt.version,
             available_version: None,
             source: PackageSourceKind::GitHub,
+            update_source: None,
             winget_id: None,
             catalog_slug: (!receipt.slug.is_empty()).then_some(receipt.slug),
             install_location: Some(canonical_dir.to_string_lossy().into_owned()),

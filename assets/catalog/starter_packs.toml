@@ -6,6 +6,41 @@ description = "Replaces sluggish defaults with Microsoft PowerToys, Everything i
 app_slugs = ["powertoys", "everything", "nanazip", "vlc", "sharex", "localsend"]
 accent_hex = "#38BDF8"
 
+[packs.i18n.de-DE]
+name = "Windows-Basisausstattung"
+tagline = "Unverzichtbare Upgrades für jedes frische Windows 11"
+description = "Ersetzt träge Standards durch PowerToys, Everything, NanaZip, VLC, ShareX und LocalSend."
+
+[packs.i18n.es-ES]
+name = "Esenciales para Windows nuevo"
+tagline = "Mejoras imprescindibles para cada instalación de Windows 11"
+description = "Sustituye herramientas lentas por PowerToys, Everything, NanaZip, VLC, ShareX y LocalSend."
+
+[packs.i18n.fr-FR]
+name = "Essentiels pour Windows"
+tagline = "Améliorations indispensables pour tout PC Windows 11"
+description = "Remplace les outils par défaut par PowerToys, Everything, NanaZip, VLC, ShareX et LocalSend."
+
+[packs.i18n.hi-IN]
+name = "नए विंडोज़ के आवश्यक ऐप्स"
+tagline = "हर नए Windows 11 सेटअप के लिए ज़रूरी अपग्रेड"
+description = "PowerToys, Everything, NanaZip, VLC, ShareX और LocalSend के साथ तेज़ दैनिक उपयोगिताएँ।"
+
+[packs.i18n.ja-JP]
+name = "Windows 基本スターター"
+tagline = "クリーンな Windows 11 に欠かせない定番セット"
+description = "PowerToys、Everything、NanaZip、VLC、ShareX、LocalSend で標準環境を刷新します。"
+
+[packs.i18n.pt-BR]
+name = "Essenciais para Windows"
+tagline = "Melhorias indispensáveis para todo Windows 11 novo"
+description = "Substitui padrões lentos por PowerToys, Everything, NanaZip, VLC, ShareX e LocalSend."
+
+[packs.i18n.zh-CN]
+name = "新装 Windows 必备包"
+tagline = "全新 Windows 11 装机必备的效率升级组合"
+description = "集成 PowerToys、Everything、NanaZip、VLC、ShareX 与 LocalSend，全面替换系统默认工具。"
+
 [[packs]]
 slug = "privacy-hardened-setup"
 name = "Privacy Hardened Setup"
@@ -13,6 +48,41 @@ tagline = "Zero telemetry, open-source security & encrypted comms"
 description = "Browse with LibreWolf, store credentials in Bitwarden, tunnel traffic via Proton VPN, chat privately on Signal, and encrypt disks with VeraCrypt."
 app_slugs = ["librewolf", "bitwarden", "protonvpn", "signal", "veracrypt"]
 accent_hex = "#22C55E"
+
+[packs.i18n.de-DE]
+name = "Datenschutz-Setup"
+tagline = "Keine Telemetrie, Open-Source-Sicherheit & Verschlüsselung"
+description = "LibreWolf, Bitwarden, Proton VPN, Signal und VeraCrypt für geschützte Kommunikation und Daten."
+
+[packs.i18n.es-ES]
+name = "Configuración enfocada en privacidad"
+tagline = "Sin telemetría, seguridad abierta y mensajería cifrada"
+description = "LibreWolf, Bitwarden, Proton VPN, Signal y VeraCrypt para proteger navegación, claves y discos."
+
+[packs.i18n.fr-FR]
+name = "Configuration confidentialité renforcée"
+tagline = "Zéro télémétrie, sécurité open source et chiffrement"
+description = "LibreWolf, Bitwarden, Proton VPN, Signal et VeraCrypt pour sécuriser navigation et fichiers."
+
+[packs.i18n.hi-IN]
+name = "गोपनीयता-केंद्रित सेटअप"
+tagline = "शून्य टेलीमेट्री, ओपन-सोर्स सुरक्षा और एन्क्रिप्टेड संवाद"
+description = "LibreWolf, Bitwarden, Proton VPN, Signal और VeraCrypt के साथ सुरक्षित ब्राउज़िंग और डेटा संरक्षण।"
+
+[packs.i18n.ja-JP]
+name = "プライバシー強化セット"
+tagline = "テレメトリなし・オープンソースの暗号化と保護"
+description = "LibreWolf、Bitwarden、Proton VPN、Signal、VeraCrypt で通信とストレージを保護します。"
+
+[packs.i18n.pt-BR]
+name = "Configuração com Privacidade"
+tagline = "Zero telemetria, segurança aberta e comunicação cifrada"
+description = "LibreWolf, Bitwarden, Proton VPN, Signal e VeraCrypt para proteção completa."
+
+[packs.i18n.zh-CN]
+name = "隐私加固套装"
+tagline = "零遥测、开源安全与端到端加密通讯"
+description = "包含 LibreWolf、Bitwarden、Proton VPN、Signal 与 VeraCrypt，全方位保护浏览与磁盘安全。"
 
 [[packs]]
 slug = "developer-workstation"
@@ -22,6 +92,41 @@ description = "Installs Windows Terminal, Git, Zed, Visual Studio Code, Bruno AP
 app_slugs = ["windows-terminal", "git", "zed", "vscode", "bruno", "ripgrep", "docker-desktop"]
 accent_hex = "#6366F1"
 
+[packs.i18n.de-DE]
+name = "Entwickler-Arbeitsplatz"
+tagline = "Schnelle Editoren, Git, API-Client und Container-Tools"
+description = "Installiert Windows Terminal, Git, Zed, VS Code, Bruno, ripgrep und Docker Desktop."
+
+[packs.i18n.es-ES]
+name = "Estación de desarrollo"
+tagline = "Editores rápidos, Git, cliente API y contenedores"
+description = "Instala Windows Terminal, Git, Zed, VS Code, Bruno, ripgrep y Docker Desktop."
+
+[packs.i18n.fr-FR]
+name = "Poste de développeur"
+tagline = "Éditeurs rapides, Git, client API et conteneurs"
+description = "Installe Windows Terminal, Git, Zed, VS Code, Bruno, ripgrep et Docker Desktop."
+
+[packs.i18n.hi-IN]
+name = "डेवलपर वर्कस्टेशन"
+tagline = "तेज़ एडिटर, Git, ऑफ़लाइन API क्लाइंट और कंटेनर टूल"
+description = "Windows Terminal, Git, Zed, VS Code, Bruno, ripgrep और Docker Desktop एक साथ इंस्टॉल करें।"
+
+[packs.i18n.ja-JP]
+name = "開発者ワークステーション"
+tagline = "高速エディタ、Git、オフライン API クライアント、コンテナ"
+description = "Windows Terminal、Git、Zed、VS Code、Bruno、ripgrep、Docker Desktop をまとめて導入します。"
+
+[packs.i18n.pt-BR]
+name = "Estação de Desenvolvimento"
+tagline = "Editores rápidos, Git, cliente API e contêineres"
+description = "Instala Windows Terminal, Git, Zed, VS Code, Bruno, ripgrep e Docker Desktop."
+
+[packs.i18n.zh-CN]
+name = "开发者工作站"
+tagline = "高性能编辑器、Git、离线 API 客户端与容器环境"
+description = "一键安装 Windows Terminal、Git、Zed、VS Code、Bruno、ripgrep 与 Docker Desktop。"
+
 [[packs]]
 slug = "creator-streamer-studio"
 name = "Creator & Streamer Studio"
@@ -30,6 +135,40 @@ description = "Complete studio stack with OBS Studio, Audacity, Blender, Krita, 
 app_slugs = ["obs-studio", "audacity", "blender", "krita", "inkscape"]
 accent_hex = "#F59E0B"
 
+[packs.i18n.de-DE]
+name = "Creator- & Streamer-Studio"
+tagline = "Open-Source-Suite für Aufnahme, 3D, Audio und Grafik"
+description = "Komplettes Studio mit OBS Studio, Audacity, Blender, Krita und Inkscape."
+
+[packs.i18n.es-ES]
+name = "Estudio de creación y streaming"
+tagline = "Suite abierta para grabación, 3D, audio e ilustración"
+description = "Incluye OBS Studio, Audacity, Blender, Krita e Inkscape sin suscripciones."
+
+[packs.i18n.fr-FR]
+name = "Studio créateur et streaming"
+tagline = "Suite open source pour capture, 3D, audio et dessin"
+description = "Studio complet avec OBS Studio, Audacity, Blender, Krita et Inkscape."
+
+[packs.i18n.hi-IN]
+name = "क्रिएटर और स्ट्रीमर स्टूडियो"
+tagline = "रिकॉर्डिंग, 3D रेंडरिंग, ऑडियो और पेंटिंग के ओपन-सोर्स टूल"
+description = "OBS Studio, Audacity, Blender, Krita और Inkscape के साथ बिना सब्सक्रिप्शन स्टूडियो पैक।"
+
+[packs.i18n.ja-JP]
+name = "クリエイター・配信スタジオ"
+tagline = "録画・3D・音声編集・ペイントのオープンソース環境"
+description = "OBS Studio、Audacity、Blender、Krita、Inkscape を無料で揃えます。"
+
+[packs.i18n.pt-BR]
+name = "Estúdio de Criadores e Streamers"
+tagline = "Suíte aberta para gravação, 3D, áudio e pintura digital"
+description = "Pacote completo com OBS Studio, Audacity, Blender, Krita e Inkscape."
+
+[packs.i18n.zh-CN]
+name = "创作与直播工作室"
+tagline = "开源录屏、3D 渲染、音频剪辑与数字绘画套件"
+description = "包含 OBS Studio、Audacity、Blender、Krita 与 Inkscape，无任何订阅费用。"
 
 [[packs]]
 slug = "rust-cli-power-pack"
@@ -39,6 +178,41 @@ description = "Equips Windows Terminal with Starship prompt, ripgrep, fd, bat, e
 app_slugs = ["windows-terminal", "starship", "ripgrep", "fd", "bat", "eza", "zoxide", "fzf", "lazygit"]
 accent_hex = "#F97316"
 
+[packs.i18n.de-DE]
+name = "Rust- & Terminal-Power-Pack"
+tagline = "Moderne Rust-CLI-Tools statt träger Shell-Klassiker"
+description = "Windows Terminal mit Starship, ripgrep, fd, bat, eza, zoxide, fzf und lazygit."
+
+[packs.i18n.es-ES]
+name = "Pack Rust y Terminal"
+tagline = "Herramientas CLI modernas en Rust para la terminal"
+description = "Windows Terminal con Starship, ripgrep, fd, bat, eza, zoxide, fzf y lazygit."
+
+[packs.i18n.fr-FR]
+name = "Pack Puissance Rust & Terminal"
+tagline = "Outils CLI modernes en Rust pour accélérer le terminal"
+description = "Windows Terminal avec Starship, ripgrep, fd, bat, eza, zoxide, fzf et lazygit."
+
+[packs.i18n.hi-IN]
+name = "रस्ट और टर्मिनल पावर पैक"
+tagline = "तेज़ और आधुनिक Rust-आधारित कमांड-लाइन टूल"
+description = "Windows Terminal के साथ Starship, ripgrep, fd, bat, eza, zoxide, fzf और lazygit।"
+
+[packs.i18n.ja-JP]
+name = "Rust・ターミナル強化パック"
+tagline = "高速な Rust 製 CLI ツールでシェル作業を刷新"
+description = "Windows Terminal に Starship、ripgrep、fd、bat、eza、zoxide、fzf、lazygit を導入します。"
+
+[packs.i18n.pt-BR]
+name = "Pacote Rust e Terminal"
+tagline = "Utilitários CLI modernos em Rust para o terminal"
+description = "Windows Terminal com Starship, ripgrep, fd, bat, eza, zoxide, fzf e lazygit."
+
+[packs.i18n.zh-CN]
+name = "Rust 与终端增强包"
+tagline = "以现代 Rust 命令行工具替换传统慢速终端组件"
+description = "为 Windows Terminal 配备 Starship、ripgrep、fd、bat、eza、zoxide、fzf 与 lazygit。"
+
 [[packs]]
 slug = "hardware-tuning-diagnostics"
 name = "PC Diagnostics & Tuning"
@@ -47,6 +221,41 @@ description = "Essential rig builder and troubleshooter kit: HWiNFO, CPU-Z, GPU-
 app_slugs = ["hwinfo", "cpuz", "gpuz", "crystaldiskinfo", "fancontrol", "wiztree", "rufus"]
 accent_hex = "#14B8A6"
 
+[packs.i18n.de-DE]
+name = "PC-Diagnose & Tuning"
+tagline = "Sensoren, Laufwerks-SMART-Werte, Boot-USBs & Lüfterkurven"
+description = "HWiNFO, CPU-Z, GPU-Z, CrystalDiskInfo, Fan Control, WizTree und Rufus."
+
+[packs.i18n.es-ES]
+name = "Diagnóstico y ajuste de PC"
+tagline = "Sensores, salud SMART, USB de arranque y ventiladores"
+description = "HWiNFO, CPU-Z, GPU-Z, CrystalDiskInfo, Fan Control, WizTree y Rufus."
+
+[packs.i18n.fr-FR]
+name = "Diagnostic et réglage PC"
+tagline = "Capteurs, santé SMART, clés bootables et ventilation"
+description = "HWiNFO, CPU-Z, GPU-Z, CrystalDiskInfo, Fan Control, WizTree et Rufus."
+
+[packs.i18n.hi-IN]
+name = "पीसी निदान और ट्यूनिंग"
+tagline = "हार्डवेयर सेंसर, SMART स्वास्थ्य, बूट USB और फ़ैन नियंत्रण"
+description = "HWiNFO, CPU-Z, GPU-Z, CrystalDiskInfo, Fan Control, WizTree और Rufus।"
+
+[packs.i18n.ja-JP]
+name = "PC 診断・チューニング"
+tagline = "センサー監視、SMART 診断、起動 USB、ファン制御"
+description = "HWiNFO、CPU-Z、GPU-Z、CrystalDiskInfo、Fan Control、WizTree、Rufus の実用キット。"
+
+[packs.i18n.pt-BR]
+name = "Diagnóstico e Ajuste de PC"
+tagline = "Sensores, saúde SMART, USB inicializável e controle de ventoinhas"
+description = "HWiNFO, CPU-Z, GPU-Z, CrystalDiskInfo, Fan Control, WizTree e Rufus."
+
+[packs.i18n.zh-CN]
+name = "PC 硬件诊断与调优"
+tagline = "传感器监测、磁盘 SMART 健康、启动盘制作与风扇调速"
+description = "包含 HWiNFO、CPU-Z、GPU-Z、CrystalDiskInfo、Fan Control、WizTree 与 Rufus。"
+
 [[packs]]
 slug = "retro-gaming-streaming"
 name = "Gaming & Streaming Rig"
@@ -54,3 +263,38 @@ tagline = "Playnite hub, low-latency streaming & flagship open emulators"
 description = "Combines Steam, Playnite, Heroic, Sunshine host, Moonlight client, Dolphin, and PCSX2 for couch or desk play."
 app_slugs = ["steam", "playnite", "heroic", "sunshine", "moonlight", "dolphin-emulator", "pcsx2"]
 accent_hex = "#EC4899"
+
+[packs.i18n.de-DE]
+name = "Gaming- & Streaming-Setup"
+tagline = "Playnite-Hub, Low-Latency-Streaming & führende Emulatoren"
+description = "Kombiniert Steam, Playnite, Heroic, Sunshine, Moonlight, Dolphin und PCSX2."
+
+[packs.i18n.es-ES]
+name = "Equipo de juegos y streaming"
+tagline = "Biblioteca Playnite, streaming de baja latencia y emuladores"
+description = "Combina Steam, Playnite, Heroic, Sunshine, Moonlight, Dolphin y PCSX2."
+
+[packs.i18n.fr-FR]
+name = "Configuration jeu et streaming"
+tagline = "Hub Playnite, streaming faible latence et émulateurs"
+description = "Réunit Steam, Playnite, Heroic, Sunshine, Moonlight, Dolphin et PCSX2."
+
+[packs.i18n.hi-IN]
+name = "गेमिंग और स्ट्रीमिंग सेटअप"
+tagline = "Playnite हब, लो-लेटेंसी स्ट्रीमिंग और प्रमुख ओपन एमुलेटर"
+description = "Steam, Playnite, Heroic, Sunshine, Moonlight, Dolphin और PCSX2 एक पैक में।"
+
+[packs.i18n.ja-JP]
+name = "ゲーム＆ストリーミング環境"
+tagline = "Playnite ハブ、低遅延配信、主要オープンエミュレータ"
+description = "Steam、Playnite、Heroic、Sunshine、Moonlight、Dolphin、PCSX2 を統合。"
+
+[packs.i18n.pt-BR]
+name = "Setup de Jogos e Streaming"
+tagline = "Hub Playnite, streaming de baixa latência e emuladores abertos"
+description = "Combina Steam, Playnite, Heroic, Sunshine, Moonlight, Dolphin e PCSX2."
+
+[packs.i18n.zh-CN]
+name = "游戏与串流套件"
+tagline = "Playnite 聚合库、低延迟串流与主流开源模拟器"
+description = "集成 Steam、Playnite、Heroic、Sunshine、Moonlight、Dolphin 与 PCSX2。"

@@ -4,8 +4,10 @@ pub mod audit;
 pub mod bundle;
 pub mod error;
 pub mod i18n;
+pub mod identity;
 pub mod models;
 pub mod settings;
+pub mod taxonomy;
 pub mod theme;
 
 pub use audit::{
@@ -21,16 +23,25 @@ pub use error::{AltairError, Result};
 pub use i18n::{
     FluentValue, LocaleInfo, Localizer, available_locales, resolve_effective_locale_tag,
 };
+pub use identity::{
+    VersionComparison, compare_versions_clean, installed_aliases, is_placeholder_version,
+    namespaced_package_id, normalize_display_version, normalize_version_clean,
+    prefer_higher_version, split_namespaced_id, versions_match_clean,
+};
 pub use models::{
-    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, Category, GitHubAssetHints,
-    InstalledApp, InstallerTech, PackageSourceKind, PackageSources, QueueTask, QueueTaskKind,
-    QueueTaskStatus, StarterPack, is_altair_package_id, is_altair_target,
+    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, GitHubAssetHints, InstalledApp,
+    InstallerTech, PackageSourceKind, PackageSources, ProviderCapabilities, QueueTask,
+    QueueTaskKind, QueueTaskStatus, StarterPack, is_altair_package_id, is_altair_target,
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
     NotificationPlacement, PackageInstallOptions, QueueAutoClearScope, SearchBarWidth,
     SelfUpdateMode, TargetArch, ToolCustomPaths, UpdateMode, UpdateSchedule, WindowModeState,
     WindowPlacementState, build_channel_label, is_debug_build,
+};
+pub use taxonomy::{
+    CatalogTaxonomy, CategoryLocaleText, CategoryMeta, CollectionLocaleText,
+    DiscoverCollectionMeta, StarterPackI18nMap, StarterPackLocaleText,
 };
 pub use theme::{
     AltairThemeColors, AltairThemeDef, ThemePolarity, contrast_foreground_hex, normalize_hex_color,
@@ -42,27 +53,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn category_roundtrip_all() {
-        assert_eq!(Category::all().len(), 16);
-        for &cat in Category::all() {
-            assert_eq!(Category::from_slug(cat.slug()), Some(cat));
-        }
-        assert_eq!(
-            Category::from_slug("themes"),
-            Some(Category::CustomizationTheming)
-        );
-        assert_eq!(
-            Category::from_slug("diagnostics"),
-            Some(Category::HardwareDrivers)
-        );
-        assert_eq!(
-            Category::from_slug("science"),
-            Some(Category::EducationScience)
-        );
-        assert_eq!(
-            Category::from_slug("budgeting"),
-            Some(Category::FinanceCrypto)
-        );
+    fn taxonomy_and_dev_tool_bundle_roundtrip() {
+        let tax = CatalogTaxonomy::bundled_default();
+        assert_eq!(tax.categories.len(), 16);
+        assert_eq!(tax.canonical_category_slug("themes"), "customization");
+        assert_eq!(tax.canonical_category_slug("diagnostics"), "hardware");
+        assert_eq!(tax.canonical_category_slug("science"), "education");
+        assert_eq!(tax.canonical_category_slug("budgeting"), "finance");
+
+        let dev_installed = InstalledApp {
+            id: "eslint".into(),
+            name: "eslint".into(),
+            publisher: "npm".into(),
+            installed_version: "9.0.0".into(),
+            available_version: Some("9.1.0".into()),
+            source: PackageSourceKind::Npm,
+            update_source: None,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+        assert!(dev_installed.has_pending_update());
+        let bundle = AltairBundle::from_installed("Dev Snapshot", &[dev_installed]);
+        assert!(bundle.apps.is_empty());
+        assert_eq!(bundle.dev_tools.len(), 1);
+        assert_eq!(bundle.dev_tools[0].source, PackageSourceKind::Npm);
+        let parsed = AltairBundle::from_toml(&bundle.to_toml().unwrap()).unwrap();
+        assert_eq!(parsed.dev_tools.len(), 1);
+        assert_eq!(parsed.dev_tools[0].package_id, "eslint");
     }
 
     #[test]
@@ -82,6 +107,7 @@ mod tests {
             installed_version: "3.0.21".into(),
             available_version: None,
             source: PackageSourceKind::Winget,
+            update_source: None,
             winget_id: Some("VideoLAN.VLC".into()),
             catalog_slug: Some("vlc".into()),
             install_location: None,

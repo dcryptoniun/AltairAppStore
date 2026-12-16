@@ -59,6 +59,22 @@ impl BundleAppEntry {
 
     /// Converts an installed application row into a pack entry if it has a package identifier.
     pub fn from_installed_app(app: &InstalledApp) -> Option<Self> {
+        if app.source.is_dev_tool() {
+            return Some(Self {
+                name: app.name.clone(),
+                slug: None,
+                source: app.source,
+                package_id: app.id.clone(),
+                version: if app.is_pinned {
+                    Some(app.installed_version.clone())
+                } else {
+                    None
+                },
+                pinned: app.is_pinned,
+                custom_args: None,
+            });
+        }
+
         let package_id = app.winget_id.clone().or_else(|| {
             if app.source != PackageSourceKind::Unknown {
                 Some(app.id.clone())
@@ -93,16 +109,25 @@ pub struct AltairBundle {
     pub meta: BundleMeta,
     #[serde(default)]
     pub apps: Vec<BundleAppEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dev_tools: Vec<BundleAppEntry>,
 }
 
 impl AltairBundle {
-    /// Builds a snapshot bundle from currently installed applications.
+    /// Builds a snapshot bundle from currently installed applications, separating global dev tools.
     pub fn from_installed(name: impl Into<String>, apps: &[InstalledApp]) -> Self {
         let machine_name = std::env::var("COMPUTERNAME").ok();
-        let entries = apps
-            .iter()
-            .filter_map(BundleAppEntry::from_installed_app)
-            .collect();
+        let mut desktop_entries = Vec::new();
+        let mut dev_tool_entries = Vec::new();
+        for app in apps {
+            if let Some(entry) = BundleAppEntry::from_installed_app(app) {
+                if entry.source.is_dev_tool() {
+                    dev_tool_entries.push(entry);
+                } else {
+                    desktop_entries.push(entry);
+                }
+            }
+        }
 
         Self {
             meta: BundleMeta {
@@ -113,8 +138,14 @@ impl AltairBundle {
                 altair_version: env!("CARGO_PKG_VERSION").to_string(),
                 machine_name,
             },
-            apps: entries,
+            apps: desktop_entries,
+            dev_tools: dev_tool_entries,
         }
+    }
+
+    /// Iterates over both desktop applications and global developer tools in this bundle.
+    pub fn all_entries(&self) -> impl Iterator<Item = &BundleAppEntry> {
+        self.apps.iter().chain(self.dev_tools.iter())
     }
 
     /// Creates a user-authored custom pack with a stable filesystem slug ID.
@@ -142,6 +173,7 @@ impl AltairBundle {
                 machine_name: None,
             },
             apps,
+            dev_tools: Vec::new(),
         }
     }
 

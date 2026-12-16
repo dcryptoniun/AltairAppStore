@@ -48,19 +48,20 @@ pub(super) fn render_detail_options_panel(
         _ => (Vec::new(), false, "Latest"),
     };
 
-    let available_sources: Vec<(PackageSourceKind, String)> = app
+    let mut available_sources: Vec<(PackageSourceKind, String)> = app
         .sources
         .all_entries()
         .into_iter()
-        .filter(|(src, _)| match src {
-            PackageSourceKind::Scoop => state.settings.enable_scoop,
-            PackageSourceKind::Chocolatey => state.settings.enable_chocolatey,
-            PackageSourceKind::GitHub => state.settings.enable_github_releases,
-            PackageSourceKind::Winget => state.settings.enable_winget,
-            PackageSourceKind::Unknown => false,
-        })
+        .filter(|(src, _)| state.settings.is_source_enabled(*src))
         .map(|(src, id)| (src, id.to_string()))
         .collect();
+    if let Some((dev_src, dev_id)) = crate::state::dev_tool_source_and_id(app)
+        && !available_sources.iter().any(|(s, _)| *s == dev_src)
+    {
+        available_sources.push((dev_src, dev_id.to_string()));
+    }
+
+    let is_dev_tool = effective_source.is_dev_tool();
 
     let github_asset_hints = app.sources.github_asset_hints();
     let resolved_github_asset = (effective_source == PackageSourceKind::GitHub)
@@ -87,6 +88,36 @@ pub(super) fn render_detail_options_panel(
             || resolved_github_asset
                 .as_ref()
                 .is_some_and(|(_, _, kind)| kind.is_portable()));
+    let supports_scope = matches!(
+        effective_source,
+        PackageSourceKind::Winget | PackageSourceKind::Chocolatey | PackageSourceKind::GitHub
+    ) && !is_github_portable;
+    let supports_arch = matches!(
+        effective_source,
+        PackageSourceKind::Winget | PackageSourceKind::GitHub | PackageSourceKind::Scoop
+    );
+    let supports_shortcuts_or_hash = matches!(
+        effective_source,
+        PackageSourceKind::Winget
+            | PackageSourceKind::Scoop
+            | PackageSourceKind::Chocolatey
+            | PackageSourceKind::GitHub
+    );
+    let supports_interactive = matches!(
+        effective_source,
+        PackageSourceKind::Winget | PackageSourceKind::Chocolatey | PackageSourceKind::GitHub
+    ) && !is_github_portable;
+    let supports_location = matches!(
+        effective_source,
+        PackageSourceKind::Winget | PackageSourceKind::GitHub
+    );
+    let supports_flags = matches!(
+        effective_source,
+        PackageSourceKind::Winget
+            | PackageSourceKind::Scoop
+            | PackageSourceKind::Chocolatey
+            | PackageSourceKind::GitHub
+    ) && !is_github_portable;
 
     let v_clear_ver = view.clone();
     let v_save = view.clone();
@@ -135,8 +166,8 @@ pub(super) fn render_detail_options_panel(
                                 })
                                 .child(
                                     Button::new("det-opts-reset")
-                                        .ghost()
-                                        .xsmall()
+                                        .outline()
+                                        .small()
                                         .label("Reset Defaults")
                                         .on_click(move |_, window, cx| {
                                             let slug_r = slug_reset.clone();
@@ -156,7 +187,7 @@ pub(super) fn render_detail_options_panel(
                                 .child(
                                     Button::new("det-opts-save")
                                         .primary()
-                                        .xsmall()
+                                        .small()
                                         .icon(IconName::Check)
                                         .label("Save Overrides")
                                         .on_click(move |_, window, cx| {
@@ -328,19 +359,13 @@ pub(super) fn render_detail_options_panel(
                             }),
                     )
                 })
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .flex_wrap()
-                        .when(
-                            matches!(
-                                effective_source,
-                                PackageSourceKind::Winget
-                                    | PackageSourceKind::Chocolatey
-                                    | PackageSourceKind::GitHub
-                            ) && !is_github_portable,
-                            |row| {
+                .when(supports_scope || supports_arch || is_dev_tool || effective_source == PackageSourceKind::Scoop || is_github_portable, |b| {
+                    b.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .when(supports_scope, |row| {
                                 row.child(
                                     div()
                                         .text_xs()
@@ -377,139 +402,145 @@ pub(super) fn render_detail_options_panel(
                                         )
                                     }),
                                 )
-                            },
-                        )
-                        .when(effective_source == PackageSourceKind::Scoop, |row| {
-                            row.child(badge_pill(
-                                "User Scope (Scoop Portable)",
-                                cx.theme().muted_foreground,
-                                cx.theme().background,
-                            ))
-                        })
-                        .when(is_github_portable, |row| {
-                            row.child(badge_pill(
-                                "Per-User Portable Folder",
-                                cx.theme().muted_foreground,
-                                cx.theme().background,
-                            ))
-                        })
-                        .when(effective_source != PackageSourceKind::Chocolatey, |row| {
-                            row.child(
-                                div()
-                                    .ml_2()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Arch:"),
-                            )
-                            .children(
-                                [
-                                    ("Global Default", None),
-                                    ("x64", Some(TargetArch::X64)),
-                                    ("arm64", Some(TargetArch::Arm64)),
-                                ]
-                                .into_iter()
-                                .map(|(lbl, ar)| {
-                                    let v = view.clone();
-                                    let pid_ar = pid.to_string();
-                                    filter_chip(
-                                        &format!("det-arch-{lbl}"),
-                                        lbl,
-                                        cur_opts.arch == ar,
-                                        None,
-                                        cx,
-                                        move |_, cx| {
-                                            let p = pid_ar.clone();
-                                            v.update(cx, |this, cx| {
-                                                this.save_detail_package_options(
-                                                    &p,
-                                                    |o| o.arch = ar,
-                                                    None,
-                                                    cx,
-                                                );
-                                            });
-                                        },
-                                    )
-                                }),
-                            )
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .flex_wrap()
-                        .child({
-                            let v = view.clone();
-                            let p = pid.to_string();
-                            filter_chip(
-                                "det-opt-nodesk",
-                                "Skip Desktop Shortcut",
-                                cur_opts.no_desktop_shortcut,
-                                None,
-                                cx,
-                                move |_, cx| {
-                                    let id = p.clone();
-                                    v.update(cx, |this, cx| {
-                                        this.save_detail_package_options(
-                                            &id,
-                                            |o| o.no_desktop_shortcut = !o.no_desktop_shortcut,
+                            })
+                            .when(effective_source == PackageSourceKind::Scoop, |row| {
+                                row.child(badge_pill(
+                                    "User Scope (Scoop Portable)",
+                                    cx.theme().muted_foreground,
+                                    cx.theme().background,
+                                ))
+                            })
+                            .when(is_dev_tool, |row| {
+                                row.child(badge_pill(
+                                    &format!("Isolated Global Tool ({})", effective_source.display_name()),
+                                    cx.theme().muted_foreground,
+                                    cx.theme().background,
+                                ))
+                            })
+                            .when(is_github_portable, |row| {
+                                row.child(badge_pill(
+                                    "Per-User Portable Folder",
+                                    cx.theme().muted_foreground,
+                                    cx.theme().background,
+                                ))
+                            })
+                            .when(supports_arch, |row| {
+                                row.child(
+                                    div()
+                                        .ml_2()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Arch:"),
+                                )
+                                .children(
+                                    [
+                                        ("Global Default", None),
+                                        ("x64", Some(TargetArch::X64)),
+                                        ("arm64", Some(TargetArch::Arm64)),
+                                    ]
+                                    .into_iter()
+                                    .map(|(lbl, ar)| {
+                                        let v = view.clone();
+                                        let pid_ar = pid.to_string();
+                                        filter_chip(
+                                            &format!("det-arch-{lbl}"),
+                                            lbl,
+                                            cur_opts.arch == ar,
                                             None,
                                             cx,
-                                        );
-                                    });
-                                },
-                            )
-                        })
-                        .child({
-                            let v = view.clone();
-                            let p = pid.to_string();
-                            filter_chip(
-                                "det-opt-nostart",
-                                "Skip Start Menu Shortcut",
-                                cur_opts.no_start_menu_shortcuts,
-                                None,
-                                cx,
-                                move |_, cx| {
-                                    let id = p.clone();
-                                    v.update(cx, |this, cx| {
-                                        this.save_detail_package_options(
-                                            &id,
-                                            |o| {
-                                                o.no_start_menu_shortcuts =
-                                                    !o.no_start_menu_shortcuts
+                                            move |_, cx| {
+                                                let p = pid_ar.clone();
+                                                v.update(cx, |this, cx| {
+                                                    this.save_detail_package_options(
+                                                        &p,
+                                                        |o| o.arch = ar,
+                                                        None,
+                                                        cx,
+                                                    );
+                                                });
                                             },
-                                            None,
-                                            cx,
-                                        );
-                                    });
-                                },
-                            )
-                        })
-                        .child({
-                            let v = view.clone();
-                            let p = pid.to_string();
-                            filter_chip(
-                                "det-opt-skiphash",
-                                "Skip Hash Check",
-                                cur_opts.skip_hash_check,
-                                None,
-                                cx,
-                                move |_, cx| {
-                                    let id = p.clone();
-                                    v.update(cx, |this, cx| {
-                                        this.save_detail_package_options(
-                                            &id,
-                                            |o| o.skip_hash_check = !o.skip_hash_check,
-                                            None,
-                                            cx,
-                                        );
-                                    });
-                                },
-                            )
-                        })
-                        .when(
-                            effective_source != PackageSourceKind::Scoop && !is_github_portable,
-                            |row| {
+                                        )
+                                    }),
+                                )
+                            }),
+                    )
+                })
+                .when(supports_shortcuts_or_hash, |b| {
+                    b.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .child({
+                                let v = view.clone();
+                                let p = pid.to_string();
+                                filter_chip(
+                                    "det-opt-nodesk",
+                                    "Skip Desktop Shortcut",
+                                    cur_opts.no_desktop_shortcut,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        let id = p.clone();
+                                        v.update(cx, |this, cx| {
+                                            this.save_detail_package_options(
+                                                &id,
+                                                |o| o.no_desktop_shortcut = !o.no_desktop_shortcut,
+                                                None,
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                            })
+                            .child({
+                                let v = view.clone();
+                                let p = pid.to_string();
+                                filter_chip(
+                                    "det-opt-nostart",
+                                    "Skip Start Menu Shortcut",
+                                    cur_opts.no_start_menu_shortcuts,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        let id = p.clone();
+                                        v.update(cx, |this, cx| {
+                                            this.save_detail_package_options(
+                                                &id,
+                                                |o| {
+                                                    o.no_start_menu_shortcuts =
+                                                        !o.no_start_menu_shortcuts
+                                                },
+                                                None,
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )
+                            })
+                            .when(effective_source != PackageSourceKind::Chocolatey, |row| {
+                                let v = view.clone();
+                                let p = pid.to_string();
+                                row.child(filter_chip(
+                                    "det-opt-skiphash",
+                                    "Skip Hash Check",
+                                    cur_opts.skip_hash_check,
+                                    None,
+                                    cx,
+                                    move |_, cx| {
+                                        let id = p.clone();
+                                        v.update(cx, |this, cx| {
+                                            this.save_detail_package_options(
+                                                &id,
+                                                |o| o.skip_hash_check = !o.skip_hash_check,
+                                                None,
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                ))
+                            })
+                            .when(supports_interactive, |row| {
                                 let v = view.clone();
                                 let p = pid.to_string();
                                 row.child(filter_chip(
@@ -530,9 +561,9 @@ pub(super) fn render_detail_options_panel(
                                         });
                                     },
                                 ))
-                            },
-                        ),
-                )
+                            }),
+                    )
+                })
                 .when(!is_installed && !versions.is_empty(), |b| {
                     let total_versions = versions.len();
                     let show_all_vers = state.detail_versions_show_all;
@@ -579,8 +610,8 @@ pub(super) fn render_detail_options_panel(
                             .when(total_versions > 10, |this| {
                                 this.child(
                                     Button::new("det-ver-toggle-all")
-                                        .ghost()
-                                        .xsmall()
+                                        .outline()
+                                        .small()
                                         .label(if show_all_vers {
                                             "Show Top 10".to_string()
                                         } else {
@@ -603,30 +634,42 @@ pub(super) fn render_detail_options_panel(
                         .text_color(cx.theme().muted_foreground)
                         .child(match effective_source {
                             PackageSourceKind::GitHub if is_github_portable => {
-                                "Custom Location sets the portable extract folder (default: %LOCALAPPDATA%\\Programs\\AltairPortable). Custom Flags are ignored for portable archives."
+                                "Custom Location sets the portable extract folder (default: %LOCALAPPDATA%\\Programs\\AltairPortable). Custom Flags are not needed for portable archives."
                             }
                             PackageSourceKind::GitHub => {
                                 "Custom Location sets INSTALLDIR/destination where supported. Custom Flags override automatic Inno/NSIS/MSI/Burn silent arguments."
                             }
                             PackageSourceKind::Scoop => {
-                                "Scoop manages its own app directory automatically. Custom Flags are optional."
+                                "Scoop manages its own user portable directory automatically. Extra install flags are not used for Scoop manifests."
                             }
                             PackageSourceKind::Chocolatey => {
-                                "Custom Flags are passed to Chocolatey via --install-arguments."
+                                "Chocolatey chooses its installer directory natively. Custom Flags are forwarded via --install-arguments."
+                            }
+                            PackageSourceKind::Npm
+                            | PackageSourceKind::Pipx
+                            | PackageSourceKind::UvTool
+                            | PackageSourceKind::DotNet => {
+                                "This developer CLI runtime manages tool isolation and binary shims automatically. No desktop installer scope, shortcuts, or custom flags apply."
                             }
                             _ => {
                                 "WinGet passes Custom Location via --location and Custom Flags via --override."
                             }
                         }),
                 )
-                .child(
-                    div()
-                        .grid()
-                        .grid_cols(2)
-                        .gap_3()
-                        .child(Input::new(&app_root.detail_location_input).cleanable(true))
-                        .child(Input::new(&app_root.detail_override_input).cleanable(true)),
-                ),
+                .when(supports_location || supports_flags, |b| {
+                    b.child(
+                        div()
+                            .grid()
+                            .grid_cols(if supports_location && supports_flags { 2 } else { 1 })
+                            .gap_3()
+                            .when(supports_location, |g| {
+                                g.child(Input::new(&app_root.detail_location_input).cleanable(true))
+                            })
+                            .when(supports_flags, |g| {
+                                g.child(Input::new(&app_root.detail_override_input).cleanable(true))
+                            }),
+                    )
+                }),
         );
     animate_pop_in("det-opts-anim", state.effective_reduced_motion(), panel)
 }

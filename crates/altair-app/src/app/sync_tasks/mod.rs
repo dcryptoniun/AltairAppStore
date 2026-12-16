@@ -26,245 +26,95 @@ impl AltairApp {
         let rt = self.state.runtime.clone();
         let curated = self.state.curated_apps.clone();
         let settings_snapshot = self.state.settings.clone();
-        let use_winget = settings_snapshot.enable_winget;
-        let use_scoop = settings_snapshot.enable_scoop;
-        let use_choco = settings_snapshot.enable_chocolatey;
+        let prev_installed = self.state.installed.clone();
+        let prev_updates = self.state.updates.clone();
         let online = self.state.is_effective_online();
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         rt.spawn(async move {
             use altair_pm::{
-                InventoryScanReport, ProviderDiagnosticEntry, ProviderHealthState, concise_error,
+                InventoryScanReport, ProviderDiagnosticEntry, ProviderHealthState,
+                ProviderScanPartition, merge_provider_partitions,
             };
             let checked_hms = Local::now().format("%H:%M:%S").to_string();
-            let mut extra_installed = Vec::new();
-            let mut all_upds = Vec::new();
-            let mut provider_entries = Vec::new();
+            let sources_to_scan = [
+                PackageSourceKind::Winget,
+                PackageSourceKind::Scoop,
+                PackageSourceKind::Chocolatey,
+                PackageSourceKind::Npm,
+                PackageSourceKind::Pipx,
+                PackageSourceKind::UvTool,
+                PackageSourceKind::DotNet,
+            ];
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+            let mut handles = Vec::with_capacity(sources_to_scan.len());
 
-            if !use_winget {
-                provider_entries.push(ProviderDiagnosticEntry {
-                    source: PackageSourceKind::Winget,
-                    label: "WinGet".to_string(),
-                    inventory_state: ProviderHealthState::Disabled,
-                    update_state: ProviderHealthState::Disabled,
-                    inventory_count: 0,
-                    update_count: 0,
-                    error_summary: None,
-                    last_checked_hms: Some(checked_hms.clone()),
-                });
-            } else {
-                let wg = WingetProvider::new();
-                if !wg.is_available().await {
-                    provider_entries.push(ProviderDiagnosticEntry {
-                        source: PackageSourceKind::Winget,
-                        label: "WinGet".to_string(),
-                        inventory_state: ProviderHealthState::Unavailable,
-                        update_state: ProviderHealthState::Unavailable,
-                        inventory_count: 0,
-                        update_count: 0,
-                        error_summary: Some("winget executable did not respond".to_string()),
-                        last_checked_hms: Some(checked_hms.clone()),
-                    });
-                } else {
-                    let mut wg_err: Option<String> = None;
-                    let (inv_state, inv_count) = match wg.list_installed().await {
-                        Ok(apps) => {
-                            let c = apps.len();
-                            extra_installed.extend(apps);
-                            (ProviderHealthState::Ready, c)
-                        }
-                        Err(err) => {
-                            let msg = concise_error(&err);
-                            tracing::warn!(error = %err, "winget list failed during inventory refresh");
-                            wg_err = Some(msg);
-                            (ProviderHealthState::ScanFailed, 0)
-                        }
-                    };
-                    let (upd_state, upd_count) = if !online {
-                        (ProviderHealthState::OfflineSkipped, 0)
+            for source in sources_to_scan {
+                let enabled = settings_snapshot.is_source_enabled(source);
+                let permit_sem = sem.clone();
+                let hms = checked_hms.clone();
+                handles.push(tokio::spawn(async move {
+                    let _permit = permit_sem.acquire_owned().await.ok();
+                    scan_single_provider_partition(source, enabled, online, manual, &hms).await
+                }));
+            }
+
+            let mut partitions: Vec<ProviderScanPartition> =
+                Vec::with_capacity(sources_to_scan.len());
+            for handle in handles {
+                if let Ok(part) = handle.await {
+                    partitions.push(part);
+                }
+            }
+
+            let enable_github = settings_snapshot.enable_github_releases;
+            let (reg, reg_hints, portable_gh, guards, procs) =
+                tokio::task::spawn_blocking(move || {
+                    (
+                        altair_pm::scan_registry_installed_apps(),
+                        altair_pm::scan_registry_github_hints(),
+                        altair_pm::scan_portable_github_apps(),
+                        altair_pm::evaluate_guards(&settings_snapshot),
+                        altair_pm::running_process_names(),
+                    )
+                })
+                .await
+                .unwrap_or_default();
+
+            partitions.push(ProviderScanPartition {
+                source: PackageSourceKind::GitHub,
+                diagnostic: ProviderDiagnosticEntry {
+                    source: PackageSourceKind::GitHub,
+                    label: "GitHub Portable".to_string(),
+                    inventory_state: if enable_github {
+                        ProviderHealthState::Ready
                     } else {
-                        match wg.list_updates().await {
-                            Ok(upds) => {
-                                let c = upds.len();
-                                all_upds.extend(upds);
-                                (ProviderHealthState::Ready, c)
-                            }
-                            Err(err) => {
-                                let msg = concise_error(&err);
-                                tracing::warn!(error = %err, "winget upgrade failed during inventory refresh");
-                                if wg_err.is_none() {
-                                    wg_err = Some(msg);
-                                }
-                                (ProviderHealthState::ScanFailed, 0)
-                            }
-                        }
-                    };
-                    provider_entries.push(ProviderDiagnosticEntry {
-                        source: PackageSourceKind::Winget,
-                        label: "WinGet".to_string(),
-                        inventory_state: inv_state,
-                        update_state: upd_state,
-                        inventory_count: inv_count,
-                        update_count: upd_count,
-                        error_summary: wg_err,
-                        last_checked_hms: Some(checked_hms.clone()),
-                    });
-                }
-            }
-
-            if !use_scoop {
-                provider_entries.push(ProviderDiagnosticEntry {
-                    source: PackageSourceKind::Scoop,
-                    label: "Scoop".to_string(),
-                    inventory_state: ProviderHealthState::Disabled,
-                    update_state: ProviderHealthState::Disabled,
-                    inventory_count: 0,
-                    update_count: 0,
-                    error_summary: None,
-                    last_checked_hms: Some(checked_hms.clone()),
-                });
-            } else {
-                let scoop = ScoopProvider::new();
-                if !scoop.is_available().await {
-                    provider_entries.push(ProviderDiagnosticEntry {
-                        source: PackageSourceKind::Scoop,
-                        label: "Scoop".to_string(),
-                        inventory_state: ProviderHealthState::Unavailable,
-                        update_state: ProviderHealthState::Unavailable,
-                        inventory_count: 0,
-                        update_count: 0,
-                        error_summary: None,
-                        last_checked_hms: Some(checked_hms.clone()),
-                    });
-                } else {
-                    if manual && online {
-                        let _ = ScoopProvider::refresh_buckets().await;
-                    }
-                    let mut scoop_err: Option<String> = None;
-                    let (inv_state, inv_count) = match scoop.list_installed().await {
-                        Ok(apps) => {
-                            let c = apps.len();
-                            extra_installed.extend(apps);
-                            (ProviderHealthState::Ready, c)
-                        }
-                        Err(err) => {
-                            let msg = concise_error(&err);
-                            tracing::warn!(error = %err, "scoop list failed during inventory refresh");
-                            scoop_err = Some(msg);
-                            (ProviderHealthState::ScanFailed, 0)
-                        }
-                    };
-                    let (upd_state, upd_count) = match scoop.list_updates().await {
-                        Ok(upds) => {
-                            let c = upds.len();
-                            all_upds.extend(upds);
-                            (ProviderHealthState::Ready, c)
-                        }
-                        Err(err) => {
-                            let msg = concise_error(&err);
-                            tracing::warn!(error = %err, "scoop updates check failed during inventory refresh");
-                            if scoop_err.is_none() {
-                                scoop_err = Some(msg);
-                            }
-                            (ProviderHealthState::ScanFailed, 0)
-                        }
-                    };
-                    provider_entries.push(ProviderDiagnosticEntry {
-                        source: PackageSourceKind::Scoop,
-                        label: "Scoop".to_string(),
-                        inventory_state: inv_state,
-                        update_state: upd_state,
-                        inventory_count: inv_count,
-                        update_count: upd_count,
-                        error_summary: scoop_err,
-                        last_checked_hms: Some(checked_hms.clone()),
-                    });
-                }
-            }
-
-            if !use_choco {
-                provider_entries.push(ProviderDiagnosticEntry {
-                    source: PackageSourceKind::Chocolatey,
-                    label: "Chocolatey".to_string(),
-                    inventory_state: ProviderHealthState::Disabled,
-                    update_state: ProviderHealthState::Disabled,
-                    inventory_count: 0,
-                    update_count: 0,
-                    error_summary: None,
-                    last_checked_hms: Some(checked_hms.clone()),
-                });
-            } else {
-                let choco = ChocoProvider::new();
-                if !choco.is_available().await {
-                    provider_entries.push(ProviderDiagnosticEntry {
-                        source: PackageSourceKind::Chocolatey,
-                        label: "Chocolatey".to_string(),
-                        inventory_state: ProviderHealthState::Unavailable,
-                        update_state: ProviderHealthState::Unavailable,
-                        inventory_count: 0,
-                        update_count: 0,
-                        error_summary: None,
-                        last_checked_hms: Some(checked_hms.clone()),
-                    });
-                } else {
-                    let mut choco_err: Option<String> = None;
-                    let (inv_state, inv_count) = match choco.list_installed().await {
-                        Ok(apps) => {
-                            let c = apps.len();
-                            extra_installed.extend(apps);
-                            (ProviderHealthState::Ready, c)
-                        }
-                        Err(err) => {
-                            let msg = concise_error(&err);
-                            tracing::warn!(error = %err, "choco list failed during inventory refresh");
-                            choco_err = Some(msg);
-                            (ProviderHealthState::ScanFailed, 0)
-                        }
-                    };
-                    let (upd_state, upd_count) = if !online {
-                        (ProviderHealthState::OfflineSkipped, 0)
+                        ProviderHealthState::Disabled
+                    },
+                    update_state: if !enable_github {
+                        ProviderHealthState::Disabled
+                    } else if !online {
+                        ProviderHealthState::OfflineSkipped
                     } else {
-                        match choco.list_updates().await {
-                            Ok(upds) => {
-                                let c = upds.len();
-                                all_upds.extend(upds);
-                                (ProviderHealthState::Ready, c)
-                            }
-                            Err(err) => {
-                                let msg = concise_error(&err);
-                                tracing::warn!(error = %err, "choco outdated failed during inventory refresh");
-                                if choco_err.is_none() {
-                                    choco_err = Some(msg);
-                                }
-                                (ProviderHealthState::ScanFailed, 0)
-                            }
-                        }
-                    };
-                    provider_entries.push(ProviderDiagnosticEntry {
-                        source: PackageSourceKind::Chocolatey,
-                        label: "Chocolatey".to_string(),
-                        inventory_state: inv_state,
-                        update_state: upd_state,
-                        inventory_count: inv_count,
-                        update_count: upd_count,
-                        error_summary: choco_err,
-                        last_checked_hms: Some(checked_hms.clone()),
-                    });
-                }
-            }
+                        ProviderHealthState::Ready
+                    },
+                    inventory_count: portable_gh.len(),
+                    update_count: 0,
+                    error_summary: None,
+                    last_checked_hms: Some(checked_hms.clone()),
+                },
+                installed: portable_gh,
+                updates: Vec::new(),
+            });
 
-            let (reg, reg_hints, portable_gh, guards, procs) = tokio::task::spawn_blocking(move || {
-                (
-                    altair_pm::scan_registry_installed_apps(),
-                    altair_pm::scan_registry_github_hints(),
-                    altair_pm::scan_portable_github_apps(),
-                    altair_pm::evaluate_guards(&settings_snapshot),
-                    altair_pm::running_process_names(),
-                )
-            })
-            .await
-            .unwrap_or_default();
-            extra_installed.extend(portable_gh);
+            let snap = merge_provider_partitions(
+                &partitions,
+                reg.clone(),
+                &curated,
+                &prev_installed,
+                &prev_updates,
+            );
+            let mut provider_entries = snap.diagnostics;
             provider_entries.push(ProviderDiagnosticEntry {
                 source: PackageSourceKind::Unknown,
                 label: "Windows Registry (ARP)".to_string(),
@@ -278,22 +128,29 @@ impl AltairApp {
             let scan_report = InventoryScanReport {
                 providers: provider_entries,
             };
-            let merged = altair_pm::merge_installed_inventory(
-                extra_installed,
-                all_upds.clone(),
-                reg,
-                &curated,
-            );
-            let _ = tx.send((merged, reg_hints, all_upds, guards, procs, scan_report));
+            let partition_map: std::collections::HashMap<PackageSourceKind, ProviderScanPartition> =
+                partitions.into_iter().map(|p| (p.source, p)).collect();
+            let _ = tx.send((
+                snap.installed,
+                reg_hints,
+                snap.updates,
+                guards,
+                procs,
+                scan_report,
+                partition_map,
+            ));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((merged, reg_hints, wg_upds, guards, procs, scan_report)) = rx.await {
+            if let Ok((merged, reg_hints, all_upds, guards, procs, scan_report, partition_map)) =
+                rx.await
+            {
                 let _ = this.update(cx, |app, cx| {
                     app.state.installed = merged;
                     app.state.registry_github_hints = reg_hints;
-                    app.state.updates = wg_upds;
+                    app.state.updates = all_upds;
                     app.state.scan_report = scan_report;
+                    app.state.provider_partitions = partition_map;
                     app.state.guard_status = guards;
                     app.state.running_processes = procs;
                     app.state.discover_refresh_seed =
@@ -306,7 +163,7 @@ impl AltairApp {
                     app.sync_tray_status();
                     if app.state.settings.enable_github_releases && app.state.is_effective_online()
                     {
-                        app.check_custom_github_updates(cx);
+                        app.check_custom_github_updates_with_options(manual, cx);
                     }
                     if let Some(fail_msg) = app.state.scan_report.failed_summary() {
                         app.log_audit(
@@ -348,6 +205,94 @@ impl AltairApp {
                     app.state.scanning_inventory = false;
                     if let Some(pending_manual) = app.state.pending_inventory_refresh.take() {
                         app.refresh_installed_inventory_with_options(pending_manual, false, cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Retries inventory and update scanning for a single provider without discarding healthy
+    /// updates from other providers.
+    pub fn retry_provider_scan(&mut self, source: PackageSourceKind, cx: &mut Context<Self>) {
+        if source == PackageSourceKind::GitHub {
+            self.check_custom_github_updates_with_options(true, cx);
+            return;
+        }
+        if self.state.scanning_inventory || self.state.retrying_provider == Some(source) {
+            return;
+        }
+        self.state.retrying_provider = Some(source);
+        cx.notify();
+
+        let rt = self.state.runtime.clone();
+        let enabled = self.state.settings.is_source_enabled(source);
+        let online = self.state.is_effective_online();
+        let curated = self.state.curated_apps.clone();
+        let mut partitions_snapshot = self.state.provider_partitions.clone();
+        let prev_installed = self.state.installed.clone();
+        let prev_updates = self.state.updates.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            let hms = Local::now().format("%H:%M:%S").to_string();
+            let part = scan_single_provider_partition(source, enabled, online, true, &hms).await;
+            partitions_snapshot.insert(source, part.clone());
+            let partitions_vec: Vec<altair_pm::ProviderScanPartition> =
+                partitions_snapshot.values().cloned().collect();
+            let reg = tokio::task::spawn_blocking(altair_pm::scan_registry_installed_apps)
+                .await
+                .unwrap_or_default();
+            let snap = altair_pm::merge_provider_partitions(
+                &partitions_vec,
+                reg.clone(),
+                &curated,
+                &prev_installed,
+                &prev_updates,
+            );
+            let _ = tx.send((part, snap, reg.len(), hms));
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((part, snap, reg_len, hms)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.retrying_provider = None;
+                    app.state.provider_partitions.insert(source, part.clone());
+                    app.state.installed = snap.installed;
+                    app.state.updates = snap.updates;
+                    let mut entries = snap.diagnostics;
+                    entries.push(altair_pm::ProviderDiagnosticEntry {
+                        source: PackageSourceKind::Unknown,
+                        label: "Windows Registry (ARP)".to_string(),
+                        inventory_state: altair_pm::ProviderHealthState::Ready,
+                        update_state: altair_pm::ProviderHealthState::Ready,
+                        inventory_count: reg_len,
+                        update_count: 0,
+                        error_summary: None,
+                        last_checked_hms: Some(hms),
+                    });
+                    app.state.scan_report = altair_pm::InventoryScanReport { providers: entries };
+                    app.state.sync_installed_flags();
+                    app.sync_tray_status();
+                    if app.state.settings.is_auto_update_enabled() {
+                        app.maybe_apply_auto_update_policy(cx);
+                    }
+                    if let Some(err) = &part.diagnostic.error_summary {
+                        app.set_status_banner(
+                            format!("{} retry failed: {err}", part.diagnostic.label),
+                            cx,
+                        );
+                    } else {
+                        app.set_status_banner(
+                            format!(
+                                "{} refreshed ({} installed, {} update(s)).",
+                                part.diagnostic.label,
+                                part.diagnostic.inventory_count,
+                                part.diagnostic.update_count
+                            ),
+                            cx,
+                        );
                     }
                     cx.notify();
                 });
@@ -626,4 +571,161 @@ pub(super) async fn read_bounded_bytes(
 pub(super) async fn read_bounded_text(resp: reqwest::Response, max_bytes: usize) -> Option<String> {
     let bytes = read_bounded_bytes(resp, max_bytes).await?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn scan_single_provider_partition(
+    source: PackageSourceKind,
+    enabled: bool,
+    online: bool,
+    manual: bool,
+    checked_hms: &str,
+) -> altair_pm::ProviderScanPartition {
+    use altair_pm::{
+        DotNetToolProvider, NpmProvider, PipxProvider, ProviderDiagnosticEntry,
+        ProviderHealthState, ProviderScanPartition, UvToolProvider,
+    };
+
+    if !enabled {
+        return ProviderScanPartition {
+            source,
+            diagnostic: ProviderDiagnosticEntry {
+                source,
+                label: source.display_name().to_string(),
+                inventory_state: ProviderHealthState::Disabled,
+                update_state: ProviderHealthState::Disabled,
+                inventory_count: 0,
+                update_count: 0,
+                error_summary: None,
+                last_checked_hms: Some(checked_hms.to_string()),
+            },
+            installed: Vec::new(),
+            updates: Vec::new(),
+        };
+    }
+
+    match source {
+        PackageSourceKind::Winget => {
+            scan_with_provider(&WingetProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::Scoop => {
+            let p = ScoopProvider::new();
+            if p.is_available().await && manual && online {
+                let _ = ScoopProvider::refresh_buckets().await;
+            }
+            scan_with_provider(&p, source, online, false, checked_hms).await
+        }
+        PackageSourceKind::Chocolatey => {
+            scan_with_provider(&ChocoProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::Npm => {
+            scan_with_provider(&NpmProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::Pipx => {
+            scan_with_provider(&PipxProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::UvTool => {
+            scan_with_provider(&UvToolProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::DotNet => {
+            scan_with_provider(
+                &DotNetToolProvider::new(),
+                source,
+                online,
+                true,
+                checked_hms,
+            )
+            .await
+        }
+        _ => ProviderScanPartition {
+            source,
+            diagnostic: ProviderDiagnosticEntry {
+                source,
+                label: source.display_name().to_string(),
+                inventory_state: ProviderHealthState::Disabled,
+                update_state: ProviderHealthState::Disabled,
+                inventory_count: 0,
+                update_count: 0,
+                error_summary: None,
+                last_checked_hms: Some(checked_hms.to_string()),
+            },
+            installed: Vec::new(),
+            updates: Vec::new(),
+        },
+    }
+}
+
+async fn scan_with_provider<P: PackageProvider>(
+    provider: &P,
+    source: PackageSourceKind,
+    online: bool,
+    updates_require_online: bool,
+    checked_hms: &str,
+) -> altair_pm::ProviderScanPartition {
+    use altair_pm::{
+        ProviderDiagnosticEntry, ProviderHealthState, ProviderScanPartition, concise_error,
+    };
+
+    if !provider.is_available().await {
+        return ProviderScanPartition {
+            source,
+            diagnostic: ProviderDiagnosticEntry {
+                source,
+                label: source.display_name().to_string(),
+                inventory_state: ProviderHealthState::Unavailable,
+                update_state: ProviderHealthState::Unavailable,
+                inventory_count: 0,
+                update_count: 0,
+                error_summary: Some(format!(
+                    "{} CLI is not available on PATH",
+                    source.display_name()
+                )),
+                last_checked_hms: Some(checked_hms.to_string()),
+            },
+            installed: Vec::new(),
+            updates: Vec::new(),
+        };
+    }
+
+    let mut err_msg: Option<String> = None;
+    let (inv_state, installed) = match provider.list_installed().await {
+        Ok(apps) => (ProviderHealthState::Ready, apps),
+        Err(err) => {
+            let msg = concise_error(&err);
+            tracing::warn!(provider = %source.display_name(), error = %err, "provider inventory scan failed");
+            err_msg = Some(msg);
+            (ProviderHealthState::ScanFailed, Vec::new())
+        }
+    };
+
+    let (upd_state, updates) = if updates_require_online && !online {
+        (ProviderHealthState::OfflineSkipped, Vec::new())
+    } else {
+        match provider.list_updates().await {
+            Ok(upds) => (ProviderHealthState::Ready, upds),
+            Err(err) => {
+                let msg = concise_error(&err);
+                tracing::warn!(provider = %source.display_name(), error = %err, "provider update scan failed");
+                if err_msg.is_none() {
+                    err_msg = Some(msg);
+                }
+                (ProviderHealthState::ScanFailed, Vec::new())
+            }
+        }
+    };
+
+    ProviderScanPartition {
+        source,
+        diagnostic: ProviderDiagnosticEntry {
+            source,
+            label: source.display_name().to_string(),
+            inventory_state: inv_state,
+            update_state: upd_state,
+            inventory_count: installed.len(),
+            update_count: updates.len(),
+            error_summary: err_msg,
+            last_checked_hms: Some(checked_hms.to_string()),
+        },
+        installed,
+        updates,
+    }
 }

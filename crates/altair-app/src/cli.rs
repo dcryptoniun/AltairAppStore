@@ -1,10 +1,13 @@
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
 use altair_core::{AltairBundle, AltairSettings, AppPaths, PackageSourceKind};
 use altair_pm::{
-    ChocoProvider, PackageProvider, PackageUpdateInfo, ProviderError, ScoopProvider,
-    WingetProvider, concise_error, export_powershell_bootstrap, export_winget_import_json,
-    merge_installed_inventory, scan_registry_installed_apps, validate_package_identifier,
-    validate_scoop_target,
+    ChocoProvider, DotNetToolProvider, GitHubCheckOutcome, GitHubClientConfig, NpmProvider,
+    PackageProvider, PackageUpdateInfo, PipxProvider, ProviderError, ScoopProvider, UvToolProvider,
+    WingetProvider, apply_github_outcome_to_state, check_github_repo_update_with_config,
+    collect_github_check_targets, concise_error, export_powershell_bootstrap,
+    export_winget_import_json, merge_installed_inventory, scan_portable_github_apps,
+    scan_registry_installed_apps, validate_dotnet_tool_id, validate_npm_package_id,
+    validate_package_identifier, validate_python_tool_name, validate_scoop_target,
 };
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -394,25 +397,17 @@ where
             },
             CliCommand::Update { package_id, all } => {
                 let targets: Vec<(PackageSourceKind, String)> = if let Some(id) = package_id {
-                    let clean = if id.contains('/') {
-                        match validate_scoop_target(&id) {
-                            Ok((Some(b), p)) => format!("{b}/{p}"),
-                            Ok((None, p)) => p.to_string(),
-                            Err(err) => {
-                                eprintln!("altair error: {err}");
-                                return 2;
-                            }
-                        }
-                    } else {
-                        match validate_package_identifier(&id, "package ID") {
-                            Ok(clean) => clean,
-                            Err(err) => {
-                                eprintln!("altair error: {err}");
-                                return 2;
-                            }
+                    let (explicit_source, clean) = match parse_cli_target_spec(&id) {
+                        Ok(parsed) => parsed,
+                        Err(err) => {
+                            eprintln!("altair error: {err}");
+                            return 2;
                         }
                     };
-                    let source = detect_cli_target_source(&settings, &clean).await;
+                    let source = match explicit_source {
+                        Some(src) => src,
+                        None => detect_cli_target_source(&settings, &clean).await,
+                    };
                     vec![(source, clean)]
                 } else if all {
                     match query_all_enabled_updates(&settings).await {
@@ -462,6 +457,12 @@ where
                         PackageSourceKind::Scoop => ScoopProvider::new().upgrade(&id, tx).await,
                         PackageSourceKind::Chocolatey => {
                             ChocoProvider::new().upgrade(&id, tx).await
+                        }
+                        PackageSourceKind::Npm => NpmProvider::new().upgrade(&id, tx).await,
+                        PackageSourceKind::Pipx => PipxProvider::new().upgrade(&id, tx).await,
+                        PackageSourceKind::UvTool => UvToolProvider::new().upgrade(&id, tx).await,
+                        PackageSourceKind::DotNet => {
+                            DotNetToolProvider::new().upgrade(&id, tx).await
                         }
                         _ => {
                             WingetProvider
@@ -533,14 +534,68 @@ where
                         }
                     }
                 }
+                let mut dev_installed = Vec::new();
+                if settings.enable_npm {
+                    let npm = NpmProvider::new();
+                    if npm.is_available().await {
+                        match npm.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "npm export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_pipx {
+                    let pipx = PipxProvider::new();
+                    if pipx.is_available().await {
+                        match pipx.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "pipx export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_uv_tool {
+                    let uv = UvToolProvider::new();
+                    if uv.is_available().await {
+                        match uv.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "uv export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_dotnet_tools {
+                    let dotnet = DotNetToolProvider::new();
+                    if dotnet.is_available().await {
+                        match dotnet.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                ".NET global tools export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
                 for warn in &provider_errors {
                     eprintln!("[altair warn] {warn}");
                 }
-                if installed.is_empty() && !provider_errors.is_empty() && reg.is_empty() {
+                if installed.is_empty()
+                    && dev_installed.is_empty()
+                    && !provider_errors.is_empty()
+                    && reg.is_empty()
+                {
                     eprintln!("Export aborted because enabled package providers failed.");
                     return 1;
                 }
-                let merged = merge_installed_inventory(installed, Vec::new(), reg, &[]);
+                let mut merged = merge_installed_inventory(installed, Vec::new(), reg, &[]);
+                merged.extend(dev_installed);
                 let content = match format {
                     ExportFormat::Toml => {
                         let bundle = AltairBundle::from_installed("Altair CLI Snapshot", &merged);
@@ -607,6 +662,7 @@ async fn query_all_enabled_updates(
     settings: &AltairSettings,
 ) -> anyhow::Result<Vec<PackageUpdateInfo>> {
     let mut updates = Vec::new();
+    let mut desktop_installed = Vec::new();
     let mut any_available = false;
     let mut errors: Vec<(String, anyhow::Error)> = Vec::new();
 
@@ -614,6 +670,11 @@ async fn query_all_enabled_updates(
         let wg = WingetProvider;
         if wg.is_available().await {
             any_available = true;
+            if settings.enable_github_releases
+                && let Ok(list) = wg.list_installed().await
+            {
+                desktop_installed.extend(list);
+            }
             match wg.list_updates().await {
                 Ok(list) => updates.extend(list),
                 Err(err) => errors.push(("WinGet".into(), err)),
@@ -624,6 +685,11 @@ async fn query_all_enabled_updates(
         let scoop = ScoopProvider::new();
         if scoop.is_available().await {
             any_available = true;
+            if settings.enable_github_releases
+                && let Ok(list) = scoop.list_installed().await
+            {
+                desktop_installed.extend(list);
+            }
             match scoop.list_updates().await {
                 Ok(list) => updates.extend(list),
                 Err(err) => errors.push(("Scoop".into(), err)),
@@ -634,16 +700,113 @@ async fn query_all_enabled_updates(
         let choco = ChocoProvider::new();
         if choco.is_available().await {
             any_available = true;
+            if settings.enable_github_releases
+                && let Ok(list) = choco.list_installed().await
+            {
+                desktop_installed.extend(list);
+            }
             match choco.list_updates().await {
                 Ok(list) => updates.extend(list),
                 Err(err) => errors.push(("Chocolatey".into(), err)),
             }
         }
     }
+    if settings.enable_npm {
+        let npm = NpmProvider::new();
+        if npm.is_available().await {
+            any_available = true;
+            match npm.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("npm".into(), err)),
+            }
+        }
+    }
+    if settings.enable_pipx {
+        let pipx = PipxProvider::new();
+        if pipx.is_available().await {
+            any_available = true;
+            match pipx.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("pipx".into(), err)),
+            }
+        }
+    }
+    if settings.enable_uv_tool {
+        let uv = UvToolProvider::new();
+        if uv.is_available().await {
+            any_available = true;
+            match uv.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("uv tool".into(), err)),
+            }
+        }
+    }
+    if settings.enable_dotnet_tools {
+        let dotnet = DotNetToolProvider::new();
+        if dotnet.is_available().await {
+            any_available = true;
+            match dotnet.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push((".NET global tools".into(), err)),
+            }
+        }
+    }
+
+    if settings.enable_github_releases {
+        desktop_installed.extend(scan_portable_github_apps());
+        let reg = tokio::task::spawn_blocking(scan_registry_installed_apps)
+            .await
+            .unwrap_or_default();
+        let mut merged = merge_installed_inventory(desktop_installed, updates.clone(), reg, &[]);
+        let targets = collect_github_check_targets(&merged, settings);
+        if !targets.is_empty() {
+            any_available = true;
+            let http = build_cli_http_client(settings.proxy_url.as_deref());
+            let cfg = GitHubClientConfig::from_saved_credentials();
+            let sem = Arc::new(tokio::sync::Semaphore::new(4));
+            let mut set = tokio::task::JoinSet::new();
+            for t in targets {
+                let http_c = http.clone();
+                let cfg_c = cfg.clone();
+                let sem_c = sem.clone();
+                set.spawn(async move {
+                    let _permit = sem_c.acquire().await.ok();
+                    let res = check_github_repo_update_with_config(
+                        &http_c,
+                        &t.repo,
+                        &t.installed_version,
+                        &cfg_c,
+                    )
+                    .await;
+                    (t.pkg_key, res)
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                if let Ok((pkg_key, res)) = joined {
+                    if let Err(err) = &res
+                        && !matches!(
+                            res,
+                            Ok(GitHubCheckOutcome::UpToDate { .. })
+                                | Ok(GitHubCheckOutcome::UpdateAvailable { .. })
+                        )
+                    {
+                        errors.push((format!("GitHub ({pkg_key})"), anyhow::anyhow!("{err}")));
+                    }
+                    let _ = apply_github_outcome_to_state(
+                        &mut merged,
+                        &mut updates,
+                        settings,
+                        &pkg_key,
+                        &res,
+                    );
+                }
+            }
+        }
+    }
 
     if !any_available {
         return Err(ProviderError::Unavailable(
-            "No enabled package manager (WinGet / Scoop / Chocolatey)".into(),
+            "No enabled package manager or global dev-tool runtime found".into(),
         )
         .into());
     }
@@ -661,7 +824,64 @@ async fn query_all_enabled_updates(
     Ok(updates)
 }
 
+fn parse_cli_target_spec(
+    raw: &str,
+) -> std::result::Result<(Option<PackageSourceKind>, String), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Package ID cannot be empty".into());
+    }
+    if let Some((prefix, rest)) = trimmed.split_once(':') {
+        let source = match prefix.to_ascii_lowercase().as_str() {
+            "npm" => PackageSourceKind::Npm,
+            "pipx" => PackageSourceKind::Pipx,
+            "uv" | "uv-tool" => PackageSourceKind::UvTool,
+            "dotnet" | "dotnet-tool" => PackageSourceKind::DotNet,
+            "scoop" => PackageSourceKind::Scoop,
+            "choco" | "chocolatey" => PackageSourceKind::Chocolatey,
+            "winget" => PackageSourceKind::Winget,
+            _ => {
+                return Err(format!("Unknown source prefix `{prefix}:` in `{trimmed}`"));
+            }
+        };
+        let clean = match source {
+            PackageSourceKind::Npm => validate_npm_package_id(rest).map_err(|e| e.to_string())?,
+            PackageSourceKind::Pipx | PackageSourceKind::UvTool => {
+                validate_python_tool_name(rest).map_err(|e| e.to_string())?
+            }
+            PackageSourceKind::DotNet => {
+                validate_dotnet_tool_id(rest).map_err(|e| e.to_string())?
+            }
+            PackageSourceKind::Scoop => {
+                match validate_scoop_target(rest).map_err(|e| e.to_string())? {
+                    (Some(b), p) => format!("{b}/{p}"),
+                    (None, p) => p.to_string(),
+                }
+            }
+            _ => validate_package_identifier(rest, "package ID").map_err(|e| e.to_string())?,
+        };
+        return Ok((Some(source), clean));
+    }
+
+    if trimmed.starts_with('@') {
+        let clean = validate_npm_package_id(trimmed).map_err(|e| e.to_string())?;
+        return Ok((Some(PackageSourceKind::Npm), clean));
+    }
+    if trimmed.contains('/') {
+        let clean = match validate_scoop_target(trimmed).map_err(|e| e.to_string())? {
+            (Some(b), p) => format!("{b}/{p}"),
+            (None, p) => p.to_string(),
+        };
+        return Ok((Some(PackageSourceKind::Scoop), clean));
+    }
+    let clean = validate_package_identifier(trimmed, "package ID").map_err(|e| e.to_string())?;
+    Ok((None, clean))
+}
+
 async fn detect_cli_target_source(settings: &AltairSettings, id: &str) -> PackageSourceKind {
+    if id.starts_with('@') {
+        return PackageSourceKind::Npm;
+    }
     if id.contains('/') {
         return PackageSourceKind::Scoop;
     }
@@ -681,6 +901,42 @@ async fn detect_cli_target_source(settings: &AltairSettings, id: &str) -> Packag
             && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
         {
             return PackageSourceKind::Chocolatey;
+        }
+    }
+    if settings.enable_npm {
+        let npm = NpmProvider::new();
+        if npm.is_available().await
+            && let Ok(installed) = npm.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Npm;
+        }
+    }
+    if settings.enable_pipx {
+        let pipx = PipxProvider::new();
+        if pipx.is_available().await
+            && let Ok(installed) = pipx.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Pipx;
+        }
+    }
+    if settings.enable_uv_tool {
+        let uv = UvToolProvider::new();
+        if uv.is_available().await
+            && let Ok(installed) = uv.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::UvTool;
+        }
+    }
+    if settings.enable_dotnet_tools {
+        let dotnet = DotNetToolProvider::new();
+        if dotnet.is_available().await
+            && let Ok(installed) = dotnet.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::DotNet;
         }
     }
     PackageSourceKind::Winget
@@ -774,5 +1030,38 @@ mod tests {
 
         let generic = anyhow::anyhow!("unexpected failure");
         assert_eq!(exit_code_for_error(&generic), 1);
+    }
+
+    #[test]
+    fn parses_prefixed_and_scoped_cli_targets() {
+        assert_eq!(
+            parse_cli_target_spec("npm:@typescript/native-preview").unwrap(),
+            (
+                Some(PackageSourceKind::Npm),
+                "@typescript/native-preview".into()
+            )
+        );
+        assert_eq!(
+            parse_cli_target_spec("@eslint/js").unwrap(),
+            (Some(PackageSourceKind::Npm), "@eslint/js".into())
+        );
+        assert_eq!(
+            parse_cli_target_spec("pipx:black").unwrap(),
+            (Some(PackageSourceKind::Pipx), "black".into())
+        );
+        assert_eq!(
+            parse_cli_target_spec("uv:ruff").unwrap(),
+            (Some(PackageSourceKind::UvTool), "ruff".into())
+        );
+        assert_eq!(
+            parse_cli_target_spec("dotnet:dotnet-ef").unwrap(),
+            (Some(PackageSourceKind::DotNet), "dotnet-ef".into())
+        );
+        assert_eq!(
+            parse_cli_target_spec("extras/lazygit").unwrap(),
+            (Some(PackageSourceKind::Scoop), "extras/lazygit".into())
+        );
+        assert!(parse_cli_target_spec("npm:bad;cmd").is_err());
+        assert!(parse_cli_target_spec("unknown:pkg").is_err());
     }
 }

@@ -288,3 +288,11 @@ browse-src-curated = Fuente: Mejor opción
 browse-src-all = Fuente: Todas
 browse-reset-filters = Restablecer filtros
 browse-select-visible = Seleccionar visibles
+
+## Fuentes de paquetes, Herramientas Dev y GitHub PAT
+settings-sources-section = Fuentes de paquetes habilitadas y autenticación GitHub
+settings-sources-subtitle = Activa o desactiva proveedores de escritorio y herramientas globales opcionales, y revisa su estado en vivo.
+settings-dev-tools-heading = Proveedores globales de herramientas de desarrollo (Opcional)
+settings-dev-tools-scope-note = Solo alcance global — Altair nunca lee ni modifica entornos virtuales locales, node_modules ni .config/dotnet-tools.json. Sin privilegios de administrador por defecto.
+settings-github-pat-heading = Autenticación de la API de GitHub (PAT opcional)
+settings-github-pat-info = Las comprobaciones sin autenticar comparten 60 solicitudes/hora por IP. Un token personal de solo lectura para repos públicos (cifrado en el Administrador de credenciales de Windows) amplía la cuota a 5.000/hora.

@@ -288,3 +288,11 @@ browse-src-curated = 来源：精选推荐
 browse-src-all = 来源：全部
 browse-reset-filters = 重置筛选
 browse-select-visible = 全选当前
+
+## 软件包源、全局开发工具与 GitHub PAT
+settings-sources-section = 已启用的软件源与 GitHub 认证
+settings-sources-subtitle = 切换桌面软件源与可选的全局开发工具链，并查看实时扫描状态。
+settings-dev-tools-heading = 全局开发工具提供程序（可选启用）
+settings-dev-tools-scope-note = 仅限全局用户范围 — Altair 绝不会读取或修改项目本地虚拟环境、node_modules 或 .config/dotnet-tools.json。默认无需管理员权限。
+settings-github-pat-heading = GitHub API 身份验证（可选 PAT）
+settings-github-pat-info = 未认证的 GitHub 检查每 IP 每小时共享 60 次请求。添加仅含公开仓库只读权限的个人访问令牌（加密保存于 Windows 凭据管理器）可将配额提升至 5,000 次/小时。

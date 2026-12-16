@@ -293,3 +293,11 @@ browse-src-curated = Source: Best Match
 browse-src-all = Source: All
 browse-reset-filters = Reset Filters
 browse-select-visible = Select Visible
+
+## Package Sources, Global Dev Tools & GitHub PAT
+settings-sources-section = Enabled Package Sources & GitHub Auth
+settings-sources-subtitle = Toggle active desktop providers and opt-in global developer toolchains, and view live scan health.
+settings-dev-tools-heading = Global Developer Tool Providers (Opt-In)
+settings-dev-tools-scope-note = Global-scope only — Altair never reads or modifies project-local virtualenvs, node_modules, or .config/dotnet-tools.json. Unprivileged by default.
+settings-github-pat-heading = GitHub API Authentication (Optional PAT)
+settings-github-pat-info = Unauthenticated GitHub release checks share 60 requests/hr per IP. Adding a read-only Public-repos Personal Access Token (zero write scopes needed, stored encrypted in Windows Credential Manager) raises your quota to 5,000 requests/hr.

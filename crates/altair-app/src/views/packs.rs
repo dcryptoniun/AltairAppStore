@@ -226,14 +226,16 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                                             .text_lg()
                                                             .font_bold()
                                                             .text_color(cx.theme().foreground)
-                                                            .child(pack.name.clone()),
+                                                            .child(state.localized_pack_name(pack)),
                                                     )
                                                     .child(
                                                         div()
                                                             .text_xs()
                                                             .text_color(cx.theme().accent)
                                                             .font_medium()
-                                                            .child(pack.tagline.clone()),
+                                                            .child(
+                                                                state.localized_pack_tagline(pack),
+                                                            ),
                                                     ),
                                             )
                                             .child(badge_pill(
@@ -249,7 +251,7 @@ pub fn render_packs(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl 
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child(pack.description.clone()),
+                                            .child(state.localized_pack_description(pack)),
                                     )
                                     .child(h_flex().gap_2().flex_wrap().children(apps.iter().map(
                                         |app| {
@@ -329,14 +331,13 @@ fn render_imported_preview(
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Div {
+    let total_entries = imported.apps.len() + imported.dev_tools.len();
     let missing_count = imported
-        .apps
-        .iter()
+        .all_entries()
         .filter(|entry| {
             !state.installed.iter().any(|i| {
-                i.winget_id
-                    .as_deref()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(&entry.package_id))
+                i.effective_package_id()
+                    .eq_ignore_ascii_case(&entry.package_id)
                     || i.id.eq_ignore_ascii_case(&entry.package_id)
             })
         })
@@ -373,9 +374,13 @@ fn render_imported_preview(
                                         .font_bold()
                                         .text_color(cx.theme().foreground)
                                         .child(format!(
-                                            "Imported Pack: {} ({} apps, {} missing)",
+                                            "Imported Pack: {} ({total_entries} packages{}, {} missing)",
                                             imported.meta.name,
-                                            imported.apps.len(),
+                                            if imported.dev_tools.is_empty() {
+                                                String::new()
+                                            } else {
+                                                format!(", incl. {} dev tool(s)", imported.dev_tools.len())
+                                            },
                                             missing_count
                                         )),
                                 )
@@ -447,9 +452,14 @@ fn render_imported_preview(
                     h_flex()
                         .gap_1p5()
                         .flex_wrap()
-                        .children(imported.apps.iter().map(|entry| {
+                        .children(imported.all_entries().map(|entry| {
                             badge_pill(
-                                &format!("{} ({})", entry.name, entry.package_id),
+                                &format!(
+                                    "[{}] {} ({})",
+                                    entry.source.display_name(),
+                                    entry.name,
+                                    entry.package_id
+                                ),
                                 cx.theme().foreground,
                                 cx.theme().popover,
                             )

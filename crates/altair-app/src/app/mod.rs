@@ -80,6 +80,8 @@ pub struct AltairApp {
     pub accent_hex_input: Entity<InputState>,
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
+    pub github_pat_input: Entity<InputState>,
+    pub dev_tool_exact_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
@@ -236,6 +238,14 @@ impl AltairApp {
         let audit_search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter logs by app, action, or detail...")
         });
+        let github_pat_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste read-only GitHub PAT (github_pat_... or ghp_...)")
+        });
+        let dev_tool_exact_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Exact global package name (e.g. black, ruff, @scope/pkg)")
+        });
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe_in(
@@ -261,8 +271,14 @@ impl AltairApp {
                         this.state.screen = Screen::Browse;
                     }
                     this.trigger_live_winget_search(&q, 350, cx);
-                    if this.state.browse_source == Some(PackageSourceKind::GitHub) {
-                        this.trigger_live_github_search(&q, 350, cx);
+                    match this.state.browse_source {
+                        Some(PackageSourceKind::GitHub) => {
+                            this.trigger_live_github_search(&q, 350, cx);
+                        }
+                        Some(src @ (PackageSourceKind::Npm | PackageSourceKind::DotNet)) => {
+                            this.trigger_dev_tool_search(src, &q, 350, cx);
+                        }
+                        _ => {}
                     }
                     cx.notify();
                 }
@@ -274,8 +290,14 @@ impl AltairApp {
                         this.navigate(Screen::Browse, cx);
                     }
                     this.trigger_live_winget_search(&q, 0, cx);
-                    if this.state.browse_source == Some(PackageSourceKind::GitHub) {
-                        this.trigger_live_github_search(&q, 0, cx);
+                    match this.state.browse_source {
+                        Some(PackageSourceKind::GitHub) => {
+                            this.trigger_live_github_search(&q, 0, cx);
+                        }
+                        Some(src @ (PackageSourceKind::Npm | PackageSourceKind::DotNet)) => {
+                            this.trigger_dev_tool_search(src, &q, 0, cx);
+                        }
+                        _ => {}
                     }
                     cx.notify();
                 }
@@ -405,6 +427,8 @@ impl AltairApp {
             accent_hex_input,
             catalog_url_input,
             audit_search_input,
+            github_pat_input,
+            dev_tool_exact_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
@@ -439,6 +463,7 @@ impl AltairApp {
         );
         // Kick off background WinGet inventory, icon caching, dependency probe & schedulers
         altair_pm::set_tool_custom_paths(app.state.settings.tool_custom_paths.clone());
+        app.state.refresh_github_rate_limit_info();
         if let Some(warn) = app.state.settings_recovery_warning.clone() {
             app.set_status_banner(warn, cx);
         }
@@ -1433,6 +1458,13 @@ impl Render for AltairApp {
                                                                             cx.theme().muted_foreground,
                                                                             cx.theme().popover,
                                                                         ))
+                                                                        .when(entry.update_source != entry.source, |b| {
+                                                                            b.child(badge_pill(
+                                                                                &format!("Update via {}", entry.update_source.display_name()),
+                                                                                cx.theme().primary,
+                                                                                cx.theme().primary.opacity(0.14),
+                                                                            ))
+                                                                        })
                                                                         .child(badge_pill(
                                                                             scope_lbl,
                                                                             cx.theme().muted_foreground,

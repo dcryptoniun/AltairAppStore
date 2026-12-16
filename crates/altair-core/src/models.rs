@@ -2,155 +2,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// The 16 primary curated software categories in the Altair catalog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Category {
-    BrowsersPrivacy,
-    DeveloperTerminal,
-    MediaEntertainment,
-    DesignCreativity,
-    ProductivityNotes,
-    SystemUtilities,
-    CustomizationTheming,
-    HardwareDrivers,
-    GamingEmulators,
-    SecurityNetworking,
-    Communication,
-    AiLocalModels,
-    FileTransferCloud,
-    EducationScience,
-    FinanceCrypto,
-    OpenSourceGems,
-}
-
-impl Category {
-    /// Returns all 16 core categories in canonical display order.
-    pub const fn all() -> &'static [Category] {
-        &[
-            Self::BrowsersPrivacy,
-            Self::DeveloperTerminal,
-            Self::MediaEntertainment,
-            Self::DesignCreativity,
-            Self::ProductivityNotes,
-            Self::SystemUtilities,
-            Self::CustomizationTheming,
-            Self::HardwareDrivers,
-            Self::GamingEmulators,
-            Self::SecurityNetworking,
-            Self::Communication,
-            Self::AiLocalModels,
-            Self::FileTransferCloud,
-            Self::EducationScience,
-            Self::FinanceCrypto,
-            Self::OpenSourceGems,
-        ]
-    }
-
-    /// Stable slug identifier used in `.toml` manifests and SQLite.
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::BrowsersPrivacy => "browsers",
-            Self::DeveloperTerminal => "developer",
-            Self::MediaEntertainment => "media",
-            Self::DesignCreativity => "design",
-            Self::ProductivityNotes => "productivity",
-            Self::SystemUtilities => "utilities",
-            Self::CustomizationTheming => "customization",
-            Self::HardwareDrivers => "hardware",
-            Self::GamingEmulators => "gaming",
-            Self::SecurityNetworking => "security",
-            Self::Communication => "communication",
-            Self::AiLocalModels => "ai",
-            Self::FileTransferCloud => "cloud",
-            Self::EducationScience => "education",
-            Self::FinanceCrypto => "finance",
-            Self::OpenSourceGems => "foss-gems",
-        }
-    }
-
-    /// Human-readable category name for storefront headers and chips.
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::BrowsersPrivacy => "Browsers & Privacy",
-            Self::DeveloperTerminal => "Developer & Terminal",
-            Self::MediaEntertainment => "Media & Entertainment",
-            Self::DesignCreativity => "Design & Creativity",
-            Self::ProductivityNotes => "Productivity & Notes",
-            Self::SystemUtilities => "System & Utilities",
-            Self::CustomizationTheming => "Customization & UI",
-            Self::HardwareDrivers => "Hardware & Diagnostics",
-            Self::GamingEmulators => "Gaming & Emulators",
-            Self::SecurityNetworking => "Security & Networking",
-            Self::Communication => "Communication",
-            Self::AiLocalModels => "AI & Local Models",
-            Self::FileTransferCloud => "File Transfer & Cloud",
-            Self::EducationScience => "Education & Science",
-            Self::FinanceCrypto => "Finance & Budgeting",
-            Self::OpenSourceGems => "Open Source Gems",
-        }
-    }
-
-    /// Short label for compact quick-filter chips.
-    pub const fn short_name(self) -> &'static str {
-        match self {
-            Self::BrowsersPrivacy => "Browsers",
-            Self::DeveloperTerminal => "Dev",
-            Self::MediaEntertainment => "Media",
-            Self::DesignCreativity => "Design",
-            Self::ProductivityNotes => "Productivity",
-            Self::SystemUtilities => "Utilities",
-            Self::CustomizationTheming => "Themes & UI",
-            Self::HardwareDrivers => "Hardware",
-            Self::GamingEmulators => "Gaming",
-            Self::SecurityNetworking => "Security",
-            Self::Communication => "Chat",
-            Self::AiLocalModels => "AI",
-            Self::FileTransferCloud => "Transfer",
-            Self::EducationScience => "Education",
-            Self::FinanceCrypto => "Finance",
-            Self::OpenSourceGems => "FOSS Gems",
-        }
-    }
-
-    /// Parses a category from its slug or legacy alias.
-    pub fn from_slug(slug: &str) -> Option<Self> {
-        match slug.trim().to_ascii_lowercase().as_str() {
-            "browsers" | "browsers-privacy" | "privacy" => Some(Self::BrowsersPrivacy),
-            "developer" | "developer-terminal" | "dev" | "terminal" => {
-                Some(Self::DeveloperTerminal)
-            }
-            "media" | "media-entertainment" | "video" | "audio" => Some(Self::MediaEntertainment),
-            "design" | "design-creativity" | "creative" => Some(Self::DesignCreativity),
-            "productivity" | "productivity-notes" | "notes" => Some(Self::ProductivityNotes),
-            "utilities" | "system" | "system-utilities" => Some(Self::SystemUtilities),
-            "customization" | "customization-theming" | "themes" | "ui" | "tweaks" => {
-                Some(Self::CustomizationTheming)
-            }
-            "hardware" | "hardware-drivers" | "drivers" | "diagnostics" => {
-                Some(Self::HardwareDrivers)
-            }
-            "gaming" | "gaming-emulators" | "games" => Some(Self::GamingEmulators),
-            "security" | "security-networking" | "networking" => Some(Self::SecurityNetworking),
-            "communication" | "chat" | "messaging" => Some(Self::Communication),
-            "ai" | "ai-local-models" | "llm" => Some(Self::AiLocalModels),
-            "cloud" | "file-transfer" | "file-transfer-cloud" => Some(Self::FileTransferCloud),
-            "education" | "education-science" | "science" | "study" => Some(Self::EducationScience),
-            "finance" | "finance-crypto" | "budgeting" | "money" | "crypto" => {
-                Some(Self::FinanceCrypto)
-            }
-            "foss-gems" | "open-source-gems" | "foss" => Some(Self::OpenSourceGems),
-            _ => None,
-        }
-    }
-}
-
-impl fmt::Display for Category {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.display_name())
-    }
-}
-
 /// Trust & capability badges displayed on app cards and detail headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -177,6 +28,23 @@ impl BadgeKind {
     }
 }
 
+/// Capability matrix describing what each package provider supports across UI, Queue, and CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderCapabilities {
+    pub is_dev_tool: bool,
+    pub default_enabled: bool,
+    pub supports_inventory: bool,
+    pub supports_updates: bool,
+    pub supports_live_search: bool,
+    pub supports_exact_id_install: bool,
+    pub supports_install: bool,
+    pub supports_upgrade: bool,
+    pub supports_uninstall: bool,
+    pub supports_winget_export: bool,
+    pub supports_toml_bundle: bool,
+    pub supports_scope: bool,
+}
+
 /// Supported package manager backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -185,17 +53,179 @@ pub enum PackageSourceKind {
     Scoop,
     Chocolatey,
     GitHub,
+    Npm,
+    Pipx,
+    #[serde(alias = "uv", alias = "uv-tool")]
+    UvTool,
+    #[serde(alias = "dotnet-tool")]
+    DotNet,
     Unknown,
 }
 
 impl PackageSourceKind {
+    pub const fn all_manageable() -> &'static [Self] {
+        &[
+            Self::Winget,
+            Self::Scoop,
+            Self::Chocolatey,
+            Self::GitHub,
+            Self::Npm,
+            Self::Pipx,
+            Self::UvTool,
+            Self::DotNet,
+        ]
+    }
+
+    pub const fn dev_tool_sources() -> &'static [Self] {
+        &[Self::Npm, Self::Pipx, Self::UvTool, Self::DotNet]
+    }
+
+    pub const fn is_dev_tool(self) -> bool {
+        matches!(self, Self::Npm | Self::Pipx | Self::UvTool | Self::DotNet)
+    }
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Winget => "winget",
+            Self::Scoop => "scoop",
+            Self::Chocolatey => "choco",
+            Self::GitHub => "github",
+            Self::Npm => "npm",
+            Self::Pipx => "pipx",
+            Self::UvTool => "uv",
+            Self::DotNet => "dotnet",
+            Self::Unknown => "unknown",
+        }
+    }
+
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Winget => "WinGet",
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::GitHub => "GitHub",
+            Self::Npm => "npm",
+            Self::Pipx => "pipx",
+            Self::UvTool => "uv tool",
+            Self::DotNet => ".NET Tools",
             Self::Unknown => "Unmanaged",
+        }
+    }
+
+    pub const fn capabilities(self) -> ProviderCapabilities {
+        match self {
+            Self::Winget => ProviderCapabilities {
+                is_dev_tool: false,
+                default_enabled: true,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: true,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: true,
+                supports_toml_bundle: true,
+                supports_scope: true,
+            },
+            Self::Scoop => ProviderCapabilities {
+                is_dev_tool: false,
+                default_enabled: true,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: false,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
+            },
+            Self::Chocolatey => ProviderCapabilities {
+                is_dev_tool: false,
+                default_enabled: false,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: false,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
+            },
+            Self::GitHub => ProviderCapabilities {
+                is_dev_tool: false,
+                default_enabled: true,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: true,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
+            },
+            Self::Npm => ProviderCapabilities {
+                is_dev_tool: true,
+                default_enabled: false,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: true,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
+            },
+            Self::Pipx | Self::UvTool => ProviderCapabilities {
+                is_dev_tool: true,
+                default_enabled: false,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: false,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
+            },
+            Self::DotNet => ProviderCapabilities {
+                is_dev_tool: true,
+                default_enabled: false,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: true,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
+            },
+            Self::Unknown => ProviderCapabilities {
+                is_dev_tool: false,
+                default_enabled: false,
+                supports_inventory: false,
+                supports_updates: false,
+                supports_live_search: false,
+                supports_exact_id_install: false,
+                supports_install: false,
+                supports_upgrade: false,
+                supports_uninstall: false,
+                supports_winget_export: false,
+                supports_toml_bundle: false,
+                supports_scope: false,
+            },
         }
     }
 }
@@ -276,7 +306,11 @@ impl PackageSources {
             PackageSourceKind::Scoop => self.scoop.as_deref(),
             PackageSourceKind::Chocolatey => self.choco.as_deref(),
             PackageSourceKind::GitHub => self.github_repo.as_deref(),
-            PackageSourceKind::Unknown => None,
+            PackageSourceKind::Npm
+            | PackageSourceKind::Pipx
+            | PackageSourceKind::UvTool
+            | PackageSourceKind::DotNet
+            | PackageSourceKind::Unknown => None,
         }
     }
 
@@ -352,9 +386,9 @@ impl CatalogApp {
         self.badges.contains(&badge)
     }
 
-    /// Returns true if the app belongs to a given category slug.
-    pub fn in_category(&self, category: Category) -> bool {
-        let target = category.slug();
+    /// Returns true if the app belongs to a given category slug (case-insensitive).
+    pub fn in_category(&self, category_slug: &str) -> bool {
+        let target = category_slug.trim();
         self.categories
             .iter()
             .any(|c| c.eq_ignore_ascii_case(target))
@@ -395,7 +429,7 @@ pub struct StarterPack {
     pub accent_hex: String,
 }
 
-/// Software detected on the user's Windows machine via WinGet or Registry ARP.
+/// Software detected on the user's Windows machine via package providers or Registry ARP.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledApp {
     pub id: String,
@@ -404,6 +438,10 @@ pub struct InstalledApp {
     pub installed_version: String,
     pub available_version: Option<String>,
     pub source: PackageSourceKind,
+    /// Optional provider delivering the pending update when distinct from `source`
+    /// (e.g. a WinGet-installed app updated via a linked GitHub release fallback).
+    #[serde(default)]
+    pub update_source: Option<PackageSourceKind>,
     pub winget_id: Option<String>,
     pub catalog_slug: Option<String>,
     pub install_location: Option<String>,
@@ -448,9 +486,21 @@ impl InstalledApp {
             return false;
         }
         match (&self.available_version, self.installed_version.as_str()) {
-            (Some(avail), inst) => !avail.is_empty() && avail != inst,
+            (Some(avail), inst) => {
+                !avail.trim().is_empty() && !crate::identity::versions_match_clean(inst, avail)
+            }
             _ => false,
         }
+    }
+
+    /// Returns the provider responsible for executing the pending update (falling back to `source`).
+    pub fn effective_update_source(&self) -> PackageSourceKind {
+        self.update_source.unwrap_or(self.source)
+    }
+
+    /// Returns a collision-free identity key for UI selections, pins, ignores, and alias lookups.
+    pub fn unique_identity_key(&self) -> String {
+        crate::identity::namespaced_package_id(self.source, self.effective_package_id())
     }
 
     /// Returns `true` when Registry uninstall metadata indicates an MSI / Windows Installer package.
@@ -500,7 +550,19 @@ impl InstalledApp {
 
     /// Returns `true` when installing/updating this app is expected to require UAC Administrator elevation.
     pub fn likely_requires_admin(&self) -> bool {
-        if self.source == PackageSourceKind::Scoop {
+        if matches!(
+            self.source,
+            PackageSourceKind::Scoop
+                | PackageSourceKind::Pipx
+                | PackageSourceKind::UvTool
+                | PackageSourceKind::DotNet
+        ) {
+            return false;
+        }
+        if self.effective_update_source() == PackageSourceKind::GitHub
+            && self.install_scope != Some(crate::settings::InstallScope::Machine)
+            && self.installer_tech() == InstallerTech::Portable
+        {
             return false;
         }
         if self.source == PackageSourceKind::Chocolatey
@@ -519,13 +581,17 @@ impl InstalledApp {
 
     /// Returns the package identifier appropriate for this entry's native `source`.
     ///
-    /// Scoop, Chocolatey, and GitHub portable entries must always use their native ID,
+    /// Scoop, Chocolatey, GitHub portable, and dev-tool entries must always use their native ID,
     /// never an adopted `winget_id`. WinGet/Registry entries prefer `winget_id` when present.
     pub fn effective_package_id(&self) -> &str {
         match self.source {
             PackageSourceKind::Scoop
             | PackageSourceKind::Chocolatey
-            | PackageSourceKind::GitHub => &self.id,
+            | PackageSourceKind::GitHub
+            | PackageSourceKind::Npm
+            | PackageSourceKind::Pipx
+            | PackageSourceKind::UvTool
+            | PackageSourceKind::DotNet => &self.id,
             PackageSourceKind::Winget | PackageSourceKind::Unknown => {
                 self.winget_id.as_deref().unwrap_or(&self.id)
             }
@@ -635,7 +701,7 @@ pub enum CatalogSort {
 #[derive(Debug, Clone, Default)]
 pub struct CatalogQuery {
     pub text: String,
-    pub category: Option<Category>,
+    pub category: Option<String>,
     pub foss_only: bool,
     pub portable_only: bool,
     pub no_admin_only: bool,

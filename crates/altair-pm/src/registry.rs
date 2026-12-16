@@ -1,5 +1,5 @@
 use altair_core::{InstallScope, InstalledApp, PackageSourceKind};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 
@@ -18,9 +18,76 @@ const UNINSTALL_SUBKEYS: &[(&str, winreg::HKEY)] = &[
     ),
 ];
 
+/// Deduplicates ARP registry entries sharing `(normalized_name, install_scope)` by keeping
+/// the highest normalized version and filling in missing metadata from superseded entries.
+pub fn dedup_registry_entries(raw: Vec<InstalledApp>) -> Vec<InstalledApp> {
+    let mut index_by_key: HashMap<(String, Option<InstallScope>), usize> = HashMap::new();
+    let mut apps: Vec<InstalledApp> = Vec::with_capacity(raw.len());
+
+    for mut candidate in raw {
+        if altair_core::is_placeholder_version(&candidate.installed_version) {
+            candidate.installed_version.clear();
+        }
+        let key = (normalize_app_name(&candidate.name), candidate.install_scope);
+        if let Some(&idx) = index_by_key.get(&key) {
+            let existing = &mut apps[idx];
+            let winner = altair_core::prefer_higher_version(
+                &existing.installed_version,
+                &candidate.installed_version,
+            );
+            let candidate_wins = !candidate.installed_version.trim().is_empty()
+                && winner == candidate.installed_version.trim()
+                && !altair_core::versions_match_clean(
+                    &existing.installed_version,
+                    &candidate.installed_version,
+                );
+            if candidate_wins {
+                let mut merged = candidate;
+                if merged.install_location.is_none() {
+                    merged.install_location = existing.install_location.clone();
+                }
+                if merged.uninstall_command.is_none() {
+                    merged.uninstall_command = existing.uninstall_command.clone();
+                }
+                if merged.publisher.trim().is_empty() {
+                    merged.publisher = existing.publisher.clone();
+                }
+                if merged.estimated_size_kb.is_none() {
+                    merged.estimated_size_kb = existing.estimated_size_kb;
+                }
+                if merged.install_date.is_none() {
+                    merged.install_date = existing.install_date.clone();
+                }
+                *existing = merged;
+            } else {
+                if existing.install_location.is_none() {
+                    existing.install_location = candidate.install_location;
+                }
+                if existing.uninstall_command.is_none() {
+                    existing.uninstall_command = candidate.uninstall_command;
+                }
+                if existing.publisher.trim().is_empty() {
+                    existing.publisher = candidate.publisher;
+                }
+                if existing.estimated_size_kb.is_none() {
+                    existing.estimated_size_kb = candidate.estimated_size_kb;
+                }
+                if existing.install_date.is_none() {
+                    existing.install_date = candidate.install_date;
+                }
+            }
+        } else {
+            index_by_key.insert(key, apps.len());
+            apps.push(candidate);
+        }
+    }
+
+    apps.sort_by_key(|a| a.name.to_ascii_lowercase());
+    apps
+}
+
 /// Scans Windows Registry Uninstall (ARP) keys for fast startup inventory.
 pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
-    let mut seen = HashSet::new();
     let mut apps = Vec::new();
 
     for &(subkey_path, hive) in UNINSTALL_SUBKEYS {
@@ -50,25 +117,21 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
                 continue;
             }
 
-            let version: String = entry
+            let raw_version: String = entry
                 .get_value::<String, _>("DisplayVersion")
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+            let version = if altair_core::is_placeholder_version(&raw_version) {
+                String::new()
+            } else {
+                raw_version
+            };
             let publisher: String = entry
                 .get_value::<String, _>("Publisher")
                 .unwrap_or_default()
                 .trim()
                 .to_string();
-
-            let dedup_key = format!(
-                "{}|{}",
-                name.to_ascii_lowercase(),
-                version.to_ascii_lowercase()
-            );
-            if !seen.insert(dedup_key) {
-                continue;
-            }
 
             let install_location: Option<String> = entry
                 .get_value::<String, _>("InstallLocation")
@@ -113,6 +176,7 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
                 installed_version: version,
                 available_version: None,
                 source: PackageSourceKind::Unknown,
+                update_source: None,
                 winget_id: None,
                 catalog_slug: None,
                 install_location,
@@ -127,8 +191,7 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
         }
     }
 
-    apps.sort_by_key(|a| a.name.to_ascii_lowercase());
-    apps
+    dedup_registry_entries(apps)
 }
 
 /// Scans ARP Registry `URLInfoAbout` and `HelpLink` fields for GitHub repository URLs
@@ -408,6 +471,39 @@ mod tests {
         assert_eq!(
             inno_args,
             vec!["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+        );
+    }
+
+    #[test]
+    fn dedup_registry_entries_keeps_higher_version_and_merges_metadata() {
+        let make = |id: &str, ver: &str, loc: Option<&str>| InstalledApp {
+            id: id.into(),
+            name: "Anything".into(),
+            publisher: String::new(),
+            installed_version: ver.into(),
+            available_version: None,
+            source: PackageSourceKind::Unknown,
+            update_source: None,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: loc.map(str::to_string),
+            uninstall_command: None,
+            install_scope: Some(InstallScope::User),
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+        let deduped = dedup_registry_entries(vec![
+            make("Anything_old", "0.8.2", Some(r"C:\Users\me\Anything")),
+            make("Anything_new", "v0.9.0", None),
+        ]);
+        assert_eq!(deduped.len(), 1);
+        assert_eq!(deduped[0].installed_version, "v0.9.0");
+        assert_eq!(
+            deduped[0].install_location.as_deref(),
+            Some(r"C:\Users\me\Anything")
         );
     }
 }

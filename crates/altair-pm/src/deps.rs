@@ -23,10 +23,14 @@ pub enum PackageManagerKind {
     Scoop,
     Chocolatey,
     Git,
+    Node,
+    Pipx,
+    Uv,
+    DotNet,
 }
 
 impl PackageManagerKind {
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 10] {
         [
             Self::Winget,
             Self::PowerShell7,
@@ -34,6 +38,10 @@ impl PackageManagerKind {
             Self::Scoop,
             Self::Chocolatey,
             Self::Git,
+            Self::Node,
+            Self::Pipx,
+            Self::Uv,
+            Self::DotNet,
         ]
     }
 
@@ -45,6 +53,10 @@ impl PackageManagerKind {
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::Git => "Git for Windows",
+            Self::Node => "Node.js & npm",
+            Self::Pipx => "pipx (Python CLI)",
+            Self::Uv => "uv (Python Tooling)",
+            Self::DotNet => ".NET SDK / CLI",
         }
     }
 
@@ -56,6 +68,10 @@ impl PackageManagerKind {
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::Git => "Git",
+            Self::Node => "Node / npm",
+            Self::Pipx => "pipx",
+            Self::Uv => "uv",
+            Self::DotNet => ".NET CLI",
         }
     }
 
@@ -67,6 +83,10 @@ impl PackageManagerKind {
         matches!(self, Self::WindowsPowerShell)
     }
 
+    pub const fn is_dev_runtime(self) -> bool {
+        matches!(self, Self::Node | Self::Pipx | Self::Uv | Self::DotNet)
+    }
+
     pub const fn tool_id(self) -> Option<ToolId> {
         match self {
             Self::Winget => Some(ToolId::Winget),
@@ -75,6 +95,10 @@ impl PackageManagerKind {
             Self::Scoop => Some(ToolId::Scoop),
             Self::Chocolatey => Some(ToolId::Chocolatey),
             Self::Git => Some(ToolId::Git),
+            Self::Node => Some(ToolId::Node),
+            Self::Pipx => Some(ToolId::Pipx),
+            Self::Uv => Some(ToolId::Uv),
+            Self::DotNet => Some(ToolId::DotNet),
         }
     }
 
@@ -94,6 +118,16 @@ impl PackageManagerKind {
                 "Enterprise / PowerShell system package manager (requires UAC admin)."
             }
             Self::Git => "Required by Scoop buckets to sync manifests cleanly.",
+            Self::Node => {
+                "Prerequisite runtime for managing global npm CLI tools (project node_modules are never scanned)."
+            }
+            Self::Pipx => {
+                "Isolated global Python CLI runner (project virtualenvs are never scanned)."
+            }
+            Self::Uv => "Fast Rust-based Python package & global `uv tool` manager.",
+            Self::DotNet => {
+                "Required runtime for managing `.NET` global CLI tools (`dotnet tool list --global`)."
+            }
         }
     }
 }
@@ -163,8 +197,12 @@ pub fn parse_pm_version_output(kind: PackageManagerKind, raw: &str) -> Option<St
                     return Some(cleaned.to_string());
                 }
             }
-            PackageManagerKind::PowerShell7 | PackageManagerKind::WindowsPowerShell => {
-                // e.g. "PowerShell 7.5.0" or "5.1.26100.2161"
+            PackageManagerKind::PowerShell7
+            | PackageManagerKind::WindowsPowerShell
+            | PackageManagerKind::Node
+            | PackageManagerKind::Pipx
+            | PackageManagerKind::Uv
+            | PackageManagerKind::DotNet => {
                 for tok in clean.split_whitespace().rev() {
                     let trimmed = tok.trim_start_matches(['v', 'V']);
                     if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
@@ -438,8 +476,113 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
         }
     };
 
-    let (mut w, mut pw, mut winps, mut s, mut c, mut g) = tokio::join!(
-        winget_fut, pwsh_fut, winps_fut, scoop_fut, choco_fut, git_fut
+    let node_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Node, "node", &["--version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::Node, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::Node,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (enables global npm tool management).".to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::Node,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — required only if you enable npm global tools.".to_string(),
+            }
+        }
+    };
+
+    let pipx_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Pipx, "pipx", &["--version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::Pipx, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::Pipx,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (isolated global Python CLI tools).".to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::Pipx,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — required only if you enable pipx tools.".to_string(),
+            }
+        }
+    };
+
+    let uv_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Uv, "uv", &["--version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::Uv, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::Uv,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (global `uv tool` Python CLI management).".to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::Uv,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — required only if you enable uv tools.".to_string(),
+            }
+        }
+    };
+
+    let dotnet_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::DotNet, "dotnet", &["--version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::DotNet, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::DotNet,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (enables `.NET` global CLI tools).".to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::DotNet,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — required only if you enable .NET global tools.".to_string(),
+            }
+        }
+    };
+
+    let ((mut w, mut pw, mut winps, mut s, mut c, mut g), (mut nd, mut px, mut uv, mut dn)) = tokio::join!(
+        async {
+            tokio::join!(
+                winget_fut, pwsh_fut, winps_fut, scoop_fut, choco_fut, git_fut
+            )
+        },
+        async { tokio::join!(node_fut, pipx_fut, uv_fut, dotnet_fut) }
     );
     if winps.installed {
         winps.note = if pw.installed {
@@ -449,8 +592,11 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
                 .to_string()
         };
     }
-    populate_dependency_updates(&mut [&mut w, &mut pw, &mut winps, &mut s, &mut c, &mut g]).await;
-    vec![w, pw, winps, s, c, g]
+    populate_dependency_updates(&mut [
+        &mut w, &mut pw, &mut winps, &mut s, &mut c, &mut g, &mut nd, &mut px, &mut uv, &mut dn,
+    ])
+    .await;
+    vec![w, pw, winps, s, c, g, nd, px, uv, dn]
 }
 
 fn parse_tool_version_key(raw: &str) -> Option<(Vec<u64>, u64)> {
@@ -607,6 +753,10 @@ async fn populate_dependency_updates(statuses: &mut [&mut PackageManagerStatus])
                         .find(|u| u.package_id.eq_ignore_ascii_case("git"))
                 })
                 .map(|u| u.available_version.clone()),
+            PackageManagerKind::Node
+            | PackageManagerKind::Pipx
+            | PackageManagerKind::Uv
+            | PackageManagerKind::DotNet => None,
         };
 
         if let Some(avail) = candidate {
@@ -641,6 +791,57 @@ async fn run_quiet_command(program: &str, args: &[&str]) -> Result<String> {
         ));
     }
     Ok(if stdout.is_empty() { stderr } else { stdout })
+}
+
+async fn run_winget_quiet(verb: &str, package_id: &str) -> Result<String> {
+    let wg_exe = resolve_winget_program();
+    run_quiet_command(
+        &wg_exe,
+        &[
+            verb,
+            "--id",
+            package_id,
+            "--exact",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ],
+    )
+    .await
+}
+
+async fn run_scoop_quiet(args: &[&str]) -> Result<String> {
+    let cmd_kind = tokio::task::spawn_blocking(|| crate::ScoopProvider::resolve_command(true))
+        .await
+        .unwrap_or_else(|_| crate::scoop::ScoopCommand::ShimCmd(PathBuf::from("scoop")));
+    match cmd_kind {
+        crate::scoop::ScoopCommand::PowerShellScript { ps_exe, script } => {
+            let script_str = script.to_string_lossy().into_owned();
+            let mut full_args = vec![
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script_str.as_str(),
+            ];
+            full_args.extend_from_slice(args);
+            run_quiet_command(&ps_exe, &full_args).await
+        }
+        crate::scoop::ScoopCommand::ShimCmd(shim) => {
+            let exe = shim.to_string_lossy().into_owned();
+            if exe.to_ascii_lowercase().ends_with(".cmd")
+                || exe.to_ascii_lowercase().ends_with(".bat")
+                || exe.eq_ignore_ascii_case("scoop")
+            {
+                let mut full_args = vec!["/C", exe.as_str()];
+                full_args.extend_from_slice(args);
+                run_quiet_command("cmd", &full_args).await
+            } else {
+                run_quiet_command(&exe, args).await
+            }
+        }
+    }
 }
 
 async fn install_winget_msixbundle(http: &reqwest::Client) -> Result<String> {
@@ -684,23 +885,10 @@ pub async fn install_or_update_package_manager(
             Ok("Windows PowerShell 5.1 is OS-managed via Windows Update.".to_string())
         }
         PackageManagerKind::Winget => {
-            let wg_exe = resolve_winget_program();
             if is_update
-                && run_quiet_command(
-                    &wg_exe,
-                    &[
-                        "upgrade",
-                        "--id",
-                        "Microsoft.AppInstaller",
-                        "--exact",
-                        "--silent",
-                        "--accept-package-agreements",
-                        "--accept-source-agreements",
-                        "--disable-interactivity",
-                    ],
-                )
-                .await
-                .is_ok()
+                && run_winget_quiet("upgrade", "Microsoft.AppInstaller")
+                    .await
+                    .is_ok()
             {
                 return Ok("Updated Microsoft App Installer (WinGet).".to_string());
             }
@@ -708,20 +896,7 @@ pub async fn install_or_update_package_manager(
         }
         PackageManagerKind::Scoop => {
             if is_update {
-                let exe = if let Ok(profile) = std::env::var("USERPROFILE") {
-                    let shim = PathBuf::from(profile)
-                        .join("scoop")
-                        .join("shims")
-                        .join("scoop.cmd");
-                    if shim.exists() {
-                        shim.to_string_lossy().into_owned()
-                    } else {
-                        "scoop".to_string()
-                    }
-                } else {
-                    "scoop".to_string()
-                };
-                run_quiet_command("cmd", &["/C", &exe, "update"]).await?;
+                run_scoop_quiet(&["update"]).await?;
                 Ok("Updated Scoop and default buckets.".to_string())
             } else {
                 let ps_exe = crate::powershell::resolve_powershell_exe(true);
@@ -741,30 +916,14 @@ pub async fn install_or_update_package_manager(
         }
         PackageManagerKind::PowerShell7 => {
             let verb = if is_update { "upgrade" } else { "install" };
-            let wg_exe = resolve_winget_program();
-            if run_quiet_command(
-                &wg_exe,
-                &[
-                    verb,
-                    "--id",
-                    "Microsoft.PowerShell",
-                    "--exact",
-                    "--silent",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--disable-interactivity",
-                ],
-            )
-            .await
-            .is_ok()
-            {
+            if run_winget_quiet(verb, "Microsoft.PowerShell").await.is_ok() {
                 return Ok(format!(
                     "{} PowerShell 7 via WinGet.",
                     if is_update { "Updated" } else { "Installed" }
                 ));
             }
             let scoop_verb = if is_update { "update" } else { "install" };
-            run_quiet_command("cmd", &["/C", "scoop", scoop_verb, "pwsh"]).await?;
+            run_scoop_quiet(&[scoop_verb, "pwsh"]).await?;
             Ok(format!(
                 "{} PowerShell 7 via Scoop.",
                 if is_update { "Updated" } else { "Installed" }
@@ -834,33 +993,114 @@ pub async fn install_or_update_package_manager(
         }
         PackageManagerKind::Git => {
             let verb = if is_update { "upgrade" } else { "install" };
-            let wg_exe = resolve_winget_program();
-            if run_quiet_command(
-                &wg_exe,
-                &[
-                    verb,
-                    "--id",
-                    "Git.Git",
-                    "--exact",
-                    "--silent",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--disable-interactivity",
-                ],
-            )
-            .await
-            .is_ok()
-            {
+            if run_winget_quiet(verb, "Git.Git").await.is_ok() {
                 return Ok(format!(
                     "{} Git for Windows via WinGet.",
                     if is_update { "Updated" } else { "Installed" }
                 ));
             }
             let scoop_verb = if is_update { "update" } else { "install" };
-            run_quiet_command("cmd", &["/C", "scoop", scoop_verb, "git"]).await?;
+            run_scoop_quiet(&[scoop_verb, "git"]).await?;
             Ok(format!(
                 "{} Git via Scoop.",
                 if is_update { "Updated" } else { "Installed" }
+            ))
+        }
+        PackageManagerKind::Node => {
+            let verb = if is_update { "upgrade" } else { "install" };
+            if run_winget_quiet(verb, "OpenJS.NodeJS.LTS").await.is_ok() {
+                return Ok(format!(
+                    "{} Node.js LTS via WinGet.",
+                    if is_update { "Updated" } else { "Installed" }
+                ));
+            }
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_scoop_quiet(&[scoop_verb, "nodejs-lts"]).await?;
+            Ok(format!(
+                "{} Node.js LTS via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
+            ))
+        }
+        PackageManagerKind::Uv => {
+            let verb = if is_update { "upgrade" } else { "install" };
+            if run_winget_quiet(verb, "astral-sh.uv").await.is_ok() {
+                return Ok(format!(
+                    "{} uv via WinGet.",
+                    if is_update { "Updated" } else { "Installed" }
+                ));
+            }
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_scoop_quiet(&[scoop_verb, "uv"]).await?;
+            Ok(format!(
+                "{} uv via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
+            ))
+        }
+        PackageManagerKind::DotNet => {
+            let verb = if is_update { "upgrade" } else { "install" };
+            for id in ["Microsoft.DotNet.SDK.9", "Microsoft.DotNet.SDK.8"] {
+                if run_winget_quiet(verb, id).await.is_ok() {
+                    return Ok(format!(
+                        "{} .NET SDK via WinGet ({id}).",
+                        if is_update { "Updated" } else { "Installed" }
+                    ));
+                }
+            }
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_scoop_quiet(&[scoop_verb, "dotnet-sdk"]).await?;
+            Ok(format!(
+                "{} .NET SDK via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
+            ))
+        }
+        PackageManagerKind::Pipx => {
+            let scoop_verb = if is_update { "update" } else { "install" };
+            if run_scoop_quiet(&[scoop_verb, "pipx"]).await.is_ok() {
+                return Ok(format!(
+                    "{} pipx via Scoop.",
+                    if is_update { "Updated" } else { "Installed" }
+                ));
+            }
+            let pip_args: &[&str] = if is_update {
+                &["-m", "pip", "install", "--user", "--upgrade", "pipx"]
+            } else {
+                &["-m", "pip", "install", "--user", "pipx"]
+            };
+            for py in ["py", "python", "python3"] {
+                if run_quiet_command(py, pip_args).await.is_ok() {
+                    let _ = run_quiet_command(py, &["-m", "pipx", "ensurepath"]).await;
+                    return Ok(format!(
+                        "{} pipx via {py} (`pip install --user`).",
+                        if is_update { "Updated" } else { "Installed" }
+                    ));
+                }
+            }
+            if let Some(uv_exe) = tokio::task::spawn_blocking(|| {
+                let custom = get_tool_custom_paths();
+                let env = read_fresh_windows_env();
+                resolve_tool_candidates(ToolId::Uv, &custom, &env)
+                    .into_iter()
+                    .next()
+            })
+            .await
+            .ok()
+            .flatten()
+            {
+                let uv_str = uv_exe.to_string_lossy().into_owned();
+                let uv_args: &[&str] = if is_update {
+                    &["tool", "upgrade", "pipx"]
+                } else {
+                    &["tool", "install", "pipx"]
+                };
+                if run_quiet_command(&uv_str, uv_args).await.is_ok() {
+                    return Ok(format!(
+                        "{} pipx via uv.",
+                        if is_update { "Updated" } else { "Installed" }
+                    ));
+                }
+            }
+            Err(anyhow!(
+                "Could not install pipx automatically (tried Scoop, Python pip, and uv). Install Python or Scoop first."
             ))
         }
     }

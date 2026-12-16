@@ -575,28 +575,6 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                             });
                         }
                     },
-                ))
-                .child(toggle_row(
-                    "gen-skip-self-updaters",
-                    &state.t("settings-skip-self-updaters"),
-                    s.auto_ignore_self_updaters,
-                    Some("Hide and skip apps that manage their own updates automatically"),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |c, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.settings.auto_ignore_self_updaters = c;
-                                app.state.save_settings();
-                                app.sync_tray_status();
-                                app.audit_setting_change(
-                                    "Skip Self-Updating Apps",
-                                    if c { "Enabled" } else { "Disabled" },
-                                );
-                                cx.notify();
-                            });
-                        }
-                    },
                 )),
             cx,
         ))

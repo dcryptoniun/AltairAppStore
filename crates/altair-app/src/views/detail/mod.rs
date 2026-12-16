@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use crate::components::{active_task_pill, app_squircle_icon_with_cache, badge_pill, sticky_page};
 use crate::state::{AppDetailTab, Screen};
 use crate::toasts::ToastLevel;
-use altair_core::{BadgeKind, Category, PackageSourceKind};
+use altair_core::{BadgeKind, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
@@ -46,9 +46,8 @@ pub fn render_app_detail(
     let primary_cat = app
         .categories
         .first()
-        .and_then(|s| Category::from_slug(s))
-        .map(|c| c.display_name())
-        .unwrap_or("Software");
+        .map(|s| state.localized_category_name(s))
+        .unwrap_or_else(|| "Software".to_string());
 
     let v_back = view.clone();
     let v_install = view.clone();
@@ -227,12 +226,97 @@ pub fn render_app_detail(
                                                 cx.theme().secondary,
                                             ))
                                         })
-                                        .when(!app.version.is_empty(), |this| {
-                                            this.child(badge_pill(
-                                                &format!("v{}", app.version),
-                                                cx.theme().accent,
-                                                cx.theme().accent.opacity(0.15),
-                                            ))
+                                        .children({
+                                            let inst_ver = installed
+                                                .map(|i| {
+                                                    altair_core::normalize_display_version(
+                                                        &i.installed_version,
+                                                    )
+                                                })
+                                                .filter(|v| !v.is_empty());
+                                            let pend_ver = installed
+                                                .and_then(|i| i.available_version.as_deref())
+                                                .map(altair_core::normalize_display_version)
+                                                .filter(|v| !v.is_empty());
+                                            let rel_ver = state
+                                                .release_notes
+                                                .get(&app.slug)
+                                                .map(|r| {
+                                                    altair_core::normalize_display_version(
+                                                        &r.tag_name,
+                                                    )
+                                                })
+                                                .filter(|v| !v.is_empty());
+                                            let wg_ver = app
+                                                .sources
+                                                .winget
+                                                .as_deref()
+                                                .and_then(|id| state.available_versions.get(id))
+                                                .and_then(|vs| vs.first())
+                                                .map(|v| altair_core::normalize_display_version(v))
+                                                .filter(|v| !v.is_empty());
+                                            let cat_ver = {
+                                                let cv = altair_core::normalize_display_version(
+                                                    &app.version,
+                                                );
+                                                (!cv.is_empty()).then_some(cv)
+                                            };
+                                            let mut latest_ver: Option<String> = None;
+                                            for cand in [cat_ver, rel_ver, wg_ver]
+                                                .into_iter()
+                                                .flatten()
+                                            {
+                                                latest_ver = Some(match latest_ver {
+                                                    None => cand,
+                                                    Some(cur) => {
+                                                        altair_core::prefer_higher_version(
+                                                            &cur, &cand,
+                                                        )
+                                                        .to_string()
+                                                    }
+                                                });
+                                            }
+                                            let mut pills: Vec<Div> = Vec::new();
+                                            if let Some(iv) = inst_ver.as_ref() {
+                                                pills.push(badge_pill(
+                                                    &format!("Installed v{iv}"),
+                                                    cx.theme().success,
+                                                    cx.theme().success.opacity(0.16),
+                                                ));
+                                            } else if installed.is_some() {
+                                                pills.push(badge_pill(
+                                                    "Installed",
+                                                    cx.theme().success,
+                                                    cx.theme().success.opacity(0.16),
+                                                ));
+                                            }
+                                            if let Some(uv) = pend_ver.as_ref() {
+                                                pills.push(badge_pill(
+                                                    &format!("Update v{uv}"),
+                                                    cx.theme().primary,
+                                                    cx.theme().primary.opacity(0.16),
+                                                ));
+                                            } else if let Some(lv) = latest_ver {
+                                                let show_latest = match inst_ver.as_deref() {
+                                                    Some(iv) => {
+                                                        altair_core::compare_versions_clean(iv, &lv)
+                                                            == altair_core::VersionComparison::Newer
+                                                    }
+                                                    None => true,
+                                                };
+                                                if show_latest {
+                                                    pills.push(badge_pill(
+                                                        &if installed.is_some() {
+                                                            format!("Latest v{lv}")
+                                                        } else {
+                                                            format!("v{lv}")
+                                                        },
+                                                        cx.theme().accent,
+                                                        cx.theme().accent.opacity(0.15),
+                                                    ));
+                                                }
+                                            }
+                                            pills
                                         })
                                         .when_some(app.size_mb, |this, mb| {
                                             this.child(badge_pill(
@@ -277,11 +361,25 @@ pub fn render_app_detail(
                                         .when_some(installed, |this, inst| {
                                             let tech = inst.installer_tech();
                                             let needs_adm = inst.likely_requires_admin();
+                                            let eff_upd = inst.effective_update_source();
+                                            let dual_upd = inst.has_pending_update()
+                                                && eff_upd != inst.source;
                                             this.child(badge_pill(
                                                 tech.display_label(),
                                                 cx.theme().muted_foreground,
                                                 cx.theme().secondary,
                                             ))
+                                            .when(dual_upd, |row| {
+                                                row.child(badge_pill(
+                                                    &format!(
+                                                        "{} → Update via {}",
+                                                        inst.source.display_name(),
+                                                        eff_upd.display_name()
+                                                    ),
+                                                    cx.theme().primary,
+                                                    cx.theme().primary.opacity(0.16),
+                                                ))
+                                            })
                                             .child(badge_pill(
                                                 if needs_adm {
                                                     "Admin UAC"
@@ -440,7 +538,7 @@ pub fn render_app_detail(
                                                 this.child(
                                                     Button::new("detail-pin-toggle")
                                                         .outline()
-                                                        .xsmall()
+                                                        .small()
                                                         .icon(IconName::Bookmark)
                                                         .label(if is_pinned { "Unpin" } else { "Pin Version" })
                                                         .tooltip(if is_pinned {
@@ -458,7 +556,7 @@ pub fn render_app_detail(
                                                 .child(
                                                     Button::new("detail-ignore-toggle")
                                                         .outline()
-                                                        .xsmall()
+                                                        .small()
                                                         .icon(if is_ignored {
                                                             IconName::RotateCcw
                                                         } else {
@@ -489,7 +587,7 @@ pub fn render_app_detail(
                                                             "detail-unskip-{idx}"
                                                         )))
                                                         .outline()
-                                                        .xsmall()
+                                                        .small()
                                                         .icon(IconName::RotateCcw)
                                                         .label(format!("Clear Skip v{ver_lbl}"))
                                                         .tooltip("Restore this skipped version to the Updates list")
@@ -507,7 +605,7 @@ pub fn render_app_detail(
                                                 this.child(
                                                     Button::new("detail-retry-admin")
                                                         .outline()
-                                                        .xsmall()
+                                                        .small()
                                                         .icon(IconName::ShieldCheck)
                                                         .label("Retry Last Failed as Admin")
                                                         .on_click(move |_, window, cx| {
@@ -523,7 +621,8 @@ pub fn render_app_detail(
                                                 this.child(
                                                     Button::new("detail-scoop")
                                                         .outline()
-                                                        .xsmall()
+                                                        .small()
+                                                        .icon(IconName::Box)
                                                         .label("Install Portable (Scoop)")
                                                         .on_click(move |_, window, cx| {
                                                             let slug = app_slug2.clone();
@@ -535,35 +634,46 @@ pub fn render_app_detail(
                                                         }),
                                                 )
                                             })
-                                            .when(installed.is_none(), |this| {
-                                                this.child(
-                                                    Button::new("detail-interactive")
-                                                        .outline()
-                                                        .xsmall()
-                                                        .label("Interactive Wizard")
-                                                        .on_click(move |_, window, cx| {
-                                                            let slug = app_slug3.clone();
-                                                            v_interactive.update(cx, |this, cx| {
-                                                                this.enqueue_install_from_detail(
-                                                                    &slug, false, true, window, cx,
-                                                                )
-                                                            });
-                                                        }),
-                                                )
-                                            })
+                                            .when(
+                                                installed.is_none()
+                                                    && !matches!(
+                                                        active_source,
+                                                        Some(
+                                                            PackageSourceKind::Scoop
+                                                                | PackageSourceKind::Npm
+                                                                | PackageSourceKind::Pipx
+                                                                | PackageSourceKind::UvTool
+                                                                | PackageSourceKind::DotNet
+                                                        )
+                                                    ),
+                                                |this| {
+                                                    this.child(
+                                                        Button::new("detail-interactive")
+                                                            .outline()
+                                                            .small()
+                                                            .icon(IconName::Terminal)
+                                                            .label("Interactive Wizard")
+                                                            .on_click(move |_, window, cx| {
+                                                                let slug = app_slug3.clone();
+                                                                v_interactive.update(cx, |this, cx| {
+                                                                    this.enqueue_install_from_detail(
+                                                                        &slug, false, true, window, cx,
+                                                                    )
+                                                                });
+                                                            }),
+                                                    )
+                                                },
+                                            )
                                             .when(
                                                 installed.is_some_and(|i| {
                                                     !i.is_altair_app()
+                                                        && !i.source.is_dev_tool()
                                                         && (i.source == PackageSourceKind::Unknown
+                                                            || i.effective_update_source()
+                                                                == PackageSourceKind::GitHub
+                                                            || github_repo.is_some()
                                                             || state
-                                                                .settings
-                                                                .custom_github_repo_for(
-                                                                    i.effective_package_id(),
-                                                                )
-                                                                .is_some()
-                                                            || state
-                                                                .settings
-                                                                .custom_github_repo_for(&i.id)
+                                                                .custom_or_catalog_github_repo(i)
                                                                 .is_some())
                                                 }) && preferred_pkg_id.is_some(),
                                                 |this| {
@@ -577,7 +687,7 @@ pub fn render_app_detail(
                                                     this.child(
                                                         Button::new("detail-track-gh")
                                                             .outline()
-                                                            .xsmall()
+                                                            .small()
                                                             .icon(IconName::Github)
                                                             .label(if repo_gh.is_some() {
                                                                 "GitHub Repo"
@@ -610,10 +720,17 @@ pub fn render_app_detail(
                                                 let pid_sync = pid;
                                                 let src_sync = active_source;
                                                 let slug_sync = app.slug.clone();
-                                                this.child(
-                                                    Button::new("detail-opts-toggle")
-                                                        .ghost()
-                                                        .xsmall()
+                                                this.child({
+                                                    let opts_btn = Button::new("detail-opts-toggle");
+                                                    let opts_btn = if state.detail_options_open
+                                                        || has_custom_pkg_opts
+                                                    {
+                                                        opts_btn.primary()
+                                                    } else {
+                                                        opts_btn.outline()
+                                                    };
+                                                    opts_btn
+                                                        .small()
                                                         .icon(IconName::Settings)
                                                         .label(if state.detail_options_open {
                                                             "Hide Options"
@@ -645,8 +762,8 @@ pub fn render_app_detail(
                                                                     cx.notify();
                                                                 }
                                                             });
-                                                        }),
-                                                )
+                                                        })
+                                                })
                                             }),
                                     )
                                 })

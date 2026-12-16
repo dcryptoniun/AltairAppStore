@@ -1,5 +1,5 @@
 use altair_core::{
-    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, Category, PackageSourceKind,
+    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, CatalogTaxonomy, PackageSourceKind,
     PackageSources, StarterPack,
 };
 use anyhow::{Context, Result};
@@ -449,9 +449,15 @@ impl CatalogDb {
             bind_values.push(Value::Text(like_compact));
         }
 
-        if let Some(cat) = q.category {
-            conditions.push("a.categories_json LIKE ?".to_string());
-            bind_values.push(Value::Text(format!("%\"{}\"%", cat.slug())));
+        if let Some(cat) = q
+            .category
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let escaped = cat.to_ascii_lowercase().replace('"', "");
+            conditions.push("lower(a.categories_json) LIKE ?".to_string());
+            bind_values.push(Value::Text(format!("%\"{escaped}\"%")));
         }
 
         if q.foss_only {
@@ -483,6 +489,10 @@ impl CatalogDb {
                 PackageSourceKind::GitHub => {
                     conditions.push("a.github_repo IS NOT NULL".to_string())
                 }
+                PackageSourceKind::Npm
+                | PackageSourceKind::Pipx
+                | PackageSourceKind::UvTool
+                | PackageSourceKind::DotNet => conditions.push("1 = 0".to_string()),
                 PackageSourceKind::Unknown => {}
             }
         }
@@ -588,8 +598,40 @@ impl CatalogDb {
         Ok(out)
     }
 
-    /// Counts curated apps per primary category.
-    pub fn category_counts(&self) -> Result<HashMap<Category, usize>> {
+    /// Reads a string value from the catalog `meta` key-value table.
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Writes a string value into the catalog `meta` key-value table.
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Loads externalized categories, Discover collections, and starter pack translations
+    /// from SQLite `meta.*` keys, falling back per section to the compiled default taxonomy.
+    pub fn load_taxonomy(&self) -> Result<CatalogTaxonomy> {
+        let categories_json = self.get_meta("categories_json")?;
+        let collections_json = self.get_meta("discover_collections_json")?;
+        let packs_i18n_json = self.get_meta("starter_packs_i18n_json")?;
+        Ok(CatalogTaxonomy::from_meta_json(
+            categories_json.as_deref(),
+            collections_json.as_deref(),
+            packs_i18n_json.as_deref(),
+        ))
+    }
+
+    /// Counts curated apps per canonical category slug.
+    pub fn category_counts(&self, taxonomy: &CatalogTaxonomy) -> Result<HashMap<String, usize>> {
         let mut counts = HashMap::new();
         let mut stmt = self
             .conn
@@ -599,8 +641,9 @@ impl CatalogDb {
             let cats_json = row?;
             let slugs: Vec<String> = serde_json::from_str(&cats_json).unwrap_or_default();
             for s in slugs {
-                if let Some(cat) = Category::from_slug(&s) {
-                    *counts.entry(cat).or_insert(0) += 1;
+                let canon = taxonomy.canonical_category_slug(&s);
+                if !canon.is_empty() {
+                    *counts.entry(canon).or_insert(0) += 1;
                 }
             }
         }

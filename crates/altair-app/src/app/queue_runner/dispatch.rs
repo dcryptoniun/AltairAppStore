@@ -6,7 +6,7 @@ use super::workers::{
 
 impl AltairApp {
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn enqueue_package_op(
+    pub(crate) fn enqueue_package_op(
         &mut self,
         app_slug: Option<String>,
         app_name: String,
@@ -147,15 +147,14 @@ impl AltairApp {
         let github_asset_hints = catalog_app
             .as_ref()
             .and_then(|c| c.sources.github_asset_hints());
-        let resolved_github_repo = self
-            .state
-            .settings
-            .custom_github_repo_for(&package_id)
-            .map(str::to_string)
+        let resolved_github_repo = inst_rec
+            .as_ref()
+            .and_then(|i| self.state.custom_or_catalog_github_repo(i))
             .or_else(|| {
-                inst_rec
-                    .as_ref()
-                    .and_then(|i| self.state.custom_or_catalog_github_repo(i))
+                self.state
+                    .settings
+                    .custom_github_repo_for(&package_id)
+                    .map(str::to_string)
             })
             .or_else(|| {
                 catalog_app

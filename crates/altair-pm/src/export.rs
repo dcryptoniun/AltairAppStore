@@ -93,6 +93,10 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     let mut winget_ids: Vec<&str> = Vec::new();
     let mut scoop_ids: Vec<&str> = Vec::new();
     let mut choco_ids: Vec<&str> = Vec::new();
+    let mut npm_ids: Vec<&str> = Vec::new();
+    let mut pipx_ids: Vec<&str> = Vec::new();
+    let mut uv_ids: Vec<&str> = Vec::new();
+    let mut dotnet_ids: Vec<&str> = Vec::new();
 
     for app in apps {
         match app.source {
@@ -114,6 +118,30 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
                     choco_ids.push(id);
                 }
             }
+            PackageSourceKind::Npm => {
+                let id = app.id.trim();
+                if crate::validate_npm_package_id(id).is_ok() {
+                    npm_ids.push(id);
+                }
+            }
+            PackageSourceKind::Pipx => {
+                let id = app.id.trim();
+                if crate::validate_python_tool_name(id).is_ok() {
+                    pipx_ids.push(id);
+                }
+            }
+            PackageSourceKind::UvTool => {
+                let id = app.id.trim();
+                if crate::validate_python_tool_name(id).is_ok() {
+                    uv_ids.push(id);
+                }
+            }
+            PackageSourceKind::DotNet => {
+                let id = app.id.trim();
+                if crate::validate_dotnet_tool_id(id).is_ok() {
+                    dotnet_ids.push(id);
+                }
+            }
             _ => {
                 if let Some(wg) = &app.winget_id {
                     let id = wg.trim();
@@ -131,6 +159,14 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     scoop_ids.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     choco_ids.sort_unstable();
     choco_ids.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    npm_ids.sort_unstable();
+    npm_ids.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    pipx_ids.sort_unstable();
+    pipx_ids.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    uv_ids.sort_unstable();
+    uv_ids.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    dotnet_ids.sort_unstable();
+    dotnet_ids.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
 
     let mut out = String::new();
     out.push_str("#requires -Version 5.1\n");
@@ -191,6 +227,57 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         out.push_str("}\n\n");
     }
 
+    for (cmd_name, label, prefix, ids, install_stmt) in [
+        (
+            "npm",
+            "global npm tools",
+            "npm",
+            &npm_ids,
+            "npm install -g $pkg",
+        ),
+        (
+            "pipx",
+            "global pipx tools",
+            "pipx",
+            &pipx_ids,
+            "pipx install $pkg",
+        ),
+        (
+            "uv",
+            "global uv tools",
+            "uv",
+            &uv_ids,
+            "uv tool install $pkg",
+        ),
+        (
+            "dotnet",
+            "global .NET tools",
+            "dotnet",
+            &dotnet_ids,
+            "dotnet tool install --global $pkg",
+        ),
+    ] {
+        if !ids.is_empty() {
+            out.push_str(&format!(
+                "if (Get-Command {cmd_name} -ErrorAction SilentlyContinue) {{\n"
+            ));
+            out.push_str(&format!(
+                "    Write-Host 'Installing {label}...' -ForegroundColor Cyan\n"
+            ));
+            let joined = ids
+                .iter()
+                .map(|id| format!("'{}'", id.replace('\'', "''")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
+            out.push_str("        $global:LASTEXITCODE = 0\n");
+            out.push_str(&format!("        {install_stmt}\n"));
+            out.push_str(&format!("        if ($LASTEXITCODE -ne 0) {{ $__failed.Add(\"{prefix}:$pkg (exit $LASTEXITCODE)\") }}\n"));
+            out.push_str("    }\n");
+            out.push_str("}\n\n");
+        }
+    }
+
     out.push_str("if ($__failed.Count -gt 0) {\n");
     out.push_str(
         "    Write-Error \"One or more package installations failed: $($__failed -join '; ')\"\n",
@@ -216,6 +303,7 @@ mod tests {
             installed_version: "1.0".into(),
             available_version: None,
             source: src,
+            update_source: None,
             winget_id: (src == PackageSourceKind::Winget).then(|| id.into()),
             catalog_slug: None,
             install_location: None,

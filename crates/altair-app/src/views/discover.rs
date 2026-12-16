@@ -4,41 +4,13 @@ use crate::components::{
     loading_banner, render_app_card_with_selection, section_header, sticky_page,
 };
 use crate::state::{AltairState, Screen};
-use altair_core::{CardDensity, CatalogApp, Category};
+use altair_core::{CardDensity, CatalogApp, DiscoverCollectionMeta};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
-
-const QUICK_CATEGORIES: &[Category] = &[
-    Category::SystemUtilities,
-    Category::CustomizationTheming,
-    Category::HardwareDrivers,
-    Category::DeveloperTerminal,
-    Category::MediaEntertainment,
-    Category::BrowsersPrivacy,
-    Category::SecurityNetworking,
-    Category::AiLocalModels,
-    Category::EducationScience,
-    Category::OpenSourceGems,
-];
-
-const ESSENTIAL_PRIORITY_SLUGS: &[&str] = &[
-    "powertoys",
-    "everything",
-    "nanazip",
-    "vlc",
-    "localsend",
-    "sharex",
-    "bitwarden",
-    "obsidian",
-    "greenshot",
-    "flow-launcher",
-    "ear-trumpet",
-    "notepadplusplus",
-];
 
 fn deterministic_mix(seed: u64, rail_idx: u64, slug: &str) -> u64 {
     let mut h = seed ^ (rail_idx.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -53,105 +25,72 @@ fn deterministic_mix(seed: u64, rail_idx: u64, slug: &str) -> u64 {
     h ^ (h >> 31)
 }
 
-fn fill_discover_rail<'a>(
-    mut candidates: Vec<&'a CatalogApp>,
-    used_slugs: &mut HashSet<&'a str>,
-    seed: u64,
-    rail_idx: u64,
-    limit: usize,
-) -> Vec<&'a CatalogApp> {
-    candidates.retain(|a| !used_slugs.contains(a.slug.as_str()));
-    candidates.sort_by_key(|a| deterministic_mix(seed, rail_idx, &a.slug));
-    let mut out = Vec::with_capacity(limit);
-    for app in candidates {
-        if out.len() >= limit {
-            break;
-        }
-        if used_slugs.insert(app.slug.as_str()) {
-            out.push(app);
-        }
-    }
-    out
-}
-
-pub(crate) fn select_discover_rails(
-    curated: &[CatalogApp],
+pub(crate) fn select_discover_collections<'a>(
+    curated: &'a [CatalogApp],
+    collections: &[DiscoverCollectionMeta],
     show_installed: bool,
     is_installed: impl Fn(&CatalogApp) -> bool,
     seed: u64,
-) -> (Vec<&CatalogApp>, Vec<&CatalogApp>, Vec<&CatalogApp>) {
-    let mut used = HashSet::new();
+) -> Vec<(String, Vec<&'a CatalogApp>)> {
+    let mut used: HashSet<&'a str> = HashSet::new();
     let eligible = |a: &&CatalogApp| show_installed || !is_installed(a);
+    let mut out = Vec::with_capacity(collections.len());
 
-    // Rail 1: Essential Windows Upgrades — prefer core essentials, rotate & backfill from utilities/media so grid stays full.
-    let mut r1_pool: Vec<&CatalogApp> = Vec::new();
-    let mut priority_apps: Vec<&CatalogApp> = ESSENTIAL_PRIORITY_SLUGS
-        .iter()
-        .filter_map(|slug| curated.iter().find(|a| a.slug == *slug))
-        .filter(&eligible)
-        .collect();
-    priority_apps.sort_by_key(|a| deterministic_mix(seed, 0, &a.slug));
-    r1_pool.extend(priority_apps);
-    let mut fallback_r1: Vec<&CatalogApp> = curated
-        .iter()
-        .filter(&eligible)
-        .filter(|a| {
-            a.in_category(Category::SystemUtilities)
-                || a.in_category(Category::MediaEntertainment)
-                || a.in_category(Category::BrowsersPrivacy)
-        })
-        .collect();
-    fallback_r1.sort_by_key(|a| deterministic_mix(seed, 10, &a.slug));
-    for app in fallback_r1 {
-        if !r1_pool.iter().any(|p| p.slug == app.slug) {
-            r1_pool.push(app);
+    for (rail_idx, col) in collections.iter().enumerate() {
+        let limit = col.max_items.max(1);
+        let mut pool: Vec<&'a CatalogApp> = Vec::new();
+
+        if !col.priority_slugs.is_empty() {
+            let mut priority_apps: Vec<&'a CatalogApp> = col
+                .priority_slugs
+                .iter()
+                .filter_map(|slug| curated.iter().find(|a| a.slug == *slug))
+                .filter(&eligible)
+                .filter(|a| !used.contains(a.slug.as_str()))
+                .collect();
+            priority_apps.sort_by_key(|a| deterministic_mix(seed, rail_idx as u64, &a.slug));
+            pool.extend(priority_apps);
         }
-    }
-    let mut upgrades = Vec::with_capacity(6);
-    for app in r1_pool {
-        if upgrades.len() >= 6 {
-            break;
+
+        let mut primary: Vec<&'a CatalogApp> = curated
+            .iter()
+            .filter(&eligible)
+            .filter(|a| !used.contains(a.slug.as_str()))
+            .filter(|a| !pool.iter().any(|p| p.slug == a.slug))
+            .filter(|a| {
+                let cat_ok = col.category_slugs.is_empty()
+                    || col.category_slugs.iter().any(|slug| a.in_category(slug));
+                let badges_ok = col.required_badges.iter().all(|badge| a.has_badge(*badge));
+                cat_ok && badges_ok
+            })
+            .collect();
+        primary.sort_by_key(|a| deterministic_mix(seed, (rail_idx + 10) as u64, &a.slug));
+        pool.extend(primary);
+
+        if col.backfill_from_curated && pool.len() < limit {
+            let mut fallback: Vec<&'a CatalogApp> = curated
+                .iter()
+                .filter(&eligible)
+                .filter(|a| !used.contains(a.slug.as_str()))
+                .filter(|a| !pool.iter().any(|p| p.slug == a.slug))
+                .collect();
+            fallback.sort_by_key(|a| deterministic_mix(seed, (rail_idx + 100) as u64, &a.slug));
+            pool.extend(fallback);
         }
-        if used.insert(app.slug.as_str()) {
-            upgrades.push(app);
+
+        let mut picked = Vec::with_capacity(limit);
+        for app in pool {
+            if picked.len() >= limit {
+                break;
+            }
+            if used.insert(app.slug.as_str()) {
+                picked.push(app);
+            }
         }
+        out.push((col.id.clone(), picked));
     }
 
-    // Rail 2: 100% Open Source Picks — deduplicated, rotated per inventory refresh, backfilled to 6.
-    let mut foss_candidates: Vec<&CatalogApp> = curated
-        .iter()
-        .filter(&eligible)
-        .filter(|a| a.has_badge(altair_core::BadgeKind::Foss))
-        .collect();
-    if foss_candidates
-        .iter()
-        .filter(|a| !used.contains(a.slug.as_str()))
-        .count()
-        < 6
-    {
-        foss_candidates.extend(curated.iter().filter(&eligible));
-    }
-    let foss_picks = fill_discover_rail(foss_candidates, &mut used, seed, 1, 6);
-
-    // Rail 3: AI & Developer Workstation — deduplicated, rotated per inventory refresh, backfilled to 6.
-    let mut aidev_candidates: Vec<&CatalogApp> = curated
-        .iter()
-        .filter(&eligible)
-        .filter(|a| {
-            a.in_category(Category::AiLocalModels) || a.in_category(Category::DeveloperTerminal)
-        })
-        .collect();
-    if aidev_candidates
-        .iter()
-        .filter(|a| !used.contains(a.slug.as_str()))
-        .count()
-        < 6
-    {
-        aidev_candidates.extend(curated.iter().filter(&eligible));
-    }
-    let ai_dev = fill_discover_rail(aidev_candidates, &mut used, seed, 2, 6);
-
-    (upgrades, foss_picks, ai_dev)
+    out
 }
 
 /// Screen 1: Discover (Curated Home Storefront).
@@ -269,18 +208,23 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         }
                     },
                 ))
-                .children(QUICK_CATEGORIES.iter().map(|&cat| {
+                .children(state.taxonomy.quick_categories().into_iter().map(|cat| {
                     let v = view.clone();
+                    let cat_slug = cat.slug.clone();
+                    let short_name = state.localized_category_short(&cat_slug);
+                    let display_name = state.localized_category_name(&cat_slug);
+                    let icon = AltairState::category_icon(&cat.icon);
                     filter_chip_with_hint(
-                        &format!("disc-chip-{}", cat.slug()),
-                        cat.short_name(),
+                        &format!("disc-chip-{cat_slug}"),
+                        &short_name,
                         false,
-                        None,
-                        Some(cat.display_name()),
+                        Some(icon),
+                        Some(&display_name),
                         cx,
                         move |_, cx| {
+                            let s = cat_slug.clone();
                             v.update(cx, |app, cx| {
-                                app.state.browse_category = Some(cat);
+                                app.state.browse_category = Some(s);
                                 app.state.refresh_browse_results();
                                 app.navigate(Screen::Browse, cx);
                             });
@@ -443,14 +387,14 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                             .text_2xl()
                                             .font_bold()
                                             .text_color(cx.theme().foreground)
-                                            .child(pack.name.clone()),
+                                            .child(state.localized_pack_name(pack)),
                                     )
                                     .child(
                                         div()
                                             .text_sm()
                                             .text_color(cx.theme().muted_foreground)
                                             .max_w(px(680.0))
-                                            .child(pack.description.clone()),
+                                            .child(state.localized_pack_description(pack)),
                                     ),
                             )
                             .child(
@@ -507,38 +451,31 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                     )
             })
         })
-        // Rail 1: Essential Windows Upgrades
-        .child(render_rail(
-            "disc-upgrades",
-            "Essential Windows Upgrades",
-            Some("Clean replacements for everyday Windows tasks"),
-            &state.discover_rails_cache.upgrades,
-            state,
-            view.clone(),
-            compact,
-            cx,
-        ))
-        // Rail 2: 100% Open Source Picks
-        .child(render_rail(
-            "disc-foss",
-            "100% Open Source Picks",
-            Some("Auditable, community-maintained software"),
-            &state.discover_rails_cache.foss_picks,
-            state,
-            view.clone(),
-            compact,
-            cx,
-        ))
-        // Rail 3: AI & Developer Tools
-        .child(render_rail(
-            "disc-aidev",
-            "AI & Developer Workstation",
-            Some("Local LLMs, Rust editors, and CLI tools"),
-            &state.discover_rails_cache.ai_dev,
-            state,
-            view,
-            compact,
-            cx,
+        .children(state.discover_rails_cache.collections.iter().filter_map(
+            |(col_id, app_indices)| {
+                let col_meta = state
+                    .taxonomy
+                    .discover_collections
+                    .iter()
+                    .find(|c| c.id == *col_id)?;
+                let title = state
+                    .taxonomy
+                    .localized_collection_title(col_meta, state.active_locale_tag());
+                let subtitle = state
+                    .taxonomy
+                    .localized_collection_subtitle(col_meta, state.active_locale_tag());
+                let subtitle_opt = (!subtitle.trim().is_empty()).then_some(subtitle);
+                Some(render_rail(
+                    &format!("disc-{col_id}"),
+                    &title,
+                    subtitle_opt.as_deref(),
+                    app_indices,
+                    state,
+                    view.clone(),
+                    compact,
+                    cx,
+                ))
+            },
         ));
 
     sticky_page(
@@ -621,18 +558,18 @@ fn render_rail(
 
 #[cfg(test)]
 mod tests {
-    use super::select_discover_rails;
-    use altair_core::{AppMedia, BadgeKind, CatalogApp, Category, PackageSources};
+    use super::select_discover_collections;
+    use altair_core::{AppMedia, BadgeKind, CatalogApp, CatalogTaxonomy, PackageSources};
     use std::collections::HashSet;
 
-    fn mock_app(slug: &str, cat: Category, foss: bool) -> CatalogApp {
+    fn mock_app(slug: &str, cat: &str, foss: bool) -> CatalogApp {
         CatalogApp {
             slug: slug.to_string(),
             name: slug.to_string(),
             publisher: "Org".to_string(),
             summary: String::new(),
             description: String::new(),
-            categories: vec![cat.slug().to_string()],
+            categories: vec![cat.to_string()],
             tags: Vec::new(),
             badges: if foss { vec![BadgeKind::Foss] } else { vec![] },
             license: "MIT".to_string(),
@@ -662,33 +599,34 @@ mod tests {
             "localsend",
             "sharex",
         ] {
-            catalog.push(mock_app(slug, Category::SystemUtilities, true));
+            catalog.push(mock_app(slug, "system-utilities", true));
         }
         for i in 0..24 {
             let cat = if i % 2 == 0 {
-                Category::SystemUtilities
+                "system-utilities"
             } else {
-                Category::DeveloperTerminal
+                "developer-terminal"
             };
             catalog.push(mock_app(&format!("extra-{i}"), cat, true));
         }
         let installed: HashSet<&str> = ["powertoys", "everything", "nanazip"].into_iter().collect();
+        let taxonomy = CatalogTaxonomy::bundled_default();
 
-        let (r1, r2, r3) = select_discover_rails(
+        let rails = select_discover_collections(
             &catalog,
+            &taxonomy.discover_collections,
             false,
             |a| installed.contains(a.slug.as_str()),
             101,
         );
-        assert_eq!(r1.len(), 6);
-        assert_eq!(r2.len(), 6);
-        assert_eq!(r3.len(), 6);
+        assert_eq!(rails.len(), 3);
+        assert_eq!(rails[0].1.len(), 6);
+        assert_eq!(rails[1].1.len(), 6);
+        assert_eq!(rails[2].1.len(), 6);
 
-        let all_shown: Vec<&str> = r1
+        let all_shown: Vec<&str> = rails
             .iter()
-            .chain(r2.iter())
-            .chain(r3.iter())
-            .map(|a| a.slug.as_str())
+            .flat_map(|(_, apps)| apps.iter().map(|a| a.slug.as_str()))
             .collect();
         for slug in &all_shown {
             assert!(!installed.contains(slug));
@@ -696,14 +634,15 @@ mod tests {
         let unique: HashSet<&str> = all_shown.iter().copied().collect();
         assert_eq!(unique.len(), 18);
 
-        let (r1_next, _, _) = select_discover_rails(
+        let rails_next = select_discover_collections(
             &catalog,
+            &taxonomy.discover_collections,
             false,
             |a| installed.contains(a.slug.as_str()),
             102,
         );
-        let s1: Vec<&str> = r1.iter().map(|a| a.slug.as_str()).collect();
-        let s2: Vec<&str> = r1_next.iter().map(|a| a.slug.as_str()).collect();
+        let s1: Vec<&str> = rails[0].1.iter().map(|a| a.slug.as_str()).collect();
+        let s2: Vec<&str> = rails_next[0].1.iter().map(|a| a.slug.as_str()).collect();
         assert_ne!(s1, s2);
     }
 }

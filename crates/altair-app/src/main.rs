@@ -122,6 +122,7 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
 
     rt.block_on(async {
         let mut pm_installed = Vec::new();
+        let mut dev_installed = Vec::new();
         let mut pm_updates = Vec::new();
         let winget = WingetProvider::new();
         if settings.enable_winget && winget.is_available().await {
@@ -154,6 +155,50 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 }
             }
         }
+        if settings.enable_npm {
+            let npm = altair_pm::NpmProvider::new();
+            if npm.is_available().await {
+                if let Ok(list) = npm.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = npm.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_pipx {
+            let pipx = altair_pm::PipxProvider::new();
+            if pipx.is_available().await {
+                if let Ok(list) = pipx.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = pipx.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_uv_tool {
+            let uv = altair_pm::UvToolProvider::new();
+            if uv.is_available().await {
+                if let Ok(list) = uv.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = uv.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_dotnet_tools {
+            let dotnet = altair_pm::DotNetToolProvider::new();
+            if dotnet.is_available().await {
+                if let Ok(list) = dotnet.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = dotnet.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
         let curated = CatalogDb::open(&paths.catalog_db_path())
             .ok()
             .and_then(|db| {
@@ -166,8 +211,70 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             .unwrap_or_default();
         let reg_apps = altair_pm::scan_registry_installed_apps();
         pm_installed.extend(altair_pm::scan_portable_github_apps());
-        let mut merged =
-            altair_pm::merge_installed_inventory(pm_installed, pm_updates, reg_apps, &curated);
+        let mut merged = altair_pm::merge_installed_inventory(
+            pm_installed,
+            pm_updates.clone(),
+            reg_apps,
+            &curated,
+        );
+        for mut tool in dev_installed {
+            if let Some(upd) = pm_updates
+                .iter()
+                .find(|u| u.source == tool.source && u.package_id.eq_ignore_ascii_case(&tool.id))
+            {
+                tool.available_version = Some(upd.available_version.clone());
+                tool.update_source = Some(tool.source);
+            }
+            merged.push(tool);
+        }
+
+        if settings.enable_github_releases {
+            let targets = altair_pm::collect_github_check_targets(&merged, settings);
+            if !targets.is_empty() {
+                let mut builder = reqwest::Client::builder()
+                    .user_agent(concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")));
+                if let Some(raw) = settings
+                    .proxy_url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    && let Ok(proxy) = reqwest::Proxy::all(raw)
+                {
+                    builder = builder.proxy(proxy);
+                }
+                let http = builder.build().unwrap_or_else(|_| reqwest::Client::new());
+                let cfg = altair_pm::GitHubClientConfig::from_saved_credentials();
+                let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+                let mut set = tokio::task::JoinSet::new();
+                for t in targets {
+                    let http_c = http.clone();
+                    let cfg_c = cfg.clone();
+                    let sem_c = sem.clone();
+                    set.spawn(async move {
+                        let _permit = sem_c.acquire().await.ok();
+                        let res = altair_pm::check_github_repo_update_with_config(
+                            &http_c,
+                            &t.repo,
+                            &t.installed_version,
+                            &cfg_c,
+                        )
+                        .await;
+                        (t.pkg_key, res)
+                    });
+                }
+                while let Some(joined) = set.join_next().await {
+                    if let Ok((pkg_key, res)) = joined {
+                        let _ = altair_pm::apply_github_outcome_to_state(
+                            &mut merged,
+                            &mut pm_updates,
+                            settings,
+                            &pkg_key,
+                            &res,
+                        );
+                    }
+                }
+            }
+        }
 
         for app in &mut merged {
             let key = app.effective_package_id().to_string();
@@ -237,13 +344,25 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             }
             let pkg_id = app.effective_package_id();
             let eff_opts = settings.effective_package_options(pkg_id);
+            let effective_src = app.effective_update_source();
+            if effective_src == PackageSourceKind::GitHub {
+                // Background silent updater only runs native CLI / dev-tool upgrades in headless mode;
+                // GitHub installer/portable upgrades stay queued for interactive GUI handling.
+                continue;
+            }
             let needs_admin = !elevated
                 && (app.likely_requires_admin()
-                    || matches!(app.source, PackageSourceKind::Chocolatey))
-                && !matches!(app.source, PackageSourceKind::Scoop);
+                    || matches!(effective_src, PackageSourceKind::Chocolatey))
+                && !matches!(
+                    effective_src,
+                    PackageSourceKind::Scoop
+                        | PackageSourceKind::Pipx
+                        | PackageSourceKind::UvTool
+                        | PackageSourceKind::DotNet
+                );
             if needs_admin {
                 if settings.auto_elevate_admin_packages {
-                    let (program, args, display_cmd) = match app.source {
+                    let (program, args, display_cmd) = match effective_src {
                         PackageSourceKind::Chocolatey => {
                             let a = vec!["upgrade".into(), pkg_id.into(), "-y".into()];
                             let disp = format!("choco {}", a.join(" "));
@@ -278,9 +397,19 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             let shortcut_snap = (eff_opts.no_desktop_shortcut || eff_opts.no_start_menu_shortcuts)
                 .then(altair_pm::capture_shortcut_snapshot);
             let (tx, _rx) = tokio::sync::mpsc::channel(16);
-            let res = match app.source {
+            let res = match effective_src {
                 PackageSourceKind::Scoop => ScoopProvider::new().upgrade(pkg_id, tx).await,
                 PackageSourceKind::Chocolatey => ChocoProvider::new().upgrade(pkg_id, tx).await,
+                PackageSourceKind::Npm => altair_pm::NpmProvider::new().upgrade(pkg_id, tx).await,
+                PackageSourceKind::Pipx => altair_pm::PipxProvider::new().upgrade(pkg_id, tx).await,
+                PackageSourceKind::UvTool => {
+                    altair_pm::UvToolProvider::new().upgrade(pkg_id, tx).await
+                }
+                PackageSourceKind::DotNet => {
+                    altair_pm::DotNetToolProvider::new()
+                        .upgrade(pkg_id, tx)
+                        .await
+                }
                 _ => {
                     winget
                         .upgrade_with_options(pkg_id, app.install_scope, false, false, tx)
