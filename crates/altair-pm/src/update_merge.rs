@@ -169,6 +169,7 @@ pub struct GitHubCheckTarget {
     pub repo: String,
     pub installed_version: String,
     pub catalog_slug: String,
+    pub asset_hints: Option<altair_core::GitHubAssetHints>,
 }
 
 /// Discovers installed apps eligible for background GitHub update checks:
@@ -179,14 +180,48 @@ pub fn collect_github_check_targets(
     installed: &[InstalledApp],
     settings: &AltairSettings,
 ) -> Vec<GitHubCheckTarget> {
+    collect_github_check_targets_with_catalog(installed, settings, &[])
+}
+
+/// Discovers installed apps eligible for background GitHub update checks, also resolving
+/// curated catalog `sources.github_repo` & `GitHubAssetHints` for GitHub-installed,
+/// unmanaged ARP-adopted, GitHub-only catalog apps, or user-preferred GitHub apps.
+pub fn collect_github_check_targets_with_catalog(
+    installed: &[InstalledApp],
+    settings: &AltairSettings,
+    curated_apps: &[CatalogApp],
+) -> Vec<GitHubCheckTarget> {
     let mut targets = Vec::new();
     let mut seen_keys = HashSet::new();
+    let mut cat_by_slug: HashMap<String, &CatalogApp> = HashMap::with_capacity(curated_apps.len());
+    for app in curated_apps {
+        cat_by_slug.insert(app.slug.to_ascii_lowercase(), app);
+    }
 
     for inst in installed {
         if inst.is_altair_app() || inst.source.is_dev_tool() {
             continue;
         }
         let aliases = installed_aliases(inst);
+        let matched_cat = inst
+            .catalog_slug
+            .as_deref()
+            .and_then(|slug| cat_by_slug.get(&slug.to_ascii_lowercase()).copied());
+        let prefers_github = aliases.iter().any(|a| {
+            settings
+                .package_options_for(a)
+                .and_then(|o| o.preferred_source)
+                == Some(PackageSourceKind::GitHub)
+        });
+        let allow_curated_github = matched_cat.is_some_and(|cat| {
+            inst.source == PackageSourceKind::GitHub
+                || inst.source == PackageSourceKind::Unknown
+                || prefers_github
+                || (cat.sources.winget.is_none()
+                    && cat.sources.scoop.is_none()
+                    && cat.sources.choco.is_none())
+        });
+
         let repo_opt = settings
             .custom_github_repo_for_aliases(&aliases)
             .map(str::to_string)
@@ -195,6 +230,13 @@ pub fn collect_github_check_targets(
                     && !inst.id.starts_with("arp::")
                     && inst.id.contains('/'))
                 .then(|| inst.id.clone())
+            })
+            .or_else(|| {
+                if allow_curated_github {
+                    matched_cat.and_then(|cat| cat.sources.github_repo.clone())
+                } else {
+                    None
+                }
             });
         let Some(repo) = repo_opt else {
             continue;
@@ -207,11 +249,13 @@ pub fn collect_github_check_targets(
             .catalog_slug
             .clone()
             .unwrap_or_else(|| format!("inst-{}", pkg_key.to_ascii_lowercase()));
+        let asset_hints = matched_cat.and_then(|cat| cat.sources.github_asset_hints());
         targets.push(GitHubCheckTarget {
             pkg_key,
             repo,
             installed_version: inst.installed_version.clone(),
             catalog_slug: slug,
+            asset_hints,
         });
     }
 
@@ -666,6 +710,60 @@ mod tests {
                 .any(|a| a.source == PackageSourceKind::UvTool
                     && a.id == "ruff"
                     && a.available_version.as_deref() == Some("0.9.1"))
+        );
+    }
+
+    #[test]
+    fn collect_targets_includes_catalog_github_apps_for_arp_and_github_only() {
+        let cat = CatalogApp {
+            slug: "anything".into(),
+            name: "Anything".into(),
+            publisher: "prash-p".into(),
+            summary: String::new(),
+            description: String::new(),
+            categories: vec!["utilities".into()],
+            tags: vec![],
+            badges: vec![],
+            license: "MIT".into(),
+            homepage: "https://github.com/prash-p/anything".into(),
+            repository: None,
+            version: "0.8.2".into(),
+            size_mb: None,
+            installer_type: "exe".into(),
+            self_updating: true,
+            no_admin_required: true,
+            sources: altair_core::PackageSources {
+                winget: None,
+                scoop: None,
+                choco: None,
+                github_repo: Some("prash-p/anything".into()),
+                portable_available: true,
+                github_setup_asset: Some("Anything-*setup.exe".into()),
+                ..Default::default()
+            },
+            media: altair_core::AppMedia::default(),
+            is_curated: true,
+            popularity_score: 70,
+            updated_at: None,
+        };
+        let mut arp_installed = sample_winget_app("arp::anything", "anything", "0.9.0", None);
+        arp_installed.source = PackageSourceKind::Unknown;
+        arp_installed.winget_id = None;
+        arp_installed.catalog_slug = Some("anything".into());
+
+        let targets = collect_github_check_targets_with_catalog(
+            &[arp_installed],
+            &AltairSettings::default(),
+            &[cat],
+        );
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].repo, "prash-p/anything");
+        assert_eq!(
+            targets[0]
+                .asset_hints
+                .as_ref()
+                .and_then(|h| h.setup_asset.as_deref()),
+            Some("Anything-*setup.exe")
         );
     }
 }

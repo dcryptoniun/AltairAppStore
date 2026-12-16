@@ -516,21 +516,24 @@ impl AltairApp {
                 && (need_readme || (allow_shot_write && urls.is_empty()))
             {
                 let api_url = format!("https://api.github.com/repos/{repo}/readme");
-                if let Some(safe_api) = crate::media::validate_remote_fetch_url(&api_url, false)
-                    && let Ok(resp) = http
-                        .get(&safe_api)
-                        .header("Accept", "application/vnd.github.raw+json")
-                        .send()
-                        .await
-                    && resp.status().is_success()
-                    && let Some(md) = read_bounded_text(resp, 1024 * 1024).await
-                {
-                    if need_readme {
-                        readme_summary = extract_readme_summary(&md);
-                    }
-                    if allow_shot_write && urls.is_empty() {
-                        let base = format!("https://raw.githubusercontent.com/{repo}/HEAD/");
-                        urls.extend(extract_screenshot_urls(Some(&base), &md));
+                if let Some(safe_api) = crate::media::validate_remote_fetch_url(&api_url, false) {
+                    let gh_cfg = altair_pm::GitHubClientConfig::from_saved_credentials();
+                    let req = altair_pm::apply_github_auth_headers(http.get(&safe_api), &gh_cfg)
+                        .header("Accept", "application/vnd.github.raw+json");
+                    if let Ok(resp) = req.send().await {
+                        altair_pm::record_github_headers_from_response(resp.headers(), &gh_cfg);
+                        if resp.status().is_success()
+                            && let Some(md) = read_bounded_text(resp, 1024 * 1024).await
+                        {
+                            if need_readme {
+                                readme_summary = extract_readme_summary(&md);
+                            }
+                            if allow_shot_write && urls.is_empty() {
+                                let base =
+                                    format!("https://raw.githubusercontent.com/{repo}/HEAD/");
+                                urls.extend(extract_screenshot_urls(Some(&base), &md));
+                            }
+                        }
                     }
                 }
                 if allow_shot_write && urls.is_empty() {

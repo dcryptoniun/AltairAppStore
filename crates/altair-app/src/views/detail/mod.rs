@@ -380,6 +380,18 @@ pub fn render_app_detail(
                                                     cx.theme().primary.opacity(0.16),
                                                 ))
                                             })
+                                            .when(
+                                                inst.has_pending_update()
+                                                    && inst.is_self_updating
+                                                    && state.settings.auto_ignore_self_updaters,
+                                                |row| {
+                                                    row.child(badge_pill(
+                                                        "Hidden in Updates (Self-Updating)",
+                                                        cx.theme().warning,
+                                                        cx.theme().warning.opacity(0.15),
+                                                    ))
+                                                },
+                                            )
                                             .child(badge_pill(
                                                 if needs_adm {
                                                     "Admin UAC"
@@ -435,16 +447,19 @@ pub fn render_app_detail(
                                         .when(has_upd, |this| {
                                             let s = app_slug.clone();
                                             let v = v_install.clone();
+                                            let avail_clean = inst
+                                                .available_version
+                                                .as_deref()
+                                                .map(altair_core::normalize_display_version)
+                                                .filter(|ver| !ver.is_empty());
+                                            let upd_label = avail_clean
+                                                .map(|ver| format!("Update (v{ver})"))
+                                                .unwrap_or_else(|| "Update".to_string());
                                             this.child(
                                                 Button::new("detail-update")
                                                     .primary()
                                                     .icon(IconName::ArrowUp)
-                                                    .label(format!(
-                                                        "Update ({})",
-                                                        inst.available_version
-                                                            .as_deref()
-                                                            .unwrap_or("New")
-                                                    ))
+                                                    .label(upd_label)
                                                     .on_click(move |_, window, cx| {
                                                         let slug = s.clone();
                                                         v.update(cx, |this, cx| {

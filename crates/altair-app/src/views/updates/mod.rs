@@ -241,10 +241,19 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                     ))
                                 })
                                 .when(skipped_self_count > 0, |this| {
+                                    let skipped_list = state.skipped_self_updaters_summary();
+                                    let label = if skipped_list.len() == 1 {
+                                        format!("1 self-updater skipped: {}", skipped_list[0])
+                                    } else {
+                                        format!(
+                                            "{skipped_self_count} self-updater(s) skipped: {}",
+                                            skipped_list.join(", ")
+                                        )
+                                    };
                                     this.child(badge_pill(
-                                        &format!("{skipped_self_count} self-updater(s) skipped"),
-                                        cx.theme().muted_foreground,
-                                        cx.theme().secondary,
+                                        &label,
+                                        cx.theme().warning,
+                                        cx.theme().warning.opacity(0.14),
                                     ))
                                 })
                                 .when(
@@ -578,11 +587,14 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             .gap_2()
                                             .items_center()
                                             .when_some(state.github_rate_limit_info.as_ref(), |b, info| {
-                                                b.child(badge_pill(
-                                                    info,
-                                                    cx.theme().muted_foreground,
-                                                    cx.theme().secondary,
-                                                ))
+                                                let (fg, bg) = if info.starts_with("PAT invalid") {
+                                                    (cx.theme().danger, cx.theme().danger.opacity(0.16))
+                                                } else if info.contains("(PAT active") {
+                                                    (cx.theme().success, cx.theme().success.opacity(0.16))
+                                                } else {
+                                                    (cx.theme().muted_foreground, cx.theme().secondary)
+                                                };
+                                                b.child(badge_pill(info, fg, bg))
                                             })
                                             .child(
                                                 Button::new("upd-check-gh-all")

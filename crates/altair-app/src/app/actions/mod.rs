@@ -511,14 +511,12 @@ impl AltairApp {
                         anyhow::bail!("Could not extract Gist ID from URL");
                     }
                     let api_url = format!("https://api.github.com/gists/{gist_id}");
-                    let json: serde_json::Value = http
-                        .get(&api_url)
-                        .header("Accept", "application/vnd.github+json")
+                    let gh_cfg = altair_pm::GitHubClientConfig::from_saved_credentials();
+                    let resp = altair_pm::apply_github_auth_headers(http.get(&api_url), &gh_cfg)
                         .send()
-                        .await?
-                        .error_for_status()?
-                        .json()
                         .await?;
+                    altair_pm::record_github_headers_from_response(resp.headers(), &gh_cfg);
+                    let json: serde_json::Value = resp.error_for_status()?.json().await?;
                     let files = json["files"]
                         .as_object()
                         .ok_or_else(|| anyhow::anyhow!("Gist contains no files"))?;

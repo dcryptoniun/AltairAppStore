@@ -236,6 +236,7 @@ impl AltairState {
             download_semaphore,
         };
         state.sync_installed_flags();
+        state.refresh_github_rate_limit_info();
         Ok(state)
     }
 
@@ -318,21 +319,26 @@ impl AltairState {
     pub fn refresh_github_rate_limit_info(&mut self) {
         let st = altair_pm::last_github_rate_limit_status();
         self.github_token_configured = altair_pm::has_github_token();
-        self.github_rate_limit_info = match (st.remaining, st.limit) {
-            (Some(rem), Some(lim)) => {
-                let mode = if self.github_token_configured || st.authenticated {
-                    "PAT active"
-                } else {
-                    "unauthenticated"
-                };
-                let reset = st
-                    .reset_hint
-                    .as_deref()
-                    .map(|h| format!(" • {h}"))
-                    .unwrap_or_default();
-                Some(format!("{rem}/{lim} API calls left ({mode}{reset})"))
+        if let Some(auth_err) = st.last_auth_error.as_deref()
+            && self.github_token_configured
+        {
+            self.github_rate_limit_info = Some(format!("PAT invalid ({auth_err})"));
+            return;
+        }
+        let reset = st
+            .reset_hint
+            .as_deref()
+            .map(|h| format!(" • {h}"))
+            .unwrap_or_default();
+        self.github_rate_limit_info = match (self.github_token_configured, st.remaining, st.limit) {
+            (true, Some(rem), Some(lim)) if st.authenticated && lim > 60 => {
+                Some(format!("{rem}/{lim} API calls left (PAT active{reset})"))
             }
-            _ => None,
+            (true, _, _) => Some("PAT active — verifying 5,000/hr quota...".to_string()),
+            (false, Some(rem), Some(lim)) if !st.authenticated => Some(format!(
+                "{rem}/{lim} API calls left (unauthenticated{reset})"
+            )),
+            (false, _, _) => Some("Unauthenticated (60 req/hr max)".to_string()),
         };
     }
 
@@ -748,6 +754,27 @@ impl AltairState {
             .iter()
             .filter(|app| app.has_pending_update() && app.is_self_updating)
             .count()
+    }
+
+    /// Names + versions of self-updating apps whose pending update is currently hidden from `Updates`.
+    pub fn skipped_self_updaters_summary(&self) -> Vec<String> {
+        if !self.settings.auto_ignore_self_updaters {
+            return Vec::new();
+        }
+        self.installed
+            .iter()
+            .filter(|app| app.has_pending_update() && app.is_self_updating)
+            .map(|app| {
+                let avail = app
+                    .available_version
+                    .as_deref()
+                    .map(altair_core::normalize_display_version)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!(" (v{v})"))
+                    .unwrap_or_default();
+                format!("{}{avail}", app.name)
+            })
+            .collect()
     }
 
     /// Returns any specifically skipped versions recorded for `pkg_id` (case-insensitive).

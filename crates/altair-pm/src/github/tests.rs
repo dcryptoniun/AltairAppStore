@@ -526,4 +526,83 @@ async fn mocked_github_api_checks_outcomes_etag_and_auth_header() {
             .await
             .is_err()
     );
+
+    // 9. Probe /rate_limit handles both unauthenticated, authenticated, and rejected 401 tokens
+    let rl_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rl_addr = rl_listener.local_addr().unwrap();
+    let rl_base = format!("http://{rl_addr}");
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut sock, _)) = rl_listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let resp = if req.contains("authorization: bearer good-pat") {
+                    let body = r#"{"resources":{"core":{"limit":5000,"remaining":4998,"reset":4102444800}}}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else if req.contains("authorization: bearer bad-pat") {
+                    let body = r#"{"message":"Bad credentials"}"#;
+                    format!(
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    let body =
+                        r#"{"resources":{"core":{"limit":60,"remaining":57,"reset":4102444800}}}"#;
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    reset_github_rate_limit_status();
+    let unauth_st = probe_github_rate_limit_with_config(
+        &client,
+        &GitHubClientConfig {
+            api_base_url: rl_base.clone(),
+            token: None,
+            bypass_cache: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!unauth_st.authenticated);
+    assert_eq!(unauth_st.limit, Some(60));
+    assert_eq!(unauth_st.remaining, Some(57));
+
+    let auth_st = probe_github_rate_limit_with_config(
+        &client,
+        &GitHubClientConfig {
+            api_base_url: rl_base.clone(),
+            token: Some("good-pat".into()),
+            bypass_cache: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(auth_st.authenticated);
+    assert_eq!(auth_st.limit, Some(5000));
+    assert_eq!(auth_st.remaining, Some(4998));
+
+    let bad_res = probe_github_rate_limit_with_config(
+        &client,
+        &GitHubClientConfig {
+            api_base_url: rl_base,
+            token: Some("bad-pat".into()),
+            bypass_cache: true,
+        },
+    )
+    .await;
+    assert!(bad_res.is_err());
+    let after_bad = last_github_rate_limit_status();
+    assert!(!after_bad.authenticated);
+    assert!(after_bad.last_auth_error.is_some());
 }

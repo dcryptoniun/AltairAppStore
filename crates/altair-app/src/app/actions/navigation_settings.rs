@@ -731,6 +731,8 @@ impl AltairApp {
         }
         match altair_pm::save_github_token(trimmed) {
             Ok(()) => {
+                altair_pm::clear_github_release_cache();
+                altair_pm::reset_github_rate_limit_status();
                 self.state.github_token_configured = true;
                 self.state.refresh_github_rate_limit_info();
                 self.github_pat_input
@@ -744,10 +746,11 @@ impl AltairApp {
                 );
                 self.push_toast(
                     None,
-                    "GitHub token saved securely in Windows Credential Manager (5,000 req/hr limit).",
-                    Some(ToastLevel::Success),
+                    "GitHub token saved securely. Verifying 5,000 req/hr quota...",
+                    Some(ToastLevel::Info),
                     cx,
                 );
+                self.probe_github_rate_limit(true, cx);
                 cx.notify();
             }
             Err(err) => {
@@ -764,6 +767,8 @@ impl AltairApp {
     pub fn clear_github_pat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match altair_pm::clear_github_token() {
             Ok(()) => {
+                altair_pm::clear_github_release_cache();
+                altair_pm::reset_github_rate_limit_status();
                 self.state.github_token_configured = false;
                 self.state.refresh_github_rate_limit_info();
                 self.github_pat_input
@@ -781,6 +786,7 @@ impl AltairApp {
                     Some(ToastLevel::Info),
                     cx,
                 );
+                self.probe_github_rate_limit(false, cx);
                 cx.notify();
             }
             Err(err) => {

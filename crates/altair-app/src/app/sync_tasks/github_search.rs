@@ -17,27 +17,68 @@ impl AltairApp {
 
         let slug_owned = slug.to_string();
         let repo_owned = repo.to_string();
+        let asset_hints = self
+            .state
+            .resolve_catalog_app(slug)
+            .and_then(|app| app.sources.github_asset_hints());
+        let matching_installed: Vec<(String, String, String)> = self
+            .state
+            .installed
+            .iter()
+            .filter(|inst| {
+                !inst.is_altair_app()
+                    && !inst.source.is_dev_tool()
+                    && (inst.catalog_slug.as_deref() == Some(slug)
+                        || self
+                            .state
+                            .custom_or_catalog_github_repo(inst)
+                            .as_deref()
+                            .is_some_and(|r| r.eq_ignore_ascii_case(repo)))
+            })
+            .map(|inst| {
+                (
+                    inst.effective_package_id().to_string(),
+                    inst.installed_version.clone(),
+                    inst.catalog_slug
+                        .clone()
+                        .unwrap_or_else(|| slug_owned.clone()),
+                )
+            })
+            .collect();
+
         let rt = self.state.runtime.clone();
         let http = self.state.http.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         rt.spawn(async move {
             let res = altair_pm::fetch_latest_release(&http, &repo_owned).await;
-            let sha = match &res {
-                Ok(info) => {
-                    if let Some(asset) = altair_pm::pick_windows_asset(info) {
-                        altair_pm::resolve_release_asset_sha256(&http, info, asset).await
-                    } else {
-                        None
-                    }
+            let mut sha = None;
+            let mut outcomes = Vec::new();
+            if let Ok(info) = &res {
+                if let Some(asset) = altair_pm::pick_windows_asset_with_hints(
+                    info,
+                    altair_core::TargetArch::Auto,
+                    false,
+                    asset_hints.as_ref(),
+                ) {
+                    sha = altair_pm::resolve_release_asset_sha256(&http, info, asset).await;
                 }
-                Err(_) => None,
-            };
-            let _ = tx.send((res, sha));
+                for (pkg_key, inst_ver, inst_slug) in matching_installed {
+                    let eval = altair_pm::evaluate_github_release_for_installed(
+                        &http,
+                        info,
+                        &inst_ver,
+                        asset_hints.as_ref(),
+                    )
+                    .await;
+                    outcomes.push((pkg_key, inst_slug, eval));
+                }
+            }
+            let _ = tx.send((res, sha, outcomes));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((res, sha)) = rx.await {
+            if let Ok((res, sha, outcomes)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.loading_release = None;
                     if let Ok(info) = res {
@@ -45,6 +86,15 @@ impl AltairApp {
                     }
                     if let Some(pair) = sha {
                         app.state.release_sha256.insert(slug_owned, pair);
+                    }
+                    let had_outcomes = !outcomes.is_empty();
+                    for (pkg_key, inst_slug, outcome) in outcomes {
+                        apply_github_check_outcome(&mut app.state, &pkg_key, &inst_slug, outcome);
+                    }
+                    app.state.refresh_github_rate_limit_info();
+                    if had_outcomes {
+                        app.state.sync_installed_flags();
+                        app.sync_tray_status();
                     }
                     cx.notify();
                 });
@@ -179,6 +229,79 @@ impl AltairApp {
         .detach();
     }
 
+    /// Probes GitHub `GET /rate_limit` (0 quota cost) to verify saved PAT credentials and
+    /// immediately synchronize API quota remaining counters in UI/Settings/Updates.
+    pub fn probe_github_rate_limit(&mut self, notify_result: bool, cx: &mut Context<Self>) {
+        if !self.state.is_effective_online() {
+            self.state.refresh_github_rate_limit_info();
+            cx.notify();
+            return;
+        }
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let cfg = altair_pm::GitHubClientConfig::from_saved_credentials();
+            let has_token = cfg.token.as_deref().is_some_and(|t| !t.trim().is_empty());
+            let res = altair_pm::probe_github_rate_limit_with_config(&http, &cfg).await;
+            let _ = tx.send((has_token, res));
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((has_token, res)) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.refresh_github_rate_limit_info();
+                    match res {
+                        Ok(st) => {
+                            if notify_result
+                                && has_token
+                                && st.authenticated
+                                && let (Some(rem), Some(lim)) = (st.remaining, st.limit)
+                            {
+                                app.push_toast(
+                                    None,
+                                    format!(
+                                        "GitHub token verified ({rem}/{lim} API requests available)."
+                                    ),
+                                    Some(ToastLevel::Success),
+                                    cx,
+                                );
+                                app.check_custom_github_updates_with_options(true, cx);
+                            } else if notify_result && has_token && !st.authenticated {
+                                app.push_toast(
+                                    Some("GitHub Token Warning"),
+                                    "GitHub returned an unauthenticated 60/hr quota — check your token permissions.",
+                                    Some(ToastLevel::Warning),
+                                    cx,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            if has_token {
+                                app.log_audit(
+                                    AuditCategory::System,
+                                    AuditLevel::Warning,
+                                    "GitHub Token Check Failed",
+                                    None,
+                                    &err.to_string(),
+                                );
+                                if notify_result {
+                                    app.push_toast(
+                                        Some("GitHub Token Rejected"),
+                                        format!("Could not authenticate with GitHub: {err}"),
+                                        Some(ToastLevel::Error),
+                                        cx,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Checks all linked GitHub repositories, optionally bypassing the ETag TTL cache on manual refresh.
     pub fn check_custom_github_updates_with_options(
         &mut self,
@@ -188,9 +311,13 @@ impl AltairApp {
         if !self.state.settings.enable_github_releases || !self.state.is_effective_online() {
             return;
         }
-        let targets =
-            altair_pm::collect_github_check_targets(&self.state.installed, &self.state.settings);
+        let targets = altair_pm::collect_github_check_targets_with_catalog(
+            &self.state.installed,
+            &self.state.settings,
+            &self.state.curated_apps,
+        );
         if targets.is_empty() {
+            self.probe_github_rate_limit(false, cx);
             return;
         }
         self.state.checking_all_github_repos = true;
@@ -227,10 +354,11 @@ impl AltairApp {
                             Ok(altair_pm::GitHubCheckOutcome::RateLimited { reset_hint: None }),
                         ));
                     }
-                    let outcome = altair_pm::check_github_repo_update_with_config(
+                    let outcome = altair_pm::check_github_repo_update_with_options(
                         &client,
                         &t.repo,
                         &t.installed_version,
+                        t.asset_hints.as_ref(),
                         &cfg_ref,
                     )
                     .await;

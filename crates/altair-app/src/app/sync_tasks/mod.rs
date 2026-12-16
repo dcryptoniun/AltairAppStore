@@ -164,6 +164,9 @@ impl AltairApp {
                     if app.state.settings.enable_github_releases && app.state.is_effective_online()
                     {
                         app.check_custom_github_updates_with_options(manual, cx);
+                        app.probe_github_rate_limit(false, cx);
+                    } else {
+                        app.state.refresh_github_rate_limit_info();
                     }
                     if let Some(fail_msg) = app.state.scan_report.failed_summary() {
                         app.log_audit(
