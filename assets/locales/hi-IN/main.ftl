@@ -291,8 +291,8 @@ browse-select-visible = दिख रहे चुनें
 
 ## पैकेज स्रोत, ग्लोबल डेव टूल्स और GitHub PAT
 settings-sources-section = सक्रिय पैकेज स्रोत और GitHub प्रमाणीकरण
-settings-sources-subtitle = डेस्कटॉप पैकेज स्रोत व वैकल्पिक ग्लोबल डेव टूल्स चालू/बंद करें और लाइव स्कैन स्थिति देखें।
-settings-dev-tools-heading = ग्लोबल डेवलपर टूल स्रोत (वैकल्पिक)
+settings-sources-subtitle = डेस्कटॉप पैकेज स्रोत व ग्लोबल डेव टूल्स चालू/बंद करें और लाइव स्कैन स्थिति देखें।
+settings-dev-tools-heading = ग्लोबल डेवलपर टूल स्रोत
 settings-dev-tools-scope-note = केवल ग्लोबल यूज़र स्तर — Altair कभी भी प्रोजेक्ट-लोकल virtualenvs, node_modules या .config/dotnet-tools.json को नहीं छूता। डिफ़ॉल्ट रूप से बिना एडमिन अधिकार के।
-settings-github-pat-heading = GitHub API प्रमाणीकरण (वैकल्पिक PAT)
-settings-github-pat-info = बिना टोकन GitHub जाँच प्रति IP 60 अनुरोध/घंटा तक सीमित है। रीड-ओनली पब्लिक-रेपो PAT (Windows Credential Manager में सुरक्षित) जोड़ने से सीमा 5,000 अनुरोध/घंटा हो जाती है।
+settings-github-pat-heading = GitHub API प्रमाणीकरण (वैकल्पिक, अनुशंसित)
+settings-github-pat-info = बिना टोकन GitHub जाँच प्रति IP 60 अनुरोध/घंटा तक सीमित है। रीड-ओनली पब्लिक-रेपो PAT जोड़ना (वैकल्पिक लेकिन अत्यधिक अनुशंसित — Windows Credential Manager में सुरक्षित) सीमा 5,000 अनुरोध/घंटा कर देता है।

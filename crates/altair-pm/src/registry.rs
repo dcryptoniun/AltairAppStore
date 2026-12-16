@@ -18,18 +18,40 @@ const UNINSTALL_SUBKEYS: &[(&str, winreg::HKEY)] = &[
     ),
 ];
 
-/// Deduplicates ARP registry entries sharing `(normalized_name, install_scope)` by keeping
-/// the highest normalized version and filling in missing metadata from superseded entries.
+/// Deduplicates ARP registry entries sharing `(normalized_name, install_scope, location_slot)`
+/// by keeping the highest normalized version and filling in missing metadata from superseded entries.
+/// Distinct install directories (e.g. a side-by-side manual install vs standard folder) stay separate.
 pub fn dedup_registry_entries(raw: Vec<InstalledApp>) -> Vec<InstalledApp> {
-    let mut index_by_key: HashMap<(String, Option<InstallScope>), usize> = HashMap::new();
+    let mut index_by_key: HashMap<(String, Option<InstallScope>, Option<String>), usize> =
+        HashMap::new();
     let mut apps: Vec<InstalledApp> = Vec::with_capacity(raw.len());
 
     for mut candidate in raw {
         if altair_core::is_placeholder_version(&candidate.installed_version) {
             candidate.installed_version.clear();
         }
-        let key = (normalize_app_name(&candidate.name), candidate.install_scope);
-        if let Some(&idx) = index_by_key.get(&key) {
+        let loc_slot = crate::duplicates::normalize_install_location_cmp(
+            candidate.install_location.as_deref(),
+        );
+        let norm_name = normalize_app_name(&candidate.name);
+        let key = (norm_name.clone(), candidate.install_scope, loc_slot.clone());
+        // If `candidate` has no InstallLocation yet, match an existing entry of the same (name, scope)
+        // so WOW6432Node / fallback registry mirrors still merge cleanly.
+        let existing_idx = index_by_key.get(&key).copied().or_else(|| {
+            if loc_slot.is_none() {
+                apps.iter().position(|existing| {
+                    normalize_app_name(&existing.name) == norm_name
+                        && existing.install_scope == candidate.install_scope
+                })
+            } else {
+                apps.iter().position(|existing| {
+                    normalize_app_name(&existing.name) == norm_name
+                        && existing.install_scope == candidate.install_scope
+                        && existing.install_location.is_none()
+                })
+            }
+        });
+        if let Some(idx) = existing_idx {
             let existing = &mut apps[idx];
             let winner = altair_core::prefer_higher_version(
                 &existing.installed_version,

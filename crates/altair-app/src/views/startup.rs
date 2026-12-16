@@ -247,7 +247,9 @@ pub fn render_startup_section(
                 .child(
                     v_flex()
                         .flex_1()
-                        .gap_0p5()
+                        .min_w_0()
+                        .w_full()
+                        .gap_1()
                         .child(
                             div()
                                 .text_xs()
@@ -257,9 +259,27 @@ pub fn render_startup_section(
                         )
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("• Protected OS & Store tasks (\\Microsoft\\Windows\\* & MSIX StartupTask) are sandbox-protected or Windows-managed; core OS sign-in tasks remain read-only for stability. • All Users (HKLM / System Scheduled Tasks) prompt UAC Administrator permission when toggled or removed. • Missing Target marks orphaned autostart entries whose executable was uninstalled or moved — Altair moves deleted entries safely to Recycle Bin / backup history before removal."),
+                                .child("• Protected OS & Store tasks (\\Microsoft\\Windows\\* & MSIX StartupTask) are sandbox-protected or Windows-managed; core OS sign-in tasks remain read-only for stability."),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("• All Users (HKLM / System Scheduled Tasks) prompt UAC Administrator permission when toggled or removed."),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("• Missing Target marks orphaned autostart entries whose executable was uninstalled or moved — Altair moves deleted entries safely to Recycle Bin / backup history before removal."),
                         ),
                 ),
         )

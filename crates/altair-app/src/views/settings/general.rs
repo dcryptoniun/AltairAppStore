@@ -128,7 +128,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 .child(
                                     Button::new("lang-open-folder")
                                         .outline()
-                                        .xsmall()
+                                        .small()
                                         .icon(IconName::FolderOpen)
                                         .label(state.t("settings-language-open-folder"))
                                         .tooltip("Open local .ftl folder to test custom community translations without rebuilding")
@@ -141,7 +141,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                 .child(
                                     Button::new("lang-reload")
                                         .outline()
-                                        .xsmall()
+                                        .small()
                                         .icon(IconName::RefreshCw)
                                         .label(state.t("settings-language-reload"))
                                         .tooltip("Re-scan embedded and local .ftl translation files")
@@ -172,8 +172,8 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                         )
                         .child(
                             Button::new("lang-help-translate")
-                                .ghost()
-                                .xsmall()
+                                .outline()
+                                .small()
                                 .icon(IconName::Github)
                                 .label(state.t("settings-help-translate"))
                                 .tooltip("Open translation submission guide on GitHub")
@@ -470,7 +470,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                             this.child(
                                                 Button::new("sys-relaunch-admin")
                                                     .outline()
-                                                    .xsmall()
+                                                    .small()
                                                     .icon(IconName::ShieldCheck)
                                                     .label(state.t("settings-relaunch-admin"))
                                                     .tooltip("Restart Altair with full Windows Administrator privileges")
@@ -484,7 +484,7 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                         .child(
                                             Button::new("sys-test-toast")
                                                 .outline()
-                                                .xsmall()
+                                                .small()
                                                 .icon(IconName::Bell)
                                                 .label(state.t("settings-test-notification"))
                                                 .tooltip("Preview both the top countdown banner and floating toast")
@@ -500,8 +500,8 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                         )
                                         .child(
                                             Button::new("sys-hide-tray")
-                                                .ghost()
-                                                .xsmall()
+                                                .outline()
+                                                .small()
                                                 .label(state.t("settings-hide-tray"))
                                                 .tooltip("Hide main window cleanly into the Windows System Tray")
                                                 .on_click(move |_, window, cx| {
@@ -513,8 +513,8 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
                                         .child(
                                             Button::new("sys-quit-app")
                                                 .danger()
-                                                .ghost()
-                                                .xsmall()
+                                                .outline()
+                                                .small()
                                                 .label(state.t("settings-quit-altair"))
                                                 .tooltip("Shut down Altair completely (including System Tray)")
                                                 .on_click(move |_, _, cx| {

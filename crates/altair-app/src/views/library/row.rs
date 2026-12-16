@@ -277,7 +277,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                 ))
                                 .child(
                                     Button::new(SharedString::from(format!("lib-track-gh-{key}")))
-                                        .ghost()
+                                        .outline()
                                         .xsmall()
                                         .icon(IconName::Github)
                                         .tooltip("Link a GitHub repository to check updates for this unmanaged app")

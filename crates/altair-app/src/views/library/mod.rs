@@ -1,10 +1,10 @@
 use crate::app::AltairApp;
 use crate::components::{
     animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint, loading_banner,
-    sticky_page_viewport,
+    sticky_page, sticky_page_viewport,
 };
 use crate::state::{AltairState, LibraryFilter};
-use altair_core::{CardDensity, InstalledApp, PackageSourceKind, QueueTaskStatus};
+use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTaskStatus};
 use altair_pm::LeftoverSafety;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,6 +23,7 @@ use row::{LibraryRowProps, render_library_row};
 pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let state = &app_root.state;
     let filtered = filtered_installed(state);
+    let dup_group_count = state.duplicate_groups.len();
     let v_rescan = view.clone();
     let v_export = view.clone();
     let v_export_wg = view.clone();
@@ -207,6 +208,14 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             state,
                             view.clone(),
                             cx,
+                        ))
+                        .child(lib_filter_chip(
+                            &format!("Duplicates ({dup_group_count})"),
+                            "Inspect duplicate installs (Setup vs Portable, different versions, folders, or scopes) and safely remove unwanted copies",
+                            LibraryFilter::Duplicates,
+                            state,
+                            view.clone(),
+                            cx,
                         )),
                 )
                 .when(!state.selected_library_ids.is_empty(), |this| {
@@ -257,7 +266,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             .child(
                                 Button::new("lib-sel-wg")
                                     .outline()
-                                    .xsmall()
+                                    .small()
                                     .label("WinGet JSON")
                                     .tooltip("Export selected WinGet apps as a native winget import JSON")
                                     .on_click(move |_, window, cx| {
@@ -269,7 +278,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             .child(
                                 Button::new("lib-sel-ps1")
                                     .outline()
-                                    .xsmall()
+                                    .small()
                                     .label(".ps1 Script")
                                     .tooltip("Export selected apps as a PowerShell bootstrap script")
                                     .on_click(move |_, window, cx| {
@@ -281,7 +290,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             .child(
                                 Button::new("lib-sel-ign")
                                     .outline()
-                                    .xsmall()
+                                    .small()
                                     .label("Ignore Selected")
                                     .tooltip("Add selected apps to the Updates ignore list")
                                     .on_click(move |_, _window, cx| {
@@ -293,8 +302,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             .child(
                                 Button::new("lib-sel-uninst")
                                     .danger()
-                                    .ghost()
-                                    .xsmall()
+                                    .outline()
+                                    .small()
                                     .label("Uninstall Selected")
                                     .tooltip("Queue uninstalls for all selected apps")
                                     .on_click(move |_, window, cx| {
@@ -305,8 +314,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             )
                             .child(
                                 Button::new("lib-sel-clear")
-                                    .ghost()
-                                    .xsmall()
+                                    .outline()
+                                    .small()
                                     .label("Clear")
                                     .tooltip("Clear current selection")
                                     .on_click(move |_, _, cx| {
@@ -399,8 +408,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             .flex_wrap()
                                             .child(
                                                 Button::new("clean-safe-only")
-                                                    .ghost()
-                                                    .xsmall()
+                                                    .outline()
+                                                    .small()
                                                     .label("Safe Only")
                                                     .tooltip("Select only folders classified Safe to Remove")
                                                     .on_click(move |_, _, cx| {
@@ -411,8 +420,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             )
                                             .child(
                                                 Button::new("clean-sel-all")
-                                                    .ghost()
-                                                    .xsmall()
+                                                    .outline()
+                                                    .small()
                                                     .label("Select Removable")
                                                     .on_click(move |_, _, cx| {
                                                         v_all.update(cx, |app, cx| {
@@ -422,8 +431,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             )
                                             .child(
                                                 Button::new("clean-sel-none")
-                                                    .ghost()
-                                                    .xsmall()
+                                                    .outline()
+                                                    .small()
                                                     .label("Uncheck All")
                                                     .on_click(move |_, _, cx| {
                                                         v_none.update(cx, |app, cx| {
@@ -433,8 +442,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             )
                                             .child(
                                                 Button::new("clean-dismiss")
-                                                    .ghost()
-                                                    .xsmall()
+                                                    .outline()
+                                                    .small()
                                                     .label("Dismiss")
                                                     .on_click(move |_, _, cx| {
                                                         v_close.update(cx, |app, cx| {
@@ -447,7 +456,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                                 b.child(
                                                     Button::new("clean-confirm")
                                                         .danger()
-                                                        .xsmall()
+                                                        .small()
                                                         .icon(IconName::Trash)
                                                         .label(format!(
                                                             "Delete Selected ({selected_count} • {selected_mb:.2} MB)"
@@ -677,7 +686,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
             .w_full()
             .child(
                 v_virtual_list(
-                    view,
+                    view.clone(),
                     "library-vlist",
                     item_sizes,
                     move |app_view, range, window, cx| {
@@ -816,6 +825,72 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
             .into_any_element()
     };
 
+    if state.library_filter == LibraryFilter::Duplicates {
+        let dup_body = render_duplicates_body(state, view, cleanup_panel, cx);
+        return sticky_page(
+            "lib-dup-scroll",
+            state.effective_reduced_motion(),
+            header,
+            dup_body,
+            cx,
+        );
+    }
+
+    let dup_banner: Option<AnyElement> = if state.library_filter == LibraryFilter::All
+        && dup_group_count > 0
+    {
+        let v_go_dups = view.clone();
+        Some(
+                div()
+                    .px_4()
+                    .py_2p5()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().warning.opacity(0.10))
+                    .border_1()
+                    .border_color(cx.theme().warning.opacity(0.45))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(badge_pill(
+                                        &format!("{dup_group_count} Duplicate(s)"),
+                                        cx.theme().warning,
+                                        cx.theme().warning.opacity(0.18),
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().foreground)
+                                            .child("Duplicate app copies detected (different versions, Setup vs Portable, or User vs All-Users scopes). Review before cleaning up."),
+                                    ),
+                            )
+                            .child(
+                                Button::new("lib-open-dups")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Layers)
+                                    .label("Review Duplicates")
+                                    .tooltip("Inspect duplicate installations and keep only the copy you want")
+                                    .on_click(move |_, _, cx| {
+                                        v_go_dups.update(cx, |app, cx| {
+                                            app.state.library_filter = LibraryFilter::Duplicates;
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                    )
+                    .into_any_element(),
+            )
+    } else {
+        None
+    };
+
     let body = v_flex()
         .size_full()
         .min_h_0()
@@ -823,9 +898,353 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         .when_some(cleanup_panel, |this, el| {
             this.child(div().flex_shrink_0().w_full().child(el))
         })
+        .when_some(dup_banner, |this, el| {
+            this.child(div().flex_shrink_0().w_full().child(el))
+        })
         .child(list_viewport);
 
     sticky_page_viewport(header, body, cx)
+}
+
+fn render_duplicates_body(
+    state: &AltairState,
+    view: Entity<AltairApp>,
+    cleanup_panel: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    let trimmed = state.search_text.trim();
+    let needle = trimmed.as_bytes();
+    let matching_groups: Vec<&altair_pm::DuplicateAppGroup> = state
+        .duplicate_groups
+        .iter()
+        .filter(|g| {
+            trimmed.is_empty()
+                || contains_ascii_icase(&g.display_name, needle)
+                || g.member_indices.iter().any(|&idx| {
+                    state.installed.get(idx).is_some_and(|a| {
+                        contains_ascii_icase(&a.name, needle) || contains_ascii_icase(&a.id, needle)
+                    })
+                })
+        })
+        .collect();
+    let preserve = state.duplicate_preserve_appdata;
+    let v_keep_data = view.clone();
+    let v_scan_leftovers = view.clone();
+
+    v_flex()
+        .gap_4()
+        .w_full()
+        .when_some(cleanup_panel, |this, el| this.child(el))
+        .child(
+            div()
+                .p_4()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .gap_2p5()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child("Duplicate Installations Advisor & AppData Safety"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("Choose which copy of each app to keep and whether shared %APPDATA% / user settings stay untouched when removing unwanted copies."),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .child(filter_chip_with_hint(
+                                            "dup-mode-preserve",
+                                            "Keep AppData & Settings Intact (Recommended)",
+                                            preserve,
+                                            None,
+                                            Some("Recommended: uninstalls the unwanted program binary only and skips deleting %APPDATA% / %LOCALAPPDATA% user settings needed by your kept copy"),
+                                            cx,
+                                            move |_, cx| {
+                                                v_keep_data.update(cx, |app, cx| {
+                                                    app.state.duplicate_preserve_appdata = true;
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ))
+                                        .child(filter_chip_with_hint(
+                                            "dup-mode-clean",
+                                            "Scan & Review Leftovers After Uninstall",
+                                            !preserve,
+                                            None,
+                                            Some("Runs Clean Uninstall leftover scan after non-admin removals, cross-checking the surviving kept copy so shared folders are marked SharedCaution"),
+                                            cx,
+                                            move |_, cx| {
+                                                v_scan_leftovers.update(cx, |app, cx| {
+                                                    app.state.duplicate_preserve_appdata = false;
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )),
+                                ),
+                        ),
+                ),
+        )
+        .when(matching_groups.is_empty(), |this| {
+            this.child(
+                div()
+                    .p_8()
+                    .rounded(px(14.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(if state.duplicate_groups.is_empty() {
+                                        "No duplicate application installations detected."
+                                    } else {
+                                        "No duplicate groups match your current search filter."
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Side-by-side runtimes (VC++ Redistributable, .NET SDKs, Python) and Insiders/Canary tracks are excluded automatically to avoid false positives."),
+                            ),
+                    ),
+            )
+        })
+        .children(matching_groups.into_iter().enumerate().map(|(g_idx, group)| {
+            let group_key = group.group_key.clone();
+            let v_dismiss = view.clone();
+            let gk_dismiss = group_key.clone();
+            div()
+                .p_4()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_bold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(format!(
+                                                    "{} ({} copies)",
+                                                    group.display_name,
+                                                    group.member_indices.len()
+                                                )),
+                                        )
+                                        .children(group.reasons.iter().map(|r| {
+                                            badge_pill(
+                                                r.label(),
+                                                cx.theme().warning,
+                                                cx.theme().warning.opacity(0.16),
+                                            )
+                                        })),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!("dup-dismiss-{g_idx}")))
+                                        .outline()
+                                        .small()
+                                        .label("Not Duplicates")
+                                        .tooltip("Dismiss this group for the current session if these are separate apps")
+                                        .on_click(move |_, _, cx| {
+                                            v_dismiss.update(cx, |app, cx| {
+                                                app.dismiss_duplicate_group(&gk_dismiss, cx);
+                                            });
+                                        }),
+                                ),
+                        )
+                        .children(group.member_indices.iter().enumerate().map(|(pos, &inst_idx)| {
+                            let app = &state.installed[inst_idx];
+                            let is_rec = pos == group.recommended_member_pos;
+                            let scope_label = match app.install_scope {
+                                Some(InstallScope::User) => "Per-User",
+                                Some(InstallScope::Machine) => "All Users (Admin)",
+                                None => "Scope Unspecified",
+                            };
+                            let ver_label = if app.installed_version.trim().is_empty() {
+                                "Unknown version".to_string()
+                            } else {
+                                format!("v{}", app.installed_version.trim())
+                            };
+                            let path_detail = app
+                                .install_location
+                                .as_deref()
+                                .filter(|p| !p.trim().is_empty())
+                                .map(|p| format!("{} • {p}", app.effective_package_id()))
+                                .unwrap_or_else(|| app.effective_package_id().to_string());
+                            let gk_keep = group_key.clone();
+                            let v_keep = view.clone();
+                            let v_rem = view.clone();
+                            let v_det = view.clone();
+                            let app_for_det = app.clone();
+
+                            div()
+                                .p_3()
+                                .rounded(px(10.0))
+                                .bg(if is_rec {
+                                    cx.theme().success.opacity(0.07)
+                                } else {
+                                    cx.theme().secondary.opacity(0.65)
+                                })
+                                .border_1()
+                                .border_color(if is_rec {
+                                    cx.theme().success.opacity(0.45)
+                                } else {
+                                    cx.theme().border
+                                })
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .gap_2p5()
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w(px(240.0))
+                                                .gap_1()
+                                                .child(
+                                                    h_flex()
+                                                        .gap_1p5()
+                                                        .items_center()
+                                                        .flex_wrap()
+                                                        .child(badge_pill(
+                                                            app.source.display_name(),
+                                                            cx.theme().primary,
+                                                            cx.theme().primary.opacity(0.14),
+                                                        ))
+                                                        .child(badge_pill(
+                                                            &ver_label,
+                                                            cx.theme().accent,
+                                                            cx.theme().accent.opacity(0.14),
+                                                        ))
+                                                        .child(badge_pill(
+                                                            scope_label,
+                                                            cx.theme().muted_foreground,
+                                                            cx.theme().popover,
+                                                        ))
+                                                        .when(is_rec, |row| {
+                                                            row.child(badge_pill(
+                                                                "Recommended to Keep",
+                                                                cx.theme().success,
+                                                                cx.theme().success.opacity(0.18),
+                                                            ))
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(path_detail),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .child(
+                                                    Button::new(SharedString::from(format!(
+                                                        "dup-det-{g_idx}-{pos}"
+                                                    )))
+                                                    .outline()
+                                                    .small()
+                                                    .label("Details")
+                                                    .tooltip("Inspect this copy's package info, source, and options")
+                                                    .on_click(move |_, _, cx| {
+                                                        let inst = app_for_det.clone();
+                                                        v_det.update(cx, |this, cx| {
+                                                            let slug = this
+                                                                .state
+                                                                .register_installed_detail_app(&inst);
+                                                            this.open_app_detail(&slug, cx);
+                                                        });
+                                                    }),
+                                                )
+                                                .child(
+                                                    Button::new(SharedString::from(format!(
+                                                        "dup-rem-{g_idx}-{pos}"
+                                                    )))
+                                                    .danger()
+                                                    .outline()
+                                                    .small()
+                                                    .icon(IconName::Trash)
+                                                    .label("Remove Copy")
+                                                    .tooltip("Uninstall only this copy while respecting your AppData safety mode above")
+                                                    .on_click(move |_, window, cx| {
+                                                        v_rem.update(cx, |app, cx| {
+                                                            app.uninstall_duplicate_copy(
+                                                                inst_idx, window, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                                )
+                                                .child({
+                                                    let btn = Button::new(SharedString::from(
+                                                        format!("dup-keep-{g_idx}-{pos}"),
+                                                    ))
+                                                    .small()
+                                                    .icon(IconName::Check)
+                                                    .label("Keep This & Remove Other(s)")
+                                                    .tooltip(if preserve {
+                                                        "Keep this copy and uninstall the other(s) with AppData & settings intact"
+                                                    } else {
+                                                        "Keep this copy, uninstall the other(s), and review safe leftovers"
+                                                    })
+                                                    .on_click(move |_, window, cx| {
+                                                        v_keep.update(cx, |app, cx| {
+                                                            app.resolve_duplicate_keep_copy(
+                                                                &gk_keep, inst_idx, window, cx,
+                                                            );
+                                                        });
+                                                    });
+                                                    if is_rec { btn.primary() } else { btn.outline() }
+                                                }),
+                                        ),
+                                )
+                        })),
+                )
+        }))
 }
 
 fn lib_filter_chip(
@@ -870,10 +1289,19 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
     let trimmed = state.search_text.trim();
     let has_needle = !trimmed.is_empty();
     let needle_bytes = trimmed.as_bytes();
+    let dup_indices: Option<std::collections::HashSet<usize>> =
+        (state.library_filter == LibraryFilter::Duplicates).then(|| {
+            state
+                .duplicate_groups
+                .iter()
+                .flat_map(|g| g.member_indices.iter().copied())
+                .collect()
+        });
     state
         .installed
         .iter()
-        .filter(|app| {
+        .enumerate()
+        .filter(|(idx, app)| {
             if has_needle
                 && !contains_ascii_icase(&app.name, needle_bytes)
                 && !contains_ascii_icase(&app.publisher, needle_bytes)
@@ -888,7 +1316,9 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
                 LibraryFilter::Pinned => app.is_pinned,
                 LibraryFilter::Ignored => app.is_ignored,
                 LibraryFilter::SelfUpdating => app.is_self_updating,
+                LibraryFilter::Duplicates => dup_indices.as_ref().is_some_and(|s| s.contains(idx)),
             }
         })
+        .map(|(_, app)| app)
         .collect()
 }

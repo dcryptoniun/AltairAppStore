@@ -74,6 +74,7 @@ impl AltairApp {
             force_allusers,
             clean_upgrade,
             elevate,
+            skip_leftover_scan,
         } = opts;
         if self.state.queue.iter().any(|q| {
             q.status.is_active()
@@ -192,7 +193,7 @@ impl AltairApp {
             .arch
             .unwrap_or(self.state.settings.target_arch);
         let prefer_pwsh7 = self.state.settings.prefer_pwsh7;
-        let clean_scan = self.state.settings.clean_uninstall_scan;
+        let clean_scan = self.state.settings.clean_uninstall_scan && !skip_leftover_scan;
         let skip_desktop_shortcut = effective_opts.no_desktop_shortcut;
         let skip_start_menu_shortcuts = effective_opts.no_start_menu_shortcuts;
         let skip_hash_check = effective_opts.skip_hash_check;
@@ -222,6 +223,12 @@ impl AltairApp {
         let app_name_bg = app_name.clone();
         let pkg_id_ui = package_id.clone();
         let cancel_bg = cancel_flag.clone();
+        let target_install_loc_norm = inst_install_loc.as_deref().map(|s| {
+            s.trim()
+                .trim_matches('"')
+                .trim_end_matches(['\\', '/'])
+                .to_ascii_lowercase()
+        });
         let remaining_installed_for_cleanup: Vec<altair_pm::InstalledComponentRef> =
             if kind == QueueTaskKind::Uninstall && clean_scan {
                 let target_id_lower = package_id.to_ascii_lowercase();
@@ -230,12 +237,30 @@ impl AltairApp {
                     .installed
                     .iter()
                     .filter(|inst| {
-                        !(inst.source == source
+                        let same_source_id = inst.source == source
                             && (inst
                                 .effective_package_id()
                                 .eq_ignore_ascii_case(&target_id_lower)
-                                || inst.id.eq_ignore_ascii_case(&target_id_lower)))
-                            && inst.name.to_ascii_lowercase() != target_name_lower
+                                || inst.id.eq_ignore_ascii_case(&target_id_lower));
+                        if same_source_id {
+                            return false;
+                        }
+                        // Only treat an ARP Unknown shadow as the same uninstalling app when its
+                        // install folder is absent or identical (so surviving duplicate copies stay protected).
+                        if inst.source == PackageSourceKind::Unknown
+                            && inst.name.to_ascii_lowercase() == target_name_lower
+                        {
+                            let inst_loc_norm = inst.install_location.as_deref().map(|s| {
+                                s.trim()
+                                    .trim_matches('"')
+                                    .trim_end_matches(['\\', '/'])
+                                    .to_ascii_lowercase()
+                            });
+                            if inst_loc_norm == target_install_loc_norm || inst_loc_norm.is_none() {
+                                return false;
+                            }
+                        }
+                        true
                     })
                     .map(|inst| altair_pm::InstalledComponentRef {
                         name: inst.name.clone(),

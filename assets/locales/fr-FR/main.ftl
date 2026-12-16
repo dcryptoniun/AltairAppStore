@@ -291,8 +291,8 @@ browse-select-visible = Tout sélectionner
 
 ## Sources de paquets, Outils Dev & PAT GitHub
 settings-sources-section = Sources de paquets activées et authentification GitHub
-settings-sources-subtitle = Activez les sources bureau et les chaînes d'outils globales optionnelles, et suivez l'état des analyses.
-settings-dev-tools-heading = Fournisseurs d'outils de développement globaux (Opt-In)
+settings-sources-subtitle = Activez les sources bureau et les chaînes d'outils globales, et suivez l'état des analyses.
+settings-dev-tools-heading = Fournisseurs d'outils de développement globaux
 settings-dev-tools-scope-note = Portée globale uniquement — Altair ne lit ni ne modifie les virtualenvs locaux, node_modules ou .config/dotnet-tools.json. Sans droits admin par défaut.
-settings-github-pat-heading = Authentification API GitHub (PAT optionnel)
-settings-github-pat-info = Les requêtes GitHub non authentifiées partagent 60 appels/h par IP. Un jeton personnel en lecture seule sur dépôts publics (chiffré dans le Gestionnaire d'identification Windows) porte le quota à 5 000/h.
+settings-github-pat-heading = Authentification API GitHub (Optionnel, recommandé)
+settings-github-pat-info = Les requêtes GitHub non authentifiées partagent 60 appels/h par IP. Ajouter un jeton personnel en lecture seule sur dépôts publics (optionnel mais recommandé — chiffré dans le Gestionnaire d'identification Windows) porte le quota à 5 000/h.

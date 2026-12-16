@@ -5,7 +5,7 @@ use crate::toasts::ToastLevel;
 use altair_core::{KeyboardShortcuts, QueueAutoClearScope};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{field_label, settings_section, shortcut_row, toggle_row};
@@ -21,10 +21,63 @@ pub(super) fn render_logs_queue_tab(
     let v_exp_logs = view.clone();
     let v_clr_logs = view.clone();
     let v_clr_q = view.clone();
+    let v_diag_cp = view.clone();
+    let logs_dir = state.paths.logs_dir();
+    let diag_text = state.build_diagnostic_summary();
 
     v_flex()
         .gap_4()
         .w_full()
+        .child(
+            div()
+                .p_3p5()
+                .rounded(px(10.0))
+                .bg(cx.theme().primary.opacity(0.08))
+                .border_1()
+                .border_color(cx.theme().primary.opacity(0.35))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_start()
+                        .child(
+                            Icon::new(IconName::ShieldCheck)
+                                .small()
+                                .text_color(cx.theme().primary),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child("100% Local Privacy & Issue Reporting"),
+                                        )
+                                        .child(badge_pill(
+                                            "On-Device Only",
+                                            cx.theme().success,
+                                            cx.theme().success.opacity(0.16),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("All Activity Logs, Queue output, and Local Diagnostics stay strictly on your PC and are never sent anywhere automatically. Auto-pruning on a day interval (default: 15 days for Activity Logs, 14 days for Diagnostics) keeps disk usage small while preserving multi-day context. If you open a GitHub issue for a bug or error, copying Diagnostics or attaching a local log file helps pinpoint the exact cause fast."),
+                                ),
+                        ),
+                ),
+        )
         .child(settings_section(
             &state.t("settings-queue-section"),
             v_flex()
@@ -131,8 +184,8 @@ pub(super) fn render_logs_queue_tab(
                         )
                         .child(
                             Button::new("set-q-clear-now")
-                                .ghost()
-                                .xsmall()
+                                .outline()
+                                .small()
                                 .icon(IconName::Trash)
                                 .label(state.t("settings-btn-clear-queue-now"))
                                 .tooltip("Immediately remove all finished entries from Activity Queue")
@@ -202,6 +255,38 @@ pub(super) fn render_logs_queue_tab(
                 .child(
                     h_flex()
                         .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(field_label("Diagnostic Logs:", cx))
+                        .children(
+                            [
+                                (0u16, "Manual (Keep)"),
+                                (7, "7 days"),
+                                (14, "14 days (Recommended)"),
+                                (30, "30 days"),
+                            ]
+                            .into_iter()
+                            .map(|(days, lbl)| {
+                                let v = view.clone();
+                                filter_chip_with_hint(
+                                    &format!("diag-ret-{days}"),
+                                    lbl,
+                                    s.diagnostic_log_retention_days == days,
+                                    None,
+                                    Some("Rotate & auto-prune local altair-diag-YYYY-MM-DD.log files older than this many days (14 days recommended)"),
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.set_diagnostic_log_retention_days(days, cx);
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
                         .flex_wrap()
                         .child(
                             Button::new("set-open-logs")
@@ -228,9 +313,42 @@ pub(super) fn render_logs_queue_tab(
                                 }),
                         )
                         .child(
+                            Button::new("set-copy-diag")
+                                .outline()
+                                .small()
+                                .icon(IconName::Copy)
+                                .label("Copy Diagnostics")
+                                .tooltip("Copy Altair version, PM status, and recent errors to paste into a GitHub issue")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        diag_text.clone(),
+                                    ));
+                                    v_diag_cp.update(cx, |app, cx| {
+                                        app.push_toast(
+                                            None,
+                                            "Copied local diagnostic summary to clipboard",
+                                            Some(ToastLevel::Success),
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("set-open-logs-dir")
+                                .outline()
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .label("Open Logs Folder")
+                                .tooltip("Open local logs directory containing audit.jsonl and altair-diag-*.log files")
+                                .on_click(move |_, _, cx| {
+                                    let _ = std::fs::create_dir_all(&logs_dir);
+                                    cx.open_with_system(&logs_dir);
+                                }),
+                        )
+                        .child(
                             Button::new("set-clear-logs")
                                 .danger()
-                                .ghost()
+                                .outline()
                                 .small()
                                 .icon(IconName::Trash)
                                 .label(state.t("settings-btn-clear-audit"))
@@ -298,7 +416,7 @@ pub(super) fn render_shortcuts_tab(app_root: &AltairApp, view: Entity<AltairApp>
                     h_flex().justify_end().child(
                         Button::new("sc-reset")
                             .outline()
-                            .xsmall()
+                            .small()
                             .label(state.t("settings-btn-reset-shortcuts"))
                             .tooltip("Restore default Ctrl+K, Ctrl+B, Ctrl+R, and Ctrl+F bindings")
                             .on_click(move |_, _, cx| {

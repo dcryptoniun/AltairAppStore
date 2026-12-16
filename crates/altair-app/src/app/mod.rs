@@ -130,6 +130,7 @@ pub(super) struct PackageOpOptions {
     pub(super) force_allusers: bool,
     pub(super) clean_upgrade: bool,
     pub(super) elevate: bool,
+    pub(super) skip_leftover_scan: bool,
 }
 
 impl AltairApp {

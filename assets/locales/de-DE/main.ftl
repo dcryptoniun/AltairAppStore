@@ -291,8 +291,8 @@ browse-select-visible = Sichtbare wählen
 
 ## Paketquellen, Globale Dev-Tools & GitHub PAT
 settings-sources-section = Aktivierte Paketquellen & GitHub-Auth
-settings-sources-subtitle = Aktive Desktop-Quellen sowie optionale globale Entwickler-Toolchains ein-/ausschalten und Scan-Status prüfen.
-settings-dev-tools-heading = Globale Entwickler-Tool-Quellen (Opt-In)
+settings-sources-subtitle = Aktive Desktop-Quellen sowie globale Entwickler-Toolchains ein-/ausschalten und Scan-Status prüfen.
+settings-dev-tools-heading = Globale Entwickler-Tool-Quellen
 settings-dev-tools-scope-note = Nur globaler Benutzerbereich — Altair liest oder ändert niemals lokale Virtualenvs, node_modules oder .config/dotnet-tools.json. Standardmäßig ohne Adminrechte.
-settings-github-pat-heading = GitHub-API-Authentifizierung (Optionaler PAT)
-settings-github-pat-info = Nicht authentifizierte GitHub-Abfragen teilen sich 60 Anfragen/Std. pro IP. Ein schreibgeschützter Public-Repos-PAT (verschlüsselt im Windows-Tresor) erhöht das Limit auf 5.000 Anfragen/Std.
+settings-github-pat-heading = GitHub-API-Authentifizierung (Optional, empfohlen)
+settings-github-pat-info = Nicht authentifizierte GitHub-Abfragen teilen sich 60 Anfragen/Std. pro IP. Ein schreibgeschützter Public-Repos-PAT (optional, aber dringend empfohlen — verschlüsselt im Windows-Tresor) erhöht das Limit auf 5.000 Anfragen/Std.

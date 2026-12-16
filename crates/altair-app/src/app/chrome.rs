@@ -235,10 +235,8 @@ impl AltairApp {
         let v_sup = cx.entity();
         let shortcut_txt =
             KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette);
-        let palette_label = self.state.tf(
-            "tb-commands",
-            &[("shortcut", altair_core::FluentValue::from(shortcut_txt))],
-        );
+        let palette_tooltip =
+            format!("Command Palette ({shortcut_txt}) — jump to apps, screens, or actions");
         let refresh_label = if self.state.scanning_inventory {
             "Refreshing...".to_string()
         } else {
@@ -307,24 +305,55 @@ impl AltairApp {
                                 ),
                             ),
                     )
-                    // Center: configurable search input width
+                    // Center: configurable search input paired cleanly with icon-only Command Palette trigger
                     .child(
-                        div()
+                        h_flex()
                             .map(|d| match search_width {
-                                SearchBarWidth::Compact => d.w(px(360.0)).max_w(px(440.0)).flex_shrink(1.0),
+                                SearchBarWidth::Compact => d.w(px(380.0)).max_w(px(460.0)).flex_shrink(1.0),
                                 SearchBarWidth::Comfortable => {
-                                    d.w(px(520.0)).max_w(px(580.0)).flex_shrink(1.0)
+                                    d.w(px(540.0)).max_w(px(620.0)).flex_shrink(1.0)
                                 }
-                                SearchBarWidth::FullWidth => d.flex_1().min_w(px(220.0)),
+                                SearchBarWidth::FullWidth => d.flex_1().min_w(px(240.0)),
                             })
+                            .items_center()
+                            .gap_1()
+                            .p(px(2.0))
+                            .rounded(px(9.0))
+                            .bg(cx.theme().secondary.opacity(0.45))
+                            .border_1()
+                            .border_color(cx.theme().border)
                             .occlude()
                             .child(
-                                Input::new(&self.search_input)
-                                    .cleanable(true)
-                                    .prefix(Icon::new(IconName::Search).small()),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Input::new(&self.search_input)
+                                            .cleanable(true)
+                                            .prefix(Icon::new(IconName::Search).small()),
+                                    ),
+                            )
+                            .child(
+                                Button::new("tb-palette")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Terminal)
+                                    .tooltip(palette_tooltip)
+                                    .on_click(move |_, window, cx| {
+                                        v_pal.update(cx, |app, cx| {
+                                            app.state.command_palette_open =
+                                                !app.state.command_palette_open;
+                                            if app.state.command_palette_open {
+                                                app.palette_input
+                                                    .focus_handle(cx)
+                                                    .focus(window, cx);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }),
                             ),
                     )
-                    // Right wing: Self-Update CTA (when available/ready) + Commands + Refresh
+                    // Right wing: Self-Update CTA (when available/ready) + Refresh
                     .child(
                         h_flex()
                             .when(!full_search, |this| this.flex_1().min_w_0())
@@ -438,29 +467,9 @@ impl AltairApp {
                                 this.child(animate_fade("tb-offline-anim", reduced, chip))
                             })
                             .child(
-                                Button::new("tb-palette")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Terminal)
-                                    .label(palette_label)
-                                    .tooltip("Open Command Palette to jump to apps, screens, or actions")
-                                    .on_click(move |_, window, cx| {
-                                        v_pal.update(cx, |app, cx| {
-                                            app.state.command_palette_open =
-                                                !app.state.command_palette_open;
-                                            if app.state.command_palette_open {
-                                                app.palette_input
-                                                    .focus_handle(cx)
-                                                    .focus(window, cx);
-                                            }
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                            .child(
                                 Button::new("tb-refresh")
-                                    .ghost()
-                                    .xsmall()
+                                    .outline()
+                                    .small()
                                     .icon(IconName::RefreshCw)
                                     .loading(self.state.scanning_inventory)
                                     .label(refresh_label)

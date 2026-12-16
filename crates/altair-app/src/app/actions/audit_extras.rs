@@ -93,6 +93,29 @@ impl AltairApp {
         cx.notify();
     }
 
+    /// Updates rolling diagnostic log file retention (`altair-diag-YYYY-MM-DD.log`, 0 = manual)
+    /// and immediately prunes stale diagnostic log files on disk.
+    pub fn set_diagnostic_log_retention_days(&mut self, days: u16, cx: &mut Context<Self>) {
+        self.state.settings.diagnostic_log_retention_days = days;
+        self.state.save_settings();
+        let pruned = altair_core::prune_diagnostic_logs_by_age(&self.state.paths.logs_dir(), days);
+        let label = if days == 0 {
+            "Manual (Keep Forever)".to_string()
+        } else {
+            format!("{days} days")
+        };
+        self.audit_setting_change("Diagnostic Log Retention", &label);
+        if pruned > 0 {
+            self.push_toast(
+                None,
+                format!("Diagnostic retention set to {label} ({pruned} old log file(s) pruned)."),
+                Some(ToastLevel::Success),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     /// Populates the App Detail GitHub repository input field from saved overrides or ARP hints.
     pub fn sync_detail_github_input(
         &mut self,

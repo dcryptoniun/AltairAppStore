@@ -4,7 +4,7 @@ use altair_core::{
     BackdropMode, CardDensity, SearchBarWidth, normalize_hex_color, parse_hex_u32_rgba,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
@@ -42,7 +42,7 @@ pub(super) fn render_appearance_tab(
                                 let v_imp_thm = view.clone();
                                 Button::new("set-import-theme")
                                     .outline()
-                                    .xsmall()
+                                    .small()
                                     .icon(IconName::Upload)
                                     .label(state.t("settings-import-theme"))
                                     .tooltip("Import a custom .toml color theme into Altair")
@@ -321,8 +321,9 @@ pub(super) fn render_appearance_tab(
                             )
                             .child(
                                 Button::new("set-apply-accent-hex")
-                                    .outline()
-                                    .xsmall()
+                                    .primary()
+                                    .small()
+                                    .icon(IconName::Check)
                                     .label(state.t("settings-accent-apply"))
                                     .tooltip("Apply custom #RRGGBB hex accent with auto-contrast")
                                     .on_click(move |_, window, cx| {

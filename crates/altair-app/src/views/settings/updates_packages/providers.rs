@@ -150,7 +150,7 @@ pub(super) fn render_providers_section(
                                 })
                                 .when(source.is_dev_tool(), |b| {
                                     b.child(badge_pill(
-                                        "Global Only • Opt-In",
+                                        "Global CLI",
                                         cx.theme().accent,
                                         cx.theme().accent.opacity(0.14),
                                     ))
@@ -400,7 +400,14 @@ pub(super) fn render_providers_section(
                                                 } else {
                                                     cx.theme().popover
                                                 },
-                                            )),
+                                            ))
+                                            .when(!configured, |row| {
+                                                row.child(badge_pill(
+                                                    "Recommended",
+                                                    cx.theme().accent,
+                                                    cx.theme().accent.opacity(0.15),
+                                                ))
+                                            }),
                                     )
                                     .when_some(state.github_rate_limit_info.as_ref(), |row, info| {
                                         row.child(badge_pill(

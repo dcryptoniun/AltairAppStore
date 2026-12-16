@@ -290,6 +290,16 @@ impl AltairApp {
         prompt_if_running: bool,
         cx: &mut Context<Self>,
     ) -> usize {
+        self.enqueue_uninstall_targets_with_cleanup(targets, prompt_if_running, false, cx)
+    }
+
+    pub(in crate::app) fn enqueue_uninstall_targets_with_cleanup(
+        &mut self,
+        targets: Vec<(Option<String>, String, String, PackageSourceKind)>,
+        prompt_if_running: bool,
+        preserve_appdata: bool,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let is_elevated = altair_pm::is_running_elevated();
         let auto_elevate = self.state.settings.auto_elevate_admin_packages;
         let single_target = targets.len() == 1;
@@ -370,7 +380,10 @@ impl AltairApp {
                     source,
                     QueueTaskKind::Uninstall,
                     false,
-                    PackageOpOptions::default(),
+                    PackageOpOptions {
+                        skip_leftover_scan: preserve_appdata,
+                        ..Default::default()
+                    },
                     cx,
                 );
             }
@@ -380,6 +393,152 @@ impl AltairApp {
         }
         self.sync_tray_status();
         queued
+    }
+
+    /// Keeps one selected duplicate installation and queues uninstalls for every other copy in that
+    /// group, respecting `state.duplicate_preserve_appdata` so shared AppData stays safe when chosen.
+    pub fn resolve_duplicate_keep_copy(
+        &mut self,
+        group_key: &str,
+        keep_installed_idx: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = self
+            .state
+            .duplicate_groups
+            .iter()
+            .find(|g| g.group_key == group_key)
+            .cloned()
+        else {
+            return;
+        };
+        let Some(keep_app) = self.state.installed.get(keep_installed_idx).cloned() else {
+            return;
+        };
+
+        let mut targets: Vec<(Option<String>, String, String, PackageSourceKind)> = Vec::new();
+        for &idx in &group.member_indices {
+            if idx == keep_installed_idx {
+                continue;
+            }
+            if let Some(other) = self.state.installed.get(idx) {
+                targets.push((
+                    other.catalog_slug.clone(),
+                    other.name.clone(),
+                    other.effective_package_id().to_string(),
+                    other.source,
+                ));
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+
+        // Preserve any pinned / custom GitHub repo preference attached to removed IDs onto the kept copy.
+        let keep_aliases = altair_core::installed_aliases(&keep_app);
+        let keep_key = keep_app.effective_package_id().to_string();
+        let mut settings_changed = false;
+        let keep_has_repo = self
+            .state
+            .settings
+            .custom_github_repo_for_aliases(&keep_aliases)
+            .is_some();
+        if !keep_has_repo {
+            for &idx in &group.member_indices {
+                if idx == keep_installed_idx {
+                    continue;
+                }
+                if let Some(other) = self.state.installed.get(idx) {
+                    let other_aliases = altair_core::installed_aliases(other);
+                    if let Some(repo) = self
+                        .state
+                        .settings
+                        .custom_github_repo_for_aliases(&other_aliases)
+                        .map(str::to_string)
+                    {
+                        if self
+                            .state
+                            .settings
+                            .set_custom_github_repo(&keep_key, Some(&repo))
+                            .is_ok()
+                        {
+                            settings_changed = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if settings_changed {
+            self.state.save_settings();
+            self.state.sync_installed_flags();
+        }
+
+        let preserve = self.state.duplicate_preserve_appdata;
+        let remove_cnt = targets.len();
+        let queued = self.enqueue_uninstall_targets_with_cleanup(targets, true, preserve, cx);
+        if queued > 0 {
+            let mode_note = if preserve {
+                "AppData & settings preserved"
+            } else {
+                "Clean leftover scan enabled"
+            };
+            self.log_audit(
+                AuditCategory::Packages,
+                AuditLevel::Info,
+                "Resolved Duplicate App",
+                Some(&keep_app.name),
+                &format!(
+                    "Keeping {} ({}, {}) and queued removal of {remove_cnt} duplicate copy/copies ({mode_note}).",
+                    keep_app.name,
+                    keep_app.source.display_name(),
+                    keep_app.installed_version
+                ),
+            );
+            self.set_status_banner(
+                format!(
+                    "Keeping {} ({}) — queued {queued} duplicate removal(s) ({mode_note}).",
+                    keep_app.name,
+                    keep_app.source.display_name()
+                ),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Uninstalls a single chosen copy from a duplicate group while honoring `duplicate_preserve_appdata`.
+    pub fn uninstall_duplicate_copy(
+        &mut self,
+        installed_idx: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(app) = self.state.installed.get(installed_idx).cloned() else {
+            return;
+        };
+        let preserve = self.state.duplicate_preserve_appdata;
+        self.enqueue_uninstall_targets_with_cleanup(
+            vec![(
+                app.catalog_slug.clone(),
+                app.name.clone(),
+                app.effective_package_id().to_string(),
+                app.source,
+            )],
+            true,
+            preserve,
+            cx,
+        );
+    }
+
+    /// Dismisses a duplicate group in the current session when two separate tools share a name.
+    pub fn dismiss_duplicate_group(&mut self, group_key: &str, cx: &mut Context<Self>) {
+        self.state
+            .dismissed_duplicate_groups
+            .insert(group_key.to_string());
+        self.state.refresh_duplicate_groups();
+        cx.notify();
     }
 
     pub fn enqueue_uninstall(

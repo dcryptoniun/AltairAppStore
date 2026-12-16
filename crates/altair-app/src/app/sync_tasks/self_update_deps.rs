@@ -828,7 +828,27 @@ impl AltairApp {
             if let Ok(statuses) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.checking_pm_deps = false;
+                    let mut newly_enabled_dev = false;
+                    if !app.state.settings.dev_tools_initialized {
+                        let is_installed = |kind: PackageManagerKind| {
+                            statuses.iter().any(|d| d.kind == kind && d.installed)
+                        };
+                        app.state.settings.enable_npm = is_installed(PackageManagerKind::Node);
+                        app.state.settings.enable_pipx = is_installed(PackageManagerKind::Pipx);
+                        app.state.settings.enable_uv_tool = is_installed(PackageManagerKind::Uv);
+                        app.state.settings.enable_dotnet_tools =
+                            is_installed(PackageManagerKind::DotNet);
+                        app.state.settings.dev_tools_initialized = true;
+                        app.state.save_settings();
+                        newly_enabled_dev = app.state.settings.enable_npm
+                            || app.state.settings.enable_pipx
+                            || app.state.settings.enable_uv_tool
+                            || app.state.settings.enable_dotnet_tools;
+                    }
                     app.state.pm_dependencies = statuses;
+                    if newly_enabled_dev && !app.state.scanning_inventory {
+                        app.refresh_installed_inventory(false, cx);
+                    }
                     cx.notify();
                 });
             }
@@ -884,6 +904,29 @@ impl AltairApp {
                                 Some(ToastLevel::Success),
                                 cx,
                             );
+                            match kind {
+                                PackageManagerKind::Node => {
+                                    app.state.settings.enable_npm = true;
+                                    app.state.settings.dev_tools_initialized = true;
+                                    app.state.save_settings();
+                                }
+                                PackageManagerKind::Pipx => {
+                                    app.state.settings.enable_pipx = true;
+                                    app.state.settings.dev_tools_initialized = true;
+                                    app.state.save_settings();
+                                }
+                                PackageManagerKind::Uv => {
+                                    app.state.settings.enable_uv_tool = true;
+                                    app.state.settings.dev_tools_initialized = true;
+                                    app.state.save_settings();
+                                }
+                                PackageManagerKind::DotNet => {
+                                    app.state.settings.enable_dotnet_tools = true;
+                                    app.state.settings.dev_tools_initialized = true;
+                                    app.state.save_settings();
+                                }
+                                _ => {}
+                            }
                             app.refresh_pm_dependencies(cx);
                             app.refresh_installed_inventory(false, cx);
                         }

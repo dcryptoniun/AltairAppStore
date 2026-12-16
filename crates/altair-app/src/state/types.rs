@@ -206,6 +206,7 @@ pub enum LibraryFilter {
     Pinned,
     Ignored,
     SelfUpdating,
+    Duplicates,
 }
 
 /// Filter chips on the Windows Startup Apps Manager screen.
@@ -398,6 +399,9 @@ pub struct AltairState {
     pub last_auto_check_at: Option<DateTime<Utc>>,
     pub library_filter: LibraryFilter,
     pub library_show_all: bool,
+    pub duplicate_groups: Vec<altair_pm::DuplicateAppGroup>,
+    pub duplicate_preserve_appdata: bool,
+    pub dismissed_duplicate_groups: HashSet<String>,
     pub selected_library_ids: HashSet<String>,
     pub selected_catalog_slugs: HashSet<String>,
     pub selected_update_ids: HashSet<String>,

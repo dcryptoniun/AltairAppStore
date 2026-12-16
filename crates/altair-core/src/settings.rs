@@ -469,6 +469,10 @@ const fn default_audit_log_retention_days() -> u16 {
     15
 }
 
+const fn default_diagnostic_log_retention_days() -> u16 {
+    14
+}
+
 /// Which finished Activity Queue entries are eligible for automatic interval removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -516,14 +520,16 @@ pub struct AltairSettings {
     pub enable_scoop: bool,
     pub enable_chocolatey: bool,
     pub enable_github_releases: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub enable_npm: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub enable_pipx: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub enable_uv_tool: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub enable_dotnet_tools: bool,
+    #[serde(default)]
+    pub dev_tools_initialized: bool,
     pub source_priority: Vec<PackageSourceKind>,
     pub raw_search_all_sources: bool,
     #[serde(default)]
@@ -605,6 +611,8 @@ pub struct AltairSettings {
     pub queue_auto_clear_scope: QueueAutoClearScope,
     #[serde(default = "default_audit_log_retention_days")]
     pub audit_log_retention_days: u16,
+    #[serde(default = "default_diagnostic_log_retention_days")]
+    pub diagnostic_log_retention_days: u16,
     #[serde(default)]
     pub self_update_mode: SelfUpdateMode,
     #[serde(default)]
@@ -650,10 +658,11 @@ impl Default for AltairSettings {
             enable_scoop: true,
             enable_chocolatey: false,
             enable_github_releases: true,
-            enable_npm: false,
-            enable_pipx: false,
-            enable_uv_tool: false,
-            enable_dotnet_tools: false,
+            enable_npm: true,
+            enable_pipx: true,
+            enable_uv_tool: true,
+            enable_dotnet_tools: true,
+            dev_tools_initialized: false,
             source_priority: vec![
                 PackageSourceKind::Winget,
                 PackageSourceKind::Scoop,
@@ -711,6 +720,7 @@ impl Default for AltairSettings {
             queue_auto_clear_minutes: 0,
             queue_auto_clear_scope: QueueAutoClearScope::CompletedOnly,
             audit_log_retention_days: default_audit_log_retention_days(),
+            diagnostic_log_retention_days: default_diagnostic_log_retention_days(),
             self_update_mode: SelfUpdateMode::AutoDownloadPrompt,
             skipped_self_version: None,
             window_placement: None,

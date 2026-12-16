@@ -198,7 +198,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                 .child(
                                     Button::new("sup-activity-clear")
                                         .danger()
-                                        .ghost()
+                                        .outline()
                                         .small()
                                         .icon(IconName::Trash)
                                         .label(state.t("logs-clear"))
@@ -326,7 +326,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 ),
                 (
                     "What is the difference between Queue Terminal, Activity Logs, and Diagnostic Logs?",
-                    "The Activity Queue Terminal shows live streaming CLI output for active tasks; Persistent Activity Logs (auto-pruned after 15 days by default, configurable in Settings → Logs & Queue) record historical installs, updates, and setting edits; Diagnostic Logs store runtime crash/tracing files.",
+                    "The Activity Queue Terminal shows live streaming CLI output for active tasks; Persistent Activity Logs (auto-pruned after 15 days by default, configurable in Settings → Logs & Queue) record historical installs, updates, and setting edits; Local Diagnostic Logs (auto-pruned after 14 days by default) store local debug & trace files and never leave your PC unless you attach them to a GitHub issue.",
                 ),
                 (
                     "Why did a package fail with 0x8A150114 or warn '! Host Changed'?",
@@ -346,7 +346,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 ),
                 (
                     "How do Global Developer Tools (npm, pipx, uv tool, .NET CLI) work?",
-                    "Developer CLI tool providers in Settings → Updates & Packages are opt-in and scan only global toolchains (`npm -g`, `pipx`, `uv tool`, `dotnet tool --global`). Altair never touches project-local node_modules, virtualenvs, or .config/dotnet-tools.json files. If a runtime is marked Not Installed, click Install right next to the toggle before enabling it.",
+                    "Developer CLI tool providers in Settings → Updates & Packages are automatically enabled when their runtime CLI is detected (and can be disabled anytime), scanning only global toolchains (`npm -g`, `pipx`, `uv tool`, `dotnet tool --global`). Altair never touches project-local node_modules, virtualenvs, or .config/dotnet-tools.json files. If a runtime is marked Not Installed, click Install right next to the toggle to set it up.",
                 ),
             ];
 

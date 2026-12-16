@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use crate::components::filter_chip_with_hint;
 use altair_core::{InstallScope, TargetArch};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -247,7 +247,7 @@ pub(super) fn render_install_network_section(
                             let v_clr = view.clone();
                             Button::new("set-clear-cache")
                                 .outline()
-                                .xsmall()
+                                .small()
                                 .icon(IconName::Trash)
                                 .label(state.t("settings-btn-clear-cache"))
                                 .tooltip("Delete cached app icons, screenshots, and temp download files")
@@ -289,8 +289,8 @@ pub(super) fn render_install_network_section(
                         .child(div().flex_1().child(Input::new(&app_root.proxy_url_input).cleanable(true)))
                         .child(
                             Button::new("set-apply-proxy")
-                                .outline()
-                                .xsmall()
+                                .primary()
+                                .small()
                                 .label(state.t("settings-btn-apply-proxy"))
                                 .tooltip("Route Altair HTTP downloads and API checks via this proxy")
                                 .on_click(move |_, window, cx| {
@@ -314,7 +314,7 @@ pub(super) fn render_install_network_section(
                         .child(
                             Button::new("set-sync-catalog")
                                 .outline()
-                                .xsmall()
+                                .small()
                                 .icon(IconName::RefreshCw)
                                 .label(if state.syncing_remote_catalog {
                                     state.t("settings-btn-checking")
@@ -408,8 +408,8 @@ pub(super) fn render_install_network_section(
                             .child(
                                 h_flex().justify_end().child(
                                     Button::new("set-save-hooks")
-                                        .outline()
-                                        .xsmall()
+                                        .primary()
+                                        .small()
                                         .label(state.t("settings-btn-save-hooks"))
                                         .tooltip("Persist pre/post PowerShell hooks")
                                         .on_click(move |_, window, cx| {

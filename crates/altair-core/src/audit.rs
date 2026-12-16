@@ -255,6 +255,45 @@ pub fn clear_audit_log(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Removes local rolling diagnostic log files (`altair-diag-YYYY-MM-DD.log` or `.log.*`)
+/// older than `retention_days` (`0` = manual/keep forever), returning how many files were pruned.
+pub fn prune_diagnostic_logs_by_age(logs_dir: &Path, retention_days: u16) -> usize {
+    prune_diagnostic_logs_by_age_at(logs_dir, retention_days, Utc::now().date_naive())
+}
+
+fn prune_diagnostic_logs_by_age_at(
+    logs_dir: &Path,
+    retention_days: u16,
+    today: chrono::NaiveDate,
+) -> usize {
+    if retention_days == 0 || !logs_dir.is_dir() {
+        return 0;
+    }
+    let cutoff = today - Duration::days(i64::from(retention_days));
+    let Ok(read_dir) = fs::read_dir(logs_dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if let Some(rest) = name.strip_prefix("altair-diag-")
+            && let Some(date_part) = rest.strip_suffix(".log")
+            && let Ok(file_date) = chrono::NaiveDate::parse_from_str(date_part, "%Y-%m-%d")
+            && file_date < cutoff
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Formats audit entries as human-readable lines for clipboard/file export.
 pub fn format_audit_export_text(entries: &[AuditLogEntry]) -> String {
     entries
@@ -349,6 +388,35 @@ mod tests {
         assert_eq!(retained.len(), 1);
         assert_eq!(retained[0].id, 2);
         assert_eq!(load_audit_entries(&log_path).len(), 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diagnostic_log_rotation_prunes_stale_daily_files_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "altair_diag_prune_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let stale = dir.join("altair-diag-2026-11-25.log");
+        let recent = dir.join("altair-diag-2026-12-10.log");
+        let today_file = dir.join("altair-diag-2026-12-16.log");
+        let unrelated = dir.join("audit.jsonl");
+
+        fs::write(&stale, "old").unwrap();
+        fs::write(&recent, "recent").unwrap();
+        fs::write(&today_file, "today").unwrap();
+        fs::write(&unrelated, "{}").unwrap();
+
+        assert_eq!(prune_diagnostic_logs_by_age_at(&dir, 0, today), 0);
+        assert_eq!(prune_diagnostic_logs_by_age_at(&dir, 14, today), 1);
+        assert!(!stale.exists());
+        assert!(recent.exists());
+        assert!(today_file.exists());
+        assert!(unrelated.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

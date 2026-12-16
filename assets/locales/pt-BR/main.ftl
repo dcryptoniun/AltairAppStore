@@ -291,8 +291,8 @@ browse-select-visible = Selecionar visíveis
 
 ## Fontes de pacotes, Ferramentas Dev e GitHub PAT
 settings-sources-section = Fontes de pacotes ativas e autenticação GitHub
-settings-sources-subtitle = Ative ou desative fontes de desktop e ferramentas globais opcionais, e acompanhe a saúde das varreduras.
-settings-dev-tools-heading = Provedores globais de ferramentas de dev (Opcional)
+settings-sources-subtitle = Ative ou desative fontes de desktop e ferramentas globais, e acompanhe a saúde das varreduras.
+settings-dev-tools-heading = Provedores globais de ferramentas de dev
 settings-dev-tools-scope-note = Apenas escopo global — o Altair nunca lê nem altera virtualenvs locais, node_modules ou .config/dotnet-tools.json. Sem UAC de administrador por padrão.
-settings-github-pat-heading = Autenticação na API do GitHub (PAT opcional)
-settings-github-pat-info = Verificações sem token compartilham 60 requisições/h por IP. Adicionar um PAT somente leitura para repositórios públicos (criptografado no Gerenciador de Credenciais do Windows) amplia para 5.000/h.
+settings-github-pat-heading = Autenticação na API do GitHub (Opcional, recomendado)
+settings-github-pat-info = Verificações sem token compartilham 60 requisições/h por IP. Adicionar um PAT somente leitura para repositórios públicos (opcional e altamente recomendado — criptografado no Gerenciador de Credenciais do Windows) amplia para 5.000/h.

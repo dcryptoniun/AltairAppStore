@@ -13,7 +13,7 @@ pub mod theme;
 pub use audit::{
     AuditCategory, AuditLevel, AuditLogEntry, MAX_AUDIT_ENTRIES, append_audit_entry,
     atomic_replace_file, clear_audit_log, compact_audit_log_if_needed, format_audit_export_text,
-    load_audit_entries, prune_audit_log_by_age,
+    load_audit_entries, prune_audit_log_by_age, prune_diagnostic_logs_by_age,
 };
 pub use bundle::{
     AltairBundle, BundleAppEntry, BundleMeta, delete_custom_pack, load_custom_packs,

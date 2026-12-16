@@ -4,6 +4,7 @@ pub mod choco;
 pub mod cleanup;
 pub mod cli_path;
 pub mod deps;
+pub mod duplicates;
 pub mod elevated;
 pub mod export;
 pub mod github;
@@ -39,6 +40,7 @@ pub use deps::{
     PackageManagerKind, PackageManagerStatus, check_package_manager_dependencies,
     install_or_update_package_manager, parse_pm_version_output,
 };
+pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{
     ElevatedBatchEvent, ElevatedCommandSpec, ElevatedStartupOp, ElevatedStartupSpec,
     run_elevated_batch, run_elevated_executable, run_elevated_startup_ops,
@@ -314,6 +316,41 @@ pub fn merge_installed_inventory(
 
     let mut merged: Vec<InstalledApp> = Vec::new();
     let mut seen_norm_names = HashSet::new();
+    let mut merged_by_norm: HashMap<String, Vec<usize>> = HashMap::new();
+
+    fn record_merged_entry(
+        merged: &mut Vec<InstalledApp>,
+        merged_by_norm: &mut HashMap<String, Vec<usize>>,
+        app: InstalledApp,
+    ) {
+        let idx = merged.len();
+        let norm = normalize_app_name(&app.name);
+        let base = strip_trailing_version_norm(&app.name);
+        merged.push(app);
+        merged_by_norm.entry(norm).or_default().push(idx);
+        if base.len() >= 4 {
+            merged_by_norm.entry(base).or_default().push(idx);
+        }
+    }
+
+    fn matches_physical_install(existing: &InstalledApp, reg: &InstalledApp) -> bool {
+        let ex_loc =
+            duplicates::normalize_install_location_cmp(existing.install_location.as_deref());
+        let reg_loc = duplicates::normalize_install_location_cmp(reg.install_location.as_deref());
+        // Different non-empty folders on disk are distinct installations.
+        if let (Some(a), Some(b)) = (&ex_loc, &reg_loc)
+            && a != b
+        {
+            return false;
+        }
+        // Different explicit scopes (User vs Machine) are distinct installations.
+        if let (Some(a), Some(b)) = (existing.install_scope, reg.install_scope)
+            && a != b
+        {
+            return false;
+        }
+        true
+    }
 
     for mut app in managed_installed.into_iter().chain(winget_arp_installed) {
         if altair_core::is_placeholder_version(&app.installed_version) {
@@ -458,12 +495,24 @@ pub fn merge_installed_inventory(
         if is_altair_app_record(&app) {
             app.is_self_updating = true;
         }
-        merged.push(app);
+        record_merged_entry(&mut merged, &mut merged_by_norm, app);
     }
 
     for mut reg in registry_installed {
         let norm = normalize_app_name(&reg.name);
-        if !seen_norm_names.insert(norm.clone()) {
+        let base = strip_trailing_version_norm(&reg.name);
+        let same_physical_copy = merged_by_norm
+            .get(&norm)
+            .or_else(|| {
+                (base.len() >= 4)
+                    .then(|| merged_by_norm.get(&base))
+                    .flatten()
+            })
+            .is_some_and(|idxs| {
+                idxs.iter()
+                    .any(|&idx| matches_physical_install(&merged[idx], &reg))
+            });
+        if same_physical_copy {
             continue;
         }
         // Adopt unmanaged registry entry if it matches a curated catalog app name
@@ -487,7 +536,7 @@ pub fn merge_installed_inventory(
                 reg.publisher = "Mayank Meena (@dcryptoniun)".to_string();
             }
         }
-        merged.push(reg);
+        record_merged_entry(&mut merged, &mut merged_by_norm, reg);
     }
 
     merged.sort_by_key(|a| a.name.to_ascii_lowercase());

@@ -484,16 +484,80 @@ fn parse_open_uri_target() -> Option<notifications::NotificationTarget> {
     None
 }
 
+struct DailyDiagnosticWriter {
+    logs_dir: Option<std::path::PathBuf>,
+    file_state: std::sync::Arc<std::sync::Mutex<(String, Option<std::fs::File>)>>,
+}
+
+struct DiagnosticLineWriter {
+    logs_dir: Option<std::path::PathBuf>,
+    file_state: std::sync::Arc<std::sync::Mutex<(String, Option<std::fs::File>)>>,
+}
+
+impl std::io::Write for DiagnosticLineWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stderr().write_all(buf);
+        if let Some(dir) = &self.logs_dir
+            && let Ok(mut guard) = self.file_state.lock()
+        {
+            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            if guard.0 != today || guard.1.is_none() {
+                let _ = std::fs::create_dir_all(dir);
+                let path = dir.join(format!("altair-diag-{today}.log"));
+                guard.1 = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .ok();
+                guard.0 = today;
+            }
+            if let Some(file) = guard.1.as_mut() {
+                let _ = file.write_all(buf);
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let _ = std::io::stderr().flush();
+        if let Ok(mut guard) = self.file_state.lock()
+            && let Some(file) = guard.1.as_mut()
+        {
+            let _ = file.flush();
+        }
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for DailyDiagnosticWriter {
+    type Writer = DiagnosticLineWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        DiagnosticLineWriter {
+            logs_dir: self.logs_dir.clone(),
+            file_state: self.file_state.clone(),
+        }
+    }
+}
+
 fn main() {
     if let Some(exit_code) = cli::run_cli_with_args(std::env::args(), true) {
         std::process::exit(exit_code);
     }
+
+    let resolved_paths = AppPaths::resolve().ok();
+    let diag_writer = DailyDiagnosticWriter {
+        logs_dir: resolved_paths.as_ref().map(AppPaths::logs_dir),
+        file_state: std::sync::Arc::new(std::sync::Mutex::new((String::new(), None))),
+    };
 
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "altair=info".into()),
         )
+        .with_ansi(false)
+        .with_writer(diag_writer)
         .init();
 
     let background_check = std::env::args().any(|a| a.eq_ignore_ascii_case("--background-check"));
@@ -531,7 +595,6 @@ fn main() {
         let _ = std::env::set_current_dir(exe_dir);
     }
 
-    let resolved_paths = AppPaths::resolve().ok();
     if let Some(paths) = &resolved_paths {
         altair_pm::cleanup_self_update_leftovers(&paths.self_update_dir());
         let toast_icon = if altair_core::is_debug_build() {
@@ -545,6 +608,14 @@ fn main() {
     let loaded_settings = resolved_paths
         .as_ref()
         .and_then(|p| AltairSettings::load(&p.config_path()).ok());
+    if let (Some(paths), Some(settings)) = (&resolved_paths, &loaded_settings) {
+        let _ = altair_core::prune_diagnostic_logs_by_age(
+            &paths.logs_dir(),
+            settings.diagnostic_log_retention_days,
+        );
+    } else if let Some(paths) = &resolved_paths {
+        let _ = altair_core::prune_diagnostic_logs_by_age(&paths.logs_dir(), 14);
+    }
 
     if background_check {
         if let (Some(paths), Some(settings)) = (&resolved_paths, &loaded_settings) {

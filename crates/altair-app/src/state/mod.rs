@@ -173,6 +173,9 @@ impl AltairState {
             last_auto_check_at: None,
             library_filter: LibraryFilter::All,
             library_show_all: false,
+            duplicate_groups: Vec::new(),
+            duplicate_preserve_appdata: true,
+            dismissed_duplicate_groups: HashSet::new(),
             selected_library_ids: HashSet::new(),
             selected_catalog_slugs: HashSet::new(),
             selected_update_ids: HashSet::new(),
@@ -1180,7 +1183,18 @@ impl AltairState {
                 .iter()
                 .any(|p| aliases.iter().any(|a| a.eq_ignore_ascii_case(p)));
         }
+        self.refresh_duplicate_groups();
         self.refresh_discover_cache();
+    }
+
+    /// Recomputes detected duplicate app installations excluding user-dismissed groups.
+    pub fn refresh_duplicate_groups(&mut self) {
+        let mut groups = altair_pm::find_duplicate_app_groups(
+            &self.installed,
+            self.settings.prefer_portable_scoop,
+        );
+        groups.retain(|g| !self.dismissed_duplicate_groups.contains(&g.group_key));
+        self.duplicate_groups = groups;
     }
 
     /// Checks whether an installed application appears to have an active running process.
