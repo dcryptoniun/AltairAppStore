@@ -73,19 +73,50 @@ fn extract_channel_tag(app: &InstalledApp) -> Option<&'static str> {
     None
 }
 
-fn is_intentional_side_by_side_runtime(app: &InstalledApp) -> bool {
+fn is_protected_system_or_runtime(app: &InstalledApp) -> bool {
     let name = app.name.to_ascii_lowercase();
+    let publisher = app.publisher.to_ascii_lowercase();
     let raw_id = app.id.to_ascii_lowercase();
     let id = raw_id.strip_prefix("msix\\").unwrap_or(&raw_id);
-    let is_msix_microsoft = raw_id.starts_with("msix\\microsoft.")
-        && (id.contains("framework")
-            || id.contains("runtime")
-            || id.contains("extension")
-            || id.contains("languagepack")
-            || id.contains("services.store"));
+    let is_msix = raw_id.starts_with("msix\\");
 
-    is_msix_microsoft
-        || name.contains("visual c++")
+    // 1. Built-in Windows OS MSIX packages & Microsoft Store frameworks/codecs/extensions
+    if is_msix
+        && (id.starts_with("windows.")
+            || (id.starts_with("microsoft.")
+                && (id.contains("framework")
+                    || id.contains("runtime")
+                    || id.contains("extension")
+                    || id.contains("languagepack")
+                    || id.contains("compatibility")
+                    || id.contains("services.store")
+                    || id.contains("advertising")
+                    || id.starts_with("microsoft.desktopappinstaller")
+                    || id.starts_with("microsoft.windowsstore")
+                    || id.starts_with("microsoft.storepurchaseapp")
+                    || id.starts_with("microsoft.gamingservices")
+                    || id.starts_with("microsoft.xbox"))))
+    {
+        return true;
+    }
+
+    // 2. Microsoft & Windows framework package IDs (WinGet IDs or MSIX IDs)
+    if id.starts_with("microsoft.dotnet.")
+        || id.starts_with("microsoft.vcredist")
+        || id.contains("microsoft.windowsappruntime")
+        || id.contains("microsoft.ui.xaml")
+        || id.contains("microsoft.vclibs")
+        || id.contains("microsoft.net.native")
+        || id.contains("microsoft.winjs")
+        || id.contains("microsoft.win32webviewhost")
+        || id.contains("microsoft.edgewebview2")
+        || id.contains("microsoft.directx")
+    {
+        return true;
+    }
+
+    // 3. Side-by-side runtimes, SDKs, redistributables, web/graphics runtimes, & OS updates
+    if name.contains("visual c++")
         || name.contains("vc++")
         || name.contains("redistributable")
         || name.contains(".net native")
@@ -95,21 +126,32 @@ fn is_intentional_side_by_side_runtime(app: &InstalledApp) -> bool {
                 || name.contains("runtime")
                 || name.contains("targeting pack")
                 || name.contains("hosting bundle")))
-        || id.starts_with("microsoft.dotnet.")
-        || id.starts_with("microsoft.vcredist")
-        || id.contains("microsoft.windowsappruntime")
         || name.contains("windowsappruntime")
         || name.contains("windows app runtime")
-        || id.contains("microsoft.ui.xaml")
-        || id.contains("microsoft.vclibs")
-        || id.contains("microsoft.net.native")
-        || id.contains("microsoft.win32webviewhost")
-        || id.contains("microsoft.directx")
+        || name.contains("webview2")
         || name.contains("windows software development kit")
         || name.contains("windows sdk")
         || name.contains("windows driver kit")
-        || name.contains("nvidia cuda")
+        || name.contains("windows assessment and deployment kit")
+        || name.contains("windows adk")
+        || name.contains("msxml")
+        || name.contains("sql server compact")
+        || name.contains("sql server native client")
+        || name.contains("odbc driver")
+        || name.contains("ole db driver")
+        || name.contains("access database engine")
+        || name.contains("opencl")
+        || name.contains("opengl")
         || name.contains("vulkan runtime")
+        || name.contains("nvidia cuda")
+        || name.contains("nvidia physx")
+        || name.contains("directx")
+        || name.contains("language pack")
+        || name.contains("proofing tools")
+        || name.starts_with("security update for")
+        || name.starts_with("update for microsoft")
+        || name.starts_with("update for windows")
+        || name.starts_with("hotfix for")
         || name.starts_with("python 3.")
         || name.starts_with("python 2.")
         || name.contains("openjdk")
@@ -118,6 +160,26 @@ fn is_intentional_side_by_side_runtime(app: &InstalledApp) -> bool {
         || name.contains("graalvm")
         || name.contains("java se development kit")
         || name.contains("java(tm) se")
+    {
+        return true;
+    }
+
+    // 4. Hardware vendor drivers/chipsets (publisher-gated to avoid hiding regular apps)
+    let hardware_vendor = publisher.contains("microsoft")
+        || publisher.contains("intel")
+        || publisher.contains("amd")
+        || publisher.contains("advanced micro devices")
+        || publisher.contains("nvidia")
+        || publisher.contains("realtek")
+        || publisher.contains("qualcomm");
+    hardware_vendor
+        && (name.contains("chipset")
+            || name.contains("graphics driver")
+            || name.contains("display driver")
+            || name.contains("audio driver")
+            || name.contains("network adapter")
+            || name.contains("wireless")
+            || name.contains("bluetooth driver"))
 }
 
 /// Ensures at least two copies have distinct uninstall targets so `winget uninstall --id X`
@@ -334,7 +396,7 @@ pub fn find_duplicate_app_groups(
     let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
 
     for (idx, app) in installed.iter().enumerate() {
-        if app.source.is_dev_tool() || is_intentional_side_by_side_runtime(app) {
+        if app.source.is_dev_tool() || is_protected_system_or_runtime(app) {
             continue;
         }
         let channel = extract_channel_tag(app);
@@ -659,6 +721,60 @@ mod tests {
                 "1.7.27413.0",
                 PackageSourceKind::Unknown,
                 None,
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft Edge WebView2 Runtime",
+                "Microsoft.EdgeWebView2Runtime",
+                "131.0.2903.86",
+                PackageSourceKind::Winget,
+                Some(InstallScope::Machine),
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft Edge WebView2 Runtime",
+                "ARP\\User\\X64\\Microsoft EdgeWebView",
+                "131.0.2903.99",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::User),
+                None,
+                None,
+            ),
+            make_app(
+                "MSXML 4.0 SP2 Parser and SDK",
+                "{716E0306-8318-4364-8B8F-0CC4E9376BAC}",
+                "4.20.9818.0",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::Machine),
+                None,
+                None,
+            ),
+            make_app(
+                "MSXML 4.0 SP3 Parser",
+                "{1964C53E-9C15-4D4B-BA94-E92F5019D6A9}",
+                "4.30.2107.0",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::Machine),
+                None,
+                None,
+            ),
+            make_app(
+                "ODBC Driver 17 for SQL Server",
+                "Microsoft.ODBCDriver17",
+                "17.10.6.1",
+                PackageSourceKind::Winget,
+                Some(InstallScope::Machine),
+                None,
+                None,
+            ),
+            make_app(
+                "ODBC Driver 17 for SQL Server",
+                "{ODBC-17-X86}",
+                "17.10.6.1",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::User),
                 None,
                 None,
             ),
