@@ -484,13 +484,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             },
                                         ))
                                         .children(state.scan_report.providers.iter().filter(|e| {
-                                            let is_dev = matches!(
-                                                e.source,
-                                                PackageSourceKind::Npm
-                                                    | PackageSourceKind::Pipx
-                                                    | PackageSourceKind::UvTool
-                                                    | PackageSourceKind::DotNet
-                                            );
+                                            let is_dev = e.source.is_dev_tool();
                                             if e.inventory_state == ProviderHealthState::Disabled
                                                 && e.update_count == 0
                                             {

@@ -169,6 +169,7 @@ impl AltairState {
             startup_show_hidden: false,
             loading_startup_apps: false,
             confirm_delete_startup: None,
+            confirm_delete_startup_batch: None,
             auto_update_startup_done: false,
             last_auto_check_at: None,
             library_filter: LibraryFilter::All,
@@ -228,6 +229,8 @@ impl AltairState {
             about_changelog_expanded: false,
             about_libraries_expanded: false,
             syncing_remote_catalog: false,
+            backing_up_now: false,
+            uploading_backup_gist: false,
             synthesized_detail_apps: HashMap::new(),
             screen_anim_gen: 1,
             os_reduced_motion: altair_pm::os_animations_disabled(),
@@ -349,7 +352,10 @@ impl AltairState {
     pub fn refresh_browse_results(&mut self) {
         let trimmed = self.search_text.trim();
         let has_query = !trimmed.is_empty();
-        if self.browse_source.is_some_and(|s| s.is_dev_tool()) {
+        if self
+            .browse_source
+            .is_some_and(|s| s.is_dev_tool() || s == PackageSourceKind::MsStore)
+        {
             self.browse_results = self
                 .live_dev_tool_results
                 .iter()

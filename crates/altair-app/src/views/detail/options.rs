@@ -645,10 +645,10 @@ pub(super) fn render_detail_options_panel(
                             PackageSourceKind::Chocolatey => {
                                 "Chocolatey chooses its installer directory natively. Custom Flags are forwarded via --install-arguments."
                             }
-                            PackageSourceKind::Npm
-                            | PackageSourceKind::Pipx
-                            | PackageSourceKind::UvTool
-                            | PackageSourceKind::DotNet => {
+                            PackageSourceKind::MsStore => {
+                                "Microsoft Store installs per-user MSIX packages cleanly via WinGet (`--source msstore`). Custom locations and extra installer flags do not apply."
+                            }
+                            _ if effective_source.is_dev_tool() => {
                                 "This developer CLI runtime manages tool isolation and binary shims automatically. No desktop installer scope, shortcuts, or custom flags apply."
                             }
                             _ => {

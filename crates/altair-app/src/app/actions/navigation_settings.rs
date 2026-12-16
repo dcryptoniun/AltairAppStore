@@ -526,6 +526,7 @@ impl AltairApp {
         self.state.settings.set_source_enabled(source, enabled);
         if source.is_dev_tool() {
             self.state.settings.dev_tools_initialized = true;
+            self.state.settings.dev_tools_v2_initialized = true;
         }
         let source_name = source.display_name();
         let audit_label = format!("Source: {source_name}");

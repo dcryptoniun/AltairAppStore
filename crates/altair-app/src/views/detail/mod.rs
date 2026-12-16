@@ -651,16 +651,10 @@ pub fn render_app_detail(
                                             })
                                             .when(
                                                 installed.is_none()
-                                                    && !matches!(
-                                                        active_source,
-                                                        Some(
-                                                            PackageSourceKind::Scoop
-                                                                | PackageSourceKind::Npm
-                                                                | PackageSourceKind::Pipx
-                                                                | PackageSourceKind::UvTool
-                                                                | PackageSourceKind::DotNet
-                                                        )
-                                                    ),
+                                                    && !active_source.is_some_and(|src| {
+                                                        src == PackageSourceKind::Scoop
+                                                            || src.is_dev_tool()
+                                                    }),
                                                 |this| {
                                                     this.child(
                                                         Button::new("detail-interactive")

@@ -39,12 +39,18 @@ impl AltairApp {
             let checked_hms = Local::now().format("%H:%M:%S").to_string();
             let sources_to_scan = [
                 PackageSourceKind::Winget,
+                PackageSourceKind::MsStore,
                 PackageSourceKind::Scoop,
                 PackageSourceKind::Chocolatey,
                 PackageSourceKind::Npm,
                 PackageSourceKind::Pipx,
                 PackageSourceKind::UvTool,
                 PackageSourceKind::DotNet,
+                PackageSourceKind::Cargo,
+                PackageSourceKind::PowerShellGallery,
+                PackageSourceKind::Bun,
+                PackageSourceKind::Pip,
+                PackageSourceKind::Vcpkg,
             ];
             let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
             let mut handles = Vec::with_capacity(sources_to_scan.len());
@@ -198,6 +204,7 @@ impl AltairApp {
                         app.state.auto_update_startup_done = true;
                         app.maybe_apply_auto_update_policy(cx);
                     }
+                    app.maybe_run_scheduled_backup(cx);
                     if let Some(pending_manual) = app.state.pending_inventory_refresh.take() {
                         app.refresh_installed_inventory_with_options(pending_manual, false, cx);
                     }
@@ -584,8 +591,9 @@ async fn scan_single_provider_partition(
     checked_hms: &str,
 ) -> altair_pm::ProviderScanPartition {
     use altair_pm::{
-        DotNetToolProvider, NpmProvider, PipxProvider, ProviderDiagnosticEntry,
-        ProviderHealthState, ProviderScanPartition, UvToolProvider,
+        BunProvider, CargoProvider, DotNetToolProvider, MsStoreProvider, NpmProvider, PipProvider,
+        PipxProvider, PowerShellGalleryProvider, ProviderDiagnosticEntry, ProviderHealthState,
+        ProviderScanPartition, UvToolProvider, VcpkgProvider,
     };
 
     if !enabled {
@@ -609,6 +617,9 @@ async fn scan_single_provider_partition(
     match source {
         PackageSourceKind::Winget => {
             scan_with_provider(&WingetProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::MsStore => {
+            scan_with_provider(&MsStoreProvider::new(), source, online, true, checked_hms).await
         }
         PackageSourceKind::Scoop => {
             let p = ScoopProvider::new();
@@ -638,6 +649,28 @@ async fn scan_single_provider_partition(
                 checked_hms,
             )
             .await
+        }
+        PackageSourceKind::Cargo => {
+            scan_with_provider(&CargoProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::PowerShellGallery => {
+            scan_with_provider(
+                &PowerShellGalleryProvider::new(),
+                source,
+                online,
+                true,
+                checked_hms,
+            )
+            .await
+        }
+        PackageSourceKind::Bun => {
+            scan_with_provider(&BunProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::Pip => {
+            scan_with_provider(&PipProvider::new(), source, online, true, checked_hms).await
+        }
+        PackageSourceKind::Vcpkg => {
+            scan_with_provider(&VcpkgProvider::new(), source, online, false, checked_hms).await
         }
         _ => ProviderScanPartition {
             source,

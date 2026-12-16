@@ -83,6 +83,12 @@ pub fn render_startup_section(
     let v_dir = view.clone();
     let enabled_total = state.startup_apps.iter().filter(|e| e.enabled).count();
     let hidden_count = state.startup_apps.iter().filter(|e| e.is_hidden).count();
+    let missing_removable_count = state
+        .startup_apps
+        .iter()
+        .filter(|e| (state.startup_show_hidden || !e.is_hidden) && e.is_removable_missing())
+        .count();
+    let v_clean_missing = view.clone();
 
     let header = v_flex()
         .gap_3()
@@ -159,7 +165,25 @@ pub fn render_startup_section(
                                 .on_click(move |_, _, cx| {
                                     v_refresh.update(cx, |app, cx| app.refresh_startup_apps(cx));
                                 }),
-                        ),
+                        )
+                        .when(missing_removable_count > 0, |row| {
+                            row.child(
+                                Button::new("startup-clean-missing")
+                                    .danger()
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Trash)
+                                    .label(format!(
+                                        "Clean Missing Targets ({missing_removable_count})"
+                                    ))
+                                    .tooltip("Safely review and remove orphaned startup registrations whose target executable no longer exists on disk")
+                                    .on_click(move |_, _, cx| {
+                                        v_clean_missing.update(cx, |app, cx| {
+                                            app.request_cleanup_missing_startup(cx);
+                                        });
+                                    }),
+                            )
+                        }),
                 ),
         )
         .child(
@@ -172,14 +196,23 @@ pub fn render_startup_section(
                         ("Enabled", StartupFilter::Enabled, "Entries currently allowed at sign-in"),
                         ("Disabled", StartupFilter::Disabled, "Entries disabled via StartupApproved / Task Scheduler"),
                         ("Admin Scope", StartupFilter::Admin, "All-users HKLM, Common Folder, or Machine Tasks (auto-elevates via UAC)"),
-                        ("Missing Target", StartupFilter::Missing, "Orphan entries whose target executable no longer exists on disk"),
                     ]
                     .into_iter()
+                    .map(|(lbl, filt, hint)| (lbl.to_string(), filt, hint))
+                    .chain(std::iter::once((
+                        if missing_removable_count > 0 {
+                            format!("Missing Target ({missing_removable_count})")
+                        } else {
+                            "Missing Target".to_string()
+                        },
+                        StartupFilter::Missing,
+                        "Orphan entries whose target executable no longer exists on disk",
+                    )))
                     .map(|(lbl, filt, hint)| {
                         let v = view.clone();
                         filter_chip_with_hint(
-                            &format!("st-filt-{lbl}"),
-                            lbl,
+                            &format!("st-filt-{filt:?}"),
+                            &lbl,
                             state.startup_filter == filt,
                             None,
                             Some(hint),
@@ -285,8 +318,14 @@ pub fn render_startup_section(
         )
         .when(!state.selected_startup_ids.is_empty(), |this| {
             let count = state.selected_startup_ids.len();
+            let removable_sel_count = state
+                .startup_apps
+                .iter()
+                .filter(|e| state.selected_startup_ids.contains(&e.id) && e.can_delete())
+                .count();
             let v_en = view.clone();
             let v_dis = view.clone();
+            let v_del_sel = view.clone();
             let v_clr = view.clone();
             this.child(
                 h_flex()
@@ -307,7 +346,7 @@ pub fn render_startup_section(
                     .child(
                         Button::new("st-sel-enable")
                             .primary()
-                            .xsmall()
+                            .small()
                             .label("Enable Selected")
                             .on_click(move |_, _, cx| {
                                 v_en.update(cx, |app, cx| {
@@ -318,7 +357,7 @@ pub fn render_startup_section(
                     .child(
                         Button::new("st-sel-disable")
                             .outline()
-                            .xsmall()
+                            .small()
                             .label("Disable Selected")
                             .on_click(move |_, _, cx| {
                                 v_dis.update(cx, |app, cx| {
@@ -326,10 +365,26 @@ pub fn render_startup_section(
                                 });
                             }),
                     )
+                    .when(removable_sel_count > 0, |row| {
+                        row.child(
+                            Button::new("st-sel-delete")
+                                .danger()
+                                .outline()
+                                .small()
+                                .icon(IconName::Trash)
+                                .label(format!("Delete Selected ({removable_sel_count})"))
+                                .tooltip("Safely remove selected non-protected startup registrations (moves shortcuts to Recycle Bin)")
+                                .on_click(move |_, _, cx| {
+                                    v_del_sel.update(cx, |app, cx| {
+                                        app.request_delete_selected_startup(cx);
+                                    });
+                                }),
+                        )
+                    })
                     .child(
                         Button::new("st-sel-clr")
-                            .ghost()
-                            .xsmall()
+                            .outline()
+                            .small()
                             .label("Clear")
                             .on_click(move |_, _, cx| {
                                 v_clr.update(cx, |app, cx| {

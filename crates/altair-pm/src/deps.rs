@@ -27,10 +27,14 @@ pub enum PackageManagerKind {
     Pipx,
     Uv,
     DotNet,
+    Cargo,
+    Bun,
+    Pip,
+    Vcpkg,
 }
 
 impl PackageManagerKind {
-    pub const fn all() -> [Self; 10] {
+    pub const fn all() -> [Self; 14] {
         [
             Self::Winget,
             Self::PowerShell7,
@@ -42,6 +46,10 @@ impl PackageManagerKind {
             Self::Pipx,
             Self::Uv,
             Self::DotNet,
+            Self::Cargo,
+            Self::Bun,
+            Self::Pip,
+            Self::Vcpkg,
         ]
     }
 
@@ -57,6 +65,10 @@ impl PackageManagerKind {
             Self::Pipx => "pipx (Python CLI)",
             Self::Uv => "uv (Python Tooling)",
             Self::DotNet => ".NET SDK / CLI",
+            Self::Cargo => "Rust & Cargo",
+            Self::Bun => "Bun Runtime",
+            Self::Pip => "Python pip (Global)",
+            Self::Vcpkg => "vcpkg (C/C++ Classic)",
         }
     }
 
@@ -72,6 +84,10 @@ impl PackageManagerKind {
             Self::Pipx => "pipx",
             Self::Uv => "uv",
             Self::DotNet => ".NET CLI",
+            Self::Cargo => "Cargo",
+            Self::Bun => "Bun",
+            Self::Pip => "pip",
+            Self::Vcpkg => "vcpkg",
         }
     }
 
@@ -84,7 +100,17 @@ impl PackageManagerKind {
     }
 
     pub const fn is_dev_runtime(self) -> bool {
-        matches!(self, Self::Node | Self::Pipx | Self::Uv | Self::DotNet)
+        matches!(
+            self,
+            Self::Node
+                | Self::Pipx
+                | Self::Uv
+                | Self::DotNet
+                | Self::Cargo
+                | Self::Bun
+                | Self::Pip
+                | Self::Vcpkg
+        )
     }
 
     pub const fn tool_id(self) -> Option<ToolId> {
@@ -99,6 +125,10 @@ impl PackageManagerKind {
             Self::Pipx => Some(ToolId::Pipx),
             Self::Uv => Some(ToolId::Uv),
             Self::DotNet => Some(ToolId::DotNet),
+            Self::Cargo => Some(ToolId::Cargo),
+            Self::Bun => Some(ToolId::Bun),
+            Self::Pip => Some(ToolId::Pip),
+            Self::Vcpkg => Some(ToolId::Vcpkg),
         }
     }
 
@@ -108,7 +138,7 @@ impl PackageManagerKind {
                 "Primary Windows package manager required for Altair's store installs & updates."
             }
             Self::PowerShell7 => {
-                "Modern cross-platform PowerShell 7.x used preferentially for faster elevated batches and UTF-8 hooks (falls back to built-in 5.1)."
+                "Modern cross-platform PowerShell 7.x used preferentially for faster elevated batches, UTF-8 hooks, and PowerShell Gallery."
             }
             Self::WindowsPowerShell => {
                 "Built-in Windows PowerShell 5.x runtime used automatically as a fallback whenever PowerShell 7 is not installed."
@@ -117,7 +147,7 @@ impl PackageManagerKind {
             Self::Chocolatey => {
                 "Enterprise / PowerShell system package manager (requires UAC admin)."
             }
-            Self::Git => "Required by Scoop buckets to sync manifests cleanly.",
+            Self::Git => "Required by Scoop buckets and vcpkg ports cleanly.",
             Self::Node => {
                 "Prerequisite runtime for managing global npm CLI tools (project node_modules are never scanned)."
             }
@@ -127,6 +157,16 @@ impl PackageManagerKind {
             Self::Uv => "Fast Rust-based Python package & global `uv tool` manager.",
             Self::DotNet => {
                 "Required runtime for managing `.NET` global CLI tools (`dotnet tool list --global`)."
+            }
+            Self::Cargo => {
+                "Rust package manager & crates.io binary runner (`~/.cargo/.crates2.json`)."
+            }
+            Self::Bun => "Ultra-fast JS/TS runtime supporting global CLI packages (`bun add -g`).",
+            Self::Pip => {
+                "Advanced opt-in Python `pip` CLI; prefer `pipx`/`uv tool` for CLI apps to avoid PEP 668 dependency conflicts."
+            }
+            Self::Vcpkg => {
+                "Microsoft C/C++ classic library port manager (requires `VCPKG_ROOT` or custom `vcpkg.exe` path)."
             }
         }
     }
@@ -202,7 +242,11 @@ pub fn parse_pm_version_output(kind: PackageManagerKind, raw: &str) -> Option<St
             | PackageManagerKind::Node
             | PackageManagerKind::Pipx
             | PackageManagerKind::Uv
-            | PackageManagerKind::DotNet => {
+            | PackageManagerKind::DotNet
+            | PackageManagerKind::Cargo
+            | PackageManagerKind::Bun
+            | PackageManagerKind::Pip
+            | PackageManagerKind::Vcpkg => {
                 for tok in clean.split_whitespace().rev() {
                     let trimmed = tok.trim_start_matches(['v', 'V']);
                     if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
@@ -576,13 +620,120 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
         }
     };
 
-    let ((mut w, mut pw, mut winps, mut s, mut c, mut g), (mut nd, mut px, mut uv, mut dn)) = tokio::join!(
+    let cargo_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Cargo, "cargo", &["--version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::Cargo, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::Cargo,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (enables global Rust Cargo crates & crates.io updates)."
+                    .to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::Cargo,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — click Install to set up Rustup & Cargo.".to_string(),
+            }
+        }
+    };
+
+    let bun_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Bun, "bun", &["--version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::Bun, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::Bun,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (enables global `bun add -g` CLI tools).".to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::Bun,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — click Install to set up Bun.".to_string(),
+            }
+        }
+    };
+
+    let pip_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Pip, "pip", &["--version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::Pip, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::Pip,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (Advanced opt-in global Python pip; prefer pipx/uv for CLI isolation).".to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::Pip,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — requires Python + pip.".to_string(),
+            }
+        }
+    };
+
+    let vcpkg_fut = async {
+        if let Some((out, path)) =
+            probe_tool_candidates(ToolId::Vcpkg, "vcpkg", &["version"], &custom, &env).await
+        {
+            let version = parse_pm_version_output(PackageManagerKind::Vcpkg, &out);
+            PackageManagerStatus {
+                kind: PackageManagerKind::Vcpkg,
+                installed: true,
+                version,
+                available_version: None,
+                exe_path: path,
+                note: "Installed (classic C/C++ library ports; set VCPKG_ROOT or custom path)."
+                    .to_string(),
+            }
+        } else {
+            PackageManagerStatus {
+                kind: PackageManagerKind::Vcpkg,
+                installed: false,
+                version: None,
+                available_version: None,
+                exe_path: None,
+                note: "Optional — install vcpkg or Browse to vcpkg.exe.".to_string(),
+            }
+        }
+    };
+
+    let (
+        (mut w, mut pw, mut winps, mut s, mut c, mut g),
+        (mut nd, mut px, mut uv, mut dn),
+        (mut cg, mut bn, mut pp, mut vc),
+    ) = tokio::join!(
         async {
             tokio::join!(
                 winget_fut, pwsh_fut, winps_fut, scoop_fut, choco_fut, git_fut
             )
         },
-        async { tokio::join!(node_fut, pipx_fut, uv_fut, dotnet_fut) }
+        async { tokio::join!(node_fut, pipx_fut, uv_fut, dotnet_fut) },
+        async { tokio::join!(cargo_fut, bun_fut, pip_fut, vcpkg_fut) }
     );
     if winps.installed {
         winps.note = if pw.installed {
@@ -594,9 +745,10 @@ pub async fn check_package_manager_dependencies() -> Vec<PackageManagerStatus> {
     }
     populate_dependency_updates(&mut [
         &mut w, &mut pw, &mut winps, &mut s, &mut c, &mut g, &mut nd, &mut px, &mut uv, &mut dn,
+        &mut cg, &mut bn, &mut pp, &mut vc,
     ])
     .await;
-    vec![w, pw, winps, s, c, g, nd, px, uv, dn]
+    vec![w, pw, winps, s, c, g, nd, px, uv, dn, cg, bn, pp, vc]
 }
 
 fn parse_tool_version_key(raw: &str) -> Option<(Vec<u64>, u64)> {
@@ -756,7 +908,11 @@ async fn populate_dependency_updates(statuses: &mut [&mut PackageManagerStatus])
             PackageManagerKind::Node
             | PackageManagerKind::Pipx
             | PackageManagerKind::Uv
-            | PackageManagerKind::DotNet => None,
+            | PackageManagerKind::DotNet
+            | PackageManagerKind::Cargo
+            | PackageManagerKind::Bun
+            | PackageManagerKind::Pip
+            | PackageManagerKind::Vcpkg => None,
         };
 
         if let Some(avail) = candidate {
@@ -1101,6 +1257,59 @@ pub async fn install_or_update_package_manager(
             }
             Err(anyhow!(
                 "Could not install pipx automatically (tried Scoop, Python pip, and uv). Install Python or Scoop first."
+            ))
+        }
+        PackageManagerKind::Cargo => {
+            let verb = if is_update { "upgrade" } else { "install" };
+            if run_winget_quiet(verb, "Rustlang.Rustup").await.is_ok() {
+                return Ok(format!(
+                    "{} Rustup & Cargo via WinGet.",
+                    if is_update { "Updated" } else { "Installed" }
+                ));
+            }
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_scoop_quiet(&[scoop_verb, "rustup"]).await?;
+            Ok(format!(
+                "{} Rustup & Cargo via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
+            ))
+        }
+        PackageManagerKind::Bun => {
+            let verb = if is_update { "upgrade" } else { "install" };
+            if run_winget_quiet(verb, "Oven-sh.Bun").await.is_ok() {
+                return Ok(format!(
+                    "{} Bun via WinGet.",
+                    if is_update { "Updated" } else { "Installed" }
+                ));
+            }
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_scoop_quiet(&[scoop_verb, "bun"]).await?;
+            Ok(format!(
+                "{} Bun via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
+            ))
+        }
+        PackageManagerKind::Pip => {
+            let verb = if is_update { "upgrade" } else { "install" };
+            if run_winget_quiet(verb, "Python.Python.3.12").await.is_ok() {
+                return Ok(format!(
+                    "{} Python & pip via WinGet.",
+                    if is_update { "Updated" } else { "Installed" }
+                ));
+            }
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_scoop_quiet(&[scoop_verb, "python"]).await?;
+            Ok(format!(
+                "{} Python & pip via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
+            ))
+        }
+        PackageManagerKind::Vcpkg => {
+            let scoop_verb = if is_update { "update" } else { "install" };
+            run_scoop_quiet(&[scoop_verb, "vcpkg"]).await?;
+            Ok(format!(
+                "{} vcpkg via Scoop.",
+                if is_update { "Updated" } else { "Installed" }
             ))
         }
     }

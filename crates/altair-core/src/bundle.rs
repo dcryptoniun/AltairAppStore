@@ -103,6 +103,20 @@ impl BundleAppEntry {
     }
 }
 
+use crate::settings::{AltairSettings, PackageInstallOptions};
+use std::collections::BTreeMap;
+
+/// Optional user preferences snapshot bundled into automated/manual `.toml` backups.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupPreferencesSnapshot {
+    pub pinned_packages: Vec<String>,
+    pub ignored_packages: Vec<String>,
+    pub skipped_versions: Vec<(String, String)>,
+    pub custom_github_repos: BTreeMap<String, String>,
+    pub package_options: BTreeMap<String, PackageInstallOptions>,
+}
+
 /// Exportable & importable `.toml` software bundle and user pack format.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AltairBundle {
@@ -111,6 +125,8 @@ pub struct AltairBundle {
     pub apps: Vec<BundleAppEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dev_tools: Vec<BundleAppEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<BackupPreferencesSnapshot>,
 }
 
 impl AltairBundle {
@@ -140,7 +156,79 @@ impl AltairBundle {
             },
             apps: desktop_entries,
             dev_tools: dev_tool_entries,
+            preferences: None,
         }
+    }
+
+    /// Attaches pinned, ignored, skipped, custom-GitHub, and per-app overrides into the snapshot.
+    pub fn with_preferences_snapshot(mut self, settings: &AltairSettings) -> Self {
+        self.preferences = Some(BackupPreferencesSnapshot {
+            pinned_packages: settings.pinned_packages.clone(),
+            ignored_packages: settings.ignored_packages.clone(),
+            skipped_versions: settings.skipped_versions.clone(),
+            custom_github_repos: settings.custom_github_repos.clone(),
+            package_options: settings.package_options.clone(),
+        });
+        self
+    }
+
+    /// Exports this bundle in UniGetUI `.ubundle` JSON format.
+    pub fn to_unigetui_ubundle_json(&self) -> Result<String> {
+        let packages: Vec<serde_json::Value> = self
+            .all_entries()
+            .map(|entry| {
+                let manager_name = match entry.source {
+                    PackageSourceKind::Winget => "WinGet",
+                    PackageSourceKind::MsStore => "WinGet (msstore)",
+                    PackageSourceKind::Scoop => "Scoop",
+                    PackageSourceKind::Chocolatey => "Chocolatey",
+                    PackageSourceKind::GitHub => "GitHub",
+                    PackageSourceKind::Npm => "Npm",
+                    PackageSourceKind::Pipx => "Pipx",
+                    PackageSourceKind::UvTool => "Uv",
+                    PackageSourceKind::DotNet => ".NET Tool",
+                    PackageSourceKind::Cargo => "Cargo",
+                    PackageSourceKind::PowerShellGallery => "PowerShell",
+                    PackageSourceKind::Bun => "Bun",
+                    PackageSourceKind::Pip => "Pip",
+                    PackageSourceKind::Vcpkg => "vcpkg",
+                    PackageSourceKind::Unknown => "WinGet",
+                };
+                let mut obj = serde_json::Map::new();
+                obj.insert("Id".to_string(), serde_json::json!(entry.package_id));
+                obj.insert("Name".to_string(), serde_json::json!(entry.name));
+                obj.insert(
+                    "Version".to_string(),
+                    serde_json::json!(entry.version.as_deref().unwrap_or("Latest")),
+                );
+                obj.insert("Source".to_string(), serde_json::json!(manager_name));
+                obj.insert("ManagerName".to_string(), serde_json::json!(manager_name));
+                serde_json::Value::Object(obj)
+            })
+            .collect();
+        let root = serde_json::json!({
+            "export_version": 3.0,
+            "Name": self.meta.name,
+            "packages": packages,
+        });
+        Ok(serde_json::to_string_pretty(&root)?)
+    }
+
+    /// Parses either `.ubundle` JSON (ignoring incompatible packages gracefully) or TOML bundle.
+    pub fn from_unigetui_ubundle_json_or_bundle(raw: &str) -> Self {
+        Self::from_toml_or_json(Some("Backup"), raw).unwrap_or_else(|_| Self {
+            meta: BundleMeta {
+                name: "Backup".to_string(),
+                pack_id: None,
+                description: None,
+                exported_at: Utc::now(),
+                altair_version: env!("CARGO_PKG_VERSION").to_string(),
+                machine_name: None,
+            },
+            apps: Vec::new(),
+            dev_tools: Vec::new(),
+            preferences: None,
+        })
     }
 
     /// Iterates over both desktop applications and global developer tools in this bundle.
@@ -174,6 +262,7 @@ impl AltairBundle {
             },
             apps,
             dev_tools: Vec::new(),
+            preferences: None,
         }
     }
 
@@ -212,6 +301,7 @@ impl AltairBundle {
     pub fn from_unigetui_or_winget_json(name_hint: Option<&str>, raw: &str) -> Result<Self> {
         let val: serde_json::Value = serde_json::from_str(raw)?;
         let mut apps = Vec::new();
+        let mut dev_tools = Vec::new();
 
         // 1. UniGetUI `.ubundle` / `.json` (`packages` or `Packages` array)
         if let Some(pkg_arr) = val
@@ -251,6 +341,26 @@ impl AltairBundle {
                     PackageSourceKind::Chocolatey
                 } else if source_raw.contains("github") {
                     PackageSourceKind::GitHub
+                } else if source_raw.contains("msstore") {
+                    PackageSourceKind::MsStore
+                } else if source_raw.contains("cargo") {
+                    PackageSourceKind::Cargo
+                } else if source_raw.contains("powershell") || source_raw.contains("psgallery") {
+                    PackageSourceKind::PowerShellGallery
+                } else if source_raw.contains("bun") {
+                    PackageSourceKind::Bun
+                } else if source_raw.contains("pipx") {
+                    PackageSourceKind::Pipx
+                } else if source_raw.contains("pip") {
+                    PackageSourceKind::Pip
+                } else if source_raw.contains("uv") {
+                    PackageSourceKind::UvTool
+                } else if source_raw.contains("dotnet") || source_raw.contains(".net") {
+                    PackageSourceKind::DotNet
+                } else if source_raw.contains("npm") {
+                    PackageSourceKind::Npm
+                } else if source_raw.contains("vcpkg") {
+                    PackageSourceKind::Vcpkg
                 } else {
                     PackageSourceKind::Winget
                 };
@@ -283,7 +393,7 @@ impl AltairBundle {
                                 .map(str::to_string)
                         }
                     });
-                apps.push(BundleAppEntry {
+                let entry = BundleAppEntry {
                     name,
                     slug: None,
                     source,
@@ -291,7 +401,12 @@ impl AltairBundle {
                     version,
                     pinned: false,
                     custom_args,
-                });
+                };
+                if entry.source.is_dev_tool() {
+                    dev_tools.push(entry);
+                } else {
+                    apps.push(entry);
+                }
             }
         } else if let Some(sources) = val.get("Sources").and_then(|v| v.as_array()) {
             // 2. Native `winget export` JSON (`Sources[].Packages[].PackageIdentifier`)
@@ -326,7 +441,7 @@ impl AltairBundle {
             }
         }
 
-        if apps.is_empty() {
+        if apps.is_empty() && dev_tools.is_empty() {
             return Err(crate::error::AltairError::Config(
                 "No valid packages found in JSON / .ubundle file".into(),
             ));
@@ -342,7 +457,9 @@ impl AltairBundle {
             .unwrap_or("Imported Package Bundle")
             .to_string();
 
-        Ok(Self::new_custom_pack(pack_name, None, None, apps))
+        let mut bundle = Self::new_custom_pack(pack_name, None, None, apps);
+        bundle.dev_tools = dev_tools;
+        Ok(bundle)
     }
 
     /// Writes the bundle to disk atomically via temp file + rename.

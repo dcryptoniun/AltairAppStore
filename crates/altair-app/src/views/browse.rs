@@ -481,15 +481,19 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
         .when(
             matches!(
                 state.browse_source,
-                Some(PackageSourceKind::Pipx | PackageSourceKind::UvTool)
+                Some(
+                    PackageSourceKind::Pipx
+                        | PackageSourceKind::UvTool
+                        | PackageSourceKind::Pip
+                )
             ),
             |this| {
                 let src = state.browse_source.unwrap_or(PackageSourceKind::Pipx);
                 let v_inst_tool = view.clone();
-                let cmd_example = if src == PackageSourceKind::Pipx {
-                    "pipx install <package>"
-                } else {
-                    "uv tool install <package>"
+                let cmd_example = match src {
+                    PackageSourceKind::Pipx => "pipx install <package> (isolated environment, no Admin UAC)",
+                    PackageSourceKind::UvTool => "uv tool install <package> (isolated environment, no Admin UAC)",
+                    _ => "pip install <package> (global Python env — PEP 668 warning if externally managed)",
                 };
                 this.child(
                     h_flex()
@@ -511,7 +515,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
                                         .child(format!(
-                                            "Install global {} tool by exact PyPI package name",
+                                            "Install {} package by exact PyPI package name",
                                             src.display_name()
                                         )),
                                 )
@@ -519,9 +523,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(format!(
-                                            "Global user scope only (`{cmd_example}`). Unprivileged — no Admin UAC required."
-                                        )),
+                                        .child(cmd_example),
                                 ),
                         )
                         .child(
@@ -685,19 +687,36 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                 .filter(|_| state.browse_source == Some(PackageSourceKind::GitHub))
                                 .or_else(|| {
                                     state.live_dev_tool_error.as_deref().filter(|_| {
-                                        state.browse_source.is_some_and(|s| s.is_dev_tool())
+                                        state.browse_source.is_some_and(|s| {
+                                            s.is_dev_tool() || s == PackageSourceKind::MsStore
+                                        })
                                     })
                                 })
                                 .unwrap_or(
                                     match state.browse_source {
+                                        Some(PackageSourceKind::MsStore) => {
+                                            "Type 2+ characters above to search Microsoft Store apps (`winget search --source msstore`)."
+                                        }
                                         Some(PackageSourceKind::Npm) => {
                                             "Type 2+ characters above to search the live npm registry (global `npm install -g`)."
                                         }
                                         Some(PackageSourceKind::DotNet) => {
                                             "Type 2+ characters above to search NuGet .NET global tools (`dotnet tool install --global`)."
                                         }
-                                        Some(PackageSourceKind::Pipx | PackageSourceKind::UvTool) => {
-                                            "PyPI does not provide a live search API — enter the exact package name in the bar above to install globally."
+                                        Some(PackageSourceKind::Cargo) => {
+                                            "Type 2+ characters above to search crates.io Rust binaries (`cargo install --locked`)."
+                                        }
+                                        Some(PackageSourceKind::PowerShellGallery) => {
+                                            "Type 2+ characters above to search PowerShell Gallery modules (CurrentUser scope)."
+                                        }
+                                        Some(PackageSourceKind::Bun) => {
+                                            "Type 2+ characters above to search npm packages for global Bun (`bun add -g`)."
+                                        }
+                                        Some(PackageSourceKind::Vcpkg) => {
+                                            "Type 2+ characters above to search classic-mode vcpkg ports (`vcpkg search`)."
+                                        }
+                                        Some(PackageSourceKind::Pipx | PackageSourceKind::UvTool | PackageSourceKind::Pip) => {
+                                            "PyPI does not provide a live search API — enter the exact package name in the panel above to install."
                                         }
                                         _ => {
                                             "Searches curated apps, live WinGet packages, and GitHub repositories automatically. Clear restrictive filters or search below."
@@ -970,11 +989,19 @@ fn render_source_cycle_chip(
                     Some(PackageSourceKind::GitHub),
                     Some(PackageSourceKind::Chocolatey),
                 ];
+                if app.state.settings.enable_msstore {
+                    cycle.push(Some(PackageSourceKind::MsStore));
+                }
                 for dev_src in [
                     PackageSourceKind::Npm,
                     PackageSourceKind::Pipx,
                     PackageSourceKind::UvTool,
                     PackageSourceKind::DotNet,
+                    PackageSourceKind::Cargo,
+                    PackageSourceKind::PowerShellGallery,
+                    PackageSourceKind::Bun,
+                    PackageSourceKind::Pip,
+                    PackageSourceKind::Vcpkg,
                 ] {
                     if app.state.settings.is_source_enabled(dev_src) {
                         cycle.push(Some(dev_src));
@@ -992,7 +1019,15 @@ fn render_source_cycle_chip(
                         Some(PackageSourceKind::GitHub) => {
                             app.trigger_live_github_search(&q, 0, cx);
                         }
-                        Some(src @ (PackageSourceKind::Npm | PackageSourceKind::DotNet)) => {
+                        Some(
+                            src @ (PackageSourceKind::MsStore
+                            | PackageSourceKind::Npm
+                            | PackageSourceKind::DotNet
+                            | PackageSourceKind::Cargo
+                            | PackageSourceKind::PowerShellGallery
+                            | PackageSourceKind::Bun
+                            | PackageSourceKind::Vcpkg),
+                        ) => {
                             app.trigger_dev_tool_search(src, &q, 0, cx);
                         }
                         _ => {}

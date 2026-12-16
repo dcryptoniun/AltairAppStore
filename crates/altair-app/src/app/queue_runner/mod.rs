@@ -233,12 +233,10 @@ impl AltairApp {
                 && !is_elevated
                 && (inst.is_some_and(|a| a.likely_requires_admin())
                     || matches!(item.source, PackageSourceKind::Chocolatey))
+                && !item.source.is_dev_tool()
                 && !matches!(
                     item.source,
-                    PackageSourceKind::Scoop
-                        | PackageSourceKind::Pipx
-                        | PackageSourceKind::UvTool
-                        | PackageSourceKind::DotNet
+                    PackageSourceKind::Scoop | PackageSourceKind::MsStore
                 );
             if needs_admin {
                 elevated_batch.push(QueueTask {
@@ -346,12 +344,10 @@ impl AltairApp {
                 && !is_elevated
                 && (inst.as_ref().is_some_and(|a| a.likely_requires_admin())
                     || matches!(source, PackageSourceKind::Chocolatey))
+                && !source.is_dev_tool()
                 && !matches!(
                     source,
-                    PackageSourceKind::Scoop
-                        | PackageSourceKind::Pipx
-                        | PackageSourceKind::UvTool
-                        | PackageSourceKind::DotNet
+                    PackageSourceKind::Scoop | PackageSourceKind::MsStore
                 );
             queued += 1;
             if needs_admin {
@@ -654,12 +650,10 @@ impl AltairApp {
         let is_elevated = altair_pm::is_running_elevated();
         let needs_admin = !is_elevated
             && self.state.settings.auto_elevate_admin_packages
+            && !task.source.is_dev_tool()
             && !matches!(
                 task.source,
-                PackageSourceKind::Scoop
-                    | PackageSourceKind::Pipx
-                    | PackageSourceKind::UvTool
-                    | PackageSourceKind::DotNet
+                PackageSourceKind::Scoop | PackageSourceKind::MsStore
             )
             && (inst.is_some_and(|a| a.likely_requires_admin())
                 || (is_tech_mismatch
@@ -758,13 +752,12 @@ impl AltairApp {
         let Some(task) = self.state.queue.iter().find(|q| q.id == task_id).cloned() else {
             return;
         };
-        if matches!(
-            task.source,
-            PackageSourceKind::Scoop
-                | PackageSourceKind::Pipx
-                | PackageSourceKind::UvTool
-                | PackageSourceKind::DotNet
-        ) {
+        if task.source.is_dev_tool()
+            || matches!(
+                task.source,
+                PackageSourceKind::Scoop | PackageSourceKind::MsStore
+            )
+        {
             self.push_toast(
                 None,
                 format!(

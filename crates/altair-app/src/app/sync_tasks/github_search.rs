@@ -413,8 +413,16 @@ impl AltairApp {
         let seq = self.state.dev_tool_search_seq;
         let trimmed = query.trim().to_string();
 
-        if !matches!(source, PackageSourceKind::Npm | PackageSourceKind::DotNet)
-            || !self.state.settings.is_source_enabled(source)
+        if !matches!(
+            source,
+            PackageSourceKind::MsStore
+                | PackageSourceKind::Npm
+                | PackageSourceKind::DotNet
+                | PackageSourceKind::Cargo
+                | PackageSourceKind::PowerShellGallery
+                | PackageSourceKind::Bun
+                | PackageSourceKind::Vcpkg
+        ) || !self.state.settings.is_source_enabled(source)
             || !self.state.is_effective_online()
             || trimmed.len() < 2
         {
@@ -439,6 +447,14 @@ impl AltairApp {
                 tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
             }
             let res: anyhow::Result<Vec<CatalogApp>> = match source {
+                PackageSourceKind::MsStore => altair_pm::MsStoreProvider::new()
+                    .search_packages(&trimmed, 30)
+                    .await
+                    .map(|hits| {
+                        hits.into_iter()
+                            .map(crate::state::msstore_hit_to_catalog_app)
+                            .collect()
+                    }),
                 PackageSourceKind::Npm => {
                     altair_pm::providers::npm::search_npm_packages(&http, &trimmed)
                         .await
@@ -457,6 +473,39 @@ impl AltairApp {
                                 .collect()
                         })
                 }
+                PackageSourceKind::Cargo => altair_pm::search_cargo_crates(&http, &trimmed)
+                    .await
+                    .map(|hits| {
+                        hits.into_iter()
+                            .map(crate::state::cargo_hit_to_catalog_app)
+                            .collect()
+                    }),
+                PackageSourceKind::PowerShellGallery => {
+                    altair_pm::search_psgallery_modules(&trimmed)
+                        .await
+                        .map(|hits| {
+                            hits.into_iter()
+                                .map(crate::state::psgallery_hit_to_catalog_app)
+                                .collect()
+                        })
+                }
+                PackageSourceKind::Bun => {
+                    altair_pm::providers::npm::search_npm_packages(&http, &trimmed)
+                        .await
+                        .map(|hits| {
+                            hits.into_iter()
+                                .map(crate::state::bun_hit_to_catalog_app)
+                                .collect()
+                        })
+                }
+                PackageSourceKind::Vcpkg => altair_pm::VcpkgProvider::new()
+                    .search_ports(&trimmed)
+                    .await
+                    .map(|hits| {
+                        hits.into_iter()
+                            .map(crate::state::vcpkg_hit_to_catalog_app)
+                            .collect()
+                    }),
                 _ => Ok(Vec::new()),
             };
             let _ = tx.send((trimmed, res));

@@ -489,10 +489,16 @@ impl CatalogDb {
                 PackageSourceKind::GitHub => {
                     conditions.push("a.github_repo IS NOT NULL".to_string())
                 }
-                PackageSourceKind::Npm
+                PackageSourceKind::MsStore
+                | PackageSourceKind::Npm
                 | PackageSourceKind::Pipx
                 | PackageSourceKind::UvTool
-                | PackageSourceKind::DotNet => conditions.push("1 = 0".to_string()),
+                | PackageSourceKind::DotNet
+                | PackageSourceKind::Cargo
+                | PackageSourceKind::PowerShellGallery
+                | PackageSourceKind::Bun
+                | PackageSourceKind::Pip
+                | PackageSourceKind::Vcpkg => conditions.push("1 = 0".to_string()),
                 PackageSourceKind::Unknown => {}
             }
         }

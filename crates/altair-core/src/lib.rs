@@ -1,6 +1,7 @@
 //! Core domain models, settings, theme definitions, and bundle formats for Altair App Store.
 
 pub mod audit;
+pub mod backup;
 pub mod bundle;
 pub mod error;
 pub mod i18n;
@@ -15,9 +16,13 @@ pub use audit::{
     atomic_replace_file, clear_audit_log, compact_audit_log_if_needed, format_audit_export_text,
     load_audit_entries, prune_audit_log_by_age, prune_diagnostic_logs_by_age,
 };
+pub use backup::{
+    LocalBackupOutcome, default_backup_dir, execute_local_backup, is_backup_due,
+    resolve_backup_dir, sanitized_backup_prefix,
+};
 pub use bundle::{
-    AltairBundle, BundleAppEntry, BundleMeta, delete_custom_pack, load_custom_packs,
-    sanitize_pack_slug, save_custom_pack,
+    AltairBundle, BackupPreferencesSnapshot, BundleAppEntry, BundleMeta, delete_custom_pack,
+    load_custom_packs, sanitize_pack_slug, save_custom_pack,
 };
 pub use error::{AltairError, Result};
 pub use i18n::{
@@ -34,10 +39,10 @@ pub use models::{
     QueueTaskKind, QueueTaskStatus, StarterPack, is_altair_package_id, is_altair_target,
 };
 pub use settings::{
-    AltairSettings, AppPaths, BackdropMode, CardDensity, InstallScope, KeyboardShortcuts,
-    NotificationPlacement, PackageInstallOptions, QueueAutoClearScope, SearchBarWidth,
-    SelfUpdateMode, TargetArch, ToolCustomPaths, UpdateMode, UpdateSchedule, WindowModeState,
-    WindowPlacementState, build_channel_label, is_debug_build,
+    AltairSettings, AppPaths, BackdropMode, BackupFormat, BackupSchedule, CardDensity,
+    InstallScope, KeyboardShortcuts, NotificationPlacement, PackageInstallOptions,
+    QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch, ToolCustomPaths, UpdateMode,
+    UpdateSchedule, WindowModeState, WindowPlacementState, build_channel_label, is_debug_build,
 };
 pub use taxonomy::{
     CatalogTaxonomy, CategoryLocaleText, CategoryMeta, CollectionLocaleText,

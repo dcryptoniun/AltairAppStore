@@ -16,6 +16,10 @@ pub enum ToolId {
     Pipx,
     Uv,
     DotNet,
+    Cargo,
+    Bun,
+    Pip,
+    Vcpkg,
 }
 
 static CUSTOM_TOOL_PATHS: OnceLock<RwLock<ToolCustomPaths>> = OnceLock::new();
@@ -256,6 +260,10 @@ pub fn resolve_tool_candidates(
         ToolId::Pipx => custom.pipx.as_deref(),
         ToolId::Uv => custom.uv.as_deref(),
         ToolId::DotNet => custom.dotnet.as_deref(),
+        ToolId::Cargo => custom.cargo.as_deref(),
+        ToolId::Bun => custom.bun.as_deref(),
+        ToolId::Pip => custom.pip.as_deref(),
+        ToolId::Vcpkg => custom.vcpkg.as_deref(),
     };
     if let Some(raw) = override_str.map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(expand_env_vars_with_map(raw, env));
@@ -286,6 +294,10 @@ pub fn resolve_tool_candidates(
         ToolId::Pipx => &["pipx.exe"],
         ToolId::Uv => &["uv.exe"],
         ToolId::DotNet => &["dotnet.exe"],
+        ToolId::Cargo => &["cargo.exe"],
+        ToolId::Bun => &["bun.exe"],
+        ToolId::Pip => &["pip.exe", "pip3.exe"],
+        ToolId::Vcpkg => &["vcpkg.exe"],
     };
 
     if let Some(path_env) = env.get("PATH") {
@@ -517,6 +529,87 @@ pub fn resolve_tool_candidates(
                     &mut seen,
                     PathBuf::from(profile).join(".dotnet").join("dotnet.exe"),
                 );
+            }
+        }
+        ToolId::Cargo => {
+            if let Some(ch) = env
+                .get("CARGO_HOME")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    PathBuf::from(ch).join("bin").join("cargo.exe"),
+                );
+            }
+            if let Some(profile) = env.get("USERPROFILE") {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    PathBuf::from(profile)
+                        .join(".cargo")
+                        .join("bin")
+                        .join("cargo.exe"),
+                );
+            }
+            for root in resolve_scoop_roots(custom.scoop.as_deref(), env) {
+                push_unique(&mut out, &mut seen, root.join("shims").join("cargo.exe"));
+            }
+        }
+        ToolId::Bun => {
+            if let Some(bh) = env
+                .get("BUN_INSTALL")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    PathBuf::from(bh).join("bin").join("bun.exe"),
+                );
+            }
+            if let Some(profile) = env.get("USERPROFILE") {
+                push_unique(
+                    &mut out,
+                    &mut seen,
+                    PathBuf::from(profile)
+                        .join(".bun")
+                        .join("bin")
+                        .join("bun.exe"),
+                );
+            }
+            for root in resolve_scoop_roots(custom.scoop.as_deref(), env) {
+                push_unique(&mut out, &mut seen, root.join("shims").join("bun.exe"));
+            }
+        }
+        ToolId::Pip => {
+            if let Some(local) = env.get("LOCALAPPDATA") {
+                let py_root = PathBuf::from(local).join("Programs").join("Python");
+                if let Ok(entries) = std::fs::read_dir(&py_root) {
+                    let mut dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+                    dirs.sort();
+                    dirs.reverse();
+                    for d in dirs {
+                        push_unique(&mut out, &mut seen, d.join("Scripts").join("pip.exe"));
+                    }
+                }
+            }
+            for root in resolve_scoop_roots(custom.scoop.as_deref(), env) {
+                push_unique(&mut out, &mut seen, root.join("shims").join("pip.exe"));
+            }
+        }
+        ToolId::Vcpkg => {
+            if let Some(vr) = env
+                .get("VCPKG_ROOT")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                push_unique(&mut out, &mut seen, PathBuf::from(vr).join("vcpkg.exe"));
+            }
+            push_unique(&mut out, &mut seen, PathBuf::from(r"C:\vcpkg\vcpkg.exe"));
+            for root in resolve_scoop_roots(custom.scoop.as_deref(), env) {
+                push_unique(&mut out, &mut seen, root.join("shims").join("vcpkg.exe"));
             }
         }
     }

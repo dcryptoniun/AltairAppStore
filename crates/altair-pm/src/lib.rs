@@ -9,6 +9,7 @@ pub mod elevated;
 pub mod export;
 pub mod github;
 pub mod guards;
+pub mod msstore;
 pub mod powershell;
 pub mod process;
 pub mod provider;
@@ -49,28 +50,32 @@ pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use github::{
     ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubClientConfig,
     GitHubRateLimitStatus, GitHubReleaseAsset, GitHubReleaseInfo, GitHubRepoSearchHit,
-    PortableAppReceipt, apply_github_auth_headers, build_exe_installer_arg_candidates,
-    check_github_repo_update, check_github_repo_update_with_config,
-    check_github_repo_update_with_options, classify_github_asset, clear_github_release_cache,
-    create_start_menu_shortcut, default_portable_root, detect_exe_installer_flavor,
-    download_github_release_asset, download_github_release_asset_with_progress,
-    evaluate_github_release_for_installed, extract_github_portable_zip,
-    extract_sha256_from_release_body, fetch_github_releases, fetch_github_releases_with_config,
-    fetch_latest_release, fetch_latest_release_with_config, fetch_release_by_tag,
-    fetch_release_by_tag_with_config, fetch_trusted_release_bytes, find_checksum_asset,
-    find_primary_portable_exe, github_asset_pattern_matches, is_version_newer_loose,
-    last_github_rate_limit_status, list_compatible_windows_assets,
+    PortableAppReceipt, UploadedBackupGist, apply_github_auth_headers,
+    build_exe_installer_arg_candidates, check_github_repo_update,
+    check_github_repo_update_with_config, check_github_repo_update_with_options,
+    classify_github_asset, clear_github_release_cache, create_start_menu_shortcut,
+    default_portable_root, detect_exe_installer_flavor, download_github_release_asset,
+    download_github_release_asset_with_progress, evaluate_github_release_for_installed,
+    extract_github_portable_zip, extract_sha256_from_release_body, fetch_github_releases,
+    fetch_github_releases_with_config, fetch_latest_release, fetch_latest_release_with_config,
+    fetch_release_by_tag, fetch_release_by_tag_with_config, fetch_trusted_release_bytes,
+    find_checksum_asset, find_primary_portable_exe, github_asset_pattern_matches,
+    is_version_newer_loose, last_github_rate_limit_status, list_compatible_windows_assets,
     list_compatible_windows_assets_with_hints, parse_winget_installer_sha256, pick_windows_asset,
     pick_windows_asset_with_hints, pick_windows_asset_with_options,
     probe_github_rate_limit_with_config, record_github_headers_from_response,
     reset_github_rate_limit_status, resolve_release_asset_sha256, sanitize_portable_folder_name,
     scan_portable_github_apps, search_github_repositories, search_github_repositories_with_config,
-    uninstall_github_portable_app, write_portable_receipt,
+    uninstall_github_portable_app, upload_backup_gist, upload_backup_gist_with_config,
+    write_portable_receipt,
 };
 pub use guards::{
     ConnectivityState, GuardBlock, GuardStatus, check_internet_connectivity, evaluate_guards,
     evaluate_guards_with_connectivity, evaluate_guards_with_signals, is_app_running,
     is_in_quiet_hours, is_internet_available, running_process_names,
+};
+pub use msstore::{
+    MsStoreProvider, is_msstore_framework_id, parse_msstore_list_table, parse_msstore_upgrade_table,
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use process::{
@@ -81,10 +86,16 @@ pub use provider::{
     ProviderDiagnosticEntry, ProviderError, ProviderHealthState, concise_error,
 };
 pub use providers::{
-    DotNetToolHit, DotNetToolProvider, NpmPackageHit, NpmProvider, PipxProvider, UvToolProvider,
-    parse_dotnet_tool_list_global, parse_npm_ls_json, parse_npm_outdated_json,
-    parse_pipx_list_json, parse_uv_tool_list, validate_dotnet_tool_id, validate_npm_package_id,
-    validate_python_tool_name,
+    BunProvider, CargoCrateHit, CargoProvider, DotNetToolHit, DotNetToolProvider, NpmPackageHit,
+    NpmProvider, PipProvider, PipxProvider, PowerShellGalleryProvider, PsGalleryModuleHit,
+    UvToolProvider, VcpkgPortHit, VcpkgProvider, parse_bun_global_package_json,
+    parse_bun_pm_ls_output, parse_cargo_crates2_json, parse_dotnet_tool_list_global,
+    parse_npm_ls_json, parse_npm_outdated_json, parse_pip_list_json, parse_pip_outdated_json,
+    parse_pipx_list_json, parse_psgallery_installed_json, parse_uv_tool_list,
+    parse_vcpkg_list_json, parse_vcpkg_upgrade_plan, search_cargo_crates, search_npm_packages,
+    search_psgallery_modules, validate_cargo_crate_id, validate_dotnet_tool_id,
+    validate_npm_package_id, validate_psgallery_module_id, validate_python_tool_name,
+    validate_vcpkg_port_id,
 };
 pub use registry::{
     build_quiet_arp_uninstall_command, execute_arp_uninstall, normalize_app_name,
@@ -162,6 +173,9 @@ pub fn source_requires_elevation(
         altair_core::PackageSourceKind::Scoop => {
             ScoopProvider::new().requires_elevation(package_id, scope)
         }
+        altair_core::PackageSourceKind::MsStore => {
+            MsStoreProvider::new().requires_elevation(package_id, scope)
+        }
         altair_core::PackageSourceKind::Chocolatey => {
             ChocoProvider::new().requires_elevation(package_id, scope)
         }
@@ -176,6 +190,21 @@ pub fn source_requires_elevation(
         }
         altair_core::PackageSourceKind::DotNet => {
             DotNetToolProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::Cargo => {
+            CargoProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::PowerShellGallery => {
+            PowerShellGalleryProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::Bun => {
+            BunProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::Pip => {
+            PipProvider::new().requires_elevation(package_id, scope)
+        }
+        altair_core::PackageSourceKind::Vcpkg => {
+            VcpkgProvider::new().requires_elevation(package_id, scope)
         }
         _ => WingetProvider::new().requires_elevation(package_id, scope),
     }
@@ -309,8 +338,26 @@ pub fn merge_installed_inventory(
                 != altair_core::VersionComparison::Older
     }
 
+    // If Microsoft Store (`msstore`) resolved a Store app natively, drop duplicate WinGet/MSIX rows
+    // sharing the same Product ID so Store apps display cleanly once under Microsoft Store.
+    let msstore_ids: HashSet<String> = winget_installed
+        .iter()
+        .filter(|a| a.source == altair_core::PackageSourceKind::MsStore)
+        .map(|a| a.id.to_ascii_lowercase())
+        .collect();
+    let winget_filtered: Vec<InstalledApp> = winget_installed
+        .into_iter()
+        .filter(|a| {
+            !(a.source != altair_core::PackageSourceKind::MsStore
+                && (msstore_ids.contains(&a.id.to_ascii_lowercase())
+                    || a.winget_id
+                        .as_deref()
+                        .is_some_and(|w| msstore_ids.contains(&w.to_ascii_lowercase()))))
+        })
+        .collect();
+
     let (managed_installed, winget_arp_installed): (Vec<InstalledApp>, Vec<InstalledApp>) =
-        winget_installed
+        winget_filtered
             .into_iter()
             .partition(|app| app.source != altair_core::PackageSourceKind::Unknown);
 

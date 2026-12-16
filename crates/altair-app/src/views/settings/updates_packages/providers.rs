@@ -73,14 +73,21 @@ pub(super) fn render_providers_section(
 
     let source_dep_kind = |source: PackageSourceKind| -> Option<PackageManagerKind> {
         match source {
-            PackageSourceKind::Winget => Some(PackageManagerKind::Winget),
+            PackageSourceKind::Winget | PackageSourceKind::MsStore => {
+                Some(PackageManagerKind::Winget)
+            }
             PackageSourceKind::Scoop => Some(PackageManagerKind::Scoop),
             PackageSourceKind::Chocolatey => Some(PackageManagerKind::Chocolatey),
             PackageSourceKind::Npm => Some(PackageManagerKind::Node),
             PackageSourceKind::Pipx => Some(PackageManagerKind::Pipx),
             PackageSourceKind::UvTool => Some(PackageManagerKind::Uv),
             PackageSourceKind::DotNet => Some(PackageManagerKind::DotNet),
-            _ => None,
+            PackageSourceKind::Cargo => Some(PackageManagerKind::Cargo),
+            PackageSourceKind::Bun => Some(PackageManagerKind::Bun),
+            PackageSourceKind::Pip => Some(PackageManagerKind::Pip),
+            PackageSourceKind::Vcpkg => Some(PackageManagerKind::Vcpkg),
+            PackageSourceKind::PowerShellGallery => Some(PackageManagerKind::WindowsPowerShell),
+            PackageSourceKind::GitHub | PackageSourceKind::Unknown => None,
         }
     };
 
@@ -256,6 +263,10 @@ pub(super) fn render_providers_section(
                         "Primary Windows application catalog and silent installer provider",
                     ))
                     .child(render_source_toggle_row(
+                        PackageSourceKind::MsStore,
+                        "Per-user Microsoft Store apps via WinGet (`--source msstore`, excluding system frameworks)",
+                    ))
+                    .child(render_source_toggle_row(
                         PackageSourceKind::Scoop,
                         "Per-user portable manifests and CLI developer apps (unprivileged)",
                     ))
@@ -351,6 +362,26 @@ pub(super) fn render_providers_section(
                     .child(render_source_toggle_row(
                         PackageSourceKind::DotNet,
                         ".NET global CLI tools (`dotnet tool list --global` / NuGet search)",
+                    ))
+                    .child(render_source_toggle_row(
+                        PackageSourceKind::Cargo,
+                        "Installed Rust binary crates (`~/.cargo/.crates2.json` / crates.io live search)",
+                    ))
+                    .child(render_source_toggle_row(
+                        PackageSourceKind::PowerShellGallery,
+                        "PowerShell modules installed via PSResourceGet or PowerShellGet (CurrentUser scope)",
+                    ))
+                    .child(render_source_toggle_row(
+                        PackageSourceKind::Bun,
+                        "Global Bun CLI tools (`bun pm ls -g` / `bun add -g` / npm registry search)",
+                    ))
+                    .child(render_source_toggle_row(
+                        PackageSourceKind::Pip,
+                        "Global Python pip packages (Advanced, OFF by default — prefer pipx or uv tool on PEP 668 systems)",
+                    ))
+                    .child(render_source_toggle_row(
+                        PackageSourceKind::Vcpkg,
+                        "Classic-mode vcpkg C/C++ port triplets (active when VCPKG_ROOT or custom path is configured)",
                     )),
             )
             .child({
@@ -533,6 +564,10 @@ pub(super) fn render_providers_section(
                     PackageManagerKind::Pipx => s.tool_custom_paths.pipx.clone(),
                     PackageManagerKind::Uv => s.tool_custom_paths.uv.clone(),
                     PackageManagerKind::DotNet => s.tool_custom_paths.dotnet.clone(),
+                    PackageManagerKind::Cargo => s.tool_custom_paths.cargo.clone(),
+                    PackageManagerKind::Bun => s.tool_custom_paths.bun.clone(),
+                    PackageManagerKind::Pip => s.tool_custom_paths.pip.clone(),
+                    PackageManagerKind::Vcpkg => s.tool_custom_paths.vcpkg.clone(),
                 };
                 let has_custom = custom_override
                     .as_deref()
@@ -755,6 +790,27 @@ pub(super) fn render_providers_section(
                                                     }
                                                     (PackageManagerKind::DotNet, true) => {
                                                         "Upgrade .NET SDK".to_string()
+                                                    }
+                                                    (PackageManagerKind::Cargo, false) => {
+                                                        "Install Rustup toolchain & Cargo via WinGet or Scoop".to_string()
+                                                    }
+                                                    (PackageManagerKind::Cargo, true) => {
+                                                        "Update Rustup toolchain & Cargo".to_string()
+                                                    }
+                                                    (PackageManagerKind::Bun, false) => {
+                                                        "Install Bun runtime via WinGet or Scoop".to_string()
+                                                    }
+                                                    (PackageManagerKind::Bun, true) => {
+                                                        "Upgrade Bun runtime (`bun upgrade` / WinGet)".to_string()
+                                                    }
+                                                    (PackageManagerKind::Pip, false) => {
+                                                        "Install Python 3 & pip via WinGet or Scoop".to_string()
+                                                    }
+                                                    (PackageManagerKind::Pip, true) => {
+                                                        "Upgrade Python pip".to_string()
+                                                    }
+                                                    (PackageManagerKind::Vcpkg, false) => {
+                                                        "Configure classic-mode vcpkg via custom path or VCPKG_ROOT".to_string()
                                                     }
                                                     _ => format!("Configure {}", kind.short_name()),
                                                 }

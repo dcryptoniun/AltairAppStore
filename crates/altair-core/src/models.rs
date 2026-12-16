@@ -50,6 +50,8 @@ pub struct ProviderCapabilities {
 #[serde(rename_all = "lowercase")]
 pub enum PackageSourceKind {
     Winget,
+    #[serde(alias = "microsoft-store")]
+    MsStore,
     Scoop,
     Chocolatey,
     GitHub,
@@ -59,6 +61,12 @@ pub enum PackageSourceKind {
     UvTool,
     #[serde(alias = "dotnet-tool")]
     DotNet,
+    Cargo,
+    #[serde(alias = "psgallery", alias = "powershell")]
+    PowerShellGallery,
+    Bun,
+    Pip,
+    Vcpkg,
     Unknown,
 }
 
@@ -66,6 +74,7 @@ impl PackageSourceKind {
     pub const fn all_manageable() -> &'static [Self] {
         &[
             Self::Winget,
+            Self::MsStore,
             Self::Scoop,
             Self::Chocolatey,
             Self::GitHub,
@@ -73,20 +82,47 @@ impl PackageSourceKind {
             Self::Pipx,
             Self::UvTool,
             Self::DotNet,
+            Self::Cargo,
+            Self::PowerShellGallery,
+            Self::Bun,
+            Self::Pip,
+            Self::Vcpkg,
         ]
     }
 
     pub const fn dev_tool_sources() -> &'static [Self] {
-        &[Self::Npm, Self::Pipx, Self::UvTool, Self::DotNet]
+        &[
+            Self::Npm,
+            Self::Pipx,
+            Self::UvTool,
+            Self::DotNet,
+            Self::Cargo,
+            Self::PowerShellGallery,
+            Self::Bun,
+            Self::Pip,
+            Self::Vcpkg,
+        ]
     }
 
     pub const fn is_dev_tool(self) -> bool {
-        matches!(self, Self::Npm | Self::Pipx | Self::UvTool | Self::DotNet)
+        matches!(
+            self,
+            Self::Npm
+                | Self::Pipx
+                | Self::UvTool
+                | Self::DotNet
+                | Self::Cargo
+                | Self::PowerShellGallery
+                | Self::Bun
+                | Self::Pip
+                | Self::Vcpkg
+        )
     }
 
     pub const fn slug(self) -> &'static str {
         match self {
             Self::Winget => "winget",
+            Self::MsStore => "msstore",
             Self::Scoop => "scoop",
             Self::Chocolatey => "choco",
             Self::GitHub => "github",
@@ -94,6 +130,11 @@ impl PackageSourceKind {
             Self::Pipx => "pipx",
             Self::UvTool => "uv",
             Self::DotNet => "dotnet",
+            Self::Cargo => "cargo",
+            Self::PowerShellGallery => "psgallery",
+            Self::Bun => "bun",
+            Self::Pip => "pip",
+            Self::Vcpkg => "vcpkg",
             Self::Unknown => "unknown",
         }
     }
@@ -101,6 +142,7 @@ impl PackageSourceKind {
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Winget => "WinGet",
+            Self::MsStore => "Microsoft Store",
             Self::Scoop => "Scoop",
             Self::Chocolatey => "Chocolatey",
             Self::GitHub => "GitHub",
@@ -108,6 +150,11 @@ impl PackageSourceKind {
             Self::Pipx => "pipx",
             Self::UvTool => "uv tool",
             Self::DotNet => ".NET Tools",
+            Self::Cargo => "Cargo",
+            Self::PowerShellGallery => "PSGallery",
+            Self::Bun => "Bun",
+            Self::Pip => "pip",
+            Self::Vcpkg => "vcpkg",
             Self::Unknown => "Unmanaged",
         }
     }
@@ -127,6 +174,20 @@ impl PackageSourceKind {
                 supports_winget_export: true,
                 supports_toml_bundle: true,
                 supports_scope: true,
+            },
+            Self::MsStore => ProviderCapabilities {
+                is_dev_tool: false,
+                default_enabled: true,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: true,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
             },
             Self::Scoop => ProviderCapabilities {
                 is_dev_tool: false,
@@ -170,9 +231,9 @@ impl PackageSourceKind {
                 supports_toml_bundle: true,
                 supports_scope: false,
             },
-            Self::Npm => ProviderCapabilities {
+            Self::Npm | Self::Cargo | Self::PowerShellGallery | Self::Bun => ProviderCapabilities {
                 is_dev_tool: true,
-                default_enabled: false,
+                default_enabled: true,
                 supports_inventory: true,
                 supports_updates: true,
                 supports_live_search: true,
@@ -186,7 +247,7 @@ impl PackageSourceKind {
             },
             Self::Pipx | Self::UvTool => ProviderCapabilities {
                 is_dev_tool: true,
-                default_enabled: false,
+                default_enabled: true,
                 supports_inventory: true,
                 supports_updates: true,
                 supports_live_search: false,
@@ -199,6 +260,20 @@ impl PackageSourceKind {
                 supports_scope: false,
             },
             Self::DotNet => ProviderCapabilities {
+                is_dev_tool: true,
+                default_enabled: true,
+                supports_inventory: true,
+                supports_updates: true,
+                supports_live_search: true,
+                supports_exact_id_install: true,
+                supports_install: true,
+                supports_upgrade: true,
+                supports_uninstall: true,
+                supports_winget_export: false,
+                supports_toml_bundle: true,
+                supports_scope: false,
+            },
+            Self::Pip | Self::Vcpkg => ProviderCapabilities {
                 is_dev_tool: true,
                 default_enabled: false,
                 supports_inventory: true,
@@ -306,10 +381,16 @@ impl PackageSources {
             PackageSourceKind::Scoop => self.scoop.as_deref(),
             PackageSourceKind::Chocolatey => self.choco.as_deref(),
             PackageSourceKind::GitHub => self.github_repo.as_deref(),
-            PackageSourceKind::Npm
+            PackageSourceKind::MsStore
+            | PackageSourceKind::Npm
             | PackageSourceKind::Pipx
             | PackageSourceKind::UvTool
             | PackageSourceKind::DotNet
+            | PackageSourceKind::Cargo
+            | PackageSourceKind::PowerShellGallery
+            | PackageSourceKind::Bun
+            | PackageSourceKind::Pip
+            | PackageSourceKind::Vcpkg
             | PackageSourceKind::Unknown => None,
         }
     }
@@ -585,13 +666,19 @@ impl InstalledApp {
     /// never an adopted `winget_id`. WinGet/Registry entries prefer `winget_id` when present.
     pub fn effective_package_id(&self) -> &str {
         match self.source {
-            PackageSourceKind::Scoop
+            PackageSourceKind::MsStore
+            | PackageSourceKind::Scoop
             | PackageSourceKind::Chocolatey
             | PackageSourceKind::GitHub
             | PackageSourceKind::Npm
             | PackageSourceKind::Pipx
             | PackageSourceKind::UvTool
-            | PackageSourceKind::DotNet => &self.id,
+            | PackageSourceKind::DotNet
+            | PackageSourceKind::Cargo
+            | PackageSourceKind::PowerShellGallery
+            | PackageSourceKind::Bun
+            | PackageSourceKind::Pip
+            | PackageSourceKind::Vcpkg => &self.id,
             PackageSourceKind::Winget | PackageSourceKind::Unknown => {
                 self.winget_id.as_deref().unwrap_or(&self.id)
             }

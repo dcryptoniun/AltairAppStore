@@ -108,6 +108,12 @@ impl StartupAppEntry {
     pub const fn can_delete(&self) -> bool {
         self.location.can_delete() && !self.is_protected
     }
+
+    /// Returns `true` when the entry's executable target is missing on disk and the entry can be
+    /// safely removed without touching protected OS or MSIX registrations.
+    pub const fn is_removable_missing(&self) -> bool {
+        !self.target_exists && self.can_delete()
+    }
 }
 
 /// Builds a 12-byte Windows `StartupApproved` binary payload (`0x02` = enabled, `0x03` = disabled).

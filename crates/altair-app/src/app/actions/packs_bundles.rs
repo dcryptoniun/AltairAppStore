@@ -249,14 +249,20 @@ impl AltairApp {
                         let _ = save_custom_pack(&app.state.paths.packs_dir(), &bundle);
                         app.state.custom_packs = load_custom_packs(&app.state.paths.packs_dir());
                         app.state.imported_pack_preview = Some(bundle.clone());
+                        let restored_prefs = app.restore_preferences_from_bundle(&bundle);
                         if auto_install {
                             app.install_bundle_apps(&bundle, false, win, cx);
                         } else {
                             let total = bundle.apps.len() + bundle.dev_tools.len();
+                            let pref_note = if restored_prefs > 0 {
+                                format!(" (+ {restored_prefs} saved preference/override rule(s) restored)")
+                            } else {
+                                String::new()
+                            };
                             app.push_toast(
                                 None,
                                 format!(
-                                    "Imported '{}' ({total} packages) — ready to install in one click.",
+                                    "Imported '{}' ({total} packages){pref_note} — ready to install in one click.",
                                     bundle.meta.name
                                 ),
                                 Some(ToastLevel::Success),
@@ -529,6 +535,371 @@ impl AltairApp {
             "Bulk Ignored Packages",
             None,
             &format!("Ignored {added} package(s) from Library"),
+        );
+        cx.notify();
+    }
+
+    pub(in crate::app) fn restore_preferences_from_bundle(
+        &mut self,
+        bundle: &AltairBundle,
+    ) -> usize {
+        let Some(prefs) = &bundle.preferences else {
+            return 0;
+        };
+        let mut restored = 0usize;
+        for id in &prefs.pinned_packages {
+            if !self
+                .state
+                .settings
+                .pinned_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(id))
+            {
+                self.state.settings.pinned_packages.push(id.clone());
+                restored += 1;
+            }
+        }
+        for id in &prefs.ignored_packages {
+            if !self
+                .state
+                .settings
+                .ignored_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(id))
+            {
+                self.state.settings.ignored_packages.push(id.clone());
+                restored += 1;
+            }
+        }
+        for (id, ver) in &prefs.skipped_versions {
+            if !self
+                .state
+                .settings
+                .skipped_versions
+                .iter()
+                .any(|(p, v)| p.eq_ignore_ascii_case(id) && v == ver)
+            {
+                self.state
+                    .settings
+                    .skipped_versions
+                    .push((id.clone(), ver.clone()));
+                restored += 1;
+            }
+        }
+        for (k, repo) in &prefs.custom_github_repos {
+            if !self.state.settings.custom_github_repos.contains_key(k) {
+                self.state
+                    .settings
+                    .custom_github_repos
+                    .insert(k.clone(), repo.clone());
+                restored += 1;
+            }
+        }
+        for (k, opts) in &prefs.package_options {
+            if !self.state.settings.package_options.contains_key(k) {
+                self.state
+                    .settings
+                    .package_options
+                    .insert(k.clone(), opts.clone());
+                restored += 1;
+            }
+        }
+        if restored > 0 {
+            self.state.sync_installed_flags();
+            self.state.save_settings();
+        }
+        restored
+    }
+
+    /// Triggers an automatic local + optional Secret Gist backup when due per settings schedule.
+    pub fn maybe_run_scheduled_backup(&mut self, cx: &mut Context<Self>) {
+        if self.state.backing_up_now {
+            return;
+        }
+        let on_startup = self.state.discover_refresh_seed <= 2;
+        if altair_core::is_backup_due(&self.state.settings, Utc::now(), on_startup) {
+            self.run_backup_now(false, true, cx);
+        }
+    }
+
+    /// Writes a local installed-package backup immediately and optionally syncs it to Secret Gist.
+    pub fn run_backup_now(
+        &mut self,
+        manual: bool,
+        allow_gist_if_enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.backing_up_now {
+            return;
+        }
+        if self.state.installed.is_empty() {
+            if manual {
+                self.push_toast(
+                    None,
+                    "Inventory is empty — wait for the package scan to finish first.",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+            }
+            return;
+        }
+        self.state.backing_up_now = true;
+        let also_gist = allow_gist_if_enabled
+            && self.state.settings.backup_gist_enabled
+            && self.state.is_effective_online();
+        if also_gist {
+            self.state.uploading_backup_gist = true;
+        }
+        cx.notify();
+
+        let rt = self.state.runtime.clone();
+        let settings_snap = self.state.settings.clone();
+        let data_dir = self.state.paths.data_dir.clone();
+        let installed_snap = self.state.installed.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            let local_res = tokio::task::spawn_blocking(move || {
+                altair_core::execute_local_backup(&settings_snap, &data_dir, &installed_snap)
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("Backup worker panicked: {e}"))
+            .and_then(|r| r.map_err(anyhow::Error::from));
+            let _ = tx.send(local_res);
+        });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(outcome) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.state.backing_up_now = false;
+                app.state.uploading_backup_gist = false;
+                match outcome {
+                    Ok(out) => {
+                        app.state.settings.backup_last_run_utc = Some(Utc::now().to_rfc3339());
+                        app.state.save_settings();
+                        let count = out.total_apps + out.total_dev_tools;
+                        let files_desc = out
+                            .written_files
+                            .iter()
+                            .map(|p| p.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        app.log_audit(
+                            AuditCategory::System,
+                            AuditLevel::Success,
+                            if manual {
+                                "Manual Package Backup"
+                            } else {
+                                "Scheduled Package Backup"
+                            },
+                            None,
+                            &format!("Saved {count} package(s) -> {files_desc}"),
+                        );
+                        if also_gist {
+                            app.upload_backup_to_secret_gist(manual, cx);
+                        } else if manual {
+                            app.push_toast(
+                                Some("Backup Saved"),
+                                format!("Backed up {count} package(s) to {files_desc}"),
+                                Some(ToastLevel::Success),
+                                cx,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        app.log_audit(
+                            AuditCategory::Errors,
+                            AuditLevel::Error,
+                            "Package Backup Failed",
+                            None,
+                            &err.to_string(),
+                        );
+                        if manual {
+                            app.push_toast(
+                                Some("Backup Error"),
+                                format!("Failed to save backup: {err}"),
+                                Some(ToastLevel::Error),
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Uploads current installed-package snapshot (and optional preferences) to a Secret GitHub Gist.
+    pub fn upload_backup_to_secret_gist(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if !self.state.is_effective_online() {
+            if manual {
+                self.push_toast(
+                    None,
+                    "Offline — internet connection required to upload Secret Gist backup.",
+                    Some(ToastLevel::Warning),
+                    cx,
+                );
+            }
+            return;
+        }
+        let mut bundle =
+            AltairBundle::from_installed("Installed Packages Backup", &self.state.installed);
+        if self.state.settings.backup_include_preferences {
+            bundle = bundle.with_preferences_snapshot(&self.state.settings);
+        }
+        let mut files = Vec::new();
+        let prefix = altair_core::sanitized_backup_prefix(&self.state.settings);
+        if matches!(
+            self.state.settings.backup_format,
+            altair_core::BackupFormat::Toml | altair_core::BackupFormat::Both
+        ) && let Ok(toml_body) = bundle.to_toml()
+        {
+            files.push((format!("{prefix}.toml"), toml_body));
+        }
+        if matches!(
+            self.state.settings.backup_format,
+            altair_core::BackupFormat::Ubundle | altair_core::BackupFormat::Both
+        ) && let Ok(ub_body) = bundle.to_unigetui_ubundle_json()
+        {
+            files.push((format!("{prefix}.ubundle"), ub_body));
+        }
+        if files.is_empty() {
+            return;
+        }
+
+        self.state.uploading_backup_gist = true;
+        cx.notify();
+        let rt = self.state.runtime.clone();
+        let http = self.state.http.clone();
+        let existing_id = self.state.settings.backup_gist_id.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        rt.spawn(async move {
+            let res = altair_pm::upload_backup_gist(
+                &http,
+                existing_id.as_deref(),
+                "Altair App Store — Installed Packages Backup",
+                files,
+            )
+            .await;
+            let _ = tx.send(res);
+        });
+
+        cx.spawn(async move |this, cx| {
+            let Ok(res) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.state.uploading_backup_gist = false;
+                match res {
+                    Ok(gist) => {
+                        app.state.settings.backup_gist_id = Some(gist.id.clone());
+                        app.state.save_settings();
+                        app.log_audit(
+                            AuditCategory::System,
+                            AuditLevel::Success,
+                            "Cloud Gist Backup",
+                            Some(&gist.id),
+                            &gist.html_url,
+                        );
+                        if manual {
+                            cx.write_to_clipboard(ClipboardItem::new_string(gist.html_url.clone()));
+                            app.push_toast(
+                                Some("Secret Gist Synced"),
+                                format!(
+                                    "Backup synced to Secret Gist {} (URL copied to clipboard).",
+                                    gist.id
+                                ),
+                                Some(ToastLevel::Success),
+                                cx,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        app.log_audit(
+                            AuditCategory::Errors,
+                            AuditLevel::Warning,
+                            "Cloud Gist Backup Failed",
+                            None,
+                            &err.to_string(),
+                        );
+                        if manual {
+                            app.push_toast(
+                                Some("Secret Gist Upload Failed"),
+                                format!("{err}"),
+                                Some(ToastLevel::Error),
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn browse_backup_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Installed Packages Backup Folder".into()),
+        });
+        cx.spawn_in(window, async move |this, window| {
+            let Some(path) = rx.await.ok()?.ok()??.into_iter().next() else {
+                return Some(());
+            };
+            let clean = path.to_string_lossy().into_owned();
+            let _ = this.update_in(window, |app, _, cx| {
+                app.state.settings.backup_dir = Some(clean.clone());
+                app.state.save_settings();
+                app.audit_setting_change("Backup Folder", &clean);
+                app.push_toast(
+                    None,
+                    format!("Backup folder updated to {clean}"),
+                    Some(ToastLevel::Success),
+                    cx,
+                );
+                cx.notify();
+            });
+            Some(())
+        })
+        .detach();
+    }
+
+    pub fn clear_backup_directory(&mut self, cx: &mut Context<Self>) {
+        self.state.settings.backup_dir = None;
+        self.state.save_settings();
+        self.audit_setting_change("Backup Folder", "Default (Documents\\AltairBackups)");
+        cx.notify();
+    }
+
+    pub fn open_backup_directory(&mut self, cx: &mut Context<Self>) {
+        let dir = altair_core::resolve_backup_dir(&self.state.settings, &self.state.paths.data_dir);
+        let _ = std::fs::create_dir_all(&dir);
+        cx.open_with_system(&dir);
+    }
+
+    pub fn save_backup_filename_prefix(&mut self, cx: &mut Context<Self>) {
+        let raw = self.backup_prefix_input.read(cx).value().trim().to_string();
+        self.state.settings.backup_filename_prefix = (!raw.is_empty()).then_some(raw.clone());
+        self.state.save_settings();
+        self.audit_setting_change(
+            "Backup Filename Prefix",
+            if raw.is_empty() {
+                "Default (<COMPUTERNAME>-installed-packages)"
+            } else {
+                &raw
+            },
+        );
+        self.push_toast(
+            None,
+            "Saved backup filename prefix.",
+            Some(ToastLevel::Success),
+            cx,
         );
         cx.notify();
     }

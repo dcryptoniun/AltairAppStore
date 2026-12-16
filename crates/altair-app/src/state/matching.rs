@@ -95,9 +95,15 @@ pub fn installed_app_to_catalog_app(inst: &InstalledApp) -> CatalogApp {
         || matches!(
             inst.source,
             PackageSourceKind::Scoop
+                | PackageSourceKind::MsStore
                 | PackageSourceKind::Pipx
                 | PackageSourceKind::UvTool
                 | PackageSourceKind::DotNet
+                | PackageSourceKind::Cargo
+                | PackageSourceKind::PowerShellGallery
+                | PackageSourceKind::Bun
+                | PackageSourceKind::Pip
+                | PackageSourceKind::Vcpkg
         )
     {
         badges.push(BadgeKind::NoAdminRequired);
@@ -360,14 +366,204 @@ pub fn dotnet_hit_to_catalog_app(hit: altair_pm::DotNetToolHit) -> CatalogApp {
     }
 }
 
-/// Extracts `(PackageSourceKind, package_id)` for synthesized live dev-tool Browse items (`npm-...`, `dotnet-...`).
+struct SynthesizedToolSpec<'a> {
+    slug_prefix: &'a str,
+    name: String,
+    publisher: String,
+    description: String,
+    homepage: Option<String>,
+    version: String,
+    installer_type: &'a str,
+    source_tag: &'a str,
+    summary_fallback: String,
+    long_desc: String,
+}
+
+fn synthesized_tool_catalog_app(spec: SynthesizedToolSpec<'_>) -> CatalogApp {
+    let clean_slug: String = spec
+        .name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    CatalogApp {
+        slug: format!("{}-{}", spec.slug_prefix, clean_slug.trim_matches('-')),
+        name: spec.name.clone(),
+        publisher: spec.publisher,
+        summary: if spec.description.trim().is_empty() {
+            spec.summary_fallback
+        } else {
+            spec.description
+        },
+        description: spec.long_desc,
+        categories: vec!["developer".to_string()],
+        tags: vec![spec.source_tag.to_string(), spec.name],
+        badges: vec![BadgeKind::NoAdminRequired],
+        license: String::new(),
+        homepage: spec.homepage.unwrap_or_default(),
+        repository: None,
+        version: spec.version,
+        size_mb: None,
+        installer_type: spec.installer_type.to_string(),
+        self_updating: false,
+        no_admin_required: true,
+        sources: PackageSources::default(),
+        media: AppMedia::default(),
+        is_curated: false,
+        popularity_score: 20,
+        updated_at: None,
+    }
+}
+
+/// Maps a live Microsoft Store (`winget --source msstore`) hit into a browsable `CatalogApp`.
+pub fn msstore_hit_to_catalog_app(hit: altair_pm::WingetSearchHit) -> CatalogApp {
+    let clean_slug: String = hit
+        .id
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let sources = PackageSources {
+        winget: Some(hit.id.clone()),
+        ..PackageSources::default()
+    };
+    CatalogApp {
+        slug: format!("msstore-{}", clean_slug.trim_matches('-')),
+        name: hit.name,
+        publisher: "Microsoft Store".to_string(),
+        summary: format!(
+            "Microsoft Store app `{}` (via WinGet `msstore` source).",
+            hit.id
+        ),
+        description: format!(
+            "Live Microsoft Store listing `{}` discovered via `winget search --source msstore`.",
+            hit.id
+        ),
+        categories: vec!["utilities".to_string()],
+        tags: vec!["msstore".to_string(), hit.id],
+        badges: vec![BadgeKind::NoAdminRequired],
+        license: String::new(),
+        homepage: String::new(),
+        repository: None,
+        version: hit.version,
+        size_mb: None,
+        installer_type: "MSIX / Store".to_string(),
+        self_updating: false,
+        no_admin_required: true,
+        sources,
+        media: AppMedia::default(),
+        is_curated: false,
+        popularity_score: 18,
+        updated_at: None,
+    }
+}
+
+/// Maps a live crates.io search hit into a browsable & installable Cargo `CatalogApp`.
+pub fn cargo_hit_to_catalog_app(hit: altair_pm::CargoCrateHit) -> CatalogApp {
+    synthesized_tool_catalog_app(SynthesizedToolSpec {
+        slug_prefix: "cargo",
+        name: hit.id.clone(),
+        publisher: "crates.io".to_string(),
+        description: hit.description,
+        homepage: hit.homepage,
+        version: hit.version.clone(),
+        installer_type: "Cargo binary",
+        source_tag: "cargo",
+        summary_fallback: format!("Rust Cargo binary crate `{}`", hit.id),
+        long_desc: format!(
+            "Live crates.io package `{}` (v{}). Installed globally via `cargo install {} --locked`.",
+            hit.id, hit.version, hit.id
+        ),
+    })
+}
+
+/// Maps a live PowerShell Gallery search hit into a browsable & installable `CatalogApp`.
+pub fn psgallery_hit_to_catalog_app(hit: altair_pm::PsGalleryModuleHit) -> CatalogApp {
+    synthesized_tool_catalog_app(SynthesizedToolSpec {
+        slug_prefix: "psgallery",
+        name: hit.id.clone(),
+        publisher: hit.author,
+        description: hit.description,
+        homepage: None,
+        version: hit.version.clone(),
+        installer_type: "PowerShell Module",
+        source_tag: "psgallery",
+        summary_fallback: format!("PowerShell Gallery module `{}`", hit.id),
+        long_desc: format!(
+            "Live PowerShell Gallery module `{}` (v{}). Installed in CurrentUser scope.",
+            hit.id, hit.version
+        ),
+    })
+}
+
+/// Maps a live npm registry hit into a browsable & installable global Bun `CatalogApp`.
+pub fn bun_hit_to_catalog_app(hit: altair_pm::NpmPackageHit) -> CatalogApp {
+    synthesized_tool_catalog_app(SynthesizedToolSpec {
+        slug_prefix: "bun",
+        name: hit.name.clone(),
+        publisher: hit.publisher,
+        description: hit.description,
+        homepage: hit.homepage,
+        version: hit.version.clone(),
+        installer_type: "Bun global",
+        source_tag: "bun",
+        summary_fallback: format!("Global Bun package `{}`", hit.name),
+        long_desc: format!(
+            "Live npm registry package `{}` (v{}). Installed globally via `bun add -g {}`.",
+            hit.name, hit.version, hit.name
+        ),
+    })
+}
+
+/// Maps a live vcpkg port search hit into a browsable & installable `CatalogApp`.
+pub fn vcpkg_hit_to_catalog_app(hit: altair_pm::VcpkgPortHit) -> CatalogApp {
+    synthesized_tool_catalog_app(SynthesizedToolSpec {
+        slug_prefix: "vcpkg",
+        name: hit.id.clone(),
+        publisher: "vcpkg".to_string(),
+        description: hit.description,
+        homepage: None,
+        version: hit.version.clone(),
+        installer_type: "vcpkg port",
+        source_tag: "vcpkg",
+        summary_fallback: format!("C/C++ vcpkg port `{}`", hit.id),
+        long_desc: format!(
+            "Classic-mode vcpkg library port `{}` (v{}). Installed via `vcpkg install {}`.",
+            hit.id, hit.version, hit.id
+        ),
+    })
+}
+
+/// Extracts `(PackageSourceKind, package_id)` for synthesized live provider/dev-tool Browse items.
 pub fn dev_tool_source_and_id(app: &CatalogApp) -> Option<(PackageSourceKind, &str)> {
-    if app.slug.starts_with("npm-") {
+    if app.slug.starts_with("msstore-") {
+        Some((
+            PackageSourceKind::MsStore,
+            app.sources.winget.as_deref().unwrap_or(&app.name),
+        ))
+    } else if app.slug.starts_with("npm-") {
         Some((PackageSourceKind::Npm, &app.name))
     } else if app.slug.starts_with("dotnet-") {
         Some((PackageSourceKind::DotNet, &app.name))
+    } else if app.slug.starts_with("cargo-") {
+        Some((PackageSourceKind::Cargo, &app.name))
+    } else if app.slug.starts_with("psgallery-") {
+        Some((PackageSourceKind::PowerShellGallery, &app.name))
+    } else if app.slug.starts_with("bun-") {
+        Some((PackageSourceKind::Bun, &app.name))
+    } else if app.slug.starts_with("vcpkg-") {
+        Some((PackageSourceKind::Vcpkg, &app.name))
     } else if app.slug.starts_with("inst-") {
-        if app.tags.iter().any(|t| t.eq_ignore_ascii_case("npm")) {
+        if app
+            .tags
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("msstore") || t.eq_ignore_ascii_case("microsoft store"))
+        {
+            Some((
+                PackageSourceKind::MsStore,
+                app.sources.winget.as_deref().unwrap_or(&app.name),
+            ))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("npm")) {
             Some((PackageSourceKind::Npm, &app.name))
         } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("pipx")) {
             Some((PackageSourceKind::Pipx, &app.name))
@@ -379,6 +575,16 @@ pub fn dev_tool_source_and_id(app: &CatalogApp) -> Option<(PackageSourceKind, &s
             .any(|t| t.eq_ignore_ascii_case(".net tools"))
         {
             Some((PackageSourceKind::DotNet, &app.name))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("cargo")) {
+            Some((PackageSourceKind::Cargo, &app.name))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("psgallery")) {
+            Some((PackageSourceKind::PowerShellGallery, &app.name))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("bun")) {
+            Some((PackageSourceKind::Bun, &app.name))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("pip")) {
+            Some((PackageSourceKind::Pip, &app.name))
+        } else if app.tags.iter().any(|t| t.eq_ignore_ascii_case("vcpkg")) {
+            Some((PackageSourceKind::Vcpkg, &app.name))
         } else {
             None
         }
@@ -391,7 +597,7 @@ pub(super) fn catalog_app_matches_installed(app: &CatalogApp, inst: &InstalledAp
     if let Some((dev_src, dev_id)) = dev_tool_source_and_id(app) {
         return inst.source == dev_src && inst.id.eq_ignore_ascii_case(dev_id);
     }
-    if inst.source.is_dev_tool() {
+    if inst.source.is_dev_tool() || inst.source == PackageSourceKind::MsStore {
         return false;
     }
     let wg_lower = app.sources.winget.as_deref().map(str::to_ascii_lowercase);

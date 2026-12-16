@@ -1179,6 +1179,126 @@ pub fn extract_github_portable_zip(zip_path: &Path, extract_dir: &Path) -> Resul
     Ok(extracted)
 }
 
+/// Secret GitHub Gist metadata returned after creating or updating an installed-package backup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadedBackupGist {
+    pub id: String,
+    pub html_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubGistResp {
+    id: String,
+    html_url: String,
+}
+
+/// Uploads or updates a secret GitHub Gist containing installed-app backup files (`filename -> content`).
+/// Requires a saved GitHub PAT with `gist` permission.
+pub async fn upload_backup_gist(
+    client: &reqwest::Client,
+    existing_gist_id: Option<&str>,
+    description: &str,
+    files: Vec<(String, String)>,
+) -> Result<UploadedBackupGist> {
+    let cfg = GitHubClientConfig::from_saved_credentials();
+    upload_backup_gist_with_config(client, &cfg, existing_gist_id, description, files).await
+}
+
+pub async fn upload_backup_gist_with_config(
+    client: &reqwest::Client,
+    config: &GitHubClientConfig,
+    existing_gist_id: Option<&str>,
+    description: &str,
+    files: Vec<(String, String)>,
+) -> Result<UploadedBackupGist> {
+    let Some(token) = config
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    else {
+        return Err(anyhow!(
+            "Cloud Gist backup requires a GitHub Personal Access Token with Gist permission saved in Settings → Updates & Packages."
+        ));
+    };
+    if files.is_empty() {
+        return Err(anyhow!("Backup Gist upload requires at least one file."));
+    }
+    let mut file_map = serde_json::Map::new();
+    for (fname, content) in files {
+        file_map.insert(fname, serde_json::json!({ "content": content }));
+    }
+    let body = serde_json::json!({
+        "description": description,
+        "public": false,
+        "files": serde_json::Value::Object(file_map),
+    });
+    let base = config.base();
+    let clean_existing = existing_gist_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()));
+
+    let resp = if let Some(gist_id) = clean_existing {
+        let patch_req = client
+            .patch(format!("{base}/gists/{gist_id}"))
+            .timeout(GITHUB_API_TIMEOUT)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "AltairAppStore")
+            .header("Authorization", format!("Bearer {token}"))
+            .json(&body);
+        let r = patch_req
+            .send()
+            .await
+            .context("Failed to update GitHub backup Gist")?;
+        if r.status() == reqwest::StatusCode::NOT_FOUND {
+            // Existing gist ID was deleted remotely — create a fresh secret gist cleanly.
+            client
+                .post(format!("{base}/gists"))
+                .timeout(GITHUB_API_TIMEOUT)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("User-Agent", "AltairAppStore")
+                .header("Authorization", format!("Bearer {token}"))
+                .json(&body)
+                .send()
+                .await
+                .context("Failed to create GitHub backup Gist")?
+        } else {
+            r
+        }
+    } else {
+        client
+            .post(format!("{base}/gists"))
+            .timeout(GITHUB_API_TIMEOUT)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "AltairAppStore")
+            .header("Authorization", format!("Bearer {token}"))
+            .json(&body)
+            .send()
+            .await
+            .context("Failed to create GitHub backup Gist")?
+    };
+
+    if matches!(
+        resp.status(),
+        reqwest::StatusCode::UNAUTHORIZED
+            | reqwest::StatusCode::FORBIDDEN
+            | reqwest::StatusCode::NOT_FOUND
+    ) {
+        return Err(anyhow!(
+            "GitHub rejected backup Gist upload ({}). Ensure your PAT is valid and has Gists read/write permission.",
+            resp.status()
+        ));
+    }
+    let parsed: GitHubGistResp = resp.error_for_status()?.json().await?;
+    Ok(UploadedBackupGist {
+        id: parsed.id,
+        html_url: parsed.html_url,
+    })
+}
+
 mod installer;
 mod portable;
 pub use installer::*;

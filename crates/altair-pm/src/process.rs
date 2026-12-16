@@ -344,6 +344,36 @@ pub async fn run_streaming_provider_command(
     Ok((status, tail))
 }
 
+/// Runs a streaming provider command and maps non-zero exits into a contextual error.
+pub(crate) async fn run_streaming_checked(
+    program: &std::path::Path,
+    args: &[String],
+    fresh_path: Option<&str>,
+    log_prefix: &str,
+    tx: &tokio::sync::mpsc::Sender<crate::provider::ProgressEvent>,
+    timeout: std::time::Duration,
+) -> Result<()> {
+    let (status, tail) =
+        run_streaming_provider_command(program, args, fresh_path, log_prefix, tx, timeout).await?;
+    if status.success() {
+        return Ok(());
+    }
+    let detail_line = tail
+        .last_line()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| format!(": {line}"))
+        .unwrap_or_default();
+    let summary = format!("{log_prefix} exited with {status}{detail_line}");
+    Err(ProviderError::CommandFailed {
+        program: log_prefix.to_string(),
+        code: status.code(),
+        summary,
+        detail: tail.join(),
+    }
+    .into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

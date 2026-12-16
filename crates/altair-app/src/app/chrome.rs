@@ -5,6 +5,7 @@ impl AltairApp {
         let collapsed = self.state.sidebar_collapsed;
         let view = cx.entity();
         let update_count = self.state.actionable_updates_count();
+        let dup_count = self.state.duplicate_groups.len();
         let active_queue = self
             .state
             .queue
@@ -17,6 +18,7 @@ impl AltairApp {
                 || (target == Screen::Support && self.state.screen == Screen::Logs);
             let is_updates = target == Screen::Updates;
             let is_queue = target == Screen::Queue;
+            let is_library = target == Screen::Library;
             let v = view.clone();
             let mut item = SidebarMenuItem::new(label)
                 .icon(icon)
@@ -31,12 +33,16 @@ impl AltairApp {
             {
                 if is_updates {
                     collapsed_dot = Some(rgb(0xDC_26_26).into());
+                } else if is_library {
+                    collapsed_dot = Some(cx.theme().warning);
                 } else if is_queue {
                     collapsed_dot = Some(cx.theme().primary);
                 }
                 if !collapsed {
                     item = item.suffix(move |_, cx| {
-                        let text = if count > 99 {
+                        let text = if is_library {
+                            format!("{count} dup")
+                        } else if count > 99 {
                             "99+".to_string()
                         } else {
                             count.to_string()
@@ -55,12 +61,18 @@ impl AltairApp {
                             .border_color(rgba(0xFF_FF_FF_2A))
                             .bg(if is_updates {
                                 rgb(0xDC_26_26).into()
+                            } else if is_library {
+                                cx.theme().warning
                             } else {
                                 cx.theme().primary
                             })
                             .child(
                                 div()
-                                    .text_color(rgb(0xFF_FF_FF))
+                                    .text_color(if is_library {
+                                        rgb(0x18_18_1B).into()
+                                    } else {
+                                        Hsla::from(rgb(0xFF_FF_FF))
+                                    })
                                     .text_xs()
                                     .font_bold()
                                     .line_height(relative(1.0))
@@ -152,7 +164,7 @@ impl AltairApp {
                             self.state.t("nav-library"),
                             IconName::FolderOpen,
                             Screen::Library,
-                            None,
+                            (dup_count > 0).then_some(dup_count),
                         ))
                         .child(nav_item(
                             self.state.t("nav-startup"),

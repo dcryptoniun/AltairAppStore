@@ -101,7 +101,8 @@ pub(crate) fn resolve_window_bounds_for_displays(
 /// Executes a headless Windows Task Scheduler background check (`--background-check`) without
 /// opening or flashing any GUI window.
 fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
-    if settings.update_mode == UpdateMode::Manual {
+    let backup_due = altair_core::is_backup_due(settings, chrono::Utc::now(), true);
+    if settings.update_mode == UpdateMode::Manual && !backup_due {
         return;
     }
     let guards = altair_pm::evaluate_guards(settings);
@@ -130,6 +131,15 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 pm_installed.extend(list);
             }
             if let Ok(upd) = winget.list_updates().await {
+                pm_updates.extend(upd);
+            }
+        }
+        if settings.enable_msstore && winget.is_available().await {
+            let store = altair_pm::MsStoreProvider::new();
+            if let Ok(list) = store.list_installed().await {
+                pm_installed.extend(list);
+            }
+            if let Ok(upd) = store.list_updates().await {
                 pm_updates.extend(upd);
             }
         }
@@ -195,6 +205,61 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                     dev_installed.extend(list);
                 }
                 if let Ok(upd) = dotnet.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_cargo {
+            let cargo = altair_pm::CargoProvider::new();
+            if cargo.is_available().await {
+                if let Ok(list) = cargo.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = cargo.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_psgallery {
+            let psg = altair_pm::PowerShellGalleryProvider::new();
+            if psg.is_available().await {
+                if let Ok(list) = psg.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = psg.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_bun {
+            let bun = altair_pm::BunProvider::new();
+            if bun.is_available().await {
+                if let Ok(list) = bun.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = bun.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_pip {
+            let pip = altair_pm::PipProvider::new();
+            if pip.is_available().await {
+                if let Ok(list) = pip.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = pip.list_updates().await {
+                    pm_updates.extend(upd);
+                }
+            }
+        }
+        if settings.enable_vcpkg {
+            let vcpkg = altair_pm::VcpkgProvider::new();
+            if vcpkg.is_available().await {
+                if let Ok(list) = vcpkg.list_installed().await {
+                    dev_installed.extend(list);
+                }
+                if let Ok(upd) = vcpkg.list_updates().await {
                     pm_updates.extend(upd);
                 }
             }
@@ -288,6 +353,48 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 .any(|p| p.eq_ignore_ascii_case(&key));
         }
 
+        if backup_due {
+            match altair_core::execute_local_backup(settings, &paths.data_dir, &merged) {
+                Ok(outcome) => {
+                    let mut updated_settings = settings.clone();
+                    updated_settings.backup_last_run_utc = Some(chrono::Utc::now().to_rfc3339());
+                    if settings.backup_gist_enabled && !outcome.written_files.is_empty() {
+                        let files: Vec<(String, String)> = outcome
+                            .written_files
+                            .iter()
+                            .filter_map(|p| {
+                                let name = p.file_name()?.to_str()?.to_string();
+                                let body = std::fs::read_to_string(p).ok()?;
+                                Some((name, body))
+                            })
+                            .collect();
+                        if !files.is_empty() {
+                            let http =
+                                crate::state::build_http_client(settings.proxy_url.as_deref());
+                            if let Ok(gist) = altair_pm::upload_backup_gist(
+                                &http,
+                                settings.backup_gist_id.as_deref(),
+                                "Altair App Store — Installed Packages Backup",
+                                files,
+                            )
+                            .await
+                            {
+                                updated_settings.backup_gist_id = Some(gist.id);
+                            }
+                        }
+                    }
+                    let _ = updated_settings.save(&paths.config_path());
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "scheduled installed package backup failed");
+                }
+            }
+        }
+
+        if settings.update_mode == UpdateMode::Manual {
+            return;
+        }
+
         let actionable: Vec<_> = merged
             .iter()
             .filter(|a| {
@@ -353,12 +460,10 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             let needs_admin = !elevated
                 && (app.likely_requires_admin()
                     || matches!(effective_src, PackageSourceKind::Chocolatey))
+                && !effective_src.is_dev_tool()
                 && !matches!(
                     effective_src,
-                    PackageSourceKind::Scoop
-                        | PackageSourceKind::Pipx
-                        | PackageSourceKind::UvTool
-                        | PackageSourceKind::DotNet
+                    PackageSourceKind::Scoop | PackageSourceKind::MsStore
                 );
             if needs_admin {
                 if settings.auto_elevate_admin_packages {
@@ -398,6 +503,9 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 .then(altair_pm::capture_shortcut_snapshot);
             let (tx, _rx) = tokio::sync::mpsc::channel(16);
             let res = match effective_src {
+                PackageSourceKind::MsStore => {
+                    altair_pm::MsStoreProvider::new().upgrade(pkg_id, tx).await
+                }
                 PackageSourceKind::Scoop => ScoopProvider::new().upgrade(pkg_id, tx).await,
                 PackageSourceKind::Chocolatey => ChocoProvider::new().upgrade(pkg_id, tx).await,
                 PackageSourceKind::Npm => altair_pm::NpmProvider::new().upgrade(pkg_id, tx).await,
@@ -409,6 +517,19 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                     altair_pm::DotNetToolProvider::new()
                         .upgrade(pkg_id, tx)
                         .await
+                }
+                PackageSourceKind::Cargo => {
+                    altair_pm::CargoProvider::new().upgrade(pkg_id, tx).await
+                }
+                PackageSourceKind::PowerShellGallery => {
+                    altair_pm::PowerShellGalleryProvider::new()
+                        .upgrade(pkg_id, tx)
+                        .await
+                }
+                PackageSourceKind::Bun => altair_pm::BunProvider::new().upgrade(pkg_id, tx).await,
+                PackageSourceKind::Pip => altair_pm::PipProvider::new().upgrade(pkg_id, tx).await,
+                PackageSourceKind::Vcpkg => {
+                    altair_pm::VcpkgProvider::new().upgrade(pkg_id, tx).await
                 }
                 _ => {
                     winget

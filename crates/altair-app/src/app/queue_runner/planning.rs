@@ -350,7 +350,11 @@ impl AltairApp {
                 && !is_elevated
                 && !item.no_admin_required
                 && (is_machine || matches!(item.source, PackageSourceKind::Chocolatey))
-                && !matches!(item.source, PackageSourceKind::Scoop);
+                && !item.source.is_dev_tool()
+                && !matches!(
+                    item.source,
+                    PackageSourceKind::Scoop | PackageSourceKind::MsStore
+                );
             if needs_single_uac {
                 elevated_batch.push(QueueTask {
                     id: 0,

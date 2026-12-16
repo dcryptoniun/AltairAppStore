@@ -141,11 +141,23 @@ pub(super) fn render_detail_tab_body(
                                     "winget upgrade --id {id} --exact --silent --scope {}",
                                     state.settings.install_scope.as_winget_arg()
                                 ),
+                                PackageSourceKind::MsStore => format!(
+                                    "winget upgrade --id {id} --exact --source msstore --silent"
+                                ),
                                 PackageSourceKind::Scoop => format!("scoop update {id}"),
                                 PackageSourceKind::Chocolatey => format!("choco upgrade {id} -y"),
                                 PackageSourceKind::GitHub => format!(
                                     "Download & install update from github.com/{id}/releases"
                                 ),
+                                PackageSourceKind::Cargo => format!("cargo install {id} --locked"),
+                                PackageSourceKind::PowerShellGallery => {
+                                    format!("Update-PSResource -Name {id}")
+                                }
+                                PackageSourceKind::Bun => format!("bun update -g {id}"),
+                                PackageSourceKind::Pip => format!("pip install --upgrade {id}"),
+                                PackageSourceKind::Vcpkg => {
+                                    format!("vcpkg upgrade {id} --no-dry-run")
+                                }
                                 _ => format!("{src}: {id}"),
                             }
                         } else {
@@ -154,11 +166,27 @@ pub(super) fn render_detail_tab_body(
                                     "winget install --id {id} --exact --silent --scope {}",
                                     state.settings.install_scope.as_winget_arg()
                                 ),
+                                PackageSourceKind::MsStore => format!(
+                                    "winget install --id {id} --exact --source msstore --silent"
+                                ),
                                 PackageSourceKind::Scoop => format!("scoop install {id}"),
                                 PackageSourceKind::Chocolatey => format!("choco install {id} -y"),
                                 PackageSourceKind::GitHub => format!(
                                     "Download & install release asset from github.com/{id}/releases"
                                 ),
+                                PackageSourceKind::Npm => format!("npm install -g {id}"),
+                                PackageSourceKind::Pipx => format!("pipx install {id}"),
+                                PackageSourceKind::UvTool => format!("uv tool install {id}"),
+                                PackageSourceKind::DotNet => {
+                                    format!("dotnet tool install --global {id}")
+                                }
+                                PackageSourceKind::Cargo => format!("cargo install {id} --locked"),
+                                PackageSourceKind::PowerShellGallery => {
+                                    format!("Install-PSResource -Name {id} -Scope CurrentUser")
+                                }
+                                PackageSourceKind::Bun => format!("bun add -g {id}"),
+                                PackageSourceKind::Pip => format!("pip install {id}"),
+                                PackageSourceKind::Vcpkg => format!("vcpkg install {id}"),
                                 _ => format!("{src}: {id}"),
                             }
                         };
@@ -770,6 +798,9 @@ pub(super) fn render_detail_tab_body(
                         Some((PackageSourceKind::Winget, id)) => {
                             format!("winget install --id {id} --exact --silent")
                         }
+                        Some((PackageSourceKind::MsStore, id)) => {
+                            format!("winget install --id {id} --exact --source msstore --silent")
+                        }
                         Some((PackageSourceKind::Scoop, id)) => {
                             format!("scoop install {id}")
                         }
@@ -790,6 +821,21 @@ pub(super) fn render_detail_tab_body(
                         }
                         Some((PackageSourceKind::DotNet, id)) => {
                             format!("dotnet tool install --global {id}")
+                        }
+                        Some((PackageSourceKind::Cargo, id)) => {
+                            format!("cargo install {id} --locked")
+                        }
+                        Some((PackageSourceKind::PowerShellGallery, id)) => {
+                            format!("Install-PSResource -Name {id} -Scope CurrentUser")
+                        }
+                        Some((PackageSourceKind::Bun, id)) => {
+                            format!("bun add -g {id}")
+                        }
+                        Some((PackageSourceKind::Pip, id)) => {
+                            format!("pip install {id}")
+                        }
+                        Some((PackageSourceKind::Vcpkg, id)) => {
+                            format!("vcpkg install {id}")
                         }
                         _ => format!(
                             "winget install --id {} --exact --silent",
@@ -812,18 +858,7 @@ fn source_row(
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
-    let can_install = id.is_some()
-        && matches!(
-            kind,
-            PackageSourceKind::Winget
-                | PackageSourceKind::Scoop
-                | PackageSourceKind::Chocolatey
-                | PackageSourceKind::GitHub
-                | PackageSourceKind::Npm
-                | PackageSourceKind::Pipx
-                | PackageSourceKind::UvTool
-                | PackageSourceKind::DotNet
-        );
+    let can_install = id.is_some() && kind != PackageSourceKind::Unknown;
     let installed_here = installed_entries.iter().find(|i| i.source == kind).copied();
     let other_installed: Vec<&str> = installed_entries
         .iter()

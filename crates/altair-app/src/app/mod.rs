@@ -82,6 +82,7 @@ pub struct AltairApp {
     pub audit_search_input: Entity<InputState>,
     pub github_pat_input: Entity<InputState>,
     pub dev_tool_exact_input: Entity<InputState>,
+    pub backup_prefix_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
@@ -247,6 +248,19 @@ impl AltairApp {
             InputState::new(window, cx)
                 .placeholder("Exact global package name (e.g. black, ruff, @scope/pkg)")
         });
+        let init_backup_prefix = state
+            .settings
+            .backup_filename_prefix
+            .clone()
+            .unwrap_or_default();
+        let backup_prefix_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx)
+                .placeholder("Optional filename prefix (default: <PC>-installed-packages)");
+            if !init_backup_prefix.is_empty() {
+                st.set_value(init_backup_prefix, window, cx);
+            }
+            st
+        });
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe_in(
@@ -276,7 +290,15 @@ impl AltairApp {
                         Some(PackageSourceKind::GitHub) => {
                             this.trigger_live_github_search(&q, 350, cx);
                         }
-                        Some(src @ (PackageSourceKind::Npm | PackageSourceKind::DotNet)) => {
+                        Some(
+                            src @ (PackageSourceKind::MsStore
+                            | PackageSourceKind::Npm
+                            | PackageSourceKind::DotNet
+                            | PackageSourceKind::Cargo
+                            | PackageSourceKind::PowerShellGallery
+                            | PackageSourceKind::Bun
+                            | PackageSourceKind::Vcpkg),
+                        ) => {
                             this.trigger_dev_tool_search(src, &q, 350, cx);
                         }
                         _ => {}
@@ -295,7 +317,15 @@ impl AltairApp {
                         Some(PackageSourceKind::GitHub) => {
                             this.trigger_live_github_search(&q, 0, cx);
                         }
-                        Some(src @ (PackageSourceKind::Npm | PackageSourceKind::DotNet)) => {
+                        Some(
+                            src @ (PackageSourceKind::MsStore
+                            | PackageSourceKind::Npm
+                            | PackageSourceKind::DotNet
+                            | PackageSourceKind::Cargo
+                            | PackageSourceKind::PowerShellGallery
+                            | PackageSourceKind::Bun
+                            | PackageSourceKind::Vcpkg),
+                        ) => {
                             this.trigger_dev_tool_search(src, &q, 0, cx);
                         }
                         _ => {}
@@ -430,6 +460,7 @@ impl AltairApp {
             audit_search_input,
             github_pat_input,
             dev_tool_exact_input,
+            backup_prefix_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
@@ -1268,6 +1299,164 @@ impl Render for AltairApp {
                                                 .on_click(move |_, _, cx| {
                                                     v_confirm.update(cx, |app, cx| {
                                                         app.confirm_delete_startup_entry(cx);
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )),
+                )
+            })
+            // Batch Startup Cleanup Confirmation Modal
+            .when_some(self.state.confirm_delete_startup_batch.as_ref(), |this, (title, entries)| {
+                let title_str = title.clone();
+                let total_cnt = entries.len();
+                let uac_cnt = entries
+                    .iter()
+                    .filter(|e| e.requires_admin() && !altair_pm::is_running_elevated())
+                    .count();
+                let preview_rows: Vec<(String, String, String)> = entries
+                    .iter()
+                    .take(8)
+                    .map(|e| {
+                        (
+                            e.name.clone(),
+                            e.location.short_badge().to_string(),
+                            e.command.clone(),
+                        )
+                    })
+                    .collect();
+                let extra_cnt = total_cnt.saturating_sub(preview_rows.len());
+                let v_cancel = view.clone();
+                let v_cancel_btn = view.clone();
+                let v_confirm = view.clone();
+                this.child(
+                    div()
+                        .id("startup-batch-del-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x0000_00B8))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_6()
+                        .on_click(move |_, _, cx| {
+                            v_cancel.update(cx, |app, cx| {
+                                app.state.confirm_delete_startup_batch = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(animate_pop_in(
+                            "startup-batch-del-anim",
+                            self.state.effective_reduced_motion(),
+                            v_flex()
+                                .id("startup-batch-del-card")
+                                .w(px(560.0))
+                                .max_w_full()
+                                .p_5()
+                                .gap_3()
+                                .rounded(px(14.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().danger.opacity(0.6))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(Icon::new(IconName::Trash).small())
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_bold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(title_str),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Startup folder shortcuts move safely to the Windows Recycle Bin, and orphaned Registry / Task Scheduler registrations plus StartupApproved markers are removed cleanly. Installed apps and Protected OS/MSIX tasks are untouched."),
+                                )
+                                .when(uac_cnt > 0, |b| {
+                                    b.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().warning)
+                                            .child(format!(
+                                                "{uac_cnt} entry/entries are Machine-scope (HKLM / System Tasks) — Altair will request one batched UAC prompt."
+                                            )),
+                                    )
+                                })
+                                .child(
+                                    v_flex()
+                                        .gap_1p5()
+                                        .p_2p5()
+                                        .rounded(px(8.0))
+                                        .bg(cx.theme().secondary)
+                                        .children(preview_rows.into_iter().map(|(nm, loc, cmd)| {
+                                            v_flex()
+                                                .gap_0p5()
+                                                .child(
+                                                    h_flex()
+                                                        .gap_1p5()
+                                                        .items_center()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(nm),
+                                                        )
+                                                        .child(crate::components::badge_pill(
+                                                            &loc,
+                                                            cx.theme().muted_foreground,
+                                                            cx.theme().popover,
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .truncate()
+                                                        .child(cmd),
+                                                )
+                                        }))
+                                        .when(extra_cnt > 0, |b| {
+                                            b.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(format!("...and {extra_cnt} more entry/entries")),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    h_flex()
+                                        .justify_end()
+                                        .gap_2()
+                                        .pt_1()
+                                        .child(
+                                            Button::new("st-batch-del-cancel")
+                                                .outline()
+                                                .small()
+                                                .label("Cancel")
+                                                .on_click(move |_, _, cx| {
+                                                    v_cancel_btn.update(cx, |app, cx| {
+                                                        app.state.confirm_delete_startup_batch = None;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("st-batch-del-confirm")
+                                                .danger()
+                                                .small()
+                                                .icon(IconName::Trash)
+                                                .label(format!("Remove {total_cnt} Entry(s)"))
+                                                .on_click(move |_, _, cx| {
+                                                    v_confirm.update(cx, |app, cx| {
+                                                        app.confirm_delete_startup_batch_entries(cx);
                                                     });
                                                 }),
                                         ),

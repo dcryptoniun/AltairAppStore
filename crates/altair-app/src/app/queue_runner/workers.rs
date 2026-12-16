@@ -380,6 +380,9 @@ pub(super) fn run_standard_provider_op<'a>(
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>> {
     Box::pin(async move {
         match ctx.source {
+            PackageSourceKind::MsStore => {
+                dispatch_basic_provider(&altair_pm::MsStoreProvider::new(), ctx).await?;
+            }
             PackageSourceKind::Scoop => {
                 dispatch_basic_provider(&ScoopProvider::new(), ctx).await?;
             }
@@ -397,6 +400,21 @@ pub(super) fn run_standard_provider_op<'a>(
             }
             PackageSourceKind::DotNet => {
                 dispatch_basic_provider(&altair_pm::DotNetToolProvider::new(), ctx).await?;
+            }
+            PackageSourceKind::Cargo => {
+                dispatch_basic_provider(&altair_pm::CargoProvider::new(), ctx).await?;
+            }
+            PackageSourceKind::PowerShellGallery => {
+                dispatch_basic_provider(&altair_pm::PowerShellGalleryProvider::new(), ctx).await?;
+            }
+            PackageSourceKind::Bun => {
+                dispatch_basic_provider(&altair_pm::BunProvider::new(), ctx).await?;
+            }
+            PackageSourceKind::Pip => {
+                dispatch_basic_provider(&altair_pm::PipProvider::new(), ctx).await?;
+            }
+            PackageSourceKind::Vcpkg => {
+                dispatch_basic_provider(&altair_pm::VcpkgProvider::new(), ctx).await?;
             }
             PackageSourceKind::Unknown => {
                 if ctx.kind == QueueTaskKind::Uninstall {

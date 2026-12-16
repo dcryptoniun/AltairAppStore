@@ -1,13 +1,16 @@
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
 use altair_core::{AltairBundle, AltairSettings, AppPaths, PackageSourceKind};
 use altair_pm::{
-    ChocoProvider, DotNetToolProvider, GitHubCheckOutcome, GitHubClientConfig, NpmProvider,
-    PackageProvider, PackageUpdateInfo, PipxProvider, ProviderError, ScoopProvider, UvToolProvider,
-    WingetProvider, apply_github_outcome_to_state, check_github_repo_update_with_config,
-    collect_github_check_targets, concise_error, export_powershell_bootstrap,
-    export_winget_import_json, merge_installed_inventory, scan_portable_github_apps,
-    scan_registry_installed_apps, validate_dotnet_tool_id, validate_npm_package_id,
-    validate_package_identifier, validate_python_tool_name, validate_scoop_target,
+    BunProvider, CargoProvider, ChocoProvider, DotNetToolProvider, GitHubCheckOutcome,
+    GitHubClientConfig, MsStoreProvider, NpmProvider, PackageProvider, PackageUpdateInfo,
+    PipProvider, PipxProvider, PowerShellGalleryProvider, ProviderError, ScoopProvider,
+    UvToolProvider, VcpkgProvider, WingetProvider, apply_github_outcome_to_state,
+    check_github_repo_update_with_config, collect_github_check_targets, concise_error,
+    export_powershell_bootstrap, export_winget_import_json, merge_installed_inventory,
+    scan_portable_github_apps, scan_registry_installed_apps, validate_cargo_crate_id,
+    validate_dotnet_tool_id, validate_npm_package_id, validate_package_identifier,
+    validate_psgallery_module_id, validate_python_tool_name, validate_scoop_target,
+    validate_vcpkg_port_id,
 };
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -454,6 +457,9 @@ where
                         }
                     });
                     let op_res = match source {
+                        PackageSourceKind::MsStore => {
+                            MsStoreProvider::new().upgrade(&id, tx).await
+                        }
                         PackageSourceKind::Scoop => ScoopProvider::new().upgrade(&id, tx).await,
                         PackageSourceKind::Chocolatey => {
                             ChocoProvider::new().upgrade(&id, tx).await
@@ -464,6 +470,13 @@ where
                         PackageSourceKind::DotNet => {
                             DotNetToolProvider::new().upgrade(&id, tx).await
                         }
+                        PackageSourceKind::Cargo => CargoProvider::new().upgrade(&id, tx).await,
+                        PackageSourceKind::PowerShellGallery => {
+                            PowerShellGalleryProvider::new().upgrade(&id, tx).await
+                        }
+                        PackageSourceKind::Bun => BunProvider::new().upgrade(&id, tx).await,
+                        PackageSourceKind::Pip => PipProvider::new().upgrade(&id, tx).await,
+                        PackageSourceKind::Vcpkg => VcpkgProvider::new().upgrade(&id, tx).await,
                         _ => {
                             WingetProvider
                                 .upgrade_with_options(&id, eff.scope, false, eff.interactive, tx)
@@ -509,6 +522,18 @@ where
                             Ok(list) => installed.extend(list),
                             Err(err) => provider_errors
                                 .push(format!("WinGet export scan failed: {}", concise_error(&err))),
+                        }
+                    }
+                }
+                if settings.enable_msstore {
+                    let store = MsStoreProvider::new();
+                    if store.is_available().await {
+                        match store.list_installed().await {
+                            Ok(list) => installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "Microsoft Store export scan failed: {}",
+                                concise_error(&err)
+                            )),
                         }
                     }
                 }
@@ -578,6 +603,66 @@ where
                             Ok(list) => dev_installed.extend(list),
                             Err(err) => provider_errors.push(format!(
                                 ".NET global tools export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_cargo {
+                    let cargo = CargoProvider::new();
+                    if cargo.is_available().await {
+                        match cargo.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "Cargo export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_psgallery {
+                    let psg = PowerShellGalleryProvider::new();
+                    if psg.is_available().await {
+                        match psg.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "PSGallery export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_bun {
+                    let bun = BunProvider::new();
+                    if bun.is_available().await {
+                        match bun.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "Bun export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_pip {
+                    let pip = PipProvider::new();
+                    if pip.is_available().await {
+                        match pip.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "pip export scan failed: {}",
+                                concise_error(&err)
+                            )),
+                        }
+                    }
+                }
+                if settings.enable_vcpkg {
+                    let vcpkg = VcpkgProvider::new();
+                    if vcpkg.is_available().await {
+                        match vcpkg.list_installed().await {
+                            Ok(list) => dev_installed.extend(list),
+                            Err(err) => provider_errors.push(format!(
+                                "vcpkg export scan failed: {}",
                                 concise_error(&err)
                             )),
                         }
@@ -666,6 +751,16 @@ async fn query_all_enabled_updates(
     let mut any_available = false;
     let mut errors: Vec<(String, anyhow::Error)> = Vec::new();
 
+    if settings.enable_msstore {
+        let store = MsStoreProvider::new();
+        if store.is_available().await {
+            any_available = true;
+            match store.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("Microsoft Store".into(), err)),
+            }
+        }
+    }
     if settings.enable_winget {
         let wg = WingetProvider;
         if wg.is_available().await {
@@ -751,6 +846,56 @@ async fn query_all_enabled_updates(
             }
         }
     }
+    if settings.enable_cargo {
+        let cargo = CargoProvider::new();
+        if cargo.is_available().await {
+            any_available = true;
+            match cargo.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("Cargo".into(), err)),
+            }
+        }
+    }
+    if settings.enable_psgallery {
+        let psg = PowerShellGalleryProvider::new();
+        if psg.is_available().await {
+            any_available = true;
+            match psg.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("PSGallery".into(), err)),
+            }
+        }
+    }
+    if settings.enable_bun {
+        let bun = BunProvider::new();
+        if bun.is_available().await {
+            any_available = true;
+            match bun.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("Bun".into(), err)),
+            }
+        }
+    }
+    if settings.enable_pip {
+        let pip = PipProvider::new();
+        if pip.is_available().await {
+            any_available = true;
+            match pip.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("pip".into(), err)),
+            }
+        }
+    }
+    if settings.enable_vcpkg {
+        let vcpkg = VcpkgProvider::new();
+        if vcpkg.is_available().await {
+            any_available = true;
+            match vcpkg.list_updates().await {
+                Ok(list) => updates.extend(list),
+                Err(err) => errors.push(("vcpkg".into(), err)),
+            }
+        }
+    }
 
     if settings.enable_github_releases {
         desktop_installed.extend(scan_portable_github_apps());
@@ -833,10 +978,16 @@ fn parse_cli_target_spec(
     }
     if let Some((prefix, rest)) = trimmed.split_once(':') {
         let source = match prefix.to_ascii_lowercase().as_str() {
+            "msstore" | "store" => PackageSourceKind::MsStore,
             "npm" => PackageSourceKind::Npm,
             "pipx" => PackageSourceKind::Pipx,
             "uv" | "uv-tool" => PackageSourceKind::UvTool,
             "dotnet" | "dotnet-tool" => PackageSourceKind::DotNet,
+            "cargo" => PackageSourceKind::Cargo,
+            "psgallery" | "powershell" => PackageSourceKind::PowerShellGallery,
+            "bun" => PackageSourceKind::Bun,
+            "pip" => PackageSourceKind::Pip,
+            "vcpkg" => PackageSourceKind::Vcpkg,
             "scoop" => PackageSourceKind::Scoop,
             "choco" | "chocolatey" => PackageSourceKind::Chocolatey,
             "winget" => PackageSourceKind::Winget,
@@ -845,13 +996,20 @@ fn parse_cli_target_spec(
             }
         };
         let clean = match source {
-            PackageSourceKind::Npm => validate_npm_package_id(rest).map_err(|e| e.to_string())?,
-            PackageSourceKind::Pipx | PackageSourceKind::UvTool => {
+            PackageSourceKind::Npm | PackageSourceKind::Bun => {
+                validate_npm_package_id(rest).map_err(|e| e.to_string())?
+            }
+            PackageSourceKind::Pipx | PackageSourceKind::UvTool | PackageSourceKind::Pip => {
                 validate_python_tool_name(rest).map_err(|e| e.to_string())?
             }
             PackageSourceKind::DotNet => {
                 validate_dotnet_tool_id(rest).map_err(|e| e.to_string())?
             }
+            PackageSourceKind::Cargo => validate_cargo_crate_id(rest).map_err(|e| e.to_string())?,
+            PackageSourceKind::PowerShellGallery => {
+                validate_psgallery_module_id(rest).map_err(|e| e.to_string())?
+            }
+            PackageSourceKind::Vcpkg => validate_vcpkg_port_id(rest).map_err(|e| e.to_string())?,
             PackageSourceKind::Scoop => {
                 match validate_scoop_target(rest).map_err(|e| e.to_string())? {
                     (Some(b), p) => format!("{b}/{p}"),
@@ -937,6 +1095,60 @@ async fn detect_cli_target_source(settings: &AltairSettings, id: &str) -> Packag
             && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
         {
             return PackageSourceKind::DotNet;
+        }
+    }
+    if settings.enable_cargo {
+        let cargo = CargoProvider::new();
+        if cargo.is_available().await
+            && let Ok(installed) = cargo.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Cargo;
+        }
+    }
+    if settings.enable_bun {
+        let bun = BunProvider::new();
+        if bun.is_available().await
+            && let Ok(installed) = bun.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Bun;
+        }
+    }
+    if settings.enable_psgallery {
+        let psg = PowerShellGalleryProvider::new();
+        if psg.is_available().await
+            && let Ok(installed) = psg.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::PowerShellGallery;
+        }
+    }
+    if settings.enable_pip {
+        let pip = PipProvider::new();
+        if pip.is_available().await
+            && let Ok(installed) = pip.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Pip;
+        }
+    }
+    if settings.enable_vcpkg {
+        let vcpkg = VcpkgProvider::new();
+        if vcpkg.is_available().await
+            && let Ok(installed) = vcpkg.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::Vcpkg;
+        }
+    }
+    if settings.enable_msstore {
+        let store = MsStoreProvider::new();
+        if store.is_available().await
+            && let Ok(installed) = store.list_installed().await
+            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            return PackageSourceKind::MsStore;
         }
     }
     PackageSourceKind::Winget

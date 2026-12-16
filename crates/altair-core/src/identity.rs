@@ -19,11 +19,18 @@ pub fn namespaced_package_id(source: PackageSourceKind, raw_id: &str) -> String 
         PackageSourceKind::Pipx => format!("pipx:{}", trimmed.to_ascii_lowercase()),
         PackageSourceKind::UvTool => format!("uv:{}", trimmed.to_ascii_lowercase()),
         PackageSourceKind::DotNet => format!("dotnet:{}", trimmed.to_ascii_lowercase()),
+        PackageSourceKind::Cargo => format!("cargo:{}", trimmed.to_ascii_lowercase()),
+        PackageSourceKind::PowerShellGallery => {
+            format!("psgallery:{}", trimmed.to_ascii_lowercase())
+        }
+        PackageSourceKind::Bun => format!("bun:{}", trimmed.to_ascii_lowercase()),
+        PackageSourceKind::Pip => format!("pip:{}", trimmed.to_ascii_lowercase()),
+        PackageSourceKind::Vcpkg => format!("vcpkg:{}", trimmed.to_ascii_lowercase()),
         _ => trimmed.to_string(),
     }
 }
 
-/// Strips a recognized ecosystem prefix (`npm:`, `pipx:`, `uv:`, `dotnet:`) if present.
+/// Strips a recognized ecosystem prefix (`npm:`, `pipx:`, `uv:`, `dotnet:`, `cargo:`, etc.) if present.
 pub fn split_namespaced_id(raw: &str) -> (Option<PackageSourceKind>, &str) {
     let trimmed = raw.trim();
     for (prefix, kind) in [
@@ -31,6 +38,12 @@ pub fn split_namespaced_id(raw: &str) -> (Option<PackageSourceKind>, &str) {
         ("pipx:", PackageSourceKind::Pipx),
         ("uv:", PackageSourceKind::UvTool),
         ("dotnet:", PackageSourceKind::DotNet),
+        ("cargo:", PackageSourceKind::Cargo),
+        ("psgallery:", PackageSourceKind::PowerShellGallery),
+        ("bun:", PackageSourceKind::Bun),
+        ("pip:", PackageSourceKind::Pip),
+        ("vcpkg:", PackageSourceKind::Vcpkg),
+        ("msstore:", PackageSourceKind::MsStore),
     ] {
         if let Some(rest) = trimmed
             .get(..prefix.len())

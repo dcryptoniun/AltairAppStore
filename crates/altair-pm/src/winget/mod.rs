@@ -359,6 +359,13 @@ impl WingetProvider {
         Ok(stdout)
     }
 
+    pub(crate) async fn run_streaming_args(
+        args: Vec<String>,
+        tx: mpsc::Sender<ProgressEvent>,
+    ) -> Result<()> {
+        Self::run_streaming(args, tx).await
+    }
+
     async fn run_streaming(args: Vec<String>, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
         let _ = tx
             .send(ProgressEvent::LogLine(format!(
