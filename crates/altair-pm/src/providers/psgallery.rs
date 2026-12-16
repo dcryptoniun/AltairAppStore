@@ -286,9 +286,9 @@ impl PackageProvider for PowerShellGalleryProvider {
 
     async fn list_installed(&self) -> Result<Vec<InstalledApp>> {
         let script = "if (Get-Command Get-InstalledPSResource -ErrorAction SilentlyContinue) { \
-            Get-InstalledPSResource -ErrorAction SilentlyContinue | Select-Object Name,@{{N='Version';E={{$_.Version.ToString()}}}},Author,InstalledLocation | ConvertTo-Json -Compress \
+            Get-InstalledPSResource -ErrorAction SilentlyContinue | Select-Object Name,@{N='Version';E={$_.Version.ToString()}},Author,InstalledLocation | ConvertTo-Json -Compress \
          } elseif (Get-Command Get-InstalledModule -ErrorAction SilentlyContinue) { \
-            Get-InstalledModule -ErrorAction SilentlyContinue | Select-Object Name,@{{N='Version';E={{$_.Version.ToString()}}}},Author,InstalledLocation | ConvertTo-Json -Compress \
+            Get-InstalledModule -ErrorAction SilentlyContinue | Select-Object Name,@{N='Version';E={$_.Version.ToString()}},Author,InstalledLocation | ConvertTo-Json -Compress \
          }";
         let stdout = run_ps_capture(script).await?;
         parse_psgallery_installed_json(&stdout)

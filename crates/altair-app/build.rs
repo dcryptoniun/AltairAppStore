@@ -23,5 +23,9 @@ fn main() {
         res.set("LegalCopyright", "MIT / Apache-2.0");
         res.compile()
             .expect("Failed to embed Windows icon resource");
+
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg=/STACK:8388608");
+        }
     }
 }
