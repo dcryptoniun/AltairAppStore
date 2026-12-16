@@ -56,17 +56,21 @@ pub enum SettingsTab {
     UpdatesGuards,
     PackagesHooks,
     LogsQueue,
+    Backup,
+    IgnoreList,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 8] {
         [
             Self::General,
             Self::Appearance,
             Self::UpdatesGuards,
             Self::PackagesHooks,
             Self::LogsQueue,
+            Self::Backup,
+            Self::IgnoreList,
             Self::Shortcuts,
         ]
     }
@@ -79,10 +83,16 @@ impl SettingsTab {
                 "Auto-update policy, Windows Task Scheduler, Smart Guards, and self-updates"
             }
             Self::PackagesHooks => {
-                "WinGet/Scoop/Chocolatey status & installer, scope, proxy, cache, and hooks"
+                "WinGet/Scoop/Chocolatey status & installer, scope, catalog feeds, proxy, cache, and hooks"
             }
             Self::LogsQueue => {
                 "Activity Queue auto-removal interval and persistent Audit Log controls"
+            }
+            Self::Backup => {
+                "Scheduled backups, UniGetUI .ubundle export/restore, retention limits, and Gist sync"
+            }
+            Self::IgnoreList => {
+                "Ignored apps, skipped versions, and self-updating package exclusions"
             }
             Self::Shortcuts => "Custom keybindings and quick navigation reference",
         }

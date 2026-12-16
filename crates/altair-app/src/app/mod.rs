@@ -160,7 +160,9 @@ impl AltairApp {
         apply_theme(&theme, &state.settings, Some(window), cx);
 
         let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search apps, WinGet IDs, or press Ctrl+K...")
+            InputState::new(window, cx).placeholder(
+                "Search apps, WinGet/Store/GitHub IDs, npm/Cargo/PSGallery, or Ctrl+K...",
+            )
         });
         let palette_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Jump to any app, screen, or action...")
@@ -231,7 +233,7 @@ impl AltairApp {
         });
         let catalog_url_input = cx.new(|cx| {
             let mut st = InputState::new(window, cx)
-                .placeholder(altair_catalog::DEFAULT_CATALOG_MANIFEST_URL);
+                .placeholder("Optional custom catalog manifest URL (https://.../catalog.json)");
             if !init_catalog_url.is_empty() {
                 st.set_value(init_catalog_url, window, cx);
             }
@@ -679,11 +681,13 @@ impl Render for AltairApp {
                         "2" => this.navigate(Screen::Browse, cx),
                         "3" => this.navigate(Screen::Packs, cx),
                         "4" => this.navigate(Screen::Library, cx),
-                        "5" => this.navigate(Screen::Updates, cx),
-                        "6" => this.navigate(Screen::Queue, cx),
-                        "7" => this.navigate(Screen::Settings, cx),
-                        "8" => this.navigate(Screen::Logs, cx),
-                        "9" => this.navigate(Screen::Startup, cx),
+                        "5" => this.navigate(Screen::Startup, cx),
+                        "6" => this.navigate(Screen::Updates, cx),
+                        "7" => this.navigate(Screen::Queue, cx),
+                        "8" => this.navigate(Screen::Settings, cx),
+                        "9" => this.navigate(Screen::Support, cx),
+                        "0" => this.navigate(Screen::About, cx),
+                        "l" => this.navigate(Screen::Logs, cx),
                         _ => {}
                     }
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {

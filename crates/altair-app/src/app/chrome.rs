@@ -249,14 +249,10 @@ impl AltairApp {
             KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette);
         let palette_tooltip =
             format!("Command Palette ({shortcut_txt}) — jump to apps, screens, or actions");
-        let refresh_label = if self.state.scanning_inventory {
-            "Refreshing...".to_string()
-        } else {
-            format!(
-                "Refresh ({})",
-                KeyboardShortcuts::format_display(&self.state.settings.shortcuts.refresh)
-            )
-        };
+        let refresh_tooltip = format!(
+            "Rescan Windows installed apps and check pending updates ({})",
+            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.refresh)
+        );
 
         let search_width = self.state.settings.search_bar_width;
         let full_search = search_width == SearchBarWidth::FullWidth;
@@ -484,8 +480,7 @@ impl AltairApp {
                                     .small()
                                     .icon(IconName::RefreshCw)
                                     .loading(self.state.scanning_inventory)
-                                    .label(refresh_label)
-                                    .tooltip("Rescan Windows installed apps and check pending updates (F5)")
+                                    .tooltip(refresh_tooltip)
                                     .on_click(move |_, _, cx| {
                                         v_ref.update(cx, |app, cx| {
                                             app.refresh_installed_inventory(true, cx)

@@ -597,7 +597,7 @@ pub(super) fn catalog_app_matches_installed(app: &CatalogApp, inst: &InstalledAp
     if let Some((dev_src, dev_id)) = dev_tool_source_and_id(app) {
         return inst.source == dev_src && inst.id.eq_ignore_ascii_case(dev_id);
     }
-    if inst.source.is_dev_tool() || inst.source == PackageSourceKind::MsStore {
+    if inst.source.is_dev_tool() {
         return false;
     }
     let wg_lower = app.sources.winget.as_deref().map(str::to_ascii_lowercase);
@@ -615,15 +615,31 @@ pub(super) fn catalog_app_matches_installed(app: &CatalogApp, inst: &InstalledAp
     let github_match = app.sources.github_repo.as_deref().is_some_and(|gh| {
         inst.source == PackageSourceKind::GitHub && inst.id.eq_ignore_ascii_case(gh)
     });
-    inst.catalog_slug.as_deref() == Some(app.slug.as_str())
-        || (wg_lower.is_some()
-            && inst.source != PackageSourceKind::Scoop
+    let winget_or_store_match = wg_lower.as_deref().is_some_and(|wg| {
+        (inst.source != PackageSourceKind::Scoop
             && inst.source != PackageSourceKind::Chocolatey
             && inst.source != PackageSourceKind::GitHub
-            && inst.winget_id.as_deref().map(str::to_ascii_lowercase) == wg_lower)
+            && inst
+                .winget_id
+                .as_deref()
+                .is_some_and(|iw| iw.eq_ignore_ascii_case(wg)))
+            || (inst.source == PackageSourceKind::MsStore && inst.id.eq_ignore_ascii_case(wg))
+    });
+    let normalized_name_match = (inst.winget_id.is_none()
+        || matches!(
+            inst.source,
+            PackageSourceKind::MsStore | PackageSourceKind::Unknown
+        ))
+        && {
+            let app_norm = altair_pm::normalize_app_name(&app.name);
+            app_norm.len() >= 3 && altair_pm::normalize_app_name(&inst.name) == app_norm
+        };
+    inst.catalog_slug.as_deref() == Some(app.slug.as_str())
+        || winget_or_store_match
         || scoop_match
         || choco_match
         || github_match
+        || normalized_name_match
         || inst.id.eq_ignore_ascii_case(&app.slug)
         || installed_synthetic_slug(inst) == app.slug
 }

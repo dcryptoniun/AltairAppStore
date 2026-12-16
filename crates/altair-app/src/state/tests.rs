@@ -516,3 +516,67 @@ fn custom_github_link_and_altair_promote_from_unmanaged() {
     state.sync_installed_flags();
     assert_eq!(state.installed[1].source, PackageSourceKind::Unknown);
 }
+
+#[test]
+fn sync_installed_flags_refreshes_browse_and_matches_msstore_entries() {
+    let mut state = AltairState::bootstrap().expect("bootstrap");
+    state.installed.clear();
+    state.search_text.clear();
+    state.settings.show_installed_on_browse = false;
+    state.settings.show_installed_on_discover = false;
+    state.browse_category = None;
+    state.browse_source = None;
+    state.browse_install_filter = BrowseInstallFilter::All;
+    state.refresh_browse_results();
+
+    let vlc_app = state
+        .browse_results
+        .iter()
+        .find(|a| a.slug == "vlc")
+        .expect("vlc present before install")
+        .clone();
+    assert!(state.browse_results.iter().any(|a| a.slug == "blender"));
+
+    state.installed = vec![InstalledApp {
+        id: "9NBLGGH4NNS1".into(),
+        name: vlc_app.name.clone(),
+        publisher: vlc_app.publisher.clone(),
+        installed_version: vlc_app.version.clone(),
+        available_version: None,
+        source: PackageSourceKind::MsStore,
+        update_source: None,
+        winget_id: None,
+        catalog_slug: None,
+        install_location: None,
+        uninstall_command: None,
+        install_scope: None,
+        is_pinned: false,
+        is_ignored: false,
+        is_self_updating: false,
+        estimated_size_kb: None,
+        install_date: None,
+    }];
+    state.sync_installed_flags();
+
+    assert!(state.find_installed_for_app(&vlc_app).is_some());
+    assert!(!state.browse_results.iter().any(|a| a.slug == "vlc"));
+    assert!(state.browse_results.iter().any(|a| a.slug == "blender"));
+}
+
+#[test]
+fn settings_tab_order_places_backup_and_ignore_list_before_shortcuts() {
+    let tabs = SettingsTab::all();
+    assert_eq!(
+        tabs,
+        [
+            SettingsTab::General,
+            SettingsTab::Appearance,
+            SettingsTab::UpdatesGuards,
+            SettingsTab::PackagesHooks,
+            SettingsTab::LogsQueue,
+            SettingsTab::Backup,
+            SettingsTab::IgnoreList,
+            SettingsTab::Shortcuts,
+        ]
+    );
+}

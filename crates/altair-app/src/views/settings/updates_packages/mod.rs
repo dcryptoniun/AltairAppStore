@@ -485,9 +485,4 @@ pub(super) fn render_updates_guards_tab(
             ),
         cx,
     ))
-    .child(settings_section(
-        &state.t("settings-ignored-section"),
-        crate::views::updates::render_suppressed_updates_card(state, "set", view.clone(), cx),
-        cx,
-    ))
 }

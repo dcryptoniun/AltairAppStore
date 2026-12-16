@@ -1191,6 +1191,7 @@ impl AltairState {
         }
         self.refresh_duplicate_groups();
         self.refresh_discover_cache();
+        self.refresh_browse_results();
     }
 
     /// Recomputes detected duplicate app installations excluding user-dismissed groups.

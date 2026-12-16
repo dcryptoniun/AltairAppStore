@@ -658,6 +658,8 @@ pub struct AltairSettings {
     pub auto_fetch_screenshots: bool,
     #[serde(default = "default_true")]
     pub auto_sync_remote_catalog: bool,
+    #[serde(default = "default_true")]
+    pub use_official_catalog: bool,
     #[serde(default)]
     pub catalog_manifest_url: Option<String>,
     #[serde(default)]
@@ -718,7 +720,7 @@ pub struct AltairSettings {
     pub backup_dir: Option<String>,
     #[serde(default)]
     pub backup_format: BackupFormat,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub backup_append_timestamp: bool,
     #[serde(default)]
     pub backup_filename_prefix: Option<String>,
@@ -809,6 +811,7 @@ impl Default for AltairSettings {
             auto_fetch_icons: true,
             auto_fetch_screenshots: true,
             auto_sync_remote_catalog: true,
+            use_official_catalog: true,
             catalog_manifest_url: None,
             synced_catalog_version: None,
 
@@ -842,7 +845,7 @@ impl Default for AltairSettings {
             backup_schedule: BackupSchedule::Daily,
             backup_dir: None,
             backup_format: BackupFormat::Toml,
-            backup_append_timestamp: false,
+            backup_append_timestamp: true,
             backup_filename_prefix: None,
             backup_retention_count: default_backup_retention_count(),
             backup_include_preferences: true,

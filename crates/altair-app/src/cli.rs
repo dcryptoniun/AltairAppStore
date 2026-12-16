@@ -330,9 +330,18 @@ where
                         return 1;
                     }
                 };
-                let url = manifest_url
-                    .or_else(|| settings.catalog_manifest_url.clone())
-                    .unwrap_or_else(|| DEFAULT_CATALOG_MANIFEST_URL.to_string());
+                let url = if let Some(u) = manifest_url {
+                    u
+                } else if let Some(custom) = settings.catalog_manifest_url.clone() {
+                    custom
+                } else if settings.use_official_catalog {
+                    DEFAULT_CATALOG_MANIFEST_URL.to_string()
+                } else {
+                    eprintln!(
+                        "Official Altair Catalog is disabled in settings and no custom --manifest URL was provided."
+                    );
+                    return 1;
+                };
                 let http = build_cli_http_client(settings.proxy_url.as_deref());
                 let outcome = sync_catalog_into_db(
                     &http,

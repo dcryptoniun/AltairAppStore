@@ -11,12 +11,16 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod appearance;
+mod backup;
 mod general;
+mod ignore_list;
 mod logs_shortcuts;
 mod updates_packages;
 
 use appearance::render_appearance_tab;
+use backup::render_backup_tab;
 use general::render_general_tab;
+use ignore_list::render_ignore_list_tab;
 use logs_shortcuts::{render_logs_queue_tab, render_shortcuts_tab};
 use updates_packages::{render_packages_hooks_tab, render_updates_guards_tab};
 
@@ -106,6 +110,8 @@ pub fn render_settings(
                         SettingsTab::UpdatesGuards => IconName::ShieldCheck,
                         SettingsTab::PackagesHooks => IconName::Package,
                         SettingsTab::LogsQueue => IconName::ScrollText,
+                        SettingsTab::Backup => IconName::HardDrive,
+                        SettingsTab::IgnoreList => IconName::EyeOff,
                         SettingsTab::Shortcuts => IconName::Terminal,
                     };
                     let tab_label = match tab {
@@ -114,6 +120,8 @@ pub fn render_settings(
                         SettingsTab::UpdatesGuards => state.t("settings-tab-updates"),
                         SettingsTab::PackagesHooks => state.t("settings-tab-packages"),
                         SettingsTab::LogsQueue => state.t("settings-tab-logs"),
+                        SettingsTab::Backup => state.t("settings-tab-backup"),
+                        SettingsTab::IgnoreList => state.t("settings-tab-ignore"),
                         SettingsTab::Shortcuts => state.t("settings-tab-shortcuts"),
                     };
                     filter_chip_with_hint(
@@ -167,6 +175,8 @@ pub fn render_settings(
             SettingsTab::UpdatesGuards => render_updates_guards_tab(app_root, view, cx),
             SettingsTab::PackagesHooks => render_packages_hooks_tab(app_root, view, cx),
             SettingsTab::LogsQueue => render_logs_queue_tab(app_root, view, cx),
+            SettingsTab::Backup => render_backup_tab(app_root, view, cx),
+            SettingsTab::IgnoreList => render_ignore_list_tab(app_root, view, cx),
             SettingsTab::Shortcuts => render_shortcuts_tab(app_root, view, cx),
         });
 

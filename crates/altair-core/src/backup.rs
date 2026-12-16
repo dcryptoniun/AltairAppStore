@@ -142,6 +142,17 @@ pub fn execute_local_backup(
         BackupFormat::Ubundle | BackupFormat::Both
     );
 
+    let mut pruned_files = 0usize;
+    if settings.backup_append_timestamp && settings.backup_retention_count > 0 {
+        let keep_before_write = usize::from(settings.backup_retention_count).saturating_sub(1);
+        if write_toml {
+            pruned_files += prune_matching_backups(&dir, &prefix, "toml", keep_before_write);
+        }
+        if write_ubundle {
+            pruned_files += prune_matching_backups(&dir, &prefix, "ubundle", keep_before_write);
+        }
+    }
+
     if write_toml {
         let p = dir.join(format!("{stem}.toml"));
         bundle.save_to_file(&p)?;
@@ -152,17 +163,6 @@ pub fn execute_local_backup(
         let json = bundle.to_unigetui_ubundle_json()?;
         fs::write(&p, json)?;
         written_files.push(p);
-    }
-
-    let mut pruned_files = 0usize;
-    if settings.backup_append_timestamp && settings.backup_retention_count > 0 {
-        let keep = usize::from(settings.backup_retention_count);
-        if write_toml {
-            pruned_files += prune_matching_backups(&dir, &prefix, "toml", keep);
-        }
-        if write_ubundle {
-            pruned_files += prune_matching_backups(&dir, &prefix, "ubundle", keep);
-        }
     }
 
     Ok(LocalBackupOutcome {
@@ -286,6 +286,13 @@ mod tests {
         assert_eq!(outcome.total_dev_tools, 1);
         assert_eq!(outcome.written_files.len(), 2);
         assert_eq!(outcome.pruned_files, 2);
+        assert!(!dir.join("testpc-2026-12-01-01-00-00.toml").exists());
+        assert!(!dir.join("testpc-2026-12-02-01-00-00.toml").exists());
+        assert!(dir.join("testpc-2026-12-03-01-00-00.toml").exists());
+
+        let defaults = AltairSettings::default();
+        assert!(defaults.backup_append_timestamp);
+        assert!(defaults.use_official_catalog);
 
         let toml_raw = fs::read_to_string(&outcome.written_files[0]).unwrap();
         let parsed = AltairBundle::from_toml(&toml_raw).unwrap();

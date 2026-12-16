@@ -421,7 +421,7 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .small()
                                         .icon(IconName::Settings)
                                         .label("Settings")
-                                        .tooltip("Configure Auto-Update Policy, Smart Guards, and Ignored Updates")
+                                        .tooltip("Configure Auto-Update Policy and Smart Guards (ignored apps are in Settings → Ignore List)")
                                         .on_click(move |_, _, cx| {
                                             v_set.update(cx, |app, cx| {
                                                 app.state.settings_tab = SettingsTab::UpdatesGuards;

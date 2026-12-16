@@ -732,24 +732,14 @@ impl AltairApp {
         .detach();
     }
 
-    /// Uploads current installed-package snapshot (and optional preferences) to a Secret GitHub Gist.
-    pub fn upload_backup_to_secret_gist(&mut self, manual: bool, cx: &mut Context<Self>) {
-        if !self.state.is_effective_online() {
-            if manual {
-                self.push_toast(
-                    None,
-                    "Offline — internet connection required to upload Secret Gist backup.",
-                    Some(ToastLevel::Warning),
-                    cx,
-                );
-            }
-            return;
-        }
+    fn build_backup_files(&self) -> (usize, usize, Vec<(String, String)>) {
         let mut bundle =
             AltairBundle::from_installed("Installed Packages Backup", &self.state.installed);
         if self.state.settings.backup_include_preferences {
             bundle = bundle.with_preferences_snapshot(&self.state.settings);
         }
+        let app_count = bundle.apps.len();
+        let dev_count = bundle.dev_tools.len();
         let mut files = Vec::new();
         let prefix = altair_core::sanitized_backup_prefix(&self.state.settings);
         if matches!(
@@ -766,6 +756,41 @@ impl AltairApp {
         {
             files.push((format!("{prefix}.ubundle"), ub_body));
         }
+        (app_count, dev_count, files)
+    }
+
+    /// Copies the serialized backup snapshot to clipboard and opens `gist.github.com` in the browser.
+    pub fn copy_and_open_backup_in_browser_gist(&mut self, cx: &mut Context<Self>) {
+        let (app_count, dev_count, files) = self.build_backup_files();
+        let Some((filename, body)) = files.into_iter().next() else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(body));
+        cx.open_url("https://gist.github.com/");
+        self.push_toast(
+            Some("Copied Backup for Browser Gist"),
+            format!(
+                "Copied {filename} ({app_count} apps, {dev_count} dev tools) to clipboard and opened gist.github.com — name the file {filename} and paste (Ctrl+V)."
+            ),
+            Some(ToastLevel::Info),
+            cx,
+        );
+    }
+
+    /// Uploads current installed-package snapshot (and optional preferences) to a Secret GitHub Gist.
+    pub fn upload_backup_to_secret_gist(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if !self.state.is_effective_online() {
+            if manual {
+                self.push_toast(
+                    None,
+                    "Offline — internet connection required to upload Secret Gist backup.",
+                    Some(ToastLevel::Warning),
+                    cx,
+                );
+            }
+            return;
+        }
+        let (_, _, files) = self.build_backup_files();
         if files.is_empty() {
             return;
         }

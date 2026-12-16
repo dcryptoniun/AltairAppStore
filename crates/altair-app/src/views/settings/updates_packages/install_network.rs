@@ -1,10 +1,10 @@
 use crate::app::AltairApp;
-use crate::components::filter_chip_with_hint;
+use crate::components::{badge_pill, filter_chip_with_hint};
 use altair_core::{InstallScope, TargetArch};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -298,13 +298,95 @@ pub(super) fn render_install_network_section(
                                 }),
                         )
                 })
+                .child(toggle_row(
+                    "cat-official-enable",
+                    "Official Altair Catalog (dcryptoniun/altair-catalog)",
+                    s.use_official_catalog,
+                    Some("Enable official curated catalog updates (URL is read-only for integrity; turn off to rely on built-in or a custom feed)"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |c, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.settings.use_official_catalog = c;
+                                app.state.save_settings();
+                                app.audit_setting_change(
+                                    "Official Altair Catalog",
+                                    if c { "Enabled" } else { "Disabled" },
+                                );
+                                cx.notify();
+                            })
+                        }
+                    },
+                ))
                 .child({
-                    let v_cat = view.clone();
+                    let v_off = view.clone();
                     h_flex()
                         .gap_2()
                         .items_center()
                         .flex_wrap()
-                        .child(field_label(&state.t("settings-catalog-url-label"), cx))
+                        .child(field_label("Official Feed URL", cx))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w(px(220.0))
+                                .items_center()
+                                .gap_2()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(px(6.0))
+                                .bg(cx.theme().secondary.opacity(0.65))
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(if s.use_official_catalog {
+                                            cx.theme().muted_foreground
+                                        } else {
+                                            cx.theme().muted_foreground.opacity(0.55)
+                                        })
+                                        .child(altair_catalog::DEFAULT_CATALOG_MANIFEST_URL),
+                                )
+                                .child(badge_pill(
+                                    if s.use_official_catalog {
+                                        "Read-Only"
+                                    } else {
+                                        "Disabled"
+                                    },
+                                    cx.theme().muted_foreground,
+                                    cx.theme().muted_foreground.opacity(0.14),
+                                )),
+                        )
+                        .child(
+                            Button::new("set-sync-official")
+                                .outline()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .disabled(!s.use_official_catalog || state.syncing_remote_catalog)
+                                .label(if state.syncing_remote_catalog {
+                                    state.t("settings-btn-checking")
+                                } else {
+                                    state.t("settings-btn-check-catalog")
+                                })
+                                .tooltip("Sync official dcryptoniun/altair-catalog updates without updating Altair")
+                                .on_click(move |_, _, cx| {
+                                    v_off.update(cx, |app, cx| {
+                                        app.sync_official_catalog(cx);
+                                    });
+                                }),
+                        )
+                })
+                .child({
+                    let v_cat = view.clone();
+                    let v_clr_cat = view.clone();
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child(field_label("Custom Catalog URL", cx))
                         .child(
                             div()
                                 .flex_1()
@@ -316,18 +398,34 @@ pub(super) fn render_install_network_section(
                                 .outline()
                                 .small()
                                 .icon(IconName::RefreshCw)
+                                .disabled(state.syncing_remote_catalog)
                                 .label(if state.syncing_remote_catalog {
                                     state.t("settings-btn-checking")
                                 } else {
-                                    state.t("settings-btn-check-catalog")
+                                    "Apply & Sync".to_string()
                                 })
-                                .tooltip("Check & apply remote .zst catalog updates without updating Altair")
-                                .on_click(move |_, _, cx| {
+                                .tooltip("Apply and sync an optional custom third-party HTTPS catalog manifest URL without altering the official catalog")
+                                .on_click(move |_, window, cx| {
                                     v_cat.update(cx, |app, cx| {
-                                        app.check_remote_catalog_update(cx);
+                                        app.apply_custom_catalog_url(window, cx);
                                     });
                                 }),
                         )
+                        .when(s.catalog_manifest_url.is_some(), |this| {
+                            this.child(
+                                Button::new("set-clear-custom-catalog")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::X)
+                                    .label("Clear")
+                                    .tooltip("Remove custom catalog URL and return to Official Altair Catalog")
+                                    .on_click(move |_, window, cx| {
+                                        v_clr_cat.update(cx, |app, cx| {
+                                            app.clear_custom_catalog_url(window, cx);
+                                        });
+                                    }),
+                            )
+                        })
                 })
                 .child(toggle_row(
                     "inst-pwsh7",

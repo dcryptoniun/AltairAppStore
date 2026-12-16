@@ -436,6 +436,71 @@ pub(super) fn render_shortcuts_tab(app_root: &AltairApp, view: Entity<AltairApp>
             cx,
         ))
         .child(settings_section(
+            "Screen Navigation Shortcuts",
+            v_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Built-in screen shortcuts follow your left sidebar order cleanly (hidden from sidebar labels to keep navigation clutter-free):"),
+                )
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(2)
+                        .gap_2()
+                        .children(
+                            [
+                                ("Ctrl+1", "Discover"),
+                                ("Ctrl+2", "Browse Catalog"),
+                                ("Ctrl+3", "Starter Packs"),
+                                ("Ctrl+4", "Installed Library"),
+                                ("Ctrl+5", "Startup Apps"),
+                                ("Ctrl+6", "Updates"),
+                                ("Ctrl+7", "Activity Queue"),
+                                ("Ctrl+8", "Settings"),
+                                ("Ctrl+9", "Support & Diagnostics"),
+                                ("Ctrl+0", "About Altair"),
+                                ("Ctrl+L", "Persistent Activity Logs"),
+                                ("Esc", "Go Back / Close Command Palette"),
+                            ]
+                            .into_iter()
+                            .map(|(keys, desc)| {
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .px_2p5()
+                                    .py_1p5()
+                                    .rounded(px(6.0))
+                                    .bg(cx.theme().secondary.opacity(0.65))
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().foreground)
+                                            .child(desc),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(4.0))
+                                            .bg(cx.theme().background)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .text_xs()
+                                            .font_medium()
+                                            .text_color(cx.theme().foreground)
+                                            .child(keys),
+                                    )
+                            }),
+                        ),
+                ),
+            cx,
+        ))
+        .child(settings_section(
             &state.t("settings-cli-section"),
             render_headless_cli_card(app_root, view, cx),
             cx,
