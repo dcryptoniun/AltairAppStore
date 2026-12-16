@@ -75,9 +75,21 @@ fn extract_channel_tag(app: &InstalledApp) -> Option<&'static str> {
 
 fn is_intentional_side_by_side_runtime(app: &InstalledApp) -> bool {
     let name = app.name.to_ascii_lowercase();
-    let id = app.id.to_ascii_lowercase();
-    name.contains("visual c++")
+    let raw_id = app.id.to_ascii_lowercase();
+    let id = raw_id.strip_prefix("msix\\").unwrap_or(&raw_id);
+    let is_msix_microsoft = raw_id.starts_with("msix\\microsoft.")
+        && (id.contains("framework")
+            || id.contains("runtime")
+            || id.contains("extension")
+            || id.contains("languagepack")
+            || id.contains("services.store"));
+
+    is_msix_microsoft
+        || name.contains("visual c++")
         || name.contains("vc++")
+        || name.contains("redistributable")
+        || name.contains(".net native")
+        || name.contains("framework package")
         || (name.contains(".net")
             && (name.contains("sdk")
                 || name.contains("runtime")
@@ -85,17 +97,19 @@ fn is_intentional_side_by_side_runtime(app: &InstalledApp) -> bool {
                 || name.contains("hosting bundle")))
         || id.starts_with("microsoft.dotnet.")
         || id.starts_with("microsoft.vcredist")
-        || id.starts_with("microsoft.windowsappruntime")
+        || id.contains("microsoft.windowsappruntime")
         || name.contains("windowsappruntime")
         || name.contains("windows app runtime")
-        || id.starts_with("microsoft.ui.xaml")
-        || id.starts_with("microsoft.vclibs")
-        || id.starts_with("microsoft.net.native")
-        || id.starts_with("microsoft.win32webviewhost")
+        || id.contains("microsoft.ui.xaml")
+        || id.contains("microsoft.vclibs")
+        || id.contains("microsoft.net.native")
+        || id.contains("microsoft.win32webviewhost")
+        || id.contains("microsoft.directx")
         || name.contains("windows software development kit")
         || name.contains("windows sdk")
         || name.contains("windows driver kit")
         || name.contains("nvidia cuda")
+        || name.contains("vulkan runtime")
         || name.starts_with("python 3.")
         || name.starts_with("python 2.")
         || name.contains("openjdk")
@@ -626,6 +640,24 @@ mod tests {
                 "Contoso.SomeMsixApp",
                 "2.0.1",
                 PackageSourceKind::Winget,
+                None,
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft .Net Native Framework Package 2.2",
+                r"MSIX\Microsoft.NET.Native.Framework.2.2_2.2.29512.0_x64__8wekyb3d8bbwe",
+                "2.2.29512.0",
+                PackageSourceKind::Unknown,
+                None,
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft .Net Native Framework Package 2.2",
+                r"MSIX\Microsoft.NET.Native.Framework.1.7_1.7.27413.0_x64__8wekyb3d8bbwe",
+                "1.7.27413.0",
+                PackageSourceKind::Unknown,
                 None,
                 None,
                 None,
