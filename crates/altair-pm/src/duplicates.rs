@@ -78,6 +78,11 @@ fn is_protected_system_or_runtime(app: &InstalledApp) -> bool {
     let publisher = app.publisher.to_ascii_lowercase();
     let raw_id = app.id.to_ascii_lowercase();
     let id = raw_id.strip_prefix("msix\\").unwrap_or(&raw_id);
+    let wg_id = app
+        .winget_id
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
     let is_msix = raw_id.starts_with("msix\\");
 
     // 1. Built-in Windows OS MSIX packages & Microsoft Store frameworks/codecs/extensions
@@ -102,14 +107,18 @@ fn is_protected_system_or_runtime(app: &InstalledApp) -> bool {
 
     // 2. Microsoft & Windows framework package IDs (WinGet IDs or MSIX IDs)
     if id.starts_with("microsoft.dotnet.")
+        || wg_id.starts_with("microsoft.dotnet.")
         || id.starts_with("microsoft.vcredist")
+        || wg_id.starts_with("microsoft.vcredist")
         || id.contains("microsoft.windowsappruntime")
+        || wg_id.contains("microsoft.windowsappruntime")
         || id.contains("microsoft.ui.xaml")
         || id.contains("microsoft.vclibs")
         || id.contains("microsoft.net.native")
         || id.contains("microsoft.winjs")
         || id.contains("microsoft.win32webviewhost")
         || id.contains("microsoft.edgewebview2")
+        || wg_id.contains("microsoft.edgewebview2")
         || id.contains("microsoft.directx")
     {
         return true;
@@ -119,13 +128,22 @@ fn is_protected_system_or_runtime(app: &InstalledApp) -> bool {
     if name.contains("visual c++")
         || name.contains("vc++")
         || name.contains("redistributable")
+        || name.contains("windows desktop runtime")
+        || name.contains("asp.net core")
+        || name.contains("shared framework")
         || name.contains(".net native")
+        || name.contains(".net host")
+        || name.contains(".net apphost")
         || name.contains("framework package")
-        || (name.contains(".net")
+        || ((name.contains(".net") || name.contains("dotnet"))
             && (name.contains("sdk")
                 || name.contains("runtime")
                 || name.contains("targeting pack")
                 || name.contains("hosting bundle")))
+        || (publisher.contains("microsoft")
+            && (name.contains("desktop runtime")
+                || name.contains("app runtime")
+                || name.contains("gameinput")))
         || name.contains("windowsappruntime")
         || name.contains("windows app runtime")
         || name.contains("webview2")
@@ -775,6 +793,42 @@ mod tests {
                 "17.10.6.1",
                 PackageSourceKind::Unknown,
                 Some(InstallScope::User),
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft Windows Desktop Runtime - 10.0.16 (x64)",
+                "{D1A048D9-456E-498F-A5DA-EF0FD2D3ED4E}",
+                "10.0.16.50000",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::Machine),
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft Windows Desktop Runtime - 9.0.23 (x64)",
+                "{ef879c73-93ec-4d74-a158-c3647e5f5330}",
+                "9.0.23.36622",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::Machine),
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft Windows Desktop Runtime - 8.0.34 (x64)",
+                "{de6ce2b1-81f5-406c-a0ca-534ccdf2ad7e}",
+                "8.0.34.36622",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::Machine),
+                None,
+                None,
+            ),
+            make_app(
+                "Microsoft ASP.NET Core 8.0.12 - Shared Framework (x64)",
+                "{11111111-2222-3333-4444-555555555555}",
+                "8.0.12",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::Machine),
                 None,
                 None,
             ),
