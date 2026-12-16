@@ -85,6 +85,13 @@ fn is_intentional_side_by_side_runtime(app: &InstalledApp) -> bool {
                 || name.contains("hosting bundle")))
         || id.starts_with("microsoft.dotnet.")
         || id.starts_with("microsoft.vcredist")
+        || id.starts_with("microsoft.windowsappruntime")
+        || name.contains("windowsappruntime")
+        || name.contains("windows app runtime")
+        || id.starts_with("microsoft.ui.xaml")
+        || id.starts_with("microsoft.vclibs")
+        || id.starts_with("microsoft.net.native")
+        || id.starts_with("microsoft.win32webviewhost")
         || name.contains("windows software development kit")
         || name.contains("windows sdk")
         || name.contains("windows driver kit")
@@ -97,6 +104,34 @@ fn is_intentional_side_by_side_runtime(app: &InstalledApp) -> bool {
         || name.contains("graalvm")
         || name.contains("java se development kit")
         || name.contains("java(tm) se")
+}
+
+/// Ensures at least two copies have distinct uninstall targets so `winget uninstall --id X`
+/// cannot accidentally wipe every multi-architecture MSIX entry sharing a single package ID.
+fn has_distinct_uninstall_targets(members: &[&InstalledApp]) -> bool {
+    let mut keys: HashSet<String> = HashSet::new();
+    for m in members {
+        let key = match m.source {
+            PackageSourceKind::Unknown => {
+                let scope = m
+                    .install_scope
+                    .map(|s| format!("{s:?}"))
+                    .unwrap_or_default();
+                let loc = normalize_install_location_cmp(m.install_location.as_deref())
+                    .unwrap_or_default();
+                let uninst = m
+                    .uninstall_command
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                format!("arp|{}|{scope}|{loc}|{uninst}", m.id.to_ascii_lowercase())
+            }
+            src => format!("{src:?}|{}", m.effective_package_id().to_ascii_lowercase()),
+        };
+        keys.insert(key);
+    }
+    keys.len() >= 2
 }
 
 fn clean_base_name_for_dup(name: &str) -> String {
@@ -320,6 +355,9 @@ pub fn find_duplicate_app_groups(
             continue;
         }
         let members: Vec<&InstalledApp> = member_indices.iter().map(|&i| &installed[i]).collect();
+        if !has_distinct_uninstall_targets(&members) {
+            continue;
+        }
         let reasons = collect_reasons(&members);
         if reasons.is_empty() {
             continue;
@@ -545,6 +583,50 @@ mod tests {
                 "24.10.0",
                 PackageSourceKind::UvTool,
                 Some(InstallScope::User),
+                None,
+                None,
+            ),
+        ];
+
+        assert!(find_duplicate_app_groups(&installed, false).is_empty());
+    }
+
+    #[test]
+    fn skips_windows_app_runtime_and_same_winget_id_multi_arch_rows() {
+        let installed = vec![
+            make_app(
+                "WindowsAppRuntime.1.8",
+                "Microsoft.WindowsAppRuntime.1.8",
+                "< 1.8.12",
+                PackageSourceKind::Winget,
+                None,
+                None,
+                None,
+            ),
+            make_app(
+                "WindowsAppRuntime.1.8",
+                "Microsoft.WindowsAppRuntime.1.8",
+                "1.8.12",
+                PackageSourceKind::Winget,
+                None,
+                None,
+                None,
+            ),
+            make_app(
+                "SomeMsixApp",
+                "Contoso.SomeMsixApp",
+                "2.0.0",
+                PackageSourceKind::Winget,
+                None,
+                None,
+                None,
+            ),
+            make_app(
+                "SomeMsixApp",
+                "Contoso.SomeMsixApp",
+                "2.0.1",
+                PackageSourceKind::Winget,
+                None,
                 None,
                 None,
             ),

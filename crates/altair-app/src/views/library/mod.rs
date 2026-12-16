@@ -1101,10 +1101,13 @@ fn render_duplicates_body(
                                 Some(InstallScope::Machine) => "All Users (Admin)",
                                 None => "Scope Unspecified",
                             };
-                            let ver_label = if app.installed_version.trim().is_empty() {
+                            let trimmed_ver = app.installed_version.trim();
+                            let ver_label = if trimmed_ver.is_empty() {
                                 "Unknown version".to_string()
+                            } else if trimmed_ver.starts_with(['<', '>', 'v', 'V', '~', '=']) {
+                                trimmed_ver.to_string()
                             } else {
-                                format!("v{}", app.installed_version.trim())
+                                format!("v{trimmed_ver}")
                             };
                             let path_detail = app
                                 .install_location
