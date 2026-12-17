@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Split Desktop & In-App Notification Toggles (`altair-core/src/settings.rs`, `altair-app/src/{app/tray_bridge,views/settings/general,main}.rs`, `assets/locales/*/main.ftl`):**
   - Replaced the single notification toggle with separate **Enable Desktop Notifications** and **Enable In-App Notifications** switches in **Settings → General**, respecting each channel independently across in-app toasts, Windows Action Center notifications, and headless `--background-check` runs.
   - Added automatic legacy settings migration (`migrate_legacy_notifications`): previously enabled migrates to both Desktop and In-App enabled; previously disabled disables Desktop notifications only while keeping In-App notifications enabled.
-- **Smart Auto-Scroll Terminal Drawer (`altair-app/src/{app/mod,state/types,views/queue}.rs`):**
-  - Added automatic scroll-to-bottom tracking for the Activity Queue terminal output stream, pausing automatically whenever the user scrolls up or drags the scrollbar away from the bottom and resuming when scrolling back to the bottom or clicking **Jump to Bottom**.
+- **Smart Auto-Scroll Terminal Drawer (`altair-app/src/{app/mod,state/{mod,types},views/queue}.rs`):**
+  - Fixed chronological terminal task ordering so completed/inactive tasks remain above newly started active tasks and live output always appends cleanly at the bottom alongside Auto-Scroll.
+  - Added automatic scroll-to-bottom tracking with **Following / Paused (+N new)** line counters, **Active Only** stream filter toggle, one-click **Top** & **Resume (+N new) / Jump to Bottom** navigation, and syntax-colored log rendering (`=== [...] ===`, errors, warnings, success) capped at the trailing 250 lines.
 - **Consistent Action Confirmations & Duplicate Finder Queue Guards (`altair-app/src/{app/queue_runner,app/actions,views/{library,detail}}.rs`):**
   - Added immediate toast and status-banner confirmations when queueing single/batch installs, updates, uninstalls, retries, Duplicate Finder removals/dismissals, parallel queue changes, queue pause/resume, pin/ignore/skip actions, and Smart Guard re-checks.
   - Surfaced live active queue pills (`active_task_pill`) and disabled duplicate **Remove Copy** / **Keep This & Remove Other(s)** / App Detail source-install buttons while a task is already queued or running for the target app or duplicate group.
@@ -28,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Staged `.toml` and `.ubundle` backups to unique temporary files with `sync_all()` + atomic rename before pruning older copies so failed writes never delete existing backups.
 - **Cargo Binstall Binary Acceleration (`altair-pm/src/providers/cargo_crates.rs`):**
   - Added automatic prebuilt binary installs/updates via `cargo binstall -y --locked --force --disable-strategies compile` (using a staged temp runner when upgrading `cargo-binstall` itself on Windows to avoid `.exe` file locks) with automatic fallback to `cargo install --locked`.
+- **Updates Center & Catalog Settings Polish (`altair-app/src/views/{updates/{mod,rows},settings/updates_packages/install_network}.rs`):**
+  - Combined the Official Altair Catalog toggle, read-only manifest URL badge, and **Check Catalog Updates** trigger into one compact card in **Settings → Packages & Hooks**, added an actionable incomplete-scan recovery banner with **Rescan Providers** / **Provider Health** shortcuts in **Updates**, and clarified dual-source pills as `Installed via X · Update via Y`.
 
 ### Fixed
 - **Cargo Source Build Timeout (`altair-pm/src/providers/cargo_crates.rs`):**

@@ -8,7 +8,9 @@ use altair_pm::ProviderHealthState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -473,6 +475,66 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                         ),
                 ),
         )
+        // Incomplete / Failed Provider Alert with 1-click Retry & Health navigation
+        .when_some(state.scan_report.failed_summary(), |this, fail_msg| {
+            let v_rescan_fail = view.clone();
+            let v_health = view.clone();
+            this.child(
+                div()
+                    .px_4()
+                    .py_2p5()
+                    .rounded(px(12.0))
+                    .bg(cx.theme().danger.opacity(0.08))
+                    .border_1()
+                    .border_color(cx.theme().danger.opacity(0.45))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().foreground)
+                                    .child(format!(
+                                        "Incomplete provider scan ({fail_msg}) — previously scanned updates for healthy providers are preserved."
+                                    )),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        Button::new("upd-retry-scan-btn")
+                                            .outline()
+                                            .xsmall()
+                                            .icon(IconName::RefreshCw)
+                                            .disabled(state.scanning_inventory)
+                                            .label("Rescan Providers")
+                                            .on_click(move |_, _, cx| {
+                                                v_rescan_fail.update(cx, |app, cx| {
+                                                    app.refresh_installed_inventory(true, cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("upd-provider-health-btn")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Settings)
+                                            .label("Provider Health")
+                                            .on_click(move |_, _, cx| {
+                                                v_health.update(cx, |app, cx| {
+                                                    app.state.settings_tab =
+                                                        SettingsTab::PackagesHooks;
+                                                    app.navigate(Screen::Settings, cx);
+                                                });
+                                            }),
+                                    ),
+                            ),
+                    ),
+            )
+        })
         // Per-Provider Scan Health Strip & Filter
         .when(
             !state.scan_report.providers.is_empty() || state.settings.enable_github_releases,

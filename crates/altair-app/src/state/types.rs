@@ -486,6 +486,7 @@ pub struct AltairState {
     pub queue_paused: bool,
     pub queue_gate: Arc<QueueConcurrencyGate>,
     pub terminal_auto_scroll: bool,
+    pub terminal_active_only: bool,
 }
 
 #[derive(Debug)]

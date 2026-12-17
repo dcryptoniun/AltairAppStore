@@ -249,6 +249,7 @@ impl AltairState {
             queue_paused: false,
             queue_gate,
             terminal_auto_scroll: true,
+            terminal_active_only: false,
         };
         state.sync_installed_flags();
         state.refresh_github_rate_limit_info();

@@ -169,7 +169,7 @@ pub(super) fn render_update_rows(
                                                 .child(badge_pill(
                                                     &if dual_source {
                                                         format!(
-                                                            "{} → Update via {}",
+                                                            "Installed via {} · Update via {}",
                                                             src.display_name(),
                                                             eff_src.display_name()
                                                         )

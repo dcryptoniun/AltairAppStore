@@ -4,7 +4,10 @@ use altair_core::{InstallScope, TargetArch};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -298,85 +301,95 @@ pub(super) fn render_install_network_section(
                                 }),
                         )
                 })
-                .child(toggle_row(
-                    "cat-official-enable",
-                    "Official Altair Catalog (dcryptoniun/altair-catalog)",
-                    s.use_official_catalog,
-                    Some("Enable official curated catalog updates (URL is read-only for integrity; turn off to rely on built-in or a custom feed)"),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |c, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.settings.use_official_catalog = c;
-                                app.state.save_settings();
-                                app.audit_setting_change(
-                                    "Official Altair Catalog",
-                                    if c { "Enabled" } else { "Disabled" },
-                                );
-                                cx.notify();
-                            })
-                        }
-                    },
-                ))
                 .child({
                     let v_off = view.clone();
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .flex_wrap()
-                        .child(field_label("Official Feed URL", cx))
+                    let v_toggle = view.clone();
+                    let enabled = s.use_official_catalog;
+                    div()
+                        .p_3()
+                        .rounded(px(10.0))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(cx.theme().border)
                         .child(
                             h_flex()
-                                .flex_1()
-                                .min_w(px(220.0))
+                                .justify_between()
                                 .items_center()
-                                .gap_2()
-                                .px_2p5()
-                                .py_1p5()
-                                .rounded(px(6.0))
-                                .bg(cx.theme().secondary.opacity(0.65))
-                                .border_1()
-                                .border_color(cx.theme().border)
+                                .flex_wrap()
+                                .gap_3()
                                 .child(
-                                    div()
+                                    v_flex()
                                         .flex_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .text_color(if s.use_official_catalog {
-                                            cx.theme().muted_foreground
-                                        } else {
-                                            cx.theme().muted_foreground.opacity(0.55)
-                                        })
-                                        .child(altair_catalog::DEFAULT_CATALOG_MANIFEST_URL),
+                                        .min_w(px(240.0))
+                                        .gap_1()
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .flex_wrap()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_medium()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child("Official Altair Catalog (dcryptoniun/altair-catalog)"),
+                                                )
+                                                .child(badge_pill(
+                                                    if enabled { "Read-Only" } else { "Disabled" },
+                                                    cx.theme().muted_foreground,
+                                                    cx.theme().muted_foreground.opacity(0.14),
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(if enabled {
+                                                    cx.theme().muted_foreground
+                                                } else {
+                                                    cx.theme().muted_foreground.opacity(0.55)
+                                                })
+                                                .child(altair_catalog::DEFAULT_CATALOG_MANIFEST_URL),
+                                        ),
                                 )
-                                .child(badge_pill(
-                                    if s.use_official_catalog {
-                                        "Read-Only"
-                                    } else {
-                                        "Disabled"
-                                    },
-                                    cx.theme().muted_foreground,
-                                    cx.theme().muted_foreground.opacity(0.14),
-                                )),
-                        )
-                        .child(
-                            Button::new("set-sync-official")
-                                .outline()
-                                .small()
-                                .icon(IconName::RefreshCw)
-                                .disabled(!s.use_official_catalog || state.syncing_remote_catalog)
-                                .label(if state.syncing_remote_catalog {
-                                    state.t("settings-btn-checking")
-                                } else {
-                                    state.t("settings-btn-check-catalog")
-                                })
-                                .tooltip("Sync official dcryptoniun/altair-catalog updates without updating Altair")
-                                .on_click(move |_, _, cx| {
-                                    v_off.update(cx, |app, cx| {
-                                        app.sync_official_catalog(cx);
-                                    });
-                                }),
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            Button::new("set-sync-official")
+                                                .outline()
+                                                .small()
+                                                .icon(IconName::RefreshCw)
+                                                .disabled(!enabled || state.syncing_remote_catalog)
+                                                .label(if state.syncing_remote_catalog {
+                                                    state.t("settings-btn-checking")
+                                                } else {
+                                                    state.t("settings-btn-check-catalog")
+                                                })
+                                                .tooltip("Sync official dcryptoniun/altair-catalog updates without updating Altair")
+                                                .on_click(move |_, _, cx| {
+                                                    v_off.update(cx, |app, cx| {
+                                                        app.sync_official_catalog(cx);
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Switch::new("cat-official-enable")
+                                                .checked(enabled)
+                                                .on_change(move |val, _, cx| {
+                                                    let c = *val;
+                                                    v_toggle.update(cx, |app, cx| {
+                                                        app.state.settings.use_official_catalog = c;
+                                                        app.state.save_settings();
+                                                        app.audit_setting_change(
+                                                            "Official Altair Catalog",
+                                                            if c { "Enabled" } else { "Disabled" },
+                                                        );
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        ),
+                                ),
                         )
                 })
                 .child({

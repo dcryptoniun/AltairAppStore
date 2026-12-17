@@ -34,10 +34,15 @@ pub fn render_queue(
     let active_count = state.queue.iter().filter(|t| t.status.is_active()).count();
     let can_elevate = !altair_pm::is_running_elevated();
 
-    let combined_logs: String = if state.terminal_drawer_open {
-        build_queue_terminal_display_logs(&state.queue, state.terminal_task_filter, 300)
+    let (terminal_lines, terminal_total_lines, terminal_char_len) = if state.terminal_drawer_open {
+        build_queue_terminal_display_lines(
+            &state.queue,
+            state.terminal_task_filter,
+            state.terminal_active_only,
+            250,
+        )
     } else {
-        String::new()
+        (Vec::new(), 0, 0)
     };
 
     let filtered_tasks: Vec<_> = state
@@ -642,6 +647,10 @@ pub fn render_queue(
                                                         } else {
                                                             Some(tid)
                                                         };
+                                                        app.state.terminal_active_only = false;
+                                                        app.state.terminal_auto_scroll = true;
+                                                        app.terminal_paused_base_lines.set(None);
+                                                        app.terminal_last_set_y.set(None);
                                                         cx.notify();
                                                     });
                                                 }),
@@ -743,9 +752,10 @@ pub fn render_queue(
         };
         let term_handle = app_root.queue_terminal_scroll_handle.clone();
         let cur_sig = (
-            combined_logs.len(),
+            terminal_char_len,
             state.terminal_task_filter,
             state.terminal_drawer_expanded,
+            state.terminal_active_only,
         );
         let just_opened = !app_root.terminal_was_open.get();
         app_root.terminal_was_open.set(true);
@@ -757,12 +767,16 @@ pub fn render_queue(
 
         // Detect manual scrollbar thumb drag away from bottom (pause) or back to bottom (resume).
         if state.terminal_auto_scroll {
+            app_root.terminal_paused_base_lines.set(None);
             if !just_opened
                 && max_y > 4.0
                 && let Some(prev_set_y) = app_root.terminal_last_set_y.get()
                 && (cur_y - prev_set_y).abs() > 8.0
                 && cur_y > -(max_y - 16.0)
             {
+                app_root
+                    .terminal_paused_base_lines
+                    .set(Some(terminal_total_lines));
                 let v_pause = view.clone();
                 window.on_next_frame(move |_, cx| {
                     v_pause.update(cx, |app, cx| {
@@ -792,6 +806,7 @@ pub fn render_queue(
                 });
             }
         } else if max_y > 4.0 && cur_y < prev_observed_y - 2.0 && cur_y <= -(max_y - 16.0) {
+            app_root.terminal_paused_base_lines.set(None);
             let v_resume = view.clone();
             window.on_next_frame(move |_, cx| {
                 v_resume.update(cx, |app, cx| {
@@ -810,15 +825,29 @@ pub fn render_queue(
             });
         }
 
+        let unseen_new_lines = if !state.terminal_auto_scroll {
+            app_root
+                .terminal_paused_base_lines
+                .get()
+                .map(|base| terminal_total_lines.saturating_sub(base))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
         let v_copy = view.clone();
         let v_clr = view.clone();
         let v_exp = view.clone();
         let v_follow = view.clone();
+        let v_top = view.clone();
+        let v_act = view.clone();
         let v_wheel = view.clone();
         let v_unfilt = view.clone();
         let v_close = view;
         let auto_scroll_on = state.terminal_auto_scroll;
+        let active_only_on = state.terminal_active_only;
         let term_handle_btn = term_handle.clone();
+        let term_handle_top = term_handle.clone();
         let term_handle_wheel = term_handle.clone();
         Some(animate_pop_in(
             "q-term-drawer-anim",
@@ -842,6 +871,7 @@ pub fn render_queue(
                                     h_flex()
                                         .gap_2()
                                         .items_center()
+                                        .flex_wrap()
                                         .child(
                                             div()
                                                 .text_xs()
@@ -849,6 +879,48 @@ pub fn render_queue(
                                                 .text_color(cx.theme().accent)
                                                 .child(state.t("queue-terminal-title")),
                                         )
+                                        .child(badge_pill(
+                                            &if auto_scroll_on {
+                                                format!("Following • {terminal_total_lines} lines")
+                                            } else if unseen_new_lines > 0 {
+                                                format!(
+                                                    "Paused • {terminal_total_lines} lines (+{unseen_new_lines} new)"
+                                                )
+                                            } else {
+                                                format!("Paused • {terminal_total_lines} lines")
+                                            },
+                                            if auto_scroll_on {
+                                                cx.theme().success
+                                            } else {
+                                                cx.theme().warning
+                                            },
+                                            if auto_scroll_on {
+                                                cx.theme().success.opacity(0.14)
+                                            } else {
+                                                cx.theme().warning.opacity(0.16)
+                                            },
+                                        ))
+                                        .when(active_count > 0 || active_only_on, |this| {
+                                            let btn = Button::new("drawer-active-only")
+                                                .xsmall()
+                                                .label("Active Only")
+                                                .tooltip("Show logs only for currently active queue tasks")
+                                                .on_click(move |_, _, cx| {
+                                                    v_act.update(cx, |app, cx| {
+                                                        app.state.terminal_active_only =
+                                                            !app.state.terminal_active_only;
+                                                        app.state.terminal_auto_scroll = true;
+                                                        app.terminal_paused_base_lines.set(None);
+                                                        app.terminal_last_set_y.set(None);
+                                                        cx.notify();
+                                                    });
+                                                });
+                                            this.child(if active_only_on {
+                                                btn.primary()
+                                            } else {
+                                                btn.ghost()
+                                            })
+                                        })
                                         .when_some(state.terminal_task_filter, |this, tid| {
                                             let label = state
                                                 .queue
@@ -866,6 +938,9 @@ pub fn render_queue(
                                                     .on_click(move |_, _, cx| {
                                                         v_unfilt.update(cx, |app, cx| {
                                                             app.state.terminal_task_filter = None;
+                                                            app.state.terminal_auto_scroll = true;
+                                                            app.terminal_paused_base_lines.set(None);
+                                                            app.terminal_last_set_y.set(None);
                                                             cx.notify();
                                                         });
                                                     }),
@@ -875,17 +950,41 @@ pub fn render_queue(
                                 .child(
                                     h_flex()
                                         .gap_1p5()
+                                        .child(
+                                            Button::new("terminal-jump-top")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::ArrowUp)
+                                                .label("Top")
+                                                .tooltip("Jump to top of log stream (pauses auto-scroll)")
+                                                .on_click(move |_, window, cx| {
+                                                    let h = term_handle_top.clone();
+                                                    v_top.update(cx, |app, cx| {
+                                                        app.state.terminal_auto_scroll = false;
+                                                        app.terminal_paused_base_lines
+                                                            .set(Some(terminal_total_lines));
+                                                        app.terminal_last_set_y.set(None);
+                                                        h.set_offset(point(px(0.0), px(0.0)));
+                                                        app.terminal_last_observed_y.set(0.0);
+                                                        window.refresh();
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
                                         .child({
+                                            let follow_label = if auto_scroll_on {
+                                                "Auto-Scroll".to_string()
+                                            } else if unseen_new_lines > 0 {
+                                                format!("Resume (+{unseen_new_lines} new)")
+                                            } else {
+                                                "Jump to Bottom".to_string()
+                                            };
                                             let btn = Button::new("toggle-terminal-auto-scroll")
                                                 .xsmall()
                                                 .icon(IconName::ArrowDown)
-                                                .label(if auto_scroll_on {
-                                                    "Auto-Scroll"
-                                                } else {
-                                                    "Jump to Bottom"
-                                                })
+                                                .label(follow_label)
                                                 .tooltip(if auto_scroll_on {
-                                                    "Auto-scrolling with new output (scroll up to pause)"
+                                                    "Following live logs at bottom — scroll up or click to pause"
                                                 } else {
                                                     "Auto-scroll paused while reading — click to jump to bottom and resume"
                                                 })
@@ -895,6 +994,7 @@ pub fn render_queue(
                                                         let next = !app.state.terminal_auto_scroll;
                                                         app.state.terminal_auto_scroll = next;
                                                         if next {
+                                                            app.terminal_paused_base_lines.set(None);
                                                             let target_y =
                                                                 -h.max_offset().y.as_f32().max(0.0);
                                                             h.set_offset(point(px(0.0), px(target_y)));
@@ -904,6 +1004,8 @@ pub fn render_queue(
                                                                 .set(target_y);
                                                             window.refresh();
                                                         } else {
+                                                            app.terminal_paused_base_lines
+                                                                .set(Some(terminal_total_lines));
                                                             app.terminal_last_set_y.set(None);
                                                         }
                                                         cx.notify();
@@ -943,6 +1045,7 @@ pub fn render_queue(
                                                     v_clr.update(cx, |app, cx| {
                                                         app.clear_all_queue_logs(cx);
                                                         app.state.terminal_auto_scroll = true;
+                                                        app.terminal_paused_base_lines.set(None);
                                                         app.terminal_last_set_y.set(None);
                                                     });
                                                 }),
@@ -958,6 +1061,7 @@ pub fn render_queue(
                                                         let full = build_queue_terminal_full_logs(
                                                             &app.state.queue,
                                                             app.state.terminal_task_filter,
+                                                            app.state.terminal_active_only,
                                                         );
                                                         cx.write_to_clipboard(
                                                             ClipboardItem::new_string(full),
@@ -981,6 +1085,7 @@ pub fn render_queue(
                                                     v_close.update(cx, |app, cx| {
                                                         app.state.terminal_drawer_open = false;
                                                         app.terminal_was_open.set(false);
+                                                        app.terminal_paused_base_lines.set(None);
                                                         cx.notify();
                                                     });
                                                 }),
@@ -1002,12 +1107,12 @@ pub fn render_queue(
                                         .track_scroll(&term_handle)
                                         .pr_3()
                                         .child(
-                                            div()
+                                            v_flex()
                                                 .id("queue-terminal-content")
                                                 .w_full()
+                                                .gap_0p5()
                                                 .font_family("Consolas")
                                                 .text_xs()
-                                                .text_color(rgba(0xCBD5_E1FF))
                                                 .on_scroll(move |event: &ScrollEvent, window, cx| {
                                                     let delta_y =
                                                         event.delta.pixel_delta(px(36.0)).y.as_f32();
@@ -1016,6 +1121,8 @@ pub fn render_queue(
                                                             if app.state.terminal_auto_scroll {
                                                                 app.state.terminal_auto_scroll =
                                                                     false;
+                                                                app.terminal_paused_base_lines
+                                                                    .set(Some(terminal_total_lines));
                                                                 app.terminal_last_set_y.set(None);
                                                                 cx.notify();
                                                             }
@@ -1039,6 +1146,8 @@ pub fn render_queue(
                                                                             app.state
                                                                                 .terminal_auto_scroll =
                                                                                 true;
+                                                                            app.terminal_paused_base_lines
+                                                                                .set(None);
                                                                             app.terminal_last_set_y
                                                                                 .set(Some(-max));
                                                                             cx.notify();
@@ -1048,10 +1157,19 @@ pub fn render_queue(
                                                         });
                                                     }
                                                 })
-                                                .child(if combined_logs.is_empty() {
-                                                    "No command output recorded yet.".to_string()
-                                                } else {
-                                                    combined_logs
+                                                .when(terminal_lines.is_empty(), |this| {
+                                                    this.child(
+                                                        div()
+                                                            .text_color(rgba(0xCBD5_E1FF))
+                                                            .child("No command output recorded yet."),
+                                                    )
+                                                })
+                                                .when(!terminal_lines.is_empty(), |this| {
+                                                    this.children(
+                                                        terminal_lines.into_iter().map(|line| {
+                                                            render_terminal_line(&line, cx)
+                                                        }),
+                                                    )
                                                 }),
                                         ),
                                 )
@@ -1061,6 +1179,7 @@ pub fn render_queue(
         ))
     } else {
         app_root.terminal_was_open.set(false);
+        app_root.terminal_paused_base_lines.set(None);
         None
     };
 
@@ -1074,12 +1193,22 @@ pub fn render_queue(
     )
 }
 
-fn collect_filtered_queue_lines(queue: &[QueueTask], task_filter: Option<u64>) -> Vec<String> {
+fn collect_filtered_queue_lines(
+    queue: &[QueueTask],
+    task_filter: Option<u64>,
+    active_only: bool,
+) -> Vec<String> {
+    // Sort chronologically with inactive/completed tasks above active tasks so newly started
+    // tasks always append at the bottom where Smart Auto-Scroll keeps the viewport anchored.
+    let mut ordered: Vec<&QueueTask> = queue
+        .iter()
+        .filter(|t| task_filter.is_none_or(|target_id| t.id == target_id))
+        .filter(|t| !active_only || t.status.is_active())
+        .collect();
+    ordered.sort_by_key(|t| (t.status.is_active(), t.id));
+
     let mut out = Vec::new();
-    for t in queue {
-        if !task_filter.is_none_or(|target_id| t.id == target_id) {
-            continue;
-        }
+    for t in ordered {
         out.push(format!(
             "=== [{}] {} ({}) ===",
             t.kind.label(),
@@ -1093,26 +1222,70 @@ fn collect_filtered_queue_lines(queue: &[QueueTask], task_filter: Option<u64>) -
     out
 }
 
-fn build_queue_terminal_full_logs(queue: &[QueueTask], task_filter: Option<u64>) -> String {
-    collect_filtered_queue_lines(queue, task_filter).join("\n")
-}
-
-fn build_queue_terminal_display_logs(
+fn build_queue_terminal_full_logs(
     queue: &[QueueTask],
     task_filter: Option<u64>,
-    max_lines: usize,
+    active_only: bool,
 ) -> String {
-    let lines = collect_filtered_queue_lines(queue, task_filter);
-    if lines.len() <= max_lines {
-        return lines.join("\n");
+    collect_filtered_queue_lines(queue, task_filter, active_only).join("\n")
+}
+
+fn build_queue_terminal_display_lines(
+    queue: &[QueueTask],
+    task_filter: Option<u64>,
+    active_only: bool,
+    max_lines: usize,
+) -> (Vec<String>, usize, usize) {
+    let lines = collect_filtered_queue_lines(queue, task_filter, active_only);
+    let total = lines.len();
+    let char_len: usize = lines.iter().map(|s| s.len() + 1).sum();
+    if total <= max_lines {
+        return (lines, total, char_len);
     }
-    let omitted = lines.len() - max_lines;
+    let omitted = total - max_lines;
     let mut displayed = Vec::with_capacity(max_lines + 1);
     displayed.push(format!(
         "... ({omitted} earlier lines omitted in view — click Copy Log for full output) ..."
     ));
     displayed.extend(lines.into_iter().skip(omitted));
-    displayed.join("\n")
+    (displayed, total, char_len)
+}
+
+fn render_terminal_line(line: &str, cx: &App) -> Div {
+    let is_section = line.starts_with("=== [");
+    let lower = line.to_ascii_lowercase();
+    let color = if is_section {
+        cx.theme().accent
+    } else if line.starts_with("... (") {
+        cx.theme().muted_foreground
+    } else if lower.contains("error")
+        || lower.contains("failed")
+        || lower.contains("timed out")
+        || lower.contains("0x8a15")
+    {
+        cx.theme().danger
+    } else if lower.contains("warning")
+        || lower.contains("retry")
+        || lower.contains("fallback")
+        || lower.contains("paused")
+        || lower.contains("skip")
+    {
+        cx.theme().warning
+    } else if lower.contains("completed")
+        || lower.contains("succeeded")
+        || lower.contains("successfully installed")
+        || lower.contains("verified")
+    {
+        cx.theme().success
+    } else {
+        rgba(0xCBD5_E1FF).into()
+    };
+
+    div()
+        .w_full()
+        .when(is_section, |d| d.pt_1().font_semibold())
+        .text_color(color)
+        .child(line.to_string())
 }
 
 fn format_task_elapsed(task: &QueueTask) -> String {
@@ -1141,7 +1314,9 @@ fn format_elapsed_seconds(total_secs: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::format_elapsed_seconds;
+    use super::{collect_filtered_queue_lines, format_elapsed_seconds};
+    use altair_core::{PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus};
+    use chrono::Utc;
 
     #[test]
     fn elapsed_seconds_formats_compactly() {
@@ -1149,5 +1324,52 @@ mod tests {
         assert_eq!(format_elapsed_seconds(9), "9s");
         assert_eq!(format_elapsed_seconds(84), "1m 24s");
         assert_eq!(format_elapsed_seconds(3905), "1h 05m");
+    }
+
+    #[test]
+    fn terminal_orders_completed_tasks_above_newly_active_task() {
+        let completed = QueueTask {
+            id: 1,
+            app_slug: None,
+            app_name: "FirstApp".into(),
+            package_id: "First.App".into(),
+            source: PackageSourceKind::Winget,
+            kind: QueueTaskKind::Update,
+            status: QueueTaskStatus::Completed,
+            cancelling: false,
+            progress: 100.0,
+            speed_mbps: None,
+            logs: vec!["first done".into()],
+            error: None,
+            previous_version: None,
+            created_at: Utc::now(),
+            finished_at: Some(Utc::now()),
+        };
+        let active = QueueTask {
+            id: 2,
+            app_slug: None,
+            app_name: "SecondApp".into(),
+            package_id: "Second.App".into(),
+            source: PackageSourceKind::Winget,
+            kind: QueueTaskKind::Update,
+            status: QueueTaskStatus::Installing,
+            cancelling: false,
+            progress: 40.0,
+            speed_mbps: None,
+            logs: vec!["second active".into()],
+            error: None,
+            previous_version: None,
+            created_at: Utc::now(),
+            finished_at: None,
+        };
+        let queue = vec![active, completed];
+        let lines = collect_filtered_queue_lines(&queue, None, false);
+        let first_idx = lines.iter().position(|l| l.contains("FirstApp")).unwrap();
+        let second_idx = lines.iter().position(|l| l.contains("SecondApp")).unwrap();
+        assert!(first_idx < second_idx);
+
+        let active_only = collect_filtered_queue_lines(&queue, None, true);
+        assert!(active_only.iter().any(|l| l.contains("SecondApp")));
+        assert!(!active_only.iter().any(|l| l.contains("FirstApp")));
     }
 }
