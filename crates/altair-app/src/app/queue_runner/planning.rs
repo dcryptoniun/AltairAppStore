@@ -816,7 +816,8 @@ impl AltairApp {
             .find_installed_by_source_and_id(source, package_id)
             .or_else(|| self.state.find_installed_by_package_id(package_id))
             .cloned();
-        if effective_source == PackageSourceKind::Unknown
+        if (effective_source == PackageSourceKind::Unknown
+            || (effective_source == PackageSourceKind::GitHub && !effective_pkg_id.contains('/')))
             && let Some(inst_ref) = inst.as_ref()
             && let Some(repo) = self.state.custom_or_catalog_github_repo(inst_ref)
         {
