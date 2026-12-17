@@ -143,9 +143,15 @@ pub(super) fn render_detail_tab_body(
                                     "winget upgrade --id {id} --exact --silent --scope {}",
                                     state.settings.install_scope.as_winget_arg()
                                 ),
-                                PackageSourceKind::MsStore => format!(
-                                    "winget upgrade --id {id} --exact --source msstore --silent"
-                                ),
+                                PackageSourceKind::MsStore => {
+                                    if altair_pm::is_msix_package_id(&id) {
+                                        format!("winget upgrade --id {id} --exact --silent")
+                                    } else {
+                                        format!(
+                                            "winget upgrade --id {id} --exact --source msstore --silent"
+                                        )
+                                    }
+                                }
                                 PackageSourceKind::Scoop => format!("scoop update {id}"),
                                 PackageSourceKind::Chocolatey => format!("choco upgrade {id} -y"),
                                 PackageSourceKind::GitHub => format!(

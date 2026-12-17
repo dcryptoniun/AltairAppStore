@@ -76,7 +76,8 @@ pub use guards::{
     matched_running_processes, running_process_names,
 };
 pub use msstore::{
-    MsStoreProvider, is_msstore_framework_id, parse_msstore_list_table, parse_msstore_upgrade_table,
+    MsStoreProvider, is_msix_package_id, is_msstore_framework_id, parse_msstore_list_table,
+    parse_msstore_upgrade_table,
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use process::{
@@ -360,12 +361,30 @@ pub fn merge_installed_inventory(
         .collect();
 
     let (managed_installed, winget_arp_installed): (Vec<InstalledApp>, Vec<InstalledApp>) =
-        winget_filtered
-            .into_iter()
-            .partition(|app| app.source != altair_core::PackageSourceKind::Unknown);
+        winget_filtered.into_iter().partition(|app| {
+            app.source != altair_core::PackageSourceKind::Unknown
+                && !msstore::is_msix_package_id(&app.id)
+        });
 
     fn clean_identity_name(name: &str) -> String {
         duplicates::clean_base_name_for_dup(name)
+    }
+
+    fn strip_msix_companion_suffix(clean_name: &str) -> Option<&str> {
+        for suffix in ["msixhelper", "contextmenu", "sparseapp"] {
+            if let Some(base) = clean_name.strip_suffix(suffix)
+                && base.len() >= 4
+            {
+                return Some(base);
+            }
+        }
+        None
+    }
+
+    fn is_msix_shell_extension(msix_prefix: &str, clean_name: &str) -> bool {
+        msix_prefix.ends_with("contextmenu")
+            || msix_prefix.ends_with(".sparseapp")
+            || clean_name.ends_with("contextmenu")
     }
 
     fn msix_family_prefix(id: &str) -> Option<String> {
@@ -435,7 +454,8 @@ pub fn merge_installed_inventory(
         let norm = normalize_app_name(&app.name);
         let base_norm = strip_trailing_version_norm(&app.name);
         let clean_name = clean_identity_name(&app.name);
-        if app.source == altair_core::PackageSourceKind::Unknown {
+        let is_msix = msstore::is_msix_package_id(&app.id);
+        if app.source == altair_core::PackageSourceKind::Unknown || is_msix {
             if msstore::is_msstore_framework_id(&app.id)
                 || msstore::is_msstore_framework_id(&app.name)
             {
@@ -446,18 +466,26 @@ pub fn merge_installed_inventory(
             {
                 continue;
             }
-            // Suppress sparse/companion MSIX registrations (e.g. VS Code's Explorer context-menu
-            // `MSIX\Microsoft.VisualStudioCode_...` stub) when a real managed install is already present.
+            // Suppress sparse/companion MSIX registrations (e.g. VS Code's Explorer context-menu,
+            // PowerToys FileLocksmith/ImageResizer/PowerRename Context Menu, LocalSend MSIX Helper)
+            // when a real managed install is already present or for standalone Explorer context-menu stubs.
             if let Some(msix_prefix) = msix_family_prefix(&app.id)
                 && app.install_location.is_none()
                 && app.uninstall_command.is_none()
             {
+                if is_msix_shell_extension(&msix_prefix, &clean_name) {
+                    continue;
+                }
+                let companion_base = strip_msix_companion_suffix(&clean_name);
                 let cat_slug = catalog_by_norm_name
                     .get(&norm)
                     .or_else(|| catalog_by_norm_name.get(&clean_name))
                     .map(|c| c.slug.to_ascii_lowercase());
-                let matches_managed = seen_managed_winget_ids.contains(&msix_prefix)
+                let matches_managed = seen_managed_winget_ids
+                    .iter()
+                    .any(|w| msix_prefix == *w || msix_prefix.starts_with(&format!("{w}.")))
                     || seen_managed_clean_names.contains(&clean_name)
+                    || companion_base.is_some_and(|base| seen_managed_clean_names.contains(base))
                     || cat_slug
                         .as_deref()
                         .is_some_and(|s| seen_managed_slugs.contains(s));
@@ -1233,10 +1261,43 @@ mod tests {
         let wg_rows = parse_winget_list_table(winget_out);
         assert_eq!(wg_rows.len(), 2);
         assert_eq!(wg_rows[0].source, PackageSourceKind::MsStore);
+        assert_eq!(wg_rows[1].source, PackageSourceKind::MsStore);
+        assert_eq!(wg_rows[1].publisher, "SpotifyAB");
 
         let merged = merge_installed_inventory(wg_rows, Vec::new(), Vec::new(), &[]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].source, PackageSourceKind::MsStore);
         assert_eq!(merged[0].id, "9NCBCSZSJRSB");
+    }
+
+    #[test]
+    fn merge_promotes_standalone_msix_store_apps_and_suppresses_companion_helpers() {
+        let winget_out = concat!(
+            "\r\nName                                 Id                                                                     Version   Source\r\n",
+            "-------------------------------------------------------------------------------------------------------------------------------\r\n",
+            "AV1 Video Extension                  MSIX\\Microsoft.AV1VideoExtension_2.0.35.0_x64__8wekyb3d8bbwe           2.0.35.0 \r\n",
+            "AVC Encoder Video Extension          MSIX\\Microsoft.AVCEncoderVideoExtension_1.1.47.0_x64__8wekyb3d8bbwe    1.1.47.0 \r\n",
+            "LocalSend                            LocalSend.LocalSend                                                    1.19.1    winget\r\n",
+            "LocalSend MSIX Helper                MSIX\\LocalSend.App_1.19.1.0_x64__jmy6vbphemg6y                         1.19.1.0 \r\n",
+            "PowerToys (Preview)                  Microsoft.PowerToys                                                    0.102.0   winget\r\n",
+            "PowerToys FileLocksmith Context Menu MSIX\\Microsoft.PowerToys.FileLocksmithContextMenu_0.102.0_neutral__8we 0.102.0  \r\n",
+            "English (UK) Local Experience Pack   MSIX\\Microsoft.LanguageExperiencePacken-GB_26100.1.0_neutral__8we      26100.1  \r\n"
+        );
+        let wg_rows = parse_winget_list_table(winget_out);
+        let merged = merge_installed_inventory(wg_rows, Vec::new(), Vec::new(), &[]);
+        let ids: Vec<&str> = merged.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "MSIX\\Microsoft.AV1VideoExtension_2.0.35.0_x64__8wekyb3d8bbwe",
+                "MSIX\\Microsoft.AVCEncoderVideoExtension_1.1.47.0_x64__8wekyb3d8bbwe",
+                "LocalSend.LocalSend",
+                "Microsoft.PowerToys",
+            ]
+        );
+        assert_eq!(merged[0].source, PackageSourceKind::MsStore);
+        assert_eq!(merged[0].publisher, "Microsoft");
+        assert_eq!(merged[1].source, PackageSourceKind::MsStore);
+        assert_eq!(merged[1].publisher, "Microsoft");
     }
 }

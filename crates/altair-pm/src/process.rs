@@ -77,7 +77,16 @@ pub fn validate_package_identifier(raw: &str, field_name: &str) -> Result<String
             "{field_name} cannot start with '-' or '/'"
         )));
     }
-    if trimmed.chars().any(|c| {
+    let allow_msix_prefix = trimmed.len() > 5
+        && trimmed[..5].eq_ignore_ascii_case("msix\\")
+        && !trimmed[5..].contains('\\')
+        && !trimmed[5..].contains("..");
+    let tail_to_check = if allow_msix_prefix {
+        &trimmed[5..]
+    } else {
+        trimmed
+    };
+    if tail_to_check.chars().any(|c| {
         c.is_control()
             || c.is_whitespace()
             || matches!(
@@ -387,6 +396,16 @@ mod tests {
         assert!(validate_package_identifier("Git.Git;whoami", "package ID").is_err());
         assert!(validate_package_identifier("Git.Git", "package ID").is_ok());
         assert!(validate_package_identifier("extras/pwsh", "package ID").is_ok());
+        assert!(
+            validate_package_identifier(
+                "MSIX\\Microsoft.AV1VideoExtension_2.0.35.0_x64__8wekyb3d8bbwe",
+                "package ID"
+            )
+            .is_ok()
+        );
+        assert!(validate_package_identifier("ARP\\Machine\\X64\\Foo", "package ID").is_err());
+        assert!(validate_package_identifier("MSIX\\..\\escape", "package ID").is_err());
+        assert!(validate_package_identifier("MSIX\\nested\\bad", "package ID").is_err());
     }
 
     #[test]

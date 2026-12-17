@@ -204,8 +204,11 @@ fn is_protected_system_or_runtime(app: &InstalledApp) -> bool {
 /// shell extension) lacking its own install folder or ARP uninstall command alongside a managed copy.
 fn is_companion_msix_stub(app: &InstalledApp, has_managed_sibling: bool) -> bool {
     has_managed_sibling
-        && app.source == PackageSourceKind::Unknown
-        && app.id.to_ascii_lowercase().starts_with("msix\\")
+        && matches!(
+            app.source,
+            PackageSourceKind::Unknown | PackageSourceKind::MsStore
+        )
+        && crate::msstore::is_msix_package_id(&app.id)
         && app.install_location.is_none()
         && app.uninstall_command.is_none()
 }

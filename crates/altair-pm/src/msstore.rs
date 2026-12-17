@@ -15,12 +15,19 @@ use tokio::sync::mpsc;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Returns `true` for Microsoft Store / Windows MSIX system framework packages that must never
-/// be surfaced as removable apps or uninstalled by end users.
+/// Returns `true` when `raw_id` identifies an installed MSIX package (`MSIX\...`).
+pub fn is_msix_package_id(raw_id: &str) -> bool {
+    let trimmed = raw_id.trim();
+    trimmed.len() > 5 && trimmed[..5].eq_ignore_ascii_case("msix\\")
+}
+
+/// Returns `true` for Microsoft Store / Windows MSIX system framework and inbox OS
+/// packages that must never be surfaced as removable apps or uninstalled by end users.
 pub fn is_msstore_framework_id(raw_id: &str) -> bool {
     let low = raw_id.trim().to_ascii_lowercase();
     let clean = low.strip_prefix("msix\\").unwrap_or(&low);
     clean.starts_with("windows.")
+        || clean.starts_with("microsoftwindows.")
         || clean.contains("microsoft.windowsappruntime")
         || clean.contains("microsoft.ui.xaml")
         || clean.contains("microsoft.vclibs")
@@ -33,6 +40,10 @@ pub fn is_msstore_framework_id(raw_id: &str) -> bool {
         || clean.starts_with("microsoft.desktopappinstaller")
         || clean.starts_with("microsoft.storepurchaseapp")
         || clean.starts_with("microsoft.windowsstore")
+        || clean.starts_with("microsoft.languageexperiencepack")
+        || clean.starts_with("microsoft.applicationcompatibilityenhancements")
+        || clean.starts_with("microsoft.xboxspeechtotextoverlay")
+        || clean.starts_with("microsoft.winget.")
 }
 
 /// Parses `winget list --source msstore` table output, excluding OS/MSIX frameworks.
@@ -69,6 +80,45 @@ pub struct MsStoreProvider;
 impl MsStoreProvider {
     pub fn new() -> Self {
         Self
+    }
+
+    pub(crate) fn build_upgrade_args(id: &str) -> Vec<String> {
+        let mut args = vec![
+            "upgrade".to_string(),
+            "--id".to_string(),
+            id.to_string(),
+            "--exact".to_string(),
+        ];
+        if !is_msix_package_id(id) {
+            args.push("--source".to_string());
+            args.push("msstore".to_string());
+        }
+        args.extend([
+            "--silent".to_string(),
+            "--accept-package-agreements".to_string(),
+            "--accept-source-agreements".to_string(),
+            "--disable-interactivity".to_string(),
+        ]);
+        args
+    }
+
+    pub(crate) fn build_uninstall_args(id: &str) -> Vec<String> {
+        let mut args = vec![
+            "uninstall".to_string(),
+            "--id".to_string(),
+            id.to_string(),
+            "--exact".to_string(),
+        ];
+        if !is_msix_package_id(id) {
+            args.push("--source".to_string());
+            args.push("msstore".to_string());
+        }
+        args.extend([
+            "--silent".to_string(),
+            "--accept-source-agreements".to_string(),
+            "--disable-interactivity".to_string(),
+        ]);
+        args
     }
 
     async fn run_capture(args: &[&str]) -> Result<String> {
@@ -223,35 +273,12 @@ impl PackageProvider for MsStoreProvider {
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
         let id = validate_package_identifier(package_id, "Store product ID")?;
-        let args = vec![
-            "upgrade".to_string(),
-            "--id".to_string(),
-            id,
-            "--exact".to_string(),
-            "--source".to_string(),
-            "msstore".to_string(),
-            "--silent".to_string(),
-            "--accept-package-agreements".to_string(),
-            "--accept-source-agreements".to_string(),
-            "--disable-interactivity".to_string(),
-        ];
-        WingetProvider::run_streaming_args(args, tx).await
+        WingetProvider::run_streaming_args(Self::build_upgrade_args(&id), tx).await
     }
 
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
         let id = validate_package_identifier(package_id, "Store product ID")?;
-        let args = vec![
-            "uninstall".to_string(),
-            "--id".to_string(),
-            id,
-            "--exact".to_string(),
-            "--source".to_string(),
-            "msstore".to_string(),
-            "--silent".to_string(),
-            "--accept-source-agreements".to_string(),
-            "--disable-interactivity".to_string(),
-        ];
-        WingetProvider::run_streaming_args(args, tx).await
+        WingetProvider::run_streaming_args(Self::build_uninstall_args(&id), tx).await
     }
 }
 
@@ -271,5 +298,39 @@ mod tests {
         assert_eq!(upds.len(), 1);
         assert_eq!(upds[0].source, PackageSourceKind::MsStore);
         assert_eq!(upds[0].available_version, "0.87.1");
+    }
+
+    #[test]
+    fn msstore_command_builders_omit_source_flag_for_local_msix_ids() {
+        let store_uninst = MsStoreProvider::build_uninstall_args("9NCBCSZSJRSB");
+        assert!(
+            store_uninst
+                .windows(2)
+                .any(|w| w == ["--source", "msstore"])
+        );
+
+        let msix_id = "MSIX\\Microsoft.AV1VideoExtension_2.0.35.0_x64__8wekyb3d8bbwe";
+        let msix_uninst = MsStoreProvider::build_uninstall_args(msix_id);
+        assert!(!msix_uninst.iter().any(|a| a == "--source"));
+        assert!(msix_uninst.contains(&msix_id.to_string()));
+
+        let msix_upg = MsStoreProvider::build_upgrade_args(msix_id);
+        assert!(!msix_upg.iter().any(|a| a == "--source"));
+    }
+
+    #[test]
+    fn msstore_framework_filter_blocks_os_packs_but_keeps_store_extensions() {
+        assert!(is_msstore_framework_id(
+            "MSIX\\Microsoft.LanguageExperiencePacken-GB_26100.137.259.0_neutral__8wekyb3d8bbwe"
+        ));
+        assert!(is_msstore_framework_id(
+            "MSIX\\MicrosoftWindows.CrossDevice_1.26102.73.0_x64__cw5n1h2txyewy"
+        ));
+        assert!(!is_msstore_framework_id(
+            "MSIX\\Microsoft.AV1VideoExtension_2.0.35.0_x64__8wekyb3d8bbwe"
+        ));
+        assert!(!is_msstore_framework_id(
+            "MSIX\\Microsoft.AVCEncoderVideoExtension_1.1.47.0_x64__8wekyb3d8bbwe"
+        ));
     }
 }
