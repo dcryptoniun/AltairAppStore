@@ -914,6 +914,80 @@ impl AltairApp {
         cx.open_with_system(&dir);
     }
 
+    /// Parses the newest local `.toml` or `.ubundle` backup file in the configured folder and
+    /// reports package and saved-preference counts so users can verify restore readiness.
+    pub fn verify_latest_local_backup(&mut self, cx: &mut Context<Self>) {
+        let dir = altair_core::resolve_backup_dir(&self.state.settings, &self.state.paths.data_dir);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            let msg = format!("No backup folder found yet at {}.", dir.display());
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(Some("Verify Backup"), msg, Some(ToastLevel::Warning), cx);
+            return;
+        };
+
+        let mut candidates: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        e.eq_ignore_ascii_case("toml") || e.eq_ignore_ascii_case("ubundle")
+                    })
+            })
+            .collect();
+        candidates.sort_by(|a, b| {
+            let ma = a.metadata().and_then(|m| m.modified()).ok();
+            let mb = b.metadata().and_then(|m| m.modified()).ok();
+            mb.cmp(&ma).then_with(|| b.file_name().cmp(&a.file_name()))
+        });
+
+        let Some(latest) = candidates.into_iter().next() else {
+            let msg = format!(
+                "No .toml or .ubundle backup files found in {}.",
+                dir.display()
+            );
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(Some("No Backup Found"), msg, Some(ToastLevel::Warning), cx);
+            return;
+        };
+
+        let file_label = latest
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("backup")
+            .to_string();
+        match AltairBundle::load_from_file(&latest) {
+            Ok(bundle) => {
+                let prefs_note = if let Some(prefs) = &bundle.preferences {
+                    format!(
+                        ", preferences saved ({} pinned, {} ignored)",
+                        prefs.pinned_packages.len(),
+                        prefs.ignored_packages.len()
+                    )
+                } else {
+                    " (package list only)".to_string()
+                };
+                let msg = format!(
+                    "Verified {file_label}: {} apps, {} dev tools{prefs_note}.",
+                    bundle.apps.len(),
+                    bundle.dev_tools.len()
+                );
+                self.set_status_banner(msg.clone(), cx);
+                self.push_toast(Some("Backup Verified"), msg, Some(ToastLevel::Success), cx);
+            }
+            Err(err) => {
+                let msg = format!("Backup verification failed for {file_label}: {err}");
+                self.set_status_banner(msg.clone(), cx);
+                self.push_toast(
+                    Some("Backup Verification Failed"),
+                    msg,
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+            }
+        }
+    }
+
     pub fn save_backup_filename_prefix(&mut self, cx: &mut Context<Self>) {
         let raw = self.backup_prefix_input.read(cx).value().trim().to_string();
         self.state.settings.backup_filename_prefix = (!raw.is_empty()).then_some(raw.clone());

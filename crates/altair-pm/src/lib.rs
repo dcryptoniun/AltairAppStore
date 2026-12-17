@@ -436,7 +436,14 @@ pub fn merge_installed_inventory(
         let base_norm = strip_trailing_version_norm(&app.name);
         let clean_name = clean_identity_name(&app.name);
         if app.source == altair_core::PackageSourceKind::Unknown {
-            if seen_norm_names.contains(&norm) {
+            if msstore::is_msstore_framework_id(&app.id)
+                || msstore::is_msstore_framework_id(&app.name)
+            {
+                continue;
+            }
+            if seen_norm_names.contains(&norm)
+                || (clean_name.len() >= 4 && seen_managed_clean_names.contains(&clean_name))
+            {
                 continue;
             }
             // Suppress sparse/companion MSIX registrations (e.g. VS Code's Explorer context-menu
@@ -534,7 +541,8 @@ pub fn merge_installed_inventory(
             altair_core::PackageSourceKind::Scoop
                 | altair_core::PackageSourceKind::Chocolatey
                 | altair_core::PackageSourceKind::GitHub
-        );
+                | altair_core::PackageSourceKind::MsStore
+        ) || app.source.is_dev_tool();
         let native_key = app.id.to_ascii_lowercase();
         let matched_cat = match app.source {
             altair_core::PackageSourceKind::Scoop => catalog_by_scoop
@@ -595,6 +603,22 @@ pub fn merge_installed_inventory(
         if app.source != altair_core::PackageSourceKind::Unknown {
             if clean_name.len() >= 4 {
                 seen_managed_clean_names.insert(clean_name);
+            }
+            if app.source == altair_core::PackageSourceKind::MsStore
+                && let Some((prefix, _)) = app.name.split_once(" - ")
+            {
+                let sub_norm = normalize_app_name(prefix);
+                let sub_clean = clean_identity_name(prefix);
+                if sub_norm.len() >= 4 {
+                    seen_norm_names.insert(sub_norm);
+                }
+                if sub_clean.len() >= 4 {
+                    seen_managed_clean_names.insert(sub_clean.clone());
+                    merged_by_clean
+                        .entry(sub_clean)
+                        .or_default()
+                        .push(merged.len());
+                }
             }
             if let Some(slug) = app.catalog_slug.as_deref() {
                 seen_managed_slugs.insert(slug.to_ascii_lowercase());
@@ -1201,5 +1225,18 @@ mod tests {
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].source, PackageSourceKind::Winget);
         assert_eq!(merged[0].id, "Microsoft.VisualStudioCode");
+    }
+
+    #[test]
+    fn merge_deduplicates_msstore_msix_shadows_and_filters_msix_frameworks() {
+        let winget_out = "\r\nName                            Id                                                Version   Source\r\n-----------------------------------------------------------------------------------------------------\r\nSpotify - Music and Podcasts    9NCBCSZSJRSB                                      1.2.50.0  msstore\r\nSpotify                         MSIX\\SpotifyAB.SpotifyMusic_1.2.50.0_x64__zpdnekdrzrea0 1.2.50.0 \r\nMicrosoft.VCLibs.140.00.UWPDesktop MSIX\\Microsoft.VCLibs.140.00.UWPDesktop_14.0.0_x64__8wekyb3d8bbwe 14.0.0 \r\n";
+        let wg_rows = parse_winget_list_table(winget_out);
+        assert_eq!(wg_rows.len(), 2);
+        assert_eq!(wg_rows[0].source, PackageSourceKind::MsStore);
+
+        let merged = merge_installed_inventory(wg_rows, Vec::new(), Vec::new(), &[]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].source, PackageSourceKind::MsStore);
+        assert_eq!(merged[0].id, "9NCBCSZSJRSB");
     }
 }

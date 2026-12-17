@@ -27,11 +27,19 @@ fn rows_to_installed_apps(rows: Vec<ParsedRow>) -> Vec<InstalledApp> {
         if id.is_empty() {
             continue;
         }
-        let source = if row.source.eq_ignore_ascii_case("winget") || !id.contains('\\') {
+        let source = if row.source.eq_ignore_ascii_case("msstore") {
+            PackageSourceKind::MsStore
+        } else if row.source.eq_ignore_ascii_case("winget") || !id.contains('\\') {
             PackageSourceKind::Winget
         } else {
             PackageSourceKind::Unknown
         };
+        if source != PackageSourceKind::Winget
+            && (crate::msstore::is_msstore_framework_id(&id)
+                || crate::msstore::is_msstore_framework_id(&row.name))
+        {
+            continue;
+        }
         let winget_id = if source == PackageSourceKind::Winget && id.contains('.') {
             Some(id.clone())
         } else {

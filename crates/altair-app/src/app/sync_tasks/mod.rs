@@ -21,6 +21,8 @@ impl AltairApp {
             return;
         }
         self.state.scanning_inventory = true;
+        self.state.inventory_scan_gen = self.state.inventory_scan_gen.wrapping_add(1).max(1);
+        let scan_gen = self.state.inventory_scan_gen;
         cx.notify();
 
         let rt = self.state.runtime.clone();
@@ -188,6 +190,14 @@ impl AltairApp {
                 rx.await
             {
                 let _ = this.update(cx, |app, cx| {
+                    if app.state.inventory_scan_gen != scan_gen {
+                        tracing::debug!(
+                            expected_gen = app.state.inventory_scan_gen,
+                            stale_gen = scan_gen,
+                            "ignoring stale inventory scan result"
+                        );
+                        return;
+                    }
                     app.state.installed = merged;
                     app.state.registry_github_hints = reg_hints;
                     app.state.updates = all_upds;
@@ -248,6 +258,9 @@ impl AltairApp {
                 });
             } else {
                 let _ = this.update(cx, |app, cx| {
+                    if app.state.inventory_scan_gen != scan_gen {
+                        return;
+                    }
                     app.state.scanning_inventory = false;
                     if let Some(pending_manual) = app.state.pending_inventory_refresh.take() {
                         app.refresh_installed_inventory_with_options(pending_manual, false, cx);
@@ -270,6 +283,8 @@ impl AltairApp {
             return;
         }
         self.state.retrying_provider = Some(source);
+        self.state.inventory_scan_gen = self.state.inventory_scan_gen.wrapping_add(1).max(1);
+        let scan_gen = self.state.inventory_scan_gen;
         cx.notify();
 
         let rt = self.state.runtime.clone();
@@ -323,6 +338,15 @@ impl AltairApp {
         cx.spawn(async move |this, cx| {
             if let Ok((part, snap, reg_len, reg_error, hms)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
+                    if app.state.inventory_scan_gen != scan_gen {
+                        tracing::debug!(
+                            provider = %source.display_name(),
+                            expected_gen = app.state.inventory_scan_gen,
+                            stale_gen = scan_gen,
+                            "ignoring stale provider retry scan result"
+                        );
+                        return;
+                    }
                     app.state.retrying_provider = None;
                     app.state.provider_partitions.insert(source, part.clone());
                     app.state.installed = snap.installed;

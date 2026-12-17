@@ -29,8 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Staged `.toml` and `.ubundle` backups to unique temporary files with `sync_all()` + atomic rename before pruning older copies so failed writes never delete existing backups.
 - **Cargo Binstall Binary Acceleration (`altair-pm/src/providers/cargo_crates.rs`):**
   - Added automatic prebuilt binary installs/updates via `cargo binstall -y --locked --force --disable-strategies compile` (using a staged temp runner when upgrading `cargo-binstall` itself on Windows to avoid `.exe` file locks) with automatic fallback to `cargo install --locked`.
-- **Updates Center & Catalog Settings Polish (`altair-app/src/views/{updates/{mod,rows},settings/updates_packages/install_network}.rs`):**
-  - Combined the Official Altair Catalog toggle, read-only manifest URL badge, and **Check Catalog Updates** trigger into one compact card in **Settings → Packages & Hooks**, added an actionable incomplete-scan recovery banner with **Rescan Providers** / **Provider Health** shortcuts in **Updates**, and clarified dual-source pills as `Installed via X · Update via Y`.
+- **Updates Center & Catalog Settings Polish (`altair-app/src/views/{updates/{mod,rows},library/mod,settings/updates_packages/install_network}.rs`):**
+  - Combined the Official Altair Catalog toggle, read-only manifest URL badge, and **Check Catalog Updates** trigger into one compact card in **Settings → Packages & Hooks**, added an actionable incomplete-scan recovery banner with **Rescan Providers** / **Provider Health** shortcuts in **Updates**, clarified dual-source pills as `Installed via X · Update via Y`, and added **Desktop & Store / Dev Tools** ecosystem scope filters in both **Library** and **Updates**.
+- **Separated Backup Gist Token Credential, Atomic Backups & Verify Controls (`altair-core/src/backup.rs`, `altair-pm/src/{secrets,github/mod,lib}.rs`, `altair-app/src/{app/mod,app/actions/packs_bundles,views/settings/backup}.rs`):**
+  - Added **Verify Backup**, **Open Folder**, and explicit Local vs. Cloud Gist status indicators in **Settings → Backup**.
 
 ### Fixed
 - **Cargo Source Build Timeout (`altair-pm/src/providers/cargo_crates.rs`):**
@@ -42,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Converted panicked/cancelled provider scan tasks and `spawn_blocking` Windows Registry task failures into explicit `ScanFailed` diagnostics while preserving previous partitions and Registry entries instead of returning false-healthy empty scans.
 - **Parallel SQLite State Test Isolation (`crates/altair-app/src/state/tests.rs`, `crates/altair-catalog/src/db.rs`):**
   - Guaranteed strictly unique temporary test roots using an atomic monotonic sequence alongside process IDs + nanoseconds and raised SQLite `busy_timeout` to `10s`, preventing intermittent parallel `database is locked` failures.
+- **Zero Stale Out-of-Order Inventory Overwrites (`altair-app/src/{state/{mod,types},app/sync_tasks/mod}.rs`):**
+  - Added `inventory_scan_gen` generation guards to full inventory refreshes and single-provider retries so late background scan results cannot overwrite newer manual scans.
+- **No Unmanaged False Positives for Store, MSIX Frameworks & Dev Tools (`altair-pm/src/{lib,update_merge,winget/parser}.rs`):**
+  - Tagged `winget list` `msstore` rows directly as `PackageSourceKind::MsStore`, filtered Windows MSIX system frameworks (`VCLibs`, `WindowsAppRuntime`, `UI.Xaml`, `NET.Native`) out of unattributed `Unknown` rows, prevented `MsStore` and dev tools from being overwritten by WinGet catalog IDs, matched Store storefront subtitles (`Name - Subtitle`) cleanly against `MSIX\...` shadows, and suppressed redundant `Unknown` Registry shadows matching installed global dev tools.
 - **Duplicate Finder False Positives on Single-App Sparse MSIX & Shell Extensions (`altair-pm/src/{lib,duplicates}.rs`, `altair-app/src/app/queue_runner/{mod,workers}.rs`):**
   - Suppressed un-uninstallable `MSIX\...` sparse shell-extension stubs (such as Visual Studio Code's Explorer context-menu registration alongside `Microsoft.VisualStudioCode`) and rejected same-directory non-portable false duplicate groups so single installations are no longer flagged as 2 copies.
   - Guarded `PackageSourceKind::Unknown` duplicate/Library removals against falling back onto a sibling package's `winget_id` during uninstall.

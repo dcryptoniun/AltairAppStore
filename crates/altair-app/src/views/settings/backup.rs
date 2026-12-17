@@ -26,6 +26,8 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
     let v_b_now = view.clone();
     let v_b_gist = view.clone();
     let v_b_browser = view.clone();
+    let v_b_open = view.clone();
+    let v_b_verify = view.clone();
     let v_b_restore = view.clone();
     let last_backup_lbl = s
         .backup_last_run_utc
@@ -287,9 +289,26 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                             .gap_1p5()
                             .flex_wrap()
                             .child(badge_pill(
-                                &last_backup_lbl,
+                                &format!("Local: {last_backup_lbl}"),
                                 cx.theme().muted_foreground,
                                 cx.theme().secondary,
+                            ))
+                            .child(badge_pill(
+                                &if state.backup_gist_token_configured {
+                                    "Cloud Gist: Token Ready".to_string()
+                                } else {
+                                    "Cloud Gist: Local Only".to_string()
+                                },
+                                if state.backup_gist_token_configured {
+                                    cx.theme().success
+                                } else {
+                                    cx.theme().muted_foreground
+                                },
+                                if state.backup_gist_token_configured {
+                                    cx.theme().success.opacity(0.14)
+                                } else {
+                                    cx.theme().secondary
+                                },
                             ))
                             .when_some(s.backup_gist_id.as_deref(), |row, gid| {
                                 let gid_open = gid.to_string();
@@ -337,7 +356,7 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                                     .loading(state.uploading_backup_gist)
                                     .disabled(state.uploading_backup_gist || state.backing_up_now)
                                     .label("Upload Secret Gist")
-                                    .tooltip("Upload or update your Secret GitHub Gist backup (requires PAT with `gist` scope)")
+                                    .tooltip("Upload or update your Secret GitHub Gist backup using the Dedicated Backup Gist Token above")
                                     .on_click(move |_, _, cx| {
                                         v_b_gist.update(cx, |app, cx| {
                                             app.upload_backup_to_secret_gist(true, cx);
@@ -355,6 +374,33 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                                     .on_click(move |_, _, cx| {
                                         v_b_browser.update(cx, |app, cx| {
                                             app.copy_and_open_backup_in_browser_gist(cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("bkp-open-folder-btn")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::FolderOpen)
+                                    .label("Open Folder")
+                                    .tooltip("Open local backups directory in File Explorer")
+                                    .on_click(move |_, _, cx| {
+                                        v_b_open.update(cx, |app, cx| {
+                                            app.open_backup_directory(cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("bkp-verify")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::ShieldCheck)
+                                    .disabled(state.backing_up_now)
+                                    .label("Verify Backup")
+                                    .tooltip("Parse the newest local backup file and verify package & preference counts")
+                                    .on_click(move |_, _, cx| {
+                                        v_b_verify.update(cx, |app, cx| {
+                                            app.verify_latest_local_backup(cx);
                                         });
                                     }),
                             )

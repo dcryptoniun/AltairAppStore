@@ -114,6 +114,7 @@ impl AltairState {
             browse_sort: CatalogSort::Popular,
             browse_raw_sources,
             update_provider_filter: None,
+            update_scope_filter: SourceScopeFilter::All,
             detail_tab: AppDetailTab::Overview,
             release_notes: HashMap::new(),
             release_sha256: HashMap::new(),
@@ -160,6 +161,7 @@ impl AltairState {
             scan_report: altair_pm::InventoryScanReport::default(),
             provider_partitions: HashMap::new(),
             retrying_provider: None,
+            inventory_scan_gen: 0,
             checking_all_github_repos: false,
             github_token_configured,
             backup_gist_token_configured,
@@ -180,6 +182,7 @@ impl AltairState {
             auto_update_startup_done: false,
             last_auto_check_at: None,
             library_filter: LibraryFilter::All,
+            library_scope_filter: SourceScopeFilter::All,
             library_show_all: false,
             duplicate_groups: Vec::new(),
             duplicate_preserve_appdata: true,
@@ -1189,7 +1192,7 @@ impl AltairState {
                 return "WinGet CLI is unavailable on this system";
             }
         }
-        "No matching WinGet, Scoop, or Chocolatey package ID (detected via Windows Registry)"
+        "No matching WinGet, Microsoft Store, Scoop, Chocolatey, or global dev-tool package ID (detected via Windows Registry)"
     }
 
     pub fn sync_installed_flags(&mut self) {

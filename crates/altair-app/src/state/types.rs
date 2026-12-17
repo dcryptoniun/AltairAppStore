@@ -219,6 +219,25 @@ pub enum LibraryFilter {
     Duplicates,
 }
 
+/// Ecosystem scope filter separating desktop/Store managers from global developer tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceScopeFilter {
+    #[default]
+    All,
+    Desktop,
+    DevTools,
+}
+
+impl SourceScopeFilter {
+    pub fn matches(self, source: PackageSourceKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Desktop => !source.is_dev_tool(),
+            Self::DevTools => source.is_dev_tool(),
+        }
+    }
+}
+
 /// Filter chips on the Windows Startup Apps Manager screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StartupFilter {
@@ -341,6 +360,7 @@ pub struct AltairState {
     pub browse_sort: CatalogSort,
     pub browse_raw_sources: bool,
     pub update_provider_filter: Option<PackageSourceKind>,
+    pub update_scope_filter: SourceScopeFilter,
 
     // App Detail & Updates UI state
     pub detail_tab: AppDetailTab,
@@ -391,6 +411,7 @@ pub struct AltairState {
     pub scan_report: altair_pm::InventoryScanReport,
     pub provider_partitions: HashMap<PackageSourceKind, altair_pm::ProviderScanPartition>,
     pub retrying_provider: Option<PackageSourceKind>,
+    pub inventory_scan_gen: u64,
     pub checking_all_github_repos: bool,
     pub github_token_configured: bool,
     pub backup_gist_token_configured: bool,
@@ -411,6 +432,7 @@ pub struct AltairState {
     pub auto_update_startup_done: bool,
     pub last_auto_check_at: Option<DateTime<Utc>>,
     pub library_filter: LibraryFilter,
+    pub library_scope_filter: SourceScopeFilter,
     pub library_show_all: bool,
     pub duplicate_groups: Vec<altair_pm::DuplicateAppGroup>,
     pub duplicate_preserve_appdata: bool,

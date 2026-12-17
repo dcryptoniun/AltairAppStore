@@ -99,6 +99,25 @@ pub fn merge_provider_partitions(
         curated_apps,
     );
 
+    // Suppress redundant Unmanaged (`Unknown`) Registry/ARP shadows whose normalized or cleaned
+    // name matches a managed global dev-tool installation (while preserving distinct WinGet/Scoop/Choco apps).
+    let dev_names: HashSet<String> = dev_tool_installed
+        .iter()
+        .flat_map(|d| {
+            [
+                crate::normalize_app_name(&d.name),
+                crate::duplicates::clean_base_name_for_dup(&d.name),
+                crate::normalize_app_name(&d.id),
+            ]
+        })
+        .filter(|n| n.len() >= 4)
+        .collect();
+    merged.retain(|app| {
+        !(app.source == PackageSourceKind::Unknown
+            && (dev_names.contains(&crate::normalize_app_name(&app.name))
+                || dev_names.contains(&crate::duplicates::clean_base_name_for_dup(&app.name))))
+    });
+
     // Attach dev-tool entries isolated by ecosystem so they never collide with Registry ARP names.
     let mut dev_updates_by_key: HashMap<(PackageSourceKind, String), &PackageUpdateInfo> =
         HashMap::new();
@@ -765,5 +784,51 @@ mod tests {
                 .and_then(|h| h.setup_asset.as_deref()),
             Some("Anything-*setup.exe")
         );
+    }
+
+    #[test]
+    fn merge_partitions_suppresses_unknown_arp_shadow_when_dev_tool_present() {
+        let cargo_part = ProviderScanPartition {
+            source: PackageSourceKind::Cargo,
+            diagnostic: ProviderDiagnosticEntry {
+                source: PackageSourceKind::Cargo,
+                label: "Cargo".into(),
+                inventory_state: ProviderHealthState::Ready,
+                update_state: ProviderHealthState::Ready,
+                inventory_count: 1,
+                update_count: 0,
+                error_summary: None,
+                last_checked_hms: None,
+            },
+            installed: vec![InstalledApp {
+                id: "ripgrep".into(),
+                name: "ripgrep".into(),
+                publisher: "Cargo (crates.io)".into(),
+                installed_version: "14.1.0".into(),
+                available_version: None,
+                source: PackageSourceKind::Cargo,
+                update_source: None,
+                winget_id: None,
+                catalog_slug: None,
+                install_location: None,
+                uninstall_command: None,
+                install_scope: None,
+                is_pinned: false,
+                is_ignored: false,
+                is_self_updating: false,
+                estimated_size_kb: None,
+                install_date: None,
+            }],
+            updates: Vec::new(),
+        };
+        let mut arp_shadow = sample_winget_app("arp::ripgrep", "ripgrep", "14.1.0", None);
+        arp_shadow.name = "ripgrep".into();
+        arp_shadow.source = PackageSourceKind::Unknown;
+        arp_shadow.winget_id = None;
+        arp_shadow.catalog_slug = None;
+
+        let snap = merge_provider_partitions(&[cargo_part], vec![arp_shadow], &[], &[], &[]);
+        assert_eq!(snap.installed.len(), 1);
+        assert_eq!(snap.installed[0].source, PackageSourceKind::Cargo);
     }
 }

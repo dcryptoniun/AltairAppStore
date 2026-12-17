@@ -3,7 +3,7 @@ use crate::components::{
     active_task_pill, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
     loading_banner, sticky_page, sticky_page_viewport,
 };
-use crate::state::{AltairState, LibraryFilter};
+use crate::state::{AltairState, LibraryFilter, SourceScopeFilter};
 use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTaskStatus};
 use altair_pm::LeftoverSafety;
 use gpui_kit::assets::IconName;
@@ -217,7 +217,45 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             state,
                             view.clone(),
                             cx,
-                        )),
+                        ))
+                        .child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
+                        .children(
+                            [
+                                (
+                                    SourceScopeFilter::All,
+                                    "All Ecosystems",
+                                    "Include both Desktop/Store apps and Global Dev Tools",
+                                ),
+                                (
+                                    SourceScopeFilter::Desktop,
+                                    "Desktop & Store",
+                                    "Show WinGet, Microsoft Store, Scoop, Chocolatey, GitHub, and Registry apps",
+                                ),
+                                (
+                                    SourceScopeFilter::DevTools,
+                                    "Dev Tools",
+                                    "Show global npm, pipx, uv, .NET, Cargo, PSGallery, Bun, pip, and vcpkg tools",
+                                ),
+                            ]
+                            .into_iter()
+                            .map(|(scope_f, lbl, hint)| {
+                                let v_sc = view.clone();
+                                filter_chip_with_hint(
+                                    &format!("lib-scope-{scope_f:?}"),
+                                    lbl,
+                                    state.library_scope_filter == scope_f,
+                                    None,
+                                    Some(hint),
+                                    cx,
+                                    move |_, cx| {
+                                        v_sc.update(cx, |app, cx| {
+                                            app.state.library_scope_filter = scope_f;
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        ),
                 )
                 .when(!state.selected_library_ids.is_empty(), |this| {
                     let count = state.selected_library_ids.len();
@@ -1337,6 +1375,9 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
                 && !contains_ascii_icase(&app.publisher, needle_bytes)
                 && !contains_ascii_icase(&app.id, needle_bytes)
             {
+                return false;
+            }
+            if !state.library_scope_filter.matches(app.source) {
                 return false;
             }
             match state.library_filter {

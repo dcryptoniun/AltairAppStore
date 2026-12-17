@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use crate::components::{
     animate_pop_in, badge_pill, filter_chip_with_hint, loading_banner, sticky_page,
 };
-use crate::state::{AltairState, Screen, SelfUpdateStatus, SettingsTab};
+use crate::state::{AltairState, Screen, SelfUpdateStatus, SettingsTab, SourceScopeFilter};
 use altair_core::{PackageSourceKind, UpdateMode};
 use altair_pm::ProviderHealthState;
 use gpui_kit::assets::IconName;
@@ -25,9 +25,9 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
         .iter()
         .copied()
         .filter(|app| {
-            state
-                .update_provider_filter
-                .is_none_or(|prov| app.effective_update_source() == prov)
+            let eff = app.effective_update_source();
+            state.update_scope_filter.matches(eff)
+                && state.update_provider_filter.is_none_or(|prov| eff == prov)
         })
         .collect();
     let skipped_self_count = state.skipped_self_updaters_count();
@@ -541,7 +541,8 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
             |this| {
                 let v_all_prov = view.clone();
                 let v_gh_all = view.clone();
-                let all_active = state.update_provider_filter.is_none();
+                let all_active = state.update_provider_filter.is_none()
+                    && state.update_scope_filter == SourceScopeFilter::All;
                 let total_cnt = all_updates.len();
                 let gh_upd_count = all_updates
                     .iter()
@@ -582,10 +583,61 @@ pub fn render_updates(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                             move |_, cx| {
                                                 v_all_prov.update(cx, |app, cx| {
                                                     app.state.update_provider_filter = None;
+                                                    app.state.update_scope_filter =
+                                                        SourceScopeFilter::All;
                                                     cx.notify();
                                                 });
                                             },
                                         ))
+                                        .children(
+                                            [
+                                                (
+                                                    SourceScopeFilter::Desktop,
+                                                    "Desktop & Store",
+                                                    "Filter pending updates to WinGet, Store, Scoop, Chocolatey, and GitHub",
+                                                ),
+                                                (
+                                                    SourceScopeFilter::DevTools,
+                                                    "Dev Tools",
+                                                    "Filter pending updates to global developer toolchains",
+                                                ),
+                                            ]
+                                            .into_iter()
+                                            .map(|(sc_flt, lbl, hint)| {
+                                                let v_sc = view.clone();
+                                                filter_chip_with_hint(
+                                                    &format!("upd-scope-{sc_flt:?}"),
+                                                    lbl,
+                                                    state.update_scope_filter == sc_flt,
+                                                    None,
+                                                    Some(hint),
+                                                    cx,
+                                                    move |_, cx| {
+                                                        v_sc.update(cx, |app, cx| {
+                                                            if app.state.update_scope_filter
+                                                                == sc_flt
+                                                            {
+                                                                app.state.update_scope_filter =
+                                                                    SourceScopeFilter::All;
+                                                            } else {
+                                                                app.state.update_scope_filter =
+                                                                    sc_flt;
+                                                                if let Some(p) = app
+                                                                    .state
+                                                                    .update_provider_filter
+                                                                    && !sc_flt.matches(p)
+                                                                {
+                                                                    app.state
+                                                                        .update_provider_filter =
+                                                                        None;
+                                                                }
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    },
+                                                )
+                                            }),
+                                        )
                                         .children(state.scan_report.providers.iter().filter(|e| {
                                             let is_dev = e.source.is_dev_tool();
                                             if e.inventory_state == ProviderHealthState::Disabled
