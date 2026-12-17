@@ -371,27 +371,64 @@ impl AltairApp {
                             .items_center()
                             .occlude()
                             .when_some(
-                                match &self.state.self_update {
-                                    SelfUpdateStatus::ReadyToInstall { release, .. } => Some(
-                                        TitleBarUpdateAction::Restart {
-                                            tag: release.tag_name.clone(),
-                                        },
-                                    ),
-                                    SelfUpdateStatus::Downloading { release, percent } => Some(
-                                        TitleBarUpdateAction::Downloading {
-                                            tag: release.tag_name.clone(),
-                                            percent: *percent,
-                                        },
-                                    ),
-                                    SelfUpdateStatus::Available(release) => Some(
-                                        TitleBarUpdateAction::Download(Box::new(release.clone())),
-                                    ),
-                                    _ => None,
+                                {
+                                    let active_q = self.state.active_queue_count();
+                                    let deferred = self.state.pending_self_update_after_queue;
+                                    match &self.state.self_update {
+                                        SelfUpdateStatus::ReadyToInstall { release, .. }
+                                            if deferred && active_q > 0 =>
+                                        {
+                                            Some(TitleBarUpdateAction::Deferred {
+                                                tag: release.tag_name.clone(),
+                                                active: active_q,
+                                            })
+                                        }
+                                        SelfUpdateStatus::Available(release)
+                                            if deferred && active_q > 0 =>
+                                        {
+                                            Some(TitleBarUpdateAction::Deferred {
+                                                tag: release.tag_name.clone(),
+                                                active: active_q,
+                                            })
+                                        }
+                                        SelfUpdateStatus::ReadyToInstall { release, .. } => {
+                                            Some(TitleBarUpdateAction::Restart {
+                                                tag: release.tag_name.clone(),
+                                                active: active_q,
+                                            })
+                                        }
+                                        SelfUpdateStatus::Downloading { release, percent } => {
+                                            Some(TitleBarUpdateAction::Downloading {
+                                                tag: release.tag_name.clone(),
+                                                percent: *percent,
+                                            })
+                                        }
+                                        SelfUpdateStatus::Available(release) => Some(
+                                            TitleBarUpdateAction::Download(Box::new(release.clone())),
+                                        ),
+                                        _ => None,
+                                    }
                                 },
                                 |this, action| {
                                     let v_su = cx.entity();
                                     let (icon, label, tooltip, loading) = match &action {
-                                        TitleBarUpdateAction::Restart { tag } => (
+                                        TitleBarUpdateAction::Deferred { tag, active } => (
+                                            IconName::RefreshCw,
+                                            format!("Restart {tag} ({active} queued)"),
+                                            "Auto-restart queued until Activity Queue finishes — click to cancel",
+                                            true,
+                                        ),
+                                        TitleBarUpdateAction::Restart { tag, active }
+                                            if *active > 0 =>
+                                        {
+                                            (
+                                                IconName::Rocket,
+                                                format!("Queue Restart {tag}"),
+                                                "Schedule verified Altair update & restart automatically after active queue tasks finish",
+                                                false,
+                                            )
+                                        }
+                                        TitleBarUpdateAction::Restart { tag, .. } => (
                                             IconName::Rocket,
                                             format!("Restart {tag}"),
                                             "Install verified Altair update & restart immediately",
@@ -419,6 +456,11 @@ impl AltairApp {
                                             .label(label)
                                             .tooltip(tooltip)
                                             .on_click(move |_, window, cx| match &action {
+                                                TitleBarUpdateAction::Deferred { .. } => {
+                                                    v_su.update(cx, |app, cx| {
+                                                        app.cancel_deferred_self_update(cx);
+                                                    });
+                                                }
                                                 TitleBarUpdateAction::Restart { .. } => {
                                                     v_su.update(cx, |app, cx| {
                                                         app.apply_self_update_and_restart(
@@ -503,7 +545,10 @@ impl AltairApp {
         let SelfUpdateStatus::ReadyToInstall { release, .. } = &self.state.self_update else {
             return None;
         };
+        let active_q = self.state.active_queue_count();
+        let deferred = self.state.pending_self_update_after_queue && active_q > 0;
         let v_inst = view.clone();
+        let v_cancel = view.clone();
         let v_chg = view.clone();
         let banner = h_flex()
             .justify_between()
@@ -519,10 +564,22 @@ impl AltairApp {
                     .text_xs()
                     .font_semibold()
                     .text_color(cx.theme().foreground)
-                    .child(format!(
-                        "Altair {} is downloaded & SHA-256 verified. Restart now to apply the update.",
-                        release.tag_name
-                    )),
+                    .child(if deferred {
+                        format!(
+                            "Altair {} is verified & ready — waiting for {active_q} active queue task(s) to finish before restarting.",
+                            release.tag_name
+                        )
+                    } else if active_q > 0 {
+                        format!(
+                            "Altair {} is downloaded & SHA-256 verified. Queue restart to apply automatically after {active_q} active task(s) finish.",
+                            release.tag_name
+                        )
+                    } else {
+                        format!(
+                            "Altair {} is downloaded & SHA-256 verified. Restart now to apply the update.",
+                            release.tag_name
+                        )
+                    }),
             )
             .child(
                 h_flex()
@@ -539,18 +596,33 @@ impl AltairApp {
                                 });
                             }),
                     )
-                    .child(
+                    .child(if deferred {
+                        Button::new("su-banner-cancel-restart")
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .label("Cancel Auto-Restart")
+                            .on_click(move |_, _, cx| {
+                                v_cancel.update(cx, |app, cx| {
+                                    app.cancel_deferred_self_update(cx);
+                                });
+                            })
+                    } else {
                         Button::new("su-banner-restart")
                             .primary()
                             .xsmall()
                             .icon(IconName::Rocket)
-                            .label(format!("Install {} & Restart", release.tag_name))
+                            .label(if active_q > 0 {
+                                format!("Queue Restart ({})", release.tag_name)
+                            } else {
+                                format!("Install {} & Restart", release.tag_name)
+                            })
                             .on_click(move |_, window, cx| {
                                 v_inst.update(cx, |app, cx| {
                                     app.apply_self_update_and_restart(window, cx);
                                 });
-                            }),
-                    ),
+                            })
+                    }),
             );
         Some(animate_pop_in(
             "su-banner-anim",
@@ -757,7 +829,8 @@ impl SidebarItem for AltairSidebarMenu {
 
 #[derive(Clone)]
 enum TitleBarUpdateAction {
-    Restart { tag: String },
+    Deferred { tag: String, active: usize },
+    Restart { tag: String, active: usize },
     Downloading { tag: String, percent: f32 },
     Download(Box<SelfUpdateRelease>),
 }

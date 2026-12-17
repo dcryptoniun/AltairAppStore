@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 
-const CARGO_OP_TIMEOUT: Duration = Duration::from_secs(600);
+const CARGO_OP_TIMEOUT: Duration = Duration::from_secs(1800);
+const CARGO_BINSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 const CRATES_IO_API_BASE: &str = "https://crates.io";
 
 /// Search hit returned by crates.io API search.
@@ -123,6 +124,169 @@ fn resolve_cargo_exe() -> Option<PathBuf> {
     resolve_tool_candidates(ToolId::Cargo, &custom, &env)
         .into_iter()
         .find(|p| p.is_file())
+}
+
+fn resolve_cargo_binstall_exe() -> Option<PathBuf> {
+    if let Some(bin) = resolve_cargo_bin_dir() {
+        let candidate = bin.join(if cfg!(windows) {
+            "cargo-binstall.exe"
+        } else {
+            "cargo-binstall"
+        });
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let env = read_fresh_windows_env();
+    if let Some(path_var) = env.get("PATH") {
+        let exe_name = if cfg!(windows) {
+            "cargo-binstall.exe"
+        } else {
+            "cargo-binstall"
+        };
+        for dir in std::env::split_paths(path_var) {
+            let p = dir.join(exe_name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn build_cargo_install_args(crate_id: &str, version: Option<&str>) -> Vec<String> {
+    let mut args = vec![
+        "install".to_string(),
+        crate_id.to_string(),
+        "--locked".to_string(),
+    ];
+    if let Some(ver) = version.map(str::trim).filter(|v| !v.is_empty()) {
+        args.push("--version".to_string());
+        args.push(ver.to_string());
+    }
+    args
+}
+
+fn build_cargo_binstall_args(crate_id: &str, version: Option<&str>, force: bool) -> Vec<String> {
+    let mut args = vec![
+        "binstall".to_string(),
+        "-y".to_string(),
+        "--locked".to_string(),
+    ];
+    if force {
+        args.push("--force".to_string());
+    }
+    args.push("--disable-strategies".to_string());
+    args.push("compile".to_string());
+    if let Some(ver) = version.map(str::trim).filter(|v| !v.is_empty()) {
+        args.push("--version".to_string());
+        args.push(ver.to_string());
+    }
+    args.push(crate_id.to_string());
+    args
+}
+
+fn merged_cargo_path(env: &HashMap<String, String>) -> Option<String> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(bin) = resolve_cargo_bin_dir() {
+        dirs.push(bin);
+    }
+    if let Some(p) = env.get("PATH") {
+        for d in std::env::split_paths(p) {
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+    }
+    std::env::join_paths(dirs)
+        .ok()
+        .and_then(|os| os.into_string().ok())
+}
+
+async fn try_run_cargo_binstall(
+    cargo_exe: &std::path::Path,
+    crate_id: &str,
+    version: Option<&str>,
+    path_env: Option<&str>,
+    tx: &mpsc::Sender<ProgressEvent>,
+) -> bool {
+    let Some(binstall_exe) = resolve_cargo_binstall_exe() else {
+        return false;
+    };
+    let args = build_cargo_binstall_args(crate_id, version, true);
+    let _ = tx
+        .send(ProgressEvent::LogLine(format!(
+            "[cargo] Trying fast prebuilt binary via cargo-binstall for {crate_id}..."
+        )))
+        .await;
+
+    // On Windows, upgrading `cargo-binstall.exe` directly locks the running binary; stage a temp copy.
+    if crate_id.eq_ignore_ascii_case("cargo-binstall") {
+        let staged = std::env::temp_dir().join(format!(
+            "altair_cargo_binstall_self_{}.exe",
+            std::process::id()
+        ));
+        if tokio::fs::copy(&binstall_exe, &staged).await.is_ok() {
+            let ok = run_streaming_checked(
+                &staged,
+                &args,
+                path_env,
+                "cargo-binstall",
+                tx,
+                CARGO_BINSTALL_TIMEOUT,
+            )
+            .await
+            .is_ok();
+            let _ = tokio::fs::remove_file(&staged).await;
+            return ok;
+        }
+        return false;
+    }
+
+    run_streaming_checked(
+        cargo_exe,
+        &args,
+        path_env,
+        "cargo-binstall",
+        tx,
+        CARGO_BINSTALL_TIMEOUT,
+    )
+    .await
+    .is_ok()
+}
+
+async fn install_or_upgrade_cargo_crate(
+    crate_id: &str,
+    version: Option<&str>,
+    tx: mpsc::Sender<ProgressEvent>,
+) -> Result<()> {
+    let crate_id = validate_cargo_crate_id(crate_id)?;
+    let exe = resolve_cargo_exe().ok_or_else(|| ProviderError::Unavailable("Cargo".into()))?;
+    let fresh_env = read_fresh_windows_env();
+    let path_env = merged_cargo_path(&fresh_env);
+
+    if try_run_cargo_binstall(&exe, &crate_id, version, path_env.as_deref(), &tx).await {
+        return Ok(());
+    }
+
+    if resolve_cargo_binstall_exe().is_some() {
+        let _ = tx
+            .send(ProgressEvent::LogLine(format!(
+                "[cargo] Prebuilt binary unavailable or skipped for {crate_id}; compiling from source via `cargo install`..."
+            )))
+            .await;
+    }
+
+    let args = build_cargo_install_args(&crate_id, version);
+    run_streaming_checked(
+        &exe,
+        &args,
+        path_env.as_deref(),
+        "cargo",
+        &tx,
+        CARGO_OP_TIMEOUT,
+    )
+    .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -354,42 +518,11 @@ impl PackageProvider for CargoProvider {
     }
 
     async fn install(&self, req: &InstallRequest, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let crate_id = validate_cargo_crate_id(&req.package_id)?;
-        let exe = resolve_cargo_exe().ok_or_else(|| ProviderError::Unavailable("Cargo".into()))?;
-        let mut args = vec!["install".to_string(), crate_id, "--locked".to_string()];
-        if let Some(ver) = &req.version {
-            let clean_v = ver.trim();
-            if !clean_v.is_empty() {
-                args.push("--version".to_string());
-                args.push(clean_v.to_string());
-            }
-        }
-        let path_env = read_fresh_windows_env().get("PATH").cloned();
-        run_streaming_checked(
-            &exe,
-            &args,
-            path_env.as_deref(),
-            "cargo",
-            &tx,
-            CARGO_OP_TIMEOUT,
-        )
-        .await
+        install_or_upgrade_cargo_crate(&req.package_id, req.version.as_deref(), tx).await
     }
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
-        let crate_id = validate_cargo_crate_id(package_id)?;
-        let exe = resolve_cargo_exe().ok_or_else(|| ProviderError::Unavailable("Cargo".into()))?;
-        let args = vec!["install".to_string(), crate_id, "--locked".to_string()];
-        let path_env = read_fresh_windows_env().get("PATH").cloned();
-        run_streaming_checked(
-            &exe,
-            &args,
-            path_env.as_deref(),
-            "cargo",
-            &tx,
-            CARGO_OP_TIMEOUT,
-        )
-        .await
+        install_or_upgrade_cargo_crate(package_id, None, tx).await
     }
 
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
@@ -486,5 +619,32 @@ mod tests {
             .unwrap();
         assert_eq!(upds.len(), 1);
         assert_eq!(upds[0].available_version, "14.1.1");
+    }
+
+    #[test]
+    fn cargo_install_and_binstall_arg_builders_preserve_timeout_and_flags() {
+        assert!(CARGO_OP_TIMEOUT.as_secs() >= 1800);
+        assert_eq!(
+            build_cargo_install_args("cargo-binstall", Some("1.17.6")),
+            vec![
+                "install",
+                "cargo-binstall",
+                "--locked",
+                "--version",
+                "1.17.6"
+            ]
+        );
+        assert_eq!(
+            build_cargo_binstall_args("ripgrep", None, true),
+            vec![
+                "binstall",
+                "-y",
+                "--locked",
+                "--force",
+                "--disable-strategies",
+                "compile",
+                "ripgrep"
+            ]
+        );
     }
 }

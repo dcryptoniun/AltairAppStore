@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint, loading_banner,
-    sticky_page, sticky_page_viewport,
+    active_task_pill, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
+    loading_banner, sticky_page, sticky_page_viewport,
 };
 use crate::state::{AltairState, LibraryFilter};
 use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTaskStatus};
@@ -10,7 +10,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex, v_virtual_list,
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    v_virtual_list,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1041,6 +1042,12 @@ fn render_duplicates_body(
             let group_key = group.group_key.clone();
             let v_dismiss = view.clone();
             let gk_dismiss = group_key.clone();
+            let group_has_active = group.member_indices.iter().any(|&idx| {
+                state
+                    .installed
+                    .get(idx)
+                    .is_some_and(|m| state.active_task_for_installed(m).is_some())
+            });
             div()
                 .p_4()
                 .rounded(px(12.0))
@@ -1120,6 +1127,7 @@ fn render_duplicates_body(
                             let v_rem = view.clone();
                             let v_det = view.clone();
                             let app_for_det = app.clone();
+                            let active_task = state.active_task_for_installed(app);
 
                             div()
                                 .p_3()
@@ -1186,6 +1194,9 @@ fn render_duplicates_body(
                                                 .gap_1p5()
                                                 .flex_wrap()
                                                 .items_center()
+                                                .when_some(active_task, |row, task| {
+                                                    row.child(active_task_pill(task, cx))
+                                                })
                                                 .child(
                                                     Button::new(SharedString::from(format!(
                                                         "dup-det-{g_idx}-{pos}"
@@ -1211,9 +1222,18 @@ fn render_duplicates_body(
                                                     .danger()
                                                     .outline()
                                                     .small()
+                                                    .disabled(group_has_active)
                                                     .icon(IconName::Trash)
-                                                    .label("Remove Copy")
-                                                    .tooltip("Uninstall only this copy while respecting your AppData safety mode above")
+                                                    .label(if active_task.is_some() {
+                                                        "Queued"
+                                                    } else {
+                                                        "Remove Copy"
+                                                    })
+                                                    .tooltip(if group_has_active {
+                                                        "An operation is already queued or running for this duplicate group"
+                                                    } else {
+                                                        "Uninstall only this copy while respecting your AppData safety mode above"
+                                                    })
                                                     .on_click(move |_, window, cx| {
                                                         v_rem.update(cx, |app, cx| {
                                                             app.uninstall_duplicate_copy(
@@ -1227,9 +1247,16 @@ fn render_duplicates_body(
                                                         format!("dup-keep-{g_idx}-{pos}"),
                                                     ))
                                                     .small()
+                                                    .disabled(group_has_active)
                                                     .icon(IconName::Check)
-                                                    .label("Keep This & Remove Other(s)")
-                                                    .tooltip(if preserve {
+                                                    .label(if group_has_active {
+                                                        "In Queue"
+                                                    } else {
+                                                        "Keep This & Remove Other(s)"
+                                                    })
+                                                    .tooltip(if group_has_active {
+                                                        "An operation is already queued or running for this duplicate group"
+                                                    } else if preserve {
                                                         "Keep this copy and uninstall the other(s) with AppData & settings intact"
                                                     } else {
                                                         "Keep this copy, uninstall the other(s), and review safe leftovers"

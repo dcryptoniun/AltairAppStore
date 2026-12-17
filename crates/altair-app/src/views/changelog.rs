@@ -84,12 +84,16 @@ pub fn parse_changelog_sections(raw: &str) -> Vec<ChangelogReleaseSection> {
 pub(crate) fn render_self_update_actions(
     status: &SelfUpdateStatus,
     channel: altair_pm::AltairInstallChannel,
-    v_check: Entity<AltairApp>,
-    v_dl: Entity<AltairApp>,
-    v_inst: Entity<AltairApp>,
+    pending_after_queue: bool,
+    active_queue_count: usize,
+    view: &Entity<AltairApp>,
     cx: &App,
 ) -> Div {
     let is_scoop = channel == altair_pm::AltairInstallChannel::Scoop;
+    let deferred = pending_after_queue && active_queue_count > 0;
+    let v_check = view.clone();
+    let v_dl = view.clone();
+    let v_inst = view.clone();
     match status {
         SelfUpdateStatus::Checking => h_flex().gap_2().child(
             Button::new("self-upd-checking")
@@ -106,12 +110,24 @@ pub(crate) fn render_self_update_actions(
                     cx.theme().accent,
                     cx.theme().accent.opacity(0.16),
                 ))
-                .child(if is_scoop {
+                .child(if is_scoop && deferred {
+                    Button::new("self-upd-cancel-defer")
+                        .outline()
+                        .icon(IconName::X)
+                        .label(format!("Cancel Auto-Restart ({active_queue_count} queued)"))
+                        .on_click(move |_, _, cx| {
+                            v_inst.update(cx, |app, cx| app.cancel_deferred_self_update(cx));
+                        })
+                } else if is_scoop {
                     Button::new("self-upd-scoop-relaunch")
                         .primary()
                         .icon(IconName::Rocket)
-                        .label("Update via Scoop & Restart")
-                        .tooltip("Exits Altair cleanly, runs `scoop update altair`, and relaunches")
+                        .label(if active_queue_count > 0 {
+                            format!("Queue Scoop Update ({active_queue_count} active)")
+                        } else {
+                            "Update via Scoop & Restart".to_string()
+                        })
+                        .tooltip("Exits Altair cleanly after queue finishes, runs `scoop update altair`, and relaunches")
                         .on_click(move |_, window, cx| {
                             v_inst.update(cx, |app, cx| {
                                 app.apply_self_update_and_restart(window, cx)
@@ -136,19 +152,35 @@ pub(crate) fn render_self_update_actions(
         SelfUpdateStatus::ReadyToInstall { release, .. } => h_flex()
             .gap_2()
             .child(badge_pill(
-                &format!("{} Verified (SHA-256)", release.tag_name),
+                &if deferred {
+                    format!("{} Queued ({active_queue_count} active)", release.tag_name)
+                } else {
+                    format!("{} Verified (SHA-256)", release.tag_name)
+                },
                 cx.theme().success,
                 cx.theme().success.opacity(0.16),
             ))
-            .child(
+            .child(if deferred {
+                Button::new("self-upd-cancel-restart")
+                    .outline()
+                    .icon(IconName::X)
+                    .label("Cancel Auto-Restart")
+                    .on_click(move |_, _, cx| {
+                        v_inst.update(cx, |app, cx| app.cancel_deferred_self_update(cx));
+                    })
+            } else {
                 Button::new("self-upd-install-restart")
                     .primary()
                     .icon(IconName::Rocket)
-                    .label(format!("Install {} & Restart", release.tag_name))
+                    .label(if active_queue_count > 0 {
+                        format!("Queue Restart ({})", release.tag_name)
+                    } else {
+                        format!("Install {} & Restart", release.tag_name)
+                    })
                     .on_click(move |_, window, cx| {
                         v_inst.update(cx, |app, cx| app.apply_self_update_and_restart(window, cx));
-                    }),
-            ),
+                    })
+            }),
         SelfUpdateStatus::UpToDate => h_flex()
             .gap_2()
             .child(badge_pill(

@@ -454,12 +454,14 @@ fn diagnostic_summary_redacts_secrets_and_username() {
 }
 
 fn bootstrap_isolated_state(label: &str) -> (std::path::PathBuf, AltairState) {
+    static NEXT_TEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = NEXT_TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     let root = std::env::temp_dir().join(format!(
-        "altair_state_test_{label}_{}_{nanos}",
+        "altair_state_test_{label}_{}_{seq}_{nanos}",
         std::process::id()
     ));
     let paths = AppPaths::from_root(&root).expect("isolated test paths");
@@ -595,4 +597,126 @@ fn settings_tab_order_places_backup_and_ignore_list_before_shortcuts() {
             SettingsTab::Shortcuts,
         ]
     );
+}
+
+#[test]
+fn queue_concurrency_gate_enforces_limit_pause_and_dynamic_resize() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let gate = QueueConcurrencyGate::new(1);
+        let paused = std::sync::atomic::AtomicBool::new(false);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+
+        let p1 = gate
+            .acquire_with_flags(&paused, Some(&cancel))
+            .await
+            .expect("first permit acquired");
+        assert_eq!(gate.active(), 1);
+        assert_eq!(gate.limit(), 1);
+
+        // Second acquire must wait while limit is 1.
+        let gate_clone = std::sync::Arc::clone(&gate);
+        let paused_false = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let p_flag = std::sync::Arc::clone(&paused_false);
+        let wait_fut =
+            tokio::spawn(async move { gate_clone.acquire_with_flags(&p_flag, None).await });
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!wait_fut.is_finished());
+
+        // Increasing limit dynamically wakes the waiter without replacing the gate.
+        gate.set_limit(2);
+        let p2 = tokio::time::timeout(Duration::from_millis(500), wait_fut)
+            .await
+            .expect("waiter should wake after limit increase")
+            .unwrap()
+            .expect("second permit acquired");
+        assert_eq!(gate.active(), 2);
+
+        drop(p1);
+        drop(p2);
+        assert_eq!(gate.active(), 0);
+
+        // Cancelled task returns None immediately even when paused.
+        paused.store(true, std::sync::atomic::Ordering::Relaxed);
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            gate.acquire_with_flags(&paused, Some(&cancel))
+                .await
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn active_task_matching_covers_dual_source_and_cross_kind_duplicates() {
+    let (root, mut state) = bootstrap_isolated_state("active_match");
+
+    let inst = InstalledApp {
+        id: "Ray-lea.Argus".into(),
+        name: "Argus".into(),
+        publisher: "Ray-lea".into(),
+        installed_version: "1.0.0".into(),
+        available_version: Some("1.1.0".into()),
+        source: PackageSourceKind::Winget,
+        update_source: Some(PackageSourceKind::GitHub),
+        winget_id: Some("Ray-lea.Argus".into()),
+        catalog_slug: Some("argus".into()),
+        install_location: None,
+        uninstall_command: None,
+        install_scope: None,
+        is_pinned: false,
+        is_ignored: false,
+        is_self_updating: false,
+        estimated_size_kb: None,
+        install_date: None,
+    };
+
+    state.push_task(
+        Some("argus".into()),
+        "Argus".into(),
+        "Ray-lea/Argus".into(),
+        PackageSourceKind::GitHub,
+        QueueTaskKind::Update,
+        Some("1.0.0".into()),
+    );
+
+    assert!(state.active_task_for_installed(&inst).is_some());
+    assert!(
+        state
+            .active_task_for_package(Some("argus"), "Ray-lea.Argus", PackageSourceKind::Winget)
+            .is_some()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn failed_provider_and_registry_diagnostics_report_scan_failed() {
+    let part = crate::app::sync_tasks::failed_provider_partition(
+        PackageSourceKind::Bun,
+        "12:00:00",
+        "Bun scan task failed: task panicked".to_string(),
+    );
+    assert_eq!(
+        part.diagnostic.inventory_state,
+        altair_pm::ProviderHealthState::ScanFailed
+    );
+    assert_eq!(
+        part.diagnostic.update_state,
+        altair_pm::ProviderHealthState::ScanFailed
+    );
+    assert!(part.installed.is_empty());
+
+    let reg = crate::app::sync_tasks::registry_diagnostic_entry(
+        42,
+        "12:00:00",
+        Some("Windows Registry scan panicked".to_string()),
+    );
+    assert_eq!(
+        reg.inventory_state,
+        altair_pm::ProviderHealthState::ScanFailed
+    );
+    assert_eq!(reg.inventory_count, 42);
 }

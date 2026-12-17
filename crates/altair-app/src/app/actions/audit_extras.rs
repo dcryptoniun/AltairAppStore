@@ -377,7 +377,7 @@ impl AltairApp {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(120))
+                    .timer(Duration::from_millis(350))
                     .await;
                 let keep_going = this
                     .update(cx, |app, cx| {

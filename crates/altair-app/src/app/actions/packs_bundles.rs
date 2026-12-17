@@ -329,12 +329,6 @@ impl AltairApp {
             );
         } else {
             self.enqueue_detected_installs(items, window, cx);
-            self.push_toast(
-                None,
-                format!("Queued {queued} app(s) from '{}'.", bundle.meta.name),
-                Some(ToastLevel::Info),
-                cx,
-            );
             self.navigate(Screen::Queue, cx);
         }
     }
@@ -784,6 +778,18 @@ impl AltairApp {
                 self.push_toast(
                     None,
                     "Offline — internet connection required to upload Secret Gist backup.",
+                    Some(ToastLevel::Warning),
+                    cx,
+                );
+            }
+            return;
+        }
+        if !altair_pm::has_backup_gist_token() {
+            self.state.backup_gist_token_configured = false;
+            if manual {
+                self.push_toast(
+                    Some("Backup Gist Token Required"),
+                    "Save a dedicated GitHub Backup Gist token (Gist read/write scope) in Settings → Backup. Your read-only API token is never used for Gist uploads.",
                     Some(ToastLevel::Warning),
                     cx,
                 );

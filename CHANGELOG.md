@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-17
+
+### Added
+- **Split Desktop & In-App Notification Toggles (`altair-core/src/settings.rs`, `altair-app/src/{app/tray_bridge,views/settings/general,main}.rs`, `assets/locales/*/main.ftl`):**
+  - Replaced the single notification toggle with separate **Enable Desktop Notifications** and **Enable In-App Notifications** switches in **Settings → General**, respecting each channel independently across in-app toasts, Windows Action Center notifications, and headless `--background-check` runs.
+  - Added automatic legacy settings migration (`migrate_legacy_notifications`): previously enabled migrates to both Desktop and In-App enabled; previously disabled disables Desktop notifications only while keeping In-App notifications enabled.
+- **Smart Auto-Scroll Terminal Drawer (`altair-app/src/{app/mod,state/types,views/queue}.rs`):**
+  - Added automatic scroll-to-bottom tracking for the Activity Queue terminal output stream, pausing automatically whenever the user scrolls up or drags the scrollbar away from the bottom and resuming when scrolling back to the bottom or clicking **Jump to Bottom**.
+- **Consistent Action Confirmations & Duplicate Finder Queue Guards (`altair-app/src/{app/queue_runner,app/actions,views/{library,detail}}.rs`):**
+  - Added immediate toast and status-banner confirmations when queueing single/batch installs, updates, uninstalls, retries, Duplicate Finder removals/dismissals, parallel queue changes, queue pause/resume, pin/ignore/skip actions, and Smart Guard re-checks.
+  - Surfaced live active queue pills (`active_task_pill`) and disabled duplicate **Remove Copy** / **Keep This & Remove Other(s)** / App Detail source-install buttons while a task is already queued or running for the target app or duplicate group.
+- **Queue-Safe Self-Update Deferral (`altair-app/src/{app/chrome,app/queue_runner,app/sync_tasks/self_update_deps,state,views/{about/mod,changelog,updates}}.rs`):**
+  - Prevented Altair self-updates from calling `cx.quit()` while Activity Queue tasks are still active: triggering an update via the TitleBar, Ready banner, **Updates**, **Update Plan**, or **About / Changelog** queues automatic restart (`pending_self_update_after_queue`) once active queue tasks complete without errors, surfaces clear waiting status and **Cancel Auto-Restart** controls across all views, and pauses auto-restart with a warning if any queue task fails.
+- **Improved Running-App Handling Across Install, Update & Uninstall (`altair-pm/src/guards.rs`, `altair-app/src/{app/mod,app/queue_runner/{planning,mod}}.rs`):**
+  - Expanded running process detection to scan top-level `.exe` executables in `install_location` (ignoring helper/uninstaller binaries) and common executable aliases (`msedge`, `discord`, `telegram`, `spotify`, `slack`, `zoom`, `teams`, `obsidian`, `cursor`, `notepad++`, etc.), refreshing live processes immediately before install, update, uninstall, and Update Plan actions.
+  - Upgraded `resolve_running_app_prompt` to attempt graceful process close (`taskkill /IM <exe> /T`) with exit polling before falling back to force termination (`/F /T`) and handle-release wait, extended running-app conflict prompts to Detail/Catalog reinstalls and multi-app Library/Duplicate uninstalls, and added **Close Running & Confirm** to the bulk **Review Update Plan** modal.
+- **Separated Backup Gist Token Credential & Atomic Staged Backups (`altair-core/src/backup.rs`, `altair-pm/src/{secrets,github/mod,lib}.rs`, `altair-app/src/{app/mod,app/actions,views/settings/backup}.rs`):**
+  - Split Windows Credential Manager targets into a read-only GitHub API/quota PAT (`github_pat` in **Settings → Packages & Hooks**) and a dedicated least-privilege **Backup Gist Token** (`backup_gist_pat` in **Settings → Backup**), failing fast before network submission if the Gist token is missing and clarifying that Secret Gists are unlisted (not encrypted) plus which `[preferences]` fields are embedded.
+  - Staged `.toml` and `.ubundle` backups to unique temporary files with `sync_all()` + atomic rename before pruning older copies so failed writes never delete existing backups.
+- **Cargo Binstall Binary Acceleration (`altair-pm/src/providers/cargo_crates.rs`):**
+  - Added automatic prebuilt binary installs/updates via `cargo binstall -y --locked --force --disable-strategies compile` (using a staged temp runner when upgrading `cargo-binstall` itself on Windows to avoid `.exe` file locks) with automatic fallback to `cargo install --locked`.
+
+### Fixed
+- **Cargo Source Build Timeout (`altair-pm/src/providers/cargo_crates.rs`):**
+  - Raised `CARGO_OP_TIMEOUT` from `600s` to `1800s` (30 minutes) alongside prebuilt binary acceleration so large crates like `cargo-binstall` no longer time out when compiling from source.
+- **UI & Scroll Responsiveness During Active Queue Operations (`altair-app/src/{state/{mod,types},app/{actions/audit_extras,queue_runner/{dispatch,elevation}},views/{queue,settings/logs_shortcuts,support}}.rs`):**
+  - Cached O(1) `running_app_keys` off the UI render path instead of scanning processes/directories per Library/Updates row every frame, throttled streaming log/progress repaints in `dispatch` & `elevation`, slowed status-banner timer polling, deferred mid-queue full inventory rescans until active tasks finish, computed diagnostic summaries lazily on copy clicks, and capped rendered terminal drawer lines to the latest 300 entries.
+- **Fail-Closed Bun Inventory Parsing & Explicit Provider/Registry Task Failure Diagnostics (`altair-pm/src/providers/bun.rs`, `altair-app/src/app/sync_tasks/mod.rs`):**
+  - Classified `bun pm ls -g` output via `classify_bun_pm_ls_output` (`ValidEmpty`, `Parsed`, `Unrecognized`) so unrecognized formats or failed queries without a valid fallback `package.json` report `ScanFailed` instead of wiping prior Bun inventory as `Ready (0)`.
+  - Converted panicked/cancelled provider scan tasks and `spawn_blocking` Windows Registry task failures into explicit `ScanFailed` diagnostics while preserving previous partitions and Registry entries instead of returning false-healthy empty scans.
+- **Parallel SQLite State Test Isolation (`crates/altair-app/src/state/tests.rs`, `crates/altair-catalog/src/db.rs`):**
+  - Guaranteed strictly unique temporary test roots using an atomic monotonic sequence alongside process IDs + nanoseconds and raised SQLite `busy_timeout` to `10s`, preventing intermittent parallel `database is locked` failures.
+- **Duplicate Finder False Positives on Single-App Sparse MSIX & Shell Extensions (`altair-pm/src/{lib,duplicates}.rs`, `altair-app/src/app/queue_runner/{mod,workers}.rs`):**
+  - Suppressed un-uninstallable `MSIX\...` sparse shell-extension stubs (such as Visual Studio Code's Explorer context-menu registration alongside `Microsoft.VisualStudioCode`) and rejected same-directory non-portable false duplicate groups so single installations are no longer flagged as 2 copies.
+  - Guarded `PackageSourceKind::Unknown` duplicate/Library removals against falling back onto a sibling package's `winget_id` during uninstall.
+- **Parallel Queue Concurrency & Cross-Source Duplicate Process Prevention (`altair-app/src/state/{mod,types}.rs`, `app/{actions/mod,queue_runner/{dispatch,elevation,planning,mod}}.rs`):**
+  - Replaced the replaceable `Semaphore` with a shared dynamic `QueueConcurrencyGate` so changing **Parallel Queue** (`1..=5`) updates the active limit across all queued tasks without splitting permits, and routed admin-elevated batches (`enqueue_tasks_elevated_cx`) through the same concurrency gate and pause flag so newly clicked admin updates/uninstalls queue cleanly instead of bypassing the parallel limit and executing immediately.
+  - Broadened `active_task_for_installed`, `active_task_for_app`, and `active_task_for_package` to match across dual-source updates (`Winget → GitHub`), aliases, and operation kinds, blocking duplicate concurrent operations on the same package.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added
@@ -364,7 +403,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.9...v0.6.0
 [0.5.9]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.8...v0.5.9
 [0.5.8]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.7...v0.5.8

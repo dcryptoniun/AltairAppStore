@@ -23,7 +23,6 @@ pub(super) fn render_logs_queue_tab(
     let v_clr_q = view.clone();
     let v_diag_cp = view.clone();
     let logs_dir = state.paths.logs_dir();
-    let diag_text = state.build_diagnostic_summary();
 
     v_flex()
         .gap_4()
@@ -320,10 +319,9 @@ pub(super) fn render_logs_queue_tab(
                                 .label("Copy Diagnostics")
                                 .tooltip("Copy Altair version, PM status, and recent errors to paste into a GitHub issue")
                                 .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        diag_text.clone(),
-                                    ));
                                     v_diag_cp.update(cx, |app, cx| {
+                                        let diag = app.state.build_diagnostic_summary();
+                                        cx.write_to_clipboard(ClipboardItem::new_string(diag));
                                         app.push_toast(
                                             None,
                                             "Copied local diagnostic summary to clipboard",

@@ -1,7 +1,7 @@
 mod actions;
 mod chrome;
 mod queue_runner;
-mod sync_tasks;
+pub(crate) mod sync_tasks;
 mod tray_bridge;
 
 use crate::components::{
@@ -81,11 +81,17 @@ pub struct AltairApp {
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
     pub github_pat_input: Entity<InputState>,
+    pub backup_gist_pat_input: Entity<InputState>,
     pub dev_tool_exact_input: Entity<InputState>,
     pub backup_prefix_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
+    pub queue_terminal_scroll_handle: ScrollHandle,
+    pub terminal_last_log_sig: std::cell::Cell<(usize, Option<u64>, bool)>,
+    pub terminal_last_set_y: std::cell::Cell<Option<f32>>,
+    pub terminal_last_observed_y: std::cell::Cell<f32>,
+    pub terminal_was_open: std::cell::Cell<bool>,
     queue_paused_flag: Arc<AtomicBool>,
     cancel_flags: HashMap<u64, Arc<AtomicBool>>,
     window_handle: AnyWindowHandle,
@@ -132,6 +138,7 @@ pub(super) struct PackageOpOptions {
     pub(super) clean_upgrade: bool,
     pub(super) elevate: bool,
     pub(super) skip_leftover_scan: bool,
+    pub(super) quiet_queued_toast: bool,
 }
 
 impl AltairApp {
@@ -245,6 +252,10 @@ impl AltairApp {
         let github_pat_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Paste read-only GitHub PAT (github_pat_... or ghp_...)")
+        });
+        let backup_gist_pat_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste GitHub Gist PAT with `gist` scope (ghp_... or github_pat_...)")
         });
         let dev_tool_exact_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -461,11 +472,17 @@ impl AltairApp {
             catalog_url_input,
             audit_search_input,
             github_pat_input,
+            backup_gist_pat_input,
             dev_tool_exact_input,
             backup_prefix_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
+            queue_terminal_scroll_handle: ScrollHandle::new(),
+            terminal_last_log_sig: std::cell::Cell::new((0, None, false)),
+            terminal_last_set_y: std::cell::Cell::new(None),
+            terminal_last_observed_y: std::cell::Cell::new(0.0),
+            terminal_was_open: std::cell::Cell::new(false),
             queue_paused_flag: Arc::new(AtomicBool::new(false)),
             cancel_flags: HashMap::new(),
             window_handle: window.window_handle(),
@@ -524,7 +541,7 @@ impl AltairApp {
 }
 
 impl Render for AltairApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let banner = self.state.status_banner.clone();
         let missing_winget = self
@@ -974,8 +991,9 @@ impl Render for AltairApp {
                                             Screen::Queue => (
                                                 format!("scr-queue-{anim_gen}"),
                                                 views::queue::render_queue(
-                                                    &self.state,
+                                                    self,
                                                     view.clone(),
+                                                    window,
                                                     cx,
                                                 )
                                                 .into_any_element(),
@@ -1480,6 +1498,7 @@ impl Render for AltairApp {
                 let v_cancel = view.clone();
                 let v_all = view.clone();
                 let v_skip_run = view.clone();
+                let v_close_run = view.clone();
                 let v_confirm = view.clone();
                 let reduced = self.state.effective_reduced_motion();
 
@@ -1760,6 +1779,23 @@ impl Render for AltairApp {
                                                                 cx.notify();
                                                             });
                                                         })
+                                                })
+                                                .when(running_count > 0, |b| {
+                                                    b.child(
+                                                        Button::new("upd-plan-close-run")
+                                                            .danger()
+                                                            .small()
+                                                            .disabled(selected_count == 0)
+                                                            .icon(IconName::Power)
+                                                            .label(format!(
+                                                                "Close Running & Confirm ({selected_count})"
+                                                            ))
+                                                            .on_click(move |_, _, cx| {
+                                                                v_close_run.update(cx, |app, cx| {
+                                                                    app.confirm_update_plan_closing_running(cx);
+                                                                });
+                                                            }),
+                                                    )
                                                 })
                                                 .child(
                                                     Button::new("upd-plan-confirm")

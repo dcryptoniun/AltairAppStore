@@ -21,9 +21,6 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
     let border = cx.theme().border;
     let channel = altair_pm::current_altair_install_channel(state.paths.is_portable);
 
-    let v_check = view.clone();
-    let v_dl = view.clone();
-    let v_inst = view.clone();
     let v_sup = view.clone();
     let v_toggle_chg = view.clone();
 
@@ -115,9 +112,9 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                         .child(render_self_update_actions(
                             &state.self_update,
                             channel,
-                            v_check,
-                            v_dl,
-                            v_inst,
+                            state.pending_self_update_after_queue,
+                            state.active_queue_count(),
+                            &view,
                             cx,
                         )),
                 )

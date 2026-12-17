@@ -15,7 +15,17 @@ impl AltairApp {
         source_tasks: Vec<QueueTask>,
         cx: &mut Context<Self>,
     ) {
+        self.enqueue_tasks_elevated_with_feedback(source_tasks, true, cx);
+    }
+
+    pub(in crate::app) fn enqueue_tasks_elevated_with_feedback(
+        &mut self,
+        source_tasks: Vec<QueueTask>,
+        emit_feedback: bool,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let mut queued_tasks: Vec<(u64, String, QueueTaskKind, ElevatedCommandSpec)> = Vec::new();
+        let mut first_dup_msg: Option<String> = None;
         for task in source_tasks {
             if task.source == PackageSourceKind::Scoop {
                 self.enqueue_package_op_with_options(
@@ -27,17 +37,25 @@ impl AltairApp {
                     false,
                     PackageOpOptions {
                         previous_version: task.previous_version,
+                        quiet_queued_toast: !emit_feedback,
                         ..Default::default()
                     },
                     cx,
                 );
                 continue;
             }
-            if self.state.queue.iter().any(|q| {
-                q.status.is_active()
-                    && q.kind == task.kind
-                    && q.package_id.eq_ignore_ascii_case(&task.package_id)
-            }) {
+            if let Some(existing) = self.state.active_task_for_package(
+                task.app_slug.as_deref(),
+                &task.package_id,
+                task.source,
+            ) {
+                if first_dup_msg.is_none() {
+                    first_dup_msg = Some(format!(
+                        "{} is already queued or running for {}.",
+                        existing.kind.label(),
+                        task.app_name
+                    ));
+                }
                 continue;
             }
             let effective_opts = self
@@ -87,13 +105,28 @@ impl AltairApp {
         }
 
         if queued_tasks.is_empty() {
-            self.push_toast(
-                None,
-                "Selected tasks are already running in Queue.",
-                Some(ToastLevel::Info),
-                cx,
-            );
-            return;
+            if emit_feedback {
+                let msg = first_dup_msg.unwrap_or_else(|| {
+                    "Selected tasks are already queued or running in Queue.".to_string()
+                });
+                self.set_status_banner(msg.clone(), cx);
+                self.push_toast(Some("Already in Queue"), msg, Some(ToastLevel::Info), cx);
+            }
+            return 0;
+        }
+        let queued_count = queued_tasks.len();
+        if emit_feedback {
+            let msg = if queued_count == 1 {
+                format!(
+                    "Added {} (Admin) for {} to Activity Queue.",
+                    queued_tasks[0].2.label().to_lowercase(),
+                    queued_tasks[0].1
+                )
+            } else {
+                format!("Added {queued_count} admin operation(s) to Activity Queue.")
+            };
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(Some("Added to Queue"), msg, Some(ToastLevel::Info), cx);
         }
         cx.notify();
 
@@ -105,9 +138,14 @@ impl AltairApp {
             .collect();
 
         let rt = self.state.runtime.clone();
+        let gate = self.state.queue_gate.clone();
+        let paused_flag = self.queue_paused_flag.clone();
         let prefer_pwsh7 = self.state.settings.prefer_pwsh7;
         let (tx, mut rx) = mpsc::unbounded_channel::<ElevatedBatchEvent>();
         rt.spawn(async move {
+            let Some(_permit) = gate.acquire_with_flags(&paused_flag, None).await else {
+                return;
+            };
             altair_pm::run_elevated_batch(specs, prefer_pwsh7, tx).await;
         });
 
@@ -115,6 +153,7 @@ impl AltairApp {
             let mut succeeded = 0usize;
             let mut failed = 0usize;
             let mut last_error: Option<String> = None;
+            let mut last_ui_notify = std::time::Instant::now() - std::time::Duration::from_secs(1);
 
             while let Some(first_ev) = rx.recv().await {
                 let mut batch = vec![first_ev];
@@ -123,9 +162,11 @@ impl AltairApp {
                 }
 
                 let mut pending_updates: Vec<ElevatedBatchEvent> = Vec::with_capacity(batch.len());
+                let mut has_lifecycle_event = false;
                 for ev in batch {
                     match &ev {
                         ElevatedBatchEvent::Finished { index, result } => {
+                            has_lifecycle_event = true;
                             if let Some((_, name, kind)) = meta.get(*index) {
                                 match result {
                                     Ok(()) => succeeded += 1,
@@ -140,7 +181,10 @@ impl AltairApp {
                                 }
                             }
                         }
-                        ElevatedBatchEvent::Started(_) | ElevatedBatchEvent::Output(_, _) => {}
+                        ElevatedBatchEvent::Started(_) => {
+                            has_lifecycle_event = true;
+                        }
+                        ElevatedBatchEvent::Output(_, _) => {}
                     }
                     pending_updates.push(ev);
                 }
@@ -216,7 +260,15 @@ impl AltairApp {
                             }
                         }
                     }
-                    cx.notify();
+                    let min_interval = if app.state.screen == Screen::Queue {
+                        std::time::Duration::from_millis(180)
+                    } else {
+                        std::time::Duration::from_millis(350)
+                    };
+                    if has_lifecycle_event || last_ui_notify.elapsed() >= min_interval {
+                        last_ui_notify = std::time::Instant::now();
+                        cx.notify();
+                    }
                 });
             }
 
@@ -248,17 +300,21 @@ impl AltairApp {
                 );
                 app.set_status_banner(summary.clone(), cx);
                 app.sync_tray_status();
-                app.refresh_installed_inventory(false, cx);
+                if !app.state.has_active_queue_tasks() {
+                    app.refresh_installed_inventory(false, cx);
+                }
                 app.notify_user_for(
                     "Altair Admin Retry",
                     &summary,
                     NotificationTarget::Queue,
                     cx,
                 );
+                app.maybe_finish_deferred_self_update(cx);
                 cx.notify();
             });
         })
         .detach();
+        queued_count
     }
 }
 

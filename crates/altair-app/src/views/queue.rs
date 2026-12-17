@@ -3,11 +3,12 @@ use crate::components::{
     animate_pop_in, badge_pill, filter_chip_with_hint, format_task_status_label, hover_card_div,
     installed_app_icon_with_cache, sticky_page_with_footer,
 };
-use crate::state::{AltairState, QueueFilter};
+use crate::state::QueueFilter;
 use crate::toasts::ToastLevel;
 use altair_core::{QueueTask, QueueTaskKind, QueueTaskStatus};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -16,7 +17,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Screen 6: Activity Queue & Sticky Power-User Terminal Log Drawer.
-pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_queue(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    window: &mut Window,
+    cx: &App,
+) -> impl IntoElement {
+    let state = &app_root.state;
     let v_drawer = view.clone();
     let v_clear = view.clone();
     let v_pause = view.clone();
@@ -26,27 +33,12 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
     let failed_count = state.failed_tasks().len();
     let active_count = state.queue.iter().filter(|t| t.status.is_active()).count();
     let can_elevate = !altair_pm::is_running_elevated();
-    let diag_text = state.build_diagnostic_summary();
 
-    let combined_logs: String = state
-        .queue
-        .iter()
-        .filter(|t| {
-            state
-                .terminal_task_filter
-                .is_none_or(|target_id| t.id == target_id)
-        })
-        .flat_map(|t| {
-            std::iter::once(format!(
-                "=== [{}] {} ({}) ===",
-                t.kind.label(),
-                t.app_name,
-                t.package_id
-            ))
-            .chain(t.logs.iter().cloned())
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let combined_logs: String = if state.terminal_drawer_open {
+        build_queue_terminal_display_logs(&state.queue, state.terminal_task_filter, 300)
+    } else {
+        String::new()
+    };
 
     let filtered_tasks: Vec<_> = state
         .queue
@@ -161,8 +153,9 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                 .label(state.t("queue-copy-diag"))
                                 .tooltip("Copy Altair version, PM status, and recent queue errors for GitHub issues")
                                 .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(diag_text.clone()));
                                     v_diag.update(cx, |app, cx| {
+                                        let diag = app.state.build_diagnostic_summary();
+                                        cx.write_to_clipboard(ClipboardItem::new_string(diag));
                                         app.push_toast(
                                             None,
                                             "Copied diagnostic summary to clipboard",
@@ -743,17 +736,90 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
         });
 
     let footer = if state.terminal_drawer_open {
-        let logs_for_copy = combined_logs.clone();
         let drawer_max_h = if state.terminal_drawer_expanded {
             px(360.0)
         } else {
             px(200.0)
         };
+        let term_handle = app_root.queue_terminal_scroll_handle.clone();
+        let cur_sig = (
+            combined_logs.len(),
+            state.terminal_task_filter,
+            state.terminal_drawer_expanded,
+        );
+        let just_opened = !app_root.terminal_was_open.get();
+        app_root.terminal_was_open.set(true);
+
+        let cur_y = term_handle.offset().y.as_f32();
+        let max_y = term_handle.max_offset().y.as_f32().max(0.0);
+        let prev_observed_y = app_root.terminal_last_observed_y.get();
+        app_root.terminal_last_observed_y.set(cur_y);
+
+        // Detect manual scrollbar thumb drag away from bottom (pause) or back to bottom (resume).
+        if state.terminal_auto_scroll {
+            if !just_opened
+                && max_y > 4.0
+                && let Some(prev_set_y) = app_root.terminal_last_set_y.get()
+                && (cur_y - prev_set_y).abs() > 8.0
+                && cur_y > -(max_y - 16.0)
+            {
+                let v_pause = view.clone();
+                window.on_next_frame(move |_, cx| {
+                    v_pause.update(cx, |app, cx| {
+                        if app.state.terminal_auto_scroll {
+                            app.state.terminal_auto_scroll = false;
+                            app.terminal_last_set_y.set(None);
+                            cx.notify();
+                        }
+                    });
+                });
+            } else if just_opened || app_root.terminal_last_log_sig.get() != cur_sig {
+                app_root.terminal_last_log_sig.set(cur_sig);
+                let h_auto = term_handle.clone();
+                let v_auto = view.clone();
+                window.on_next_frame(move |window, cx| {
+                    v_auto.update(cx, |app, _cx| {
+                        if !app.state.terminal_auto_scroll || !app.state.terminal_drawer_open {
+                            return;
+                        }
+                        let new_max = h_auto.max_offset().y.as_f32().max(0.0);
+                        let target_y = -new_max;
+                        h_auto.set_offset(point(px(0.0), px(target_y)));
+                        app.terminal_last_set_y.set(Some(target_y));
+                        app.terminal_last_observed_y.set(target_y);
+                        window.refresh();
+                    });
+                });
+            }
+        } else if max_y > 4.0 && cur_y < prev_observed_y - 2.0 && cur_y <= -(max_y - 16.0) {
+            let v_resume = view.clone();
+            window.on_next_frame(move |_, cx| {
+                v_resume.update(cx, |app, cx| {
+                    if !app.state.terminal_auto_scroll {
+                        app.state.terminal_auto_scroll = true;
+                        let target_y = -app
+                            .queue_terminal_scroll_handle
+                            .max_offset()
+                            .y
+                            .as_f32()
+                            .max(0.0);
+                        app.terminal_last_set_y.set(Some(target_y));
+                        cx.notify();
+                    }
+                });
+            });
+        }
+
         let v_copy = view.clone();
         let v_clr = view.clone();
         let v_exp = view.clone();
+        let v_follow = view.clone();
+        let v_wheel = view.clone();
         let v_unfilt = view.clone();
         let v_close = view;
+        let auto_scroll_on = state.terminal_auto_scroll;
+        let term_handle_btn = term_handle.clone();
+        let term_handle_wheel = term_handle.clone();
         Some(animate_pop_in(
             "q-term-drawer-anim",
             state.effective_reduced_motion(),
@@ -809,6 +875,46 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                 .child(
                                     h_flex()
                                         .gap_1p5()
+                                        .child({
+                                            let btn = Button::new("toggle-terminal-auto-scroll")
+                                                .xsmall()
+                                                .icon(IconName::ArrowDown)
+                                                .label(if auto_scroll_on {
+                                                    "Auto-Scroll"
+                                                } else {
+                                                    "Jump to Bottom"
+                                                })
+                                                .tooltip(if auto_scroll_on {
+                                                    "Auto-scrolling with new output (scroll up to pause)"
+                                                } else {
+                                                    "Auto-scroll paused while reading — click to jump to bottom and resume"
+                                                })
+                                                .on_click(move |_, window, cx| {
+                                                    let h = term_handle_btn.clone();
+                                                    v_follow.update(cx, |app, cx| {
+                                                        let next = !app.state.terminal_auto_scroll;
+                                                        app.state.terminal_auto_scroll = next;
+                                                        if next {
+                                                            let target_y =
+                                                                -h.max_offset().y.as_f32().max(0.0);
+                                                            h.set_offset(point(px(0.0), px(target_y)));
+                                                            app.terminal_last_set_y
+                                                                .set(Some(target_y));
+                                                            app.terminal_last_observed_y
+                                                                .set(target_y);
+                                                            window.refresh();
+                                                        } else {
+                                                            app.terminal_last_set_y.set(None);
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                });
+                                            if auto_scroll_on {
+                                                btn.outline()
+                                            } else {
+                                                btn.primary()
+                                            }
+                                        })
                                         .child(
                                             Button::new("toggle-drawer-height")
                                                 .ghost()
@@ -836,6 +942,8 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 .on_click(move |_, _, cx| {
                                                     v_clr.update(cx, |app, cx| {
                                                         app.clear_all_queue_logs(cx);
+                                                        app.state.terminal_auto_scroll = true;
+                                                        app.terminal_last_set_y.set(None);
                                                     });
                                                 }),
                                         )
@@ -846,12 +954,14 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 .icon(IconName::Copy)
                                                 .label("Copy Log")
                                                 .on_click(move |_, _, cx| {
-                                                    cx.write_to_clipboard(
-                                                        ClipboardItem::new_string(
-                                                            logs_for_copy.clone(),
-                                                        ),
-                                                    );
                                                     v_copy.update(cx, |app, cx| {
+                                                        let full = build_queue_terminal_full_logs(
+                                                            &app.state.queue,
+                                                            app.state.terminal_task_filter,
+                                                        );
+                                                        cx.write_to_clipboard(
+                                                            ClipboardItem::new_string(full),
+                                                        );
                                                         app.push_toast(
                                                             None,
                                                             "Copied logs to clipboard",
@@ -870,6 +980,7 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                                                 .on_click(move |_, _, cx| {
                                                     v_close.update(cx, |app, cx| {
                                                         app.state.terminal_drawer_open = false;
+                                                        app.terminal_was_open.set(false);
                                                         cx.notify();
                                                     });
                                                 }),
@@ -878,21 +989,78 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
                         )
                         .child(
                             div()
-                                .id("queue-terminal-scroll")
+                                .relative()
+                                .w_full()
                                 .max_h(drawer_max_h)
-                                .overflow_y_scrollbar()
-                                .font_family("Consolas")
-                                .text_xs()
-                                .text_color(rgba(0xCBD5_E1FF))
-                                .child(if combined_logs.is_empty() {
-                                    "No command output recorded yet.".to_string()
-                                } else {
-                                    combined_logs
-                                }),
+                                .child(
+                                    div()
+                                        .id("queue-terminal-scroll")
+                                        .w_full()
+                                        .max_h(drawer_max_h)
+                                        .overflow_y_scroll()
+                                        .lock_scroll_axis()
+                                        .track_scroll(&term_handle)
+                                        .pr_3()
+                                        .child(
+                                            div()
+                                                .id("queue-terminal-content")
+                                                .w_full()
+                                                .font_family("Consolas")
+                                                .text_xs()
+                                                .text_color(rgba(0xCBD5_E1FF))
+                                                .on_scroll(move |event: &ScrollEvent, window, cx| {
+                                                    let delta_y =
+                                                        event.delta.pixel_delta(px(36.0)).y.as_f32();
+                                                    if delta_y > 0.5 {
+                                                        v_wheel.update(cx, |app, cx| {
+                                                            if app.state.terminal_auto_scroll {
+                                                                app.state.terminal_auto_scroll =
+                                                                    false;
+                                                                app.terminal_last_set_y.set(None);
+                                                                cx.notify();
+                                                            }
+                                                        });
+                                                    } else if delta_y < -0.5 {
+                                                        let h_chk = term_handle_wheel.clone();
+                                                        let v_chk = v_wheel.clone();
+                                                        window.on_next_frame(move |_, cx| {
+                                                            let cur = h_chk.offset().y.as_f32();
+                                                            let max = h_chk
+                                                                .max_offset()
+                                                                .y
+                                                                .as_f32()
+                                                                .max(0.0);
+                                                            if max <= 1.0 || cur <= -(max - 16.0) {
+                                                                v_chk.update(cx, |app, cx| {
+                                                                        if !app
+                                                                            .state
+                                                                            .terminal_auto_scroll
+                                                                        {
+                                                                            app.state
+                                                                                .terminal_auto_scroll =
+                                                                                true;
+                                                                            app.terminal_last_set_y
+                                                                                .set(Some(-max));
+                                                                            cx.notify();
+                                                                        }
+                                                                    });
+                                                            }
+                                                        });
+                                                    }
+                                                })
+                                                .child(if combined_logs.is_empty() {
+                                                    "No command output recorded yet.".to_string()
+                                                } else {
+                                                    combined_logs
+                                                }),
+                                        ),
+                                )
+                                .vertical_scrollbar(&term_handle),
                         ),
                 ),
         ))
     } else {
+        app_root.terminal_was_open.set(false);
         None
     };
 
@@ -904,6 +1072,47 @@ pub fn render_queue(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> i
         footer,
         cx,
     )
+}
+
+fn collect_filtered_queue_lines(queue: &[QueueTask], task_filter: Option<u64>) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in queue {
+        if !task_filter.is_none_or(|target_id| t.id == target_id) {
+            continue;
+        }
+        out.push(format!(
+            "=== [{}] {} ({}) ===",
+            t.kind.label(),
+            t.app_name,
+            t.package_id
+        ));
+        for line in &t.logs {
+            out.push(line.clone());
+        }
+    }
+    out
+}
+
+fn build_queue_terminal_full_logs(queue: &[QueueTask], task_filter: Option<u64>) -> String {
+    collect_filtered_queue_lines(queue, task_filter).join("\n")
+}
+
+fn build_queue_terminal_display_logs(
+    queue: &[QueueTask],
+    task_filter: Option<u64>,
+    max_lines: usize,
+) -> String {
+    let lines = collect_filtered_queue_lines(queue, task_filter);
+    if lines.len() <= max_lines {
+        return lines.join("\n");
+    }
+    let omitted = lines.len() - max_lines;
+    let mut displayed = Vec::with_capacity(max_lines + 1);
+    displayed.push(format!(
+        "... ({omitted} earlier lines omitted in view — click Copy Log for full output) ..."
+    ));
+    displayed.extend(lines.into_iter().skip(omitted));
+    displayed.join("\n")
 }
 
 fn format_task_elapsed(task: &QueueTask) -> String {

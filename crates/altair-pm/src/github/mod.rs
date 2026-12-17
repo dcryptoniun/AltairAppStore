@@ -39,11 +39,21 @@ impl Default for GitHubClientConfig {
 }
 
 impl GitHubClientConfig {
-    /// Builds a config targeting `https://api.github.com` and loading any saved Credential Manager PAT.
+    /// Builds a read-only config targeting `https://api.github.com` with any saved API PAT.
     pub fn from_saved_credentials() -> Self {
         Self {
             api_base_url: "https://api.github.com".to_string(),
             token: crate::secrets::load_github_token(),
+            bypass_cache: false,
+        }
+    }
+
+    /// Builds a config for Secret Backup Gist uploads using ONLY the dedicated Backup Gist PAT
+    /// (never reusing the read-only API/quota token).
+    pub fn from_backup_gist_credentials() -> Self {
+        Self {
+            api_base_url: "https://api.github.com".to_string(),
+            token: crate::secrets::load_backup_gist_token(),
             bypass_cache: false,
         }
     }
@@ -1200,7 +1210,7 @@ pub async fn upload_backup_gist(
     description: &str,
     files: Vec<(String, String)>,
 ) -> Result<UploadedBackupGist> {
-    let cfg = GitHubClientConfig::from_saved_credentials();
+    let cfg = GitHubClientConfig::from_backup_gist_credentials();
     upload_backup_gist_with_config(client, &cfg, existing_gist_id, description, files).await
 }
 
@@ -1218,7 +1228,7 @@ pub async fn upload_backup_gist_with_config(
         .filter(|t| !t.is_empty())
     else {
         return Err(anyhow!(
-            "Cloud Gist backup requires a GitHub Personal Access Token with Gist permission saved in Settings → Updates & Packages."
+            "Cloud Gist backup requires a dedicated GitHub Backup Gist token (with Gist read/write permission) saved in Settings → Backup."
         ));
     };
     if files.is_empty() {

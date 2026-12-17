@@ -200,13 +200,40 @@ fn is_protected_system_or_runtime(app: &InstalledApp) -> bool {
             || name.contains("bluetooth driver"))
 }
 
+/// Returns `true` when `app` is a sparse/companion `MSIX\...` stub (e.g. Explorer context-menu
+/// shell extension) lacking its own install folder or ARP uninstall command alongside a managed copy.
+fn is_companion_msix_stub(app: &InstalledApp, has_managed_sibling: bool) -> bool {
+    has_managed_sibling
+        && app.source == PackageSourceKind::Unknown
+        && app.id.to_ascii_lowercase().starts_with("msix\\")
+        && app.install_location.is_none()
+        && app.uninstall_command.is_none()
+}
+
 /// Ensures at least two copies have distinct uninstall targets so `winget uninstall --id X`
-/// cannot accidentally wipe every multi-architecture MSIX entry sharing a single package ID.
+/// cannot accidentally wipe every multi-architecture MSIX entry sharing a single package ID,
+/// nor treat an un-uninstallable companion stub or two pointers to the same folder as duplicates.
 fn has_distinct_uninstall_targets(members: &[&InstalledApp]) -> bool {
     let mut keys: HashSet<String> = HashSet::new();
+    let mut non_empty_locs: HashSet<String> = HashSet::new();
+    let mut any_missing_loc = false;
+    let has_managed = members
+        .iter()
+        .any(|m| m.source != PackageSourceKind::Unknown);
+
     for m in members {
+        if let Some(loc) = normalize_install_location_cmp(m.install_location.as_deref()) {
+            non_empty_locs.insert(loc);
+        } else {
+            any_missing_loc = true;
+        }
         let key = match m.source {
             PackageSourceKind::Unknown => {
+                // An unmanaged entry with neither an ARP uninstall command nor a distinct install
+                // location cannot be uninstalled independently from a managed sibling.
+                if has_managed && m.uninstall_command.is_none() && m.install_location.is_none() {
+                    continue;
+                }
                 let scope = m
                     .install_scope
                     .map(|s| format!("{s:?}"))
@@ -225,10 +252,20 @@ fn has_distinct_uninstall_targets(members: &[&InstalledApp]) -> bool {
         };
         keys.insert(key);
     }
+
+    // If every member with a known path points to the exact same folder on disk (and none are
+    // portable/Scoop copies), it is a single installation with mirrored metadata entries.
+    let all_same_folder = !any_missing_loc
+        && non_empty_locs.len() == 1
+        && !members.iter().any(|m| is_portable_copy(m));
+    if all_same_folder {
+        return false;
+    }
+
     keys.len() >= 2
 }
 
-fn clean_base_name_for_dup(name: &str) -> String {
+pub(crate) fn clean_base_name_for_dup(name: &str) -> String {
     let mut cleaned = name.to_string();
     for marker in [
         "(64-bit)",
@@ -445,6 +482,10 @@ pub fn find_duplicate_app_groups(
 
     let mut groups = Vec::new();
     for (group_key, mut member_indices) in buckets {
+        let has_managed_sibling = member_indices
+            .iter()
+            .any(|&i| installed[i].source != PackageSourceKind::Unknown);
+        member_indices.retain(|&i| !is_companion_msix_stub(&installed[i], has_managed_sibling));
         if member_indices.len() < 2 {
             continue;
         }
@@ -831,6 +872,51 @@ mod tests {
                 Some(InstallScope::Machine),
                 None,
                 None,
+            ),
+        ];
+
+        assert!(find_duplicate_app_groups(&installed, false).is_empty());
+    }
+
+    #[test]
+    fn skips_companion_msix_stub_and_same_folder_entries_for_single_vscode_install() {
+        let installed = vec![
+            make_app(
+                "Microsoft Visual Studio Code (User)",
+                "Microsoft.VisualStudioCode",
+                "1.151.0",
+                PackageSourceKind::Winget,
+                Some(InstallScope::User),
+                Some(r"C:\Users\0xM\AppData\Local\Programs\Microsoft VS Code\"),
+                Some("vscode"),
+            ),
+            make_app(
+                "Visual Studio Code",
+                r"MSIX\Microsoft.VisualStudioCode_1.0.151.0_neutral__8wekyb3d8bbwe",
+                "1.0.151.0",
+                PackageSourceKind::Unknown,
+                None,
+                None,
+                Some("vscode"),
+            ),
+            // Same folder registration should also not be flagged as duplicate
+            make_app(
+                "Everything",
+                "voidtools.Everything",
+                "1.4.1.1026",
+                PackageSourceKind::Winget,
+                Some(InstallScope::Machine),
+                Some(r"C:\Program Files\Everything"),
+                Some("everything"),
+            ),
+            make_app(
+                "Everything 1.4.1.1026 (x64)",
+                "Everything",
+                "1.4.1.1026",
+                PackageSourceKind::Unknown,
+                Some(InstallScope::Machine),
+                Some(r"C:\Program Files\Everything\"),
+                Some("everything"),
             ),
         ];
 

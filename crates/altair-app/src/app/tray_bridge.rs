@@ -29,7 +29,8 @@ impl AltairApp {
             .set_status(status, self.state.settings.show_tray_status_badges);
     }
 
-    /// Displays an in-app toast in Altair's jitter-free overlay and arms auto-dismiss timing.
+    /// Displays an in-app toast in Altair's jitter-free overlay and arms auto-dismiss timing
+    /// when `in_app_notifications` is enabled.
     pub fn push_toast(
         &mut self,
         title: Option<&str>,
@@ -37,6 +38,9 @@ impl AltairApp {
         level: Option<ToastLevel>,
         cx: &mut Context<Self>,
     ) {
+        if !self.state.settings.in_app_notifications {
+            return;
+        }
         let msg = message.into();
         let resolved_level = level.unwrap_or_else(|| infer_toast_level(title, &msg));
         let dur = self.state.settings.sanitized_notification_duration();
@@ -99,16 +103,17 @@ impl AltairApp {
         target: NotificationTarget,
         cx: &mut Context<Self>,
     ) {
-        if !self.state.settings.toast_notifications {
-            return;
-        }
         let in_foreground = self
             .main_hwnd
             .map(crate::tray::is_window_open_and_foreground)
             .unwrap_or(false);
         if in_foreground {
-            self.push_toast(Some(title), message, None, cx);
-        } else if !crate::notifications::show_windows_toast_for(title, message, target) {
+            if self.state.settings.in_app_notifications {
+                self.push_toast(Some(title), message, None, cx);
+            }
+        } else if self.state.settings.desktop_notifications
+            && !crate::notifications::show_windows_toast_for(title, message, target)
+        {
             self.tray.show_notification(title, message);
         }
     }
@@ -119,17 +124,28 @@ impl AltairApp {
             "Preview toast active at {}.",
             self.state.settings.notification_placement.display_label()
         );
-        self.push_toast(
-            Some("Altair App Store"),
-            msg.clone(),
-            Some(ToastLevel::Success),
-            cx,
-        );
-        if !crate::notifications::show_windows_toast_for(
-            "Altair App Store",
-            &msg,
-            NotificationTarget::Home,
-        ) {
+        if !self.state.settings.in_app_notifications && !self.state.settings.desktop_notifications {
+            self.set_status_banner(
+                "Both Desktop and In-App notifications are currently disabled.",
+                cx,
+            );
+            return;
+        }
+        if self.state.settings.in_app_notifications {
+            self.push_toast(
+                Some("Altair App Store"),
+                msg.clone(),
+                Some(ToastLevel::Success),
+                cx,
+            );
+        }
+        if self.state.settings.desktop_notifications
+            && !crate::notifications::show_windows_toast_for(
+                "Altair App Store",
+                &msg,
+                NotificationTarget::Home,
+            )
+        {
             self.tray.show_notification("Altair App Store", &msg);
         }
     }

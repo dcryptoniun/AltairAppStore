@@ -47,7 +47,7 @@ impl AltairApp {
     }
 
     pub fn toggle_pin_startup_entry(&mut self, id: String, cx: &mut Context<Self>) {
-        if let Some(pos) = self
+        let now_pinned = if let Some(pos) = self
             .state
             .settings
             .pinned_startup_ids
@@ -55,10 +55,29 @@ impl AltairApp {
             .position(|p| p == &id)
         {
             self.state.settings.pinned_startup_ids.remove(pos);
+            false
         } else {
-            self.state.settings.pinned_startup_ids.push(id);
-        }
+            self.state.settings.pinned_startup_ids.push(id.clone());
+            true
+        };
+        let label = self
+            .state
+            .startup_apps
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.name.clone())
+            .unwrap_or(id);
         self.state.save_settings();
+        self.push_toast(
+            None,
+            if now_pinned {
+                format!("Pinned startup entry '{label}'.")
+            } else {
+                format!("Unpinned startup entry '{label}'.")
+            },
+            Some(ToastLevel::Info),
+            cx,
+        );
         cx.notify();
     }
 
@@ -423,8 +442,11 @@ impl AltairApp {
     pub fn set_max_parallel_downloads(&mut self, count: u8, cx: &mut Context<Self>) {
         let clamped = count.clamp(1, 5);
         self.state.settings.max_parallel_downloads = clamped;
-        self.state.download_semaphore = Arc::new(tokio::sync::Semaphore::new(clamped as usize));
+        self.state.queue_gate.set_limit(clamped);
         self.state.save_settings();
+        let msg = format!("Parallel queue limit set to {clamped} concurrent operation(s).");
+        self.set_status_banner(msg.clone(), cx);
+        self.push_toast(None, msg, Some(ToastLevel::Info), cx);
         cx.notify();
     }
 
@@ -470,7 +492,17 @@ impl AltairApp {
     pub fn set_queue_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         self.state.queue_paused = paused;
         self.queue_paused_flag.store(paused, Ordering::Relaxed);
+        if !paused {
+            self.state.queue_gate.wake_waiters();
+        }
         self.sync_tray_status();
+        let msg = if paused {
+            "Activity Queue paused — queued items will wait until resumed."
+        } else {
+            "Activity Queue resumed."
+        };
+        self.set_status_banner(msg, cx);
+        self.push_toast(None, msg, Some(ToastLevel::Info), cx);
         cx.notify();
     }
 

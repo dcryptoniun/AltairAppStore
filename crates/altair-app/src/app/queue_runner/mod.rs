@@ -134,6 +134,48 @@ impl AltairApp {
         };
         let version = self.state.selected_install_version.clone();
 
+        if let Some(existing) = self
+            .state
+            .active_task_for_package(Some(&app.slug), &pkg_id, source)
+        {
+            let msg = format!(
+                "{} is already queued or running for {}.",
+                existing.kind.label(),
+                app.name
+            );
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(Some("Already in Queue"), msg, Some(ToastLevel::Warning), cx);
+            return;
+        }
+        self.state.refresh_running_processes();
+        let inst = self
+            .state
+            .find_installed_for_app(&app)
+            .or_else(|| self.state.find_installed_by_package_id(&pkg_id))
+            .cloned();
+        if let Some(inst_ref) = inst.as_ref()
+            && !altair_core::is_altair_target(Some(source), &pkg_id)
+            && self.state.is_installed_app_running(inst_ref)
+        {
+            let procs = self.matching_running_process_names(inst_ref);
+            self.state.running_conflict_prompt = Some(crate::state::RunningAppPrompt {
+                app_slug: Some(app.slug),
+                app_name: app.name,
+                package_id: pkg_id,
+                source,
+                kind: QueueTaskKind::Install,
+                process_names: procs,
+                interactive,
+                version,
+                override_location: custom_loc,
+                custom_args,
+                preserve_appdata: false,
+                bulk_uninstall_targets: Vec::new(),
+            });
+            cx.notify();
+            return;
+        }
+
         if !interactive && custom_loc.is_none() {
             self.enqueue_detected_installs(
                 vec![PendingInstallItem {
@@ -172,6 +214,9 @@ impl AltairApp {
         let mut include_altair = false;
         let mut pending = Vec::new();
         for a in self.state.actionable_updates() {
+            if self.state.active_task_for_installed(a).is_some() {
+                continue;
+            }
             if a.is_altair_app() {
                 include_altair = true;
                 continue;
@@ -223,6 +268,8 @@ impl AltairApp {
             }
             regular_items.push(item);
         }
+        let multi = regular_items.len() > 1;
+        let mut queued_regular = 0usize;
         for item in &regular_items {
             let inst = self
                 .state
@@ -239,42 +286,71 @@ impl AltairApp {
                     PackageSourceKind::Scoop | PackageSourceKind::MsStore
                 );
             if needs_admin {
-                elevated_batch.push(QueueTask {
-                    id: 0,
-                    app_slug: item.app_slug.clone(),
-                    app_name: item.app_name.clone(),
-                    package_id: item.package_id.clone(),
-                    source: item.source,
-                    kind: QueueTaskKind::Update,
-                    status: QueueTaskStatus::Queued,
-                    cancelling: false,
-                    progress: 0.0,
-                    speed_mbps: None,
-                    logs: Vec::new(),
-                    error: None,
-                    previous_version: item.previous_version.clone(),
-                    created_at: Utc::now(),
-                    finished_at: None,
-                });
-            } else {
-                self.enqueue_package_op_with_options(
-                    item.app_slug.clone(),
-                    item.app_name.clone(),
-                    item.package_id.clone(),
-                    item.source,
-                    QueueTaskKind::Update,
-                    false,
-                    PackageOpOptions {
+                if self
+                    .state
+                    .active_task_for_package(
+                        item.app_slug.as_deref(),
+                        &item.package_id,
+                        item.source,
+                    )
+                    .is_none()
+                {
+                    elevated_batch.push(QueueTask {
+                        id: 0,
+                        app_slug: item.app_slug.clone(),
+                        app_name: item.app_name.clone(),
+                        package_id: item.package_id.clone(),
+                        source: item.source,
+                        kind: QueueTaskKind::Update,
+                        status: QueueTaskStatus::Queued,
+                        cancelling: false,
+                        progress: 0.0,
+                        speed_mbps: None,
+                        logs: Vec::new(),
+                        error: None,
                         previous_version: item.previous_version.clone(),
-                        scope_override: detected_scope,
-                        ..Default::default()
-                    },
-                    cx,
-                );
+                        created_at: Utc::now(),
+                        finished_at: None,
+                    });
+                } else if !multi {
+                    let msg = format!("Update is already queued or running for {}.", item.app_name);
+                    self.set_status_banner(msg.clone(), cx);
+                    self.push_toast(Some("Already in Queue"), msg, Some(ToastLevel::Warning), cx);
+                }
+            } else if self.enqueue_package_op_with_options(
+                item.app_slug.clone(),
+                item.app_name.clone(),
+                item.package_id.clone(),
+                item.source,
+                QueueTaskKind::Update,
+                false,
+                PackageOpOptions {
+                    previous_version: item.previous_version.clone(),
+                    scope_override: detected_scope,
+                    quiet_queued_toast: multi,
+                    ..Default::default()
+                },
+                cx,
+            ) {
+                queued_regular += 1;
             }
         }
-        if !elevated_batch.is_empty() {
-            self.enqueue_tasks_elevated_cx(elevated_batch, cx);
+        let queued_elevated = if !elevated_batch.is_empty() {
+            self.enqueue_tasks_elevated_with_feedback(elevated_batch, !multi, cx)
+        } else {
+            0
+        };
+        if multi {
+            let total = queued_regular + queued_elevated;
+            if total > 0 {
+                let msg = format!("Added {total} update(s) to Activity Queue.");
+                self.set_status_banner(msg.clone(), cx);
+                self.push_toast(Some("Added to Queue"), msg, Some(ToastLevel::Info), cx);
+            } else if !regular_items.is_empty() {
+                let msg = "Selected updates are already queued or running.";
+                self.set_status_banner(msg, cx);
+                self.push_toast(Some("Already in Queue"), msg, Some(ToastLevel::Info), cx);
+            }
         }
         if saw_altair {
             self.trigger_altair_self_update_from_queue(regular_items.is_empty(), cx);
@@ -298,11 +374,80 @@ impl AltairApp {
         preserve_appdata: bool,
         cx: &mut Context<Self>,
     ) -> usize {
+        self.state.refresh_running_processes();
         let is_elevated = altair_pm::is_running_elevated();
         let auto_elevate = self.state.settings.auto_elevate_admin_packages;
         let single_target = targets.len() == 1;
+        let multi = targets.len() > 1;
+        if prompt_if_running && targets.len() > 1 {
+            let mut running_names = Vec::new();
+            let mut running_procs = Vec::new();
+            let mut valid_targets = Vec::new();
+            for (app_slug, name, package_id, source) in &targets {
+                if altair_core::is_altair_target(Some(*source), package_id) {
+                    continue;
+                }
+                let inst = self
+                    .state
+                    .find_installed_by_source_and_id(*source, package_id)
+                    .or_else(|| self.state.find_installed_by_package_id(package_id));
+                let resolved_slug = app_slug
+                    .as_deref()
+                    .or_else(|| inst.and_then(|i| i.catalog_slug.as_deref()));
+                if self
+                    .state
+                    .active_task_for_package(resolved_slug, package_id, *source)
+                    .is_some()
+                {
+                    continue;
+                }
+                valid_targets.push((app_slug.clone(), name.clone(), package_id.clone(), *source));
+                if let Some(inst_ref) = inst
+                    && self.state.is_installed_app_running(inst_ref)
+                {
+                    if !running_names.contains(name) {
+                        running_names.push(name.clone());
+                    }
+                    for p in self.matching_running_process_names(inst_ref) {
+                        if !running_procs.contains(&p) {
+                            running_procs.push(p);
+                        }
+                    }
+                }
+            }
+            if !running_names.is_empty() {
+                let first = &valid_targets[0];
+                let preview = if running_names.len() <= 2 {
+                    running_names.join(", ")
+                } else {
+                    format!(
+                        "{}, {} +{} more",
+                        running_names[0],
+                        running_names[1],
+                        running_names.len() - 2
+                    )
+                };
+                self.state.running_conflict_prompt = Some(crate::state::RunningAppPrompt {
+                    app_slug: first.0.clone(),
+                    app_name: format!("{} Running App(s): {preview}", running_names.len()),
+                    package_id: first.2.clone(),
+                    source: first.3,
+                    kind: QueueTaskKind::Uninstall,
+                    process_names: running_procs,
+                    interactive: false,
+                    version: None,
+                    override_location: None,
+                    custom_args: None,
+                    preserve_appdata,
+                    bulk_uninstall_targets: valid_targets,
+                });
+                cx.notify();
+                return 0;
+            }
+        }
         let mut elevated_batch: Vec<QueueTask> = Vec::new();
         let mut queued = 0usize;
+        let mut skipped_dup = 0usize;
 
         for (app_slug, name, package_id, source) in targets {
             if altair_core::is_altair_target(Some(source), &package_id) {
@@ -322,6 +467,22 @@ impl AltairApp {
             let resolved_slug =
                 app_slug.or_else(|| inst.as_ref().and_then(|i| i.catalog_slug.clone()));
 
+            if let Some(existing) =
+                self.state
+                    .active_task_for_package(resolved_slug.as_deref(), &package_id, source)
+            {
+                skipped_dup += 1;
+                if single_target {
+                    let msg = format!(
+                        "{} is already queued or running for {name}.",
+                        existing.kind.label()
+                    );
+                    self.set_status_banner(msg.clone(), cx);
+                    self.push_toast(Some("Already in Queue"), msg, Some(ToastLevel::Warning), cx);
+                }
+                continue;
+            }
+
             if prompt_if_running
                 && single_target
                 && let Some(inst_ref) = inst.as_ref()
@@ -335,6 +496,12 @@ impl AltairApp {
                     source,
                     kind: QueueTaskKind::Uninstall,
                     process_names: procs,
+                    interactive: false,
+                    version: None,
+                    override_location: None,
+                    custom_args: None,
+                    preserve_appdata,
+                    bulk_uninstall_targets: Vec::new(),
                 });
                 cx.notify();
                 return queued;
@@ -349,8 +516,8 @@ impl AltairApp {
                     source,
                     PackageSourceKind::Scoop | PackageSourceKind::MsStore
                 );
-            queued += 1;
             if needs_admin {
+                queued += 1;
                 elevated_batch.push(QueueTask {
                     id: 0,
                     app_slug: resolved_slug,
@@ -368,24 +535,36 @@ impl AltairApp {
                     created_at: Utc::now(),
                     finished_at: None,
                 });
-            } else {
-                self.enqueue_package_op_with_options(
-                    resolved_slug,
-                    name,
-                    package_id,
-                    source,
-                    QueueTaskKind::Uninstall,
-                    false,
-                    PackageOpOptions {
-                        skip_leftover_scan: preserve_appdata,
-                        ..Default::default()
-                    },
-                    cx,
-                );
+            } else if self.enqueue_package_op_with_options(
+                resolved_slug,
+                name,
+                package_id,
+                source,
+                QueueTaskKind::Uninstall,
+                false,
+                PackageOpOptions {
+                    skip_leftover_scan: preserve_appdata,
+                    quiet_queued_toast: multi,
+                    ..Default::default()
+                },
+                cx,
+            ) {
+                queued += 1;
             }
         }
         if !elevated_batch.is_empty() {
-            self.enqueue_tasks_elevated_cx(elevated_batch, cx);
+            self.enqueue_tasks_elevated_with_feedback(elevated_batch, !multi, cx);
+        }
+        if multi {
+            if queued > 0 {
+                let msg = format!("Added {queued} uninstall(s) to Activity Queue.");
+                self.set_status_banner(msg.clone(), cx);
+                self.push_toast(Some("Added to Queue"), msg, Some(ToastLevel::Info), cx);
+            } else if skipped_dup > 0 {
+                let msg = "Selected app(s) are already queued or running.";
+                self.set_status_banner(msg, cx);
+                self.push_toast(Some("Already in Queue"), msg, Some(ToastLevel::Info), cx);
+            }
         }
         self.sync_tray_status();
         queued
@@ -419,10 +598,15 @@ impl AltairApp {
                 continue;
             }
             if let Some(other) = self.state.installed.get(idx) {
+                let target_id = if other.source == PackageSourceKind::Unknown {
+                    other.id.clone()
+                } else {
+                    other.effective_package_id().to_string()
+                };
                 targets.push((
                     other.catalog_slug.clone(),
                     other.name.clone(),
-                    other.effective_package_id().to_string(),
+                    target_id,
                     other.source,
                 ));
             }
@@ -492,12 +676,16 @@ impl AltairApp {
                     keep_app.installed_version
                 ),
             );
-            self.set_status_banner(
-                format!(
-                    "Keeping {} ({}) — queued {queued} duplicate removal(s) ({mode_note}).",
-                    keep_app.name,
-                    keep_app.source.display_name()
-                ),
+            let banner_msg = format!(
+                "Keeping {} ({}) — queued {queued} duplicate removal(s) ({mode_note}).",
+                keep_app.name,
+                keep_app.source.display_name()
+            );
+            self.set_status_banner(banner_msg.clone(), cx);
+            self.push_toast(
+                Some("Added to Queue"),
+                banner_msg,
+                Some(ToastLevel::Info),
                 cx,
             );
         }
@@ -514,12 +702,17 @@ impl AltairApp {
         let Some(app) = self.state.installed.get(installed_idx).cloned() else {
             return;
         };
+        let target_id = if app.source == PackageSourceKind::Unknown {
+            app.id.clone()
+        } else {
+            app.effective_package_id().to_string()
+        };
         let preserve = self.state.duplicate_preserve_appdata;
         self.enqueue_uninstall_targets_with_cleanup(
             vec![(
                 app.catalog_slug.clone(),
                 app.name.clone(),
-                app.effective_package_id().to_string(),
+                target_id,
                 app.source,
             )],
             true,
@@ -530,10 +723,20 @@ impl AltairApp {
 
     /// Dismisses a duplicate group in the current session when two separate tools share a name.
     pub fn dismiss_duplicate_group(&mut self, group_key: &str, cx: &mut Context<Self>) {
+        let label = self
+            .state
+            .duplicate_groups
+            .iter()
+            .find(|g| g.group_key == group_key)
+            .map(|g| g.display_name.clone())
+            .unwrap_or_else(|| "selected group".to_string());
         self.state
             .dismissed_duplicate_groups
             .insert(group_key.to_string());
         self.state.refresh_duplicate_groups();
+        let msg = format!("Marked {label} as Not Duplicates for this session.");
+        self.set_status_banner(msg.clone(), cx);
+        self.push_toast(None, msg, Some(ToastLevel::Info), cx);
         cx.notify();
     }
 
@@ -572,6 +775,7 @@ impl AltairApp {
                 );
             }
         }
+        self.maybe_finish_deferred_self_update(cx);
         cx.notify();
     }
 

@@ -20,7 +20,6 @@ const ALL_ISSUES_URL: &str = "https://github.com/dcryptoniun/AltairAppStore/issu
 pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let logs_dir = state.paths.logs_dir();
     let data_dir = state.paths.data_dir.clone();
-    let diag_text = state.build_diagnostic_summary();
 
     let header = div()
         .p_6()
@@ -261,10 +260,11 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                                         .label("Copy Diagnostics")
                                         .tooltip("Copy Altair version, PM status, and recent errors for GitHub issues")
                                         .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                diag_text.clone(),
-                                            ));
                                             v_diag.update(cx, |app, cx| {
+                                                let diag = app.state.build_diagnostic_summary();
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    diag,
+                                                ));
                                                 app.push_toast(
                                                     None,
                                                     "Copied diagnostic summary to clipboard",

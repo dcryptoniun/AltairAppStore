@@ -303,21 +303,68 @@ fn render_startup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &Ap
                 },
             ))
             .child(toggle_row(
-                "sys-toasts",
-                &state.t("settings-enable-toasts"),
-                s.toast_notifications,
-                Some("Show in-app overlay toasts when open, or Windows notifications when hidden"),
+                "sys-desktop-notifications",
+                &state.t("settings-enable-desktop-notifications"),
+                s.desktop_notifications,
+                Some("Show native Windows desktop notifications when Altair is minimized, in the tray, or running background checks"),
                 cx,
                 {
                     let v = view.clone();
                     move |c, cx| {
                         v.update(cx, |app, cx| {
-                            app.state.settings.toast_notifications = c;
+                            app.state.settings.desktop_notifications = c;
+                            app.state.settings.notification_split_migrated = true;
+                            app.state.settings.toast_notifications =
+                                c || app.state.settings.in_app_notifications;
                             app.state.save_settings();
                             app.audit_setting_change(
-                                "Desktop & In-App Notifications",
+                                "Desktop Notifications",
                                 if c { "Enabled" } else { "Disabled" },
                             );
+                            app.push_toast(
+                                None,
+                                if c {
+                                    "Desktop notifications enabled."
+                                } else {
+                                    "Desktop notifications disabled."
+                                },
+                                Some(crate::toasts::ToastLevel::Info),
+                                cx,
+                            );
+                            cx.notify();
+                        });
+                    }
+                },
+            ))
+            .child(toggle_row(
+                "sys-inapp-notifications",
+                &state.t("settings-enable-inapp-notifications"),
+                s.in_app_notifications,
+                Some("Show floating in-app toast confirmations and progress alerts inside the Altair window"),
+                cx,
+                {
+                    let v = view.clone();
+                    move |c, cx| {
+                        v.update(cx, |app, cx| {
+                            app.state.settings.in_app_notifications = c;
+                            app.state.settings.notification_split_migrated = true;
+                            app.state.settings.toast_notifications =
+                                app.state.settings.desktop_notifications || c;
+                            app.state.save_settings();
+                            app.audit_setting_change(
+                                "In-App Notifications",
+                                if c { "Enabled" } else { "Disabled" },
+                            );
+                            if c {
+                                app.push_toast(
+                                    None,
+                                    "In-app notifications enabled.",
+                                    Some(crate::toasts::ToastLevel::Info),
+                                    cx,
+                                );
+                            } else {
+                                app.set_status_banner("In-app notifications disabled.", cx);
+                            }
                             cx.notify();
                         });
                     }

@@ -110,13 +110,15 @@ pub fn is_backup_due(settings: &AltairSettings, now: DateTime<Utc>, on_startup: 
     }
 }
 
-/// Writes installed applications snapshot in `.toml` and/or `.ubundle` format and prunes
-/// older timestamped files exceeding `settings.backup_retention_count`.
+/// Writes installed applications snapshot atomically via staged temp files and prunes
+/// older timestamped files exceeding `settings.backup_retention_count` ONLY after commit.
 pub fn execute_local_backup(
     settings: &AltairSettings,
     fallback_data_dir: &Path,
     installed: &[InstalledApp],
 ) -> Result<LocalBackupOutcome> {
+    use std::io::Write as _;
+
     let dir = resolve_backup_dir(settings, fallback_data_dir);
     fs::create_dir_all(&dir)?;
 
@@ -132,7 +134,6 @@ pub fn execute_local_backup(
         prefix.clone()
     };
 
-    let mut written_files = Vec::new();
     let write_toml = matches!(
         settings.backup_format,
         BackupFormat::Toml | BackupFormat::Both
@@ -142,27 +143,86 @@ pub fn execute_local_backup(
         BackupFormat::Ubundle | BackupFormat::Both
     );
 
-    let mut pruned_files = 0usize;
-    if settings.backup_append_timestamp && settings.backup_retention_count > 0 {
-        let keep_before_write = usize::from(settings.backup_retention_count).saturating_sub(1);
-        if write_toml {
-            pruned_files += prune_matching_backups(&dir, &prefix, "toml", keep_before_write);
-        }
-        if write_ubundle {
-            pruned_files += prune_matching_backups(&dir, &prefix, "ubundle", keep_before_write);
-        }
-    }
-
+    // 1. Serialize all requested formats before touching the destination folder.
+    let mut pending_outputs: Vec<(&'static str, PathBuf, String)> = Vec::new();
     if write_toml {
-        let p = dir.join(format!("{stem}.toml"));
-        bundle.save_to_file(&p)?;
-        written_files.push(p);
+        let content = bundle.to_toml()?;
+        pending_outputs.push(("toml", dir.join(format!("{stem}.toml")), content));
     }
     if write_ubundle {
-        let p = dir.join(format!("{stem}.ubundle"));
-        let json = bundle.to_unigetui_ubundle_json()?;
-        fs::write(&p, json)?;
-        written_files.push(p);
+        let content = bundle.to_unigetui_ubundle_json()?;
+        pending_outputs.push(("ubundle", dir.join(format!("{stem}.ubundle")), content));
+    }
+
+    // 2. Stage & sync unique temp files inside `dir` (so atomic rename never crosses volumes).
+    let nonce = Utc::now().timestamp_nanos_opt().unwrap_or_default();
+    let mut staged: Vec<(&'static str, PathBuf, PathBuf)> =
+        Vec::with_capacity(pending_outputs.len());
+    for (idx, (ext, final_path, content)) in pending_outputs.into_iter().enumerate() {
+        let tmp_path = dir.join(format!(
+            ".{stem}.{ext}.tmp.{}.{}.{}",
+            std::process::id(),
+            nonce,
+            idx
+        ));
+        let write_res = (|| -> Result<()> {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
+            f.write_all(content.as_bytes())?;
+            f.sync_all()?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = fs::remove_file(&tmp_path);
+            for (_, prev_tmp, _) in staged {
+                let _ = fs::remove_file(prev_tmp);
+            }
+            return Err(err);
+        }
+        staged.push((ext, tmp_path, final_path));
+    }
+
+    // 3. Commit staged files cleanly before any retention pruning runs.
+    let mut written_files = Vec::with_capacity(staged.len());
+    let mut committed_exts = Vec::with_capacity(staged.len());
+    let mut stage_iter = staged.into_iter();
+    while let Some((ext, tmp_path, final_path)) = stage_iter.next() {
+        if let Err(err) = fs::rename(&tmp_path, &final_path) {
+            let _ = fs::remove_file(&tmp_path);
+            for (_, rem_tmp, _) in stage_iter {
+                let _ = fs::remove_file(rem_tmp);
+            }
+            let partial = if written_files.is_empty() {
+                String::new()
+            } else {
+                let list: Vec<String> = written_files
+                    .iter()
+                    .map(|p: &PathBuf| p.display().to_string())
+                    .collect();
+                format!(" (already committed: {})", list.join(", "))
+            };
+            return Err(std::io::Error::new(
+                err.kind(),
+                format!(
+                    "Failed to commit backup {}{partial}: {err}",
+                    final_path.display()
+                ),
+            )
+            .into());
+        }
+        committed_exts.push(ext);
+        written_files.push(final_path);
+    }
+
+    // 4. Prune historical files only after all requested outputs succeeded.
+    let mut pruned_files = 0usize;
+    if settings.backup_append_timestamp && settings.backup_retention_count > 0 {
+        let keep_total = usize::from(settings.backup_retention_count);
+        for ext in committed_exts {
+            pruned_files += prune_matching_backups(&dir, &prefix, ext, keep_total);
+        }
     }
 
     Ok(LocalBackupOutcome {
@@ -328,5 +388,40 @@ mod tests {
         assert!(!is_backup_due(&s, now, true));
         s.backup_last_run_utc = Some((now - Duration::minutes(20)).to_rfc3339());
         assert!(is_backup_due(&s, now, true));
+    }
+
+    #[test]
+    fn failed_backup_commit_never_prunes_existing_backups() {
+        let dir = std::env::temp_dir().join(format!(
+            "altair_backup_atomic_fail_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        let hist1 = dir.join("atomic-2026-12-01-01-00-00.toml");
+        let hist2 = dir.join("atomic-2026-12-02-01-00-00.toml");
+        fs::write(&hist1, "existing1").unwrap();
+        fs::write(&hist2, "existing2").unwrap();
+
+        // Point single-file target at a directory name so rename fails deterministically.
+        let blocking_dir = dir.join("atomic.toml");
+        fs::create_dir_all(&blocking_dir).unwrap();
+
+        let settings = AltairSettings {
+            backup_dir: Some(dir.to_string_lossy().into_owned()),
+            backup_format: BackupFormat::Toml,
+            backup_append_timestamp: false,
+            backup_filename_prefix: Some("atomic".to_string()),
+            backup_retention_count: 1,
+            ..AltairSettings::default()
+        };
+
+        let res = execute_local_backup(&settings, &dir, &sample_apps());
+        assert!(res.is_err());
+        assert!(hist1.exists());
+        assert!(hist2.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

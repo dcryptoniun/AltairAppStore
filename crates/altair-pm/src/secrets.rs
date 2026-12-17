@@ -4,11 +4,23 @@ const TARGET_RELEASE: &str = "AltairAppStore:github_pat";
 const TARGET_DEV: &str = "AltairAppStoreDev:github_pat";
 const CRED_USERNAME: &str = "github-api-pat";
 
+const GIST_TARGET_RELEASE: &str = "AltairAppStore:backup_gist_pat";
+const GIST_TARGET_DEV: &str = "AltairAppStoreDev:backup_gist_pat";
+const GIST_CRED_USERNAME: &str = "github-backup-gist-pat";
+
 fn target_name() -> &'static str {
     if altair_core::is_debug_build() {
         TARGET_DEV
     } else {
         TARGET_RELEASE
+    }
+}
+
+fn backup_gist_target_name() -> &'static str {
+    if altair_core::is_debug_build() {
+        GIST_TARGET_DEV
+    } else {
+        GIST_TARGET_RELEASE
     }
 }
 
@@ -27,18 +39,7 @@ pub fn mask_token_preview(token: &str) -> String {
     format!("{prefix}••••{suffix}")
 }
 
-/// Returns `true` when an optional GitHub Personal Access Token is saved in Credential Manager.
-pub fn has_github_token() -> bool {
-    load_github_token().is_some()
-}
-
-/// Loads the optional GitHub PAT from Windows Credential Manager for the active build profile.
-pub fn load_github_token() -> Option<String> {
-    load_secret_for_target(target_name())
-}
-
-/// Saves an optional read-only GitHub PAT into Windows Credential Manager (never `settings.toml`).
-pub fn save_github_token(token: &str) -> Result<()> {
+fn save_validated_token(target: &str, username: &str, token: &str) -> Result<()> {
     let trimmed = token.trim();
     if trimmed.is_empty() {
         return Err(anyhow::anyhow!("GitHub token cannot be empty"));
@@ -46,12 +47,47 @@ pub fn save_github_token(token: &str) -> Result<()> {
     if trimmed.chars().any(char::is_control) {
         return Err(anyhow::anyhow!("GitHub token contains invalid characters"));
     }
-    save_secret_for_target(target_name(), trimmed)
+    save_secret_for_target(target, username, trimmed)
 }
 
-/// Removes any saved GitHub PAT from Windows Credential Manager.
+/// Returns `true` when an optional read-only GitHub API PAT is saved in Credential Manager.
+pub fn has_github_token() -> bool {
+    load_github_token().is_some()
+}
+
+/// Loads the optional read-only GitHub API PAT from Windows Credential Manager.
+pub fn load_github_token() -> Option<String> {
+    load_secret_for_target(target_name())
+}
+
+/// Saves an optional read-only GitHub API PAT into Windows Credential Manager (never `settings.toml`).
+pub fn save_github_token(token: &str) -> Result<()> {
+    save_validated_token(target_name(), CRED_USERNAME, token)
+}
+
+/// Removes any saved read-only GitHub API PAT from Windows Credential Manager.
 pub fn clear_github_token() -> Result<()> {
     clear_secret_for_target(target_name())
+}
+
+/// Returns `true` when a dedicated Backup Gist PAT is saved in Windows Credential Manager.
+pub fn has_backup_gist_token() -> bool {
+    load_backup_gist_token().is_some()
+}
+
+/// Loads the dedicated GitHub Backup Gist PAT from Windows Credential Manager.
+pub fn load_backup_gist_token() -> Option<String> {
+    load_secret_for_target(backup_gist_target_name())
+}
+
+/// Saves the dedicated Backup Gist PAT into Windows Credential Manager under its own target.
+pub fn save_backup_gist_token(token: &str) -> Result<()> {
+    save_validated_token(backup_gist_target_name(), GIST_CRED_USERNAME, token)
+}
+
+/// Removes any saved Backup Gist PAT from Windows Credential Manager.
+pub fn clear_backup_gist_token() -> Result<()> {
+    clear_secret_for_target(backup_gist_target_name())
 }
 
 #[cfg(windows)]
@@ -104,14 +140,14 @@ fn load_secret_for_target(_target: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn save_secret_for_target(target: &str, secret: &str) -> Result<()> {
+fn save_secret_for_target(target: &str, username: &str, secret: &str) -> Result<()> {
     use windows::Win32::Security::Credentials::{
         CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW,
     };
     use windows::core::PWSTR;
 
     let mut target_w = to_wide_null(target);
-    let mut user_w = to_wide_null(CRED_USERNAME);
+    let mut user_w = to_wide_null(username);
     let mut blob = secret.as_bytes().to_vec();
     if blob.len() > 2048 {
         return Err(anyhow::anyhow!("GitHub token exceeds maximum length"));
@@ -139,7 +175,7 @@ fn save_secret_for_target(target: &str, secret: &str) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn save_secret_for_target(_target: &str, _secret: &str) -> Result<()> {
+fn save_secret_for_target(_target: &str, _username: &str, _secret: &str) -> Result<()> {
     Err(anyhow::anyhow!(
         "Credential Manager storage is only supported on Windows"
     ))
@@ -193,5 +229,8 @@ mod tests {
     fn rejects_empty_or_control_char_tokens() {
         assert!(save_github_token("   ").is_err());
         assert!(save_github_token("ghp_abc\ndef").is_err());
+        assert!(save_backup_gist_token("   ").is_err());
+        assert!(save_backup_gist_token("ghp_abc\0def").is_err());
+        assert_ne!(target_name(), backup_gist_target_name());
     }
 }

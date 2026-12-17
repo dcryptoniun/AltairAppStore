@@ -6,7 +6,9 @@ use altair_core::{CatalogApp, InstalledApp, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -461,6 +463,7 @@ pub(super) fn render_detail_tab_body(
 
             let dev_tool_entry = crate::state::dev_tool_source_and_id(app);
             let v_dev = view.clone();
+            let app_busy = state.active_task_for_app(app).is_some();
 
             card.child(
                 v_flex()
@@ -471,6 +474,7 @@ pub(super) fn render_detail_tab_body(
                             dev_src,
                             Some(dev_id),
                             &installed_entries,
+                            app_busy,
                             v_dev,
                             cx,
                         ))
@@ -480,6 +484,7 @@ pub(super) fn render_detail_tab_body(
                         PackageSourceKind::Winget,
                         app.sources.winget.as_deref(),
                         &installed_entries,
+                        app_busy,
                         view.clone(),
                         cx,
                     ))
@@ -488,6 +493,7 @@ pub(super) fn render_detail_tab_body(
                         PackageSourceKind::Scoop,
                         app.sources.scoop.as_deref(),
                         &installed_entries,
+                        app_busy,
                         view.clone(),
                         cx,
                     ))
@@ -496,6 +502,7 @@ pub(super) fn render_detail_tab_body(
                         PackageSourceKind::Chocolatey,
                         app.sources.choco.as_deref(),
                         &installed_entries,
+                        app_busy,
                         view.clone(),
                         cx,
                     ))
@@ -504,6 +511,7 @@ pub(super) fn render_detail_tab_body(
                         PackageSourceKind::GitHub,
                         current_linked_repo.as_deref(),
                         &installed_entries,
+                        app_busy,
                         view,
                         cx,
                     ))
@@ -855,6 +863,7 @@ fn source_row(
     kind: PackageSourceKind,
     id: Option<&str>,
     installed_entries: &[&InstalledApp],
+    app_busy: bool,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
@@ -923,14 +932,18 @@ fn source_row(
         .when(can_install, |this| {
             let pid = pkg_id.unwrap_or_default();
             let a = app_clone.clone();
-            let btn_label = if installed_here.is_some() {
+            let btn_label = if app_busy {
+                "In Queue".to_string()
+            } else if installed_here.is_some() {
                 format!("Reinstall via {}", kind.display_name())
             } else if !other_installed.is_empty() {
                 format!("Install Side-by-Side ({})", kind.display_name())
             } else {
                 format!("Install via {}", kind.display_name())
             };
-            let tip = if installed_here.is_some() {
+            let tip = if app_busy {
+                "An operation is already queued or running for this app".to_string()
+            } else if installed_here.is_some() {
                 format!("Reinstall {} from this active source", kind.display_name())
             } else if !other_installed.is_empty() {
                 format!(
@@ -945,6 +958,7 @@ fn source_row(
                 Button::new(SharedString::from(format!("src-inst-{kind:?}")))
                     .outline()
                     .xsmall()
+                    .disabled(app_busy)
                     .icon(IconName::Download)
                     .label(btn_label)
                     .tooltip(tip)

@@ -672,6 +672,12 @@ pub struct AltairSettings {
     pub show_tray_status_badges: bool,
     pub launch_at_login: bool,
     pub toast_notifications: bool,
+    #[serde(default = "default_true")]
+    pub desktop_notifications: bool,
+    #[serde(default = "default_true")]
+    pub in_app_notifications: bool,
+    #[serde(default)]
+    pub notification_split_migrated: bool,
     #[serde(default)]
     pub notification_placement: NotificationPlacement,
     #[serde(default = "default_notification_duration")]
@@ -820,6 +826,9 @@ impl Default for AltairSettings {
             show_tray_status_badges: true,
             launch_at_login: true,
             toast_notifications: true,
+            desktop_notifications: true,
+            in_app_notifications: true,
+            notification_split_migrated: true,
             notification_placement: NotificationPlacement::TopRight,
             notification_duration_secs: 5,
             status_banner_duration_secs: 6,
@@ -984,6 +993,21 @@ impl AltairSettings {
         }
     }
 
+    /// Migrates the legacy single `toast_notifications` flag to separate Desktop and In-App flags:
+    /// previously enabled -> both enabled; previously disabled -> Desktop disabled, In-App kept enabled.
+    pub fn migrate_legacy_notifications(&mut self) {
+        if !self.notification_split_migrated {
+            if self.toast_notifications {
+                self.desktop_notifications = true;
+                self.in_app_notifications = true;
+            } else {
+                self.desktop_notifications = false;
+                self.in_app_notifications = true;
+            }
+            self.notification_split_migrated = true;
+        }
+    }
+
     /// Loads settings cleanly, returning defaults only when missing; preserves corrupt/unreadable
     /// files on disk with a timestamped backup and returns a visible recovery warning.
     pub fn load_with_recovery(path: &Path) -> SettingsLoadOutcome {
@@ -1005,11 +1029,14 @@ impl AltairSettings {
                 backup_path: None,
             },
             Ok(raw) => match toml::from_str::<Self>(&raw) {
-                Ok(parsed) => SettingsLoadOutcome {
-                    settings: parsed,
-                    recovery_warning: None,
-                    backup_path: None,
-                },
+                Ok(mut parsed) => {
+                    parsed.migrate_legacy_notifications();
+                    SettingsLoadOutcome {
+                        settings: parsed,
+                        recovery_warning: None,
+                        backup_path: None,
+                    }
+                }
                 Err(err) => {
                     let backup = preserve_corrupt_settings_copy(path, raw.as_bytes());
                     let detail = match &backup {
@@ -1039,7 +1066,9 @@ impl AltairSettings {
             return Ok(defaults);
         }
         let raw = fs::read_to_string(path)?;
-        Ok(toml::from_str(&raw)?)
+        let mut parsed: Self = toml::from_str(&raw)?;
+        parsed.migrate_legacy_notifications();
+        Ok(parsed)
     }
 
     /// Parses & normalizes a GitHub `owner/repo` slug or GitHub URL (`https://github.com/owner/repo`).
@@ -1251,6 +1280,70 @@ mod tests {
         assert_ne!(backup, backup2);
         assert!(backup.is_file());
         assert!(backup2.is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_notification_toggle_migrates_to_split_desktop_and_in_app_flags() {
+        let dir =
+            std::env::temp_dir().join(format!("altair-settings-notif-mig-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Previously enabled -> both desktop & in-app enabled.
+        let cfg_on = dir.join("on.toml");
+        let base_toml = toml::to_string(&AltairSettings::default()).unwrap();
+        let legacy_on = base_toml
+            .lines()
+            .filter(|l| {
+                !l.starts_with("desktop_notifications")
+                    && !l.starts_with("in_app_notifications")
+                    && !l.starts_with("notification_split_migrated")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&cfg_on, legacy_on).unwrap();
+        let loaded_on = AltairSettings::load(&cfg_on).unwrap();
+        assert!(loaded_on.desktop_notifications);
+        assert!(loaded_on.in_app_notifications);
+        assert!(loaded_on.notification_split_migrated);
+
+        // Previously disabled -> desktop disabled, in-app kept enabled.
+        let cfg_off = dir.join("off.toml");
+        let legacy_disabled = AltairSettings {
+            toast_notifications: false,
+            ..AltairSettings::default()
+        };
+        let legacy_off_toml = toml::to_string(&legacy_disabled)
+            .unwrap()
+            .lines()
+            .filter(|l| {
+                !l.starts_with("desktop_notifications")
+                    && !l.starts_with("in_app_notifications")
+                    && !l.starts_with("notification_split_migrated")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&cfg_off, legacy_off_toml).unwrap();
+        let loaded_off = AltairSettings::load_with_recovery(&cfg_off).settings;
+        assert!(!loaded_off.desktop_notifications);
+        assert!(loaded_off.in_app_notifications);
+        assert!(loaded_off.notification_split_migrated);
+
+        // Explicit post-migration values stay untouched.
+        let cfg_custom = dir.join("custom.toml");
+        let custom = AltairSettings {
+            toast_notifications: true,
+            desktop_notifications: true,
+            in_app_notifications: false,
+            notification_split_migrated: true,
+            ..AltairSettings::default()
+        };
+        custom.save(&cfg_custom).unwrap();
+        let loaded_custom = AltairSettings::load(&cfg_custom).unwrap();
+        assert!(loaded_custom.desktop_notifications);
+        assert!(!loaded_custom.in_app_notifications);
 
         let _ = fs::remove_dir_all(&dir);
     }

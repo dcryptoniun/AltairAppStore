@@ -31,52 +31,88 @@ fn resolve_bun_exe() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Parses `bun pm ls -g` tree lines (`├── pkg@1.2.3`, `└── @scope/pkg@1.2.3`).
-pub fn parse_bun_pm_ls_output(raw: &str) -> Vec<InstalledApp> {
+/// Classified result of parsing `bun pm ls -g` stdout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BunParseOutcome {
+    ValidEmpty,
+    Parsed(Vec<InstalledApp>),
+    Unrecognized(String),
+}
+
+fn is_bun_header_or_empty_marker(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || lower == "(empty)"
+        || lower.ends_with("node_modules")
+        || lower.ends_with("node_modules\\")
+        || lower.ends_with("node_modules/")
+        || lower.contains("no packages")
+        || lower.contains("0 packages")
+}
+
+/// Parses and classifies `bun pm ls -g` output so unrecognized formats fail closed
+/// instead of masquerading as an empty inventory.
+pub fn classify_bun_pm_ls_output(raw: &str) -> BunParseOutcome {
     let clean = strip_ansi_escapes(raw);
     let mut apps = Vec::new();
+    let mut unrecognized_lines = Vec::new();
+
     for line in clean.lines() {
-        let trimmed = line
-            .trim()
-            .trim_start_matches(['├', '└', '│', '─', '+', '\\', '|', ' ']);
+        let trimmed_line = line.trim();
+        if is_bun_header_or_empty_marker(trimmed_line) {
+            continue;
+        }
+        let trimmed = trimmed_line.trim_start_matches(['├', '└', '│', '─', '+', '\\', '|', ' ']);
         let token = trimmed.split_whitespace().next().unwrap_or("");
-        if token.is_empty() || !token.contains('@') {
-            continue;
+        if let Some(at_idx) = token.rfind('@')
+            && at_idx > 0
+        {
+            let pkg_id = token[..at_idx].trim();
+            let ver = token[at_idx + 1..].trim();
+            if !pkg_id.is_empty() && !ver.is_empty() && validate_npm_package_id(pkg_id).is_ok() {
+                apps.push(InstalledApp {
+                    id: pkg_id.to_string(),
+                    name: pkg_id.to_string(),
+                    publisher: "Bun Global (npm)".to_string(),
+                    installed_version: ver.to_string(),
+                    available_version: None,
+                    source: PackageSourceKind::Bun,
+                    update_source: None,
+                    winget_id: None,
+                    catalog_slug: None,
+                    install_location: None,
+                    uninstall_command: None,
+                    install_scope: Some(InstallScope::User),
+                    is_pinned: false,
+                    is_ignored: false,
+                    is_self_updating: false,
+                    estimated_size_kb: None,
+                    install_date: None,
+                });
+                continue;
+            }
         }
-        // Locate last `@` (handles `@scope/name@version` cleanly)
-        let Some(at_idx) = token.rfind('@') else {
-            continue;
-        };
-        if at_idx == 0 {
-            continue;
+        if unrecognized_lines.len() < 3 {
+            unrecognized_lines.push(trimmed_line.to_string());
         }
-        let pkg_id = token[..at_idx].trim();
-        let ver = token[at_idx + 1..].trim();
-        if pkg_id.is_empty() || ver.is_empty() || validate_npm_package_id(pkg_id).is_err() {
-            continue;
-        }
-        apps.push(InstalledApp {
-            id: pkg_id.to_string(),
-            name: pkg_id.to_string(),
-            publisher: "Bun Global (npm)".to_string(),
-            installed_version: ver.to_string(),
-            available_version: None,
-            source: PackageSourceKind::Bun,
-            update_source: None,
-            winget_id: None,
-            catalog_slug: None,
-            install_location: None,
-            uninstall_command: None,
-            install_scope: Some(InstallScope::User),
-            is_pinned: false,
-            is_ignored: false,
-            is_self_updating: false,
-            estimated_size_kb: None,
-            install_date: None,
-        });
     }
-    apps.sort_by_key(|a| a.name.to_ascii_lowercase());
-    apps
+
+    if !apps.is_empty() {
+        apps.sort_by_key(|a| a.name.to_ascii_lowercase());
+        BunParseOutcome::Parsed(apps)
+    } else if unrecognized_lines.is_empty() {
+        BunParseOutcome::ValidEmpty
+    } else {
+        BunParseOutcome::Unrecognized(unrecognized_lines.join(" | "))
+    }
+}
+
+/// Parses `bun pm ls -g` tree lines (`├── pkg@1.2.3`, `└── @scope/pkg@1.2.3`).
+pub fn parse_bun_pm_ls_output(raw: &str) -> Vec<InstalledApp> {
+    match classify_bun_pm_ls_output(raw) {
+        BunParseOutcome::Parsed(apps) => apps,
+        BunParseOutcome::ValidEmpty | BunParseOutcome::Unrecognized(_) => Vec::new(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -238,29 +274,46 @@ impl PackageProvider for BunProvider {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        if let Ok(Ok(out)) = tokio::time::timeout(BUN_QUERY_TIMEOUT, cmd.output()).await
-            && out.status.success()
+        let primary_err: String = match tokio::time::timeout(BUN_QUERY_TIMEOUT, cmd.output()).await
         {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let apps = parse_bun_pm_ls_output(&stdout);
-            if !apps.is_empty() || !stdout.trim().is_empty() {
-                return Ok(apps);
+            Ok(Ok(out)) if out.status.success() => {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                match classify_bun_pm_ls_output(&stdout) {
+                    BunParseOutcome::Parsed(apps) => return Ok(apps),
+                    BunParseOutcome::ValidEmpty => {
+                        if let Some(fallback) = try_read_bun_global_package_json().await {
+                            return fallback;
+                        }
+                        return Ok(Vec::new());
+                    }
+                    BunParseOutcome::Unrecognized(excerpt) => {
+                        return Err(anyhow::anyhow!(
+                            "Unrecognized `bun pm ls -g` output: {excerpt}"
+                        ));
+                    }
+                }
             }
-        }
+            Ok(Ok(out)) => {
+                let stderr = strip_ansi_escapes(&String::from_utf8_lossy(&out.stderr));
+                let detail = stderr
+                    .lines()
+                    .rev()
+                    .map(str::trim)
+                    .find(|l| !l.is_empty())
+                    .unwrap_or("non-zero exit code");
+                format!("`bun pm ls -g` failed ({}): {detail}", out.status)
+            }
+            Ok(Err(e)) => format!("Failed to execute `bun pm ls -g`: {e}"),
+            Err(_) => format!(
+                "`bun pm ls -g` timed out after {}s",
+                BUN_QUERY_TIMEOUT.as_secs()
+            ),
+        };
 
-        if let Some(profile) = read_fresh_windows_env().get("USERPROFILE") {
-            let pkg_json = PathBuf::from(profile)
-                .join(".bun")
-                .join("install")
-                .join("global")
-                .join("package.json");
-            if pkg_json.is_file()
-                && let Ok(raw) = tokio::fs::read_to_string(&pkg_json).await
-            {
-                return parse_bun_global_package_json(&raw);
-            }
+        if let Some(fallback) = try_read_bun_global_package_json().await {
+            return fallback;
         }
-        Ok(Vec::new())
+        Err(anyhow::anyhow!(primary_err))
     }
 
     async fn list_updates(&self) -> Result<Vec<PackageUpdateInfo>> {
@@ -302,6 +355,22 @@ impl PackageProvider for BunProvider {
     }
 }
 
+async fn try_read_bun_global_package_json() -> Option<Result<Vec<InstalledApp>>> {
+    let profile = read_fresh_windows_env().get("USERPROFILE")?.clone();
+    let pkg_json = PathBuf::from(profile)
+        .join(".bun")
+        .join("install")
+        .join("global")
+        .join("package.json");
+    if !pkg_json.is_file() {
+        return None;
+    }
+    match tokio::fs::read_to_string(&pkg_json).await {
+        Ok(raw) => Some(parse_bun_global_package_json(&raw)),
+        Err(err) => Some(Err(err.into())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,5 +384,19 @@ mod tests {
         assert_eq!(apps[0].installed_version, "1.9.4");
         assert_eq!(apps[1].id, "prettier");
         assert_eq!(apps[1].source, PackageSourceKind::Bun);
+
+        assert_eq!(
+            classify_bun_pm_ls_output("C:\\Users\\Demo\\.bun\\install\\global node_modules\n"),
+            BunParseOutcome::ValidEmpty
+        );
+        assert_eq!(
+            classify_bun_pm_ls_output("(empty)\n"),
+            BunParseOutcome::ValidEmpty
+        );
+        assert!(matches!(
+            classify_bun_pm_ls_output("error: unexpected bun pm format v2"),
+            BunParseOutcome::Unrecognized(_)
+        ));
+        assert!(parse_bun_global_package_json("not valid json").is_err());
     }
 }

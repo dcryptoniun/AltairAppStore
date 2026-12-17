@@ -40,10 +40,9 @@ impl AltairState {
         let category_counts = db.category_counts(&taxonomy)?;
         let catalog_stats = db.stats()?;
         let github_token_configured = altair_pm::has_github_token();
+        let backup_gist_token_configured = altair_pm::has_backup_gist_token();
         let themes = crate::theme_loader::load_all_themes(&paths.themes_dir());
-        let download_semaphore = Arc::new(tokio::sync::Semaphore::new(
-            settings.max_parallel_downloads.clamp(1, 5) as usize,
-        ));
+        let queue_gate = QueueConcurrencyGate::new(settings.max_parallel_downloads);
 
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
@@ -65,6 +64,8 @@ impl AltairState {
         let browse_raw_sources = settings.raw_search_all_sources;
         let guard_status = altair_pm::evaluate_guards(&settings);
         let running_processes = altair_pm::running_process_names();
+        let running_app_keys =
+            Self::compute_running_app_keys(&initial_installed, &running_processes);
         let audit_logs = altair_core::prune_audit_log_by_age(
             &paths.audit_log_path(),
             settings.audit_log_retention_days,
@@ -161,11 +162,13 @@ impl AltairState {
             retrying_provider: None,
             checking_all_github_repos: false,
             github_token_configured,
+            backup_gist_token_configured,
             github_rate_limit_info: None,
             pending_update_plan: None,
             guard_status,
             offline_override: false,
             running_processes,
+            running_app_keys,
             startup_apps: Vec::new(),
             startup_filter: StartupFilter::All,
             startup_sort: StartupSortMode::Name,
@@ -229,6 +232,7 @@ impl AltairState {
             cli_on_windows_path: false,
             cli_install_dir: String::new(),
             self_update: SelfUpdateStatus::Idle,
+            pending_self_update_after_queue: false,
             remote_changelog: None,
             about_changelog_expanded: false,
             about_libraries_expanded: false,
@@ -243,7 +247,8 @@ impl AltairState {
             queue: Vec::new(),
             next_task_id: 1,
             queue_paused: false,
-            download_semaphore,
+            queue_gate,
+            terminal_auto_scroll: true,
         };
         state.sync_installed_flags();
         state.refresh_github_rate_limit_info();
@@ -814,6 +819,7 @@ impl AltairState {
                 app.sources.winget.as_deref(),
                 app.sources.scoop.as_deref(),
                 app.sources.choco.as_deref(),
+                app.sources.github_repo.as_deref(),
             ]
             .into_iter()
             .flatten()
@@ -821,22 +827,59 @@ impl AltairState {
         })
     }
 
-    /// Finds an active queue task for an installed application row.
+    /// Finds an active queue task for an installed application row (matching native and dual-source tasks).
     pub fn active_task_for_installed(&self, inst: &InstalledApp) -> Option<&QueueTask> {
         let eff_id = inst.effective_package_id();
+        let eff_upd_src = inst.effective_update_source();
+        let linked_gh = self.custom_or_catalog_github_repo(inst);
         self.queue.iter().find(|t| {
             if !t.status.is_active() {
                 return false;
             }
-            if t.source == inst.source
-                && (t.package_id.eq_ignore_ascii_case(eff_id)
-                    || t.package_id.eq_ignore_ascii_case(&inst.id))
+            if t.package_id.eq_ignore_ascii_case(eff_id)
+                || t.package_id.eq_ignore_ascii_case(&inst.id)
             {
                 return true;
             }
-            inst.catalog_slug.is_some()
+            if (t.source == inst.source || t.source == eff_upd_src)
+                && inst.catalog_slug.is_some()
                 && t.app_slug == inst.catalog_slug
-                && t.source == inst.source
+            {
+                return true;
+            }
+            if let Some(gh) = linked_gh.as_deref()
+                && t.source == PackageSourceKind::GitHub
+                && t.package_id.eq_ignore_ascii_case(gh)
+            {
+                return true;
+            }
+            false
+        })
+    }
+
+    /// Finds an active queue task matching a package operation target to prevent duplicate runs.
+    pub fn active_task_for_package(
+        &self,
+        app_slug: Option<&str>,
+        package_id: &str,
+        source: PackageSourceKind,
+    ) -> Option<&QueueTask> {
+        self.queue.iter().find(|t| {
+            if !t.status.is_active() {
+                return false;
+            }
+            if t.package_id.eq_ignore_ascii_case(package_id) {
+                return true;
+            }
+            if let Some(slug) = app_slug
+                && t.app_slug.as_deref() == Some(slug)
+                && (t.source == source
+                    || source == PackageSourceKind::GitHub
+                    || t.source == PackageSourceKind::GitHub)
+            {
+                return true;
+            }
+            false
         })
     }
 
@@ -1193,6 +1236,7 @@ impl AltairState {
                 .iter()
                 .any(|p| aliases.iter().any(|a| a.eq_ignore_ascii_case(p)));
         }
+        self.recompute_running_app_keys();
         self.refresh_duplicate_groups();
         self.refresh_discover_cache();
         self.refresh_browse_results();
@@ -1208,9 +1252,56 @@ impl AltairState {
         self.duplicate_groups = groups;
     }
 
+    /// Computes the set of installed `(source, id)` keys currently matching `running_processes`.
+    pub fn compute_running_app_keys(
+        installed: &[InstalledApp],
+        running_processes: &HashSet<String>,
+    ) -> HashSet<(PackageSourceKind, String)> {
+        if running_processes.is_empty() {
+            return HashSet::new();
+        }
+        installed
+            .iter()
+            .filter(|app| altair_pm::is_app_running(app, running_processes))
+            .map(|app| (app.source, app.id.clone()))
+            .collect()
+    }
+
+    /// Recomputes `running_app_keys` from `installed` and `running_processes`.
+    pub fn recompute_running_app_keys(&mut self) {
+        self.running_app_keys =
+            Self::compute_running_app_keys(&self.installed, &self.running_processes);
+    }
+
+    /// Replaces the running-process snapshot and refreshes cached O(1) running-app keys.
+    pub fn set_running_processes(&mut self, procs: HashSet<String>) {
+        self.running_processes = procs;
+        self.recompute_running_app_keys();
+    }
+
     /// Checks whether an installed application appears to have an active running process.
     pub fn is_installed_app_running(&self, app: &InstalledApp) -> bool {
-        altair_pm::is_app_running(app, &self.running_processes)
+        !self.running_app_keys.is_empty()
+            && self
+                .running_app_keys
+                .contains(&(app.source, app.id.clone()))
+    }
+
+    /// Refreshes the live snapshot of running Windows processes so running-app
+    /// checks reflect apps launched or closed since the last background scan.
+    pub fn refresh_running_processes(&mut self) {
+        let procs = altair_pm::running_process_names();
+        self.set_running_processes(procs);
+    }
+
+    /// Returns the number of queued or currently running tasks in the Activity Queue.
+    pub fn active_queue_count(&self) -> usize {
+        self.queue.iter().filter(|t| t.status.is_active()).count()
+    }
+
+    /// Returns `true` when at least one Activity Queue task is queued or actively running.
+    pub fn has_active_queue_tasks(&self) -> bool {
+        self.queue.iter().any(|t| t.status.is_active())
     }
 
     /// Re-evaluates Smart Guards against current Windows system state and user toggles.

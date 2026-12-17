@@ -420,7 +420,7 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
         }
 
         if settings.update_mode == UpdateMode::Notify {
-            if settings.toast_notifications {
+            if settings.desktop_notifications {
                 let _ = notifications::show_windows_toast_for(
                     "Altair Updates Available",
                     &format!(
@@ -548,7 +548,7 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 updated += 1;
             }
         }
-        if saw_altair && settings.toast_notifications {
+        if saw_altair && settings.desktop_notifications {
             let _ = notifications::show_windows_toast_for(
                 "Altair App Store Update Available",
                 "Open Altair App Store to apply its self-update safely.",
@@ -571,7 +571,7 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             let _ = runner.await;
         }
 
-        if (updated > 0 || skipped_admin > 0) && settings.toast_notifications {
+        if (updated > 0 || skipped_admin > 0) && settings.desktop_notifications {
             let msg = if updated > 0 && skipped_admin > 0 {
                 format!(
                     "Updated {updated} app(s); {skipped_admin} admin update(s) ready in Updates."

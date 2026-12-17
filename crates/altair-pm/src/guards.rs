@@ -270,72 +270,286 @@ pub fn running_process_names() -> HashSet<String> {
     HashSet::new()
 }
 
-/// Checks whether `app` appears to have an active running process in `running_procs`.
-pub fn is_app_running(app: &InstalledApp, running_procs: &HashSet<String>) -> bool {
+/// Summary of closing an application's running processes before an install, update, or uninstall.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CloseProcessOutcome {
+    pub attempted: Vec<String>,
+    pub force_killed: Vec<String>,
+    pub still_running: Vec<String>,
+}
+
+/// Returns deduplicated lowercase process stems currently running in `running_procs`
+/// that belong to `app`.
+pub fn matched_running_processes(
+    app: &InstalledApp,
+    running_procs: &HashSet<String>,
+) -> Vec<String> {
     if running_procs.is_empty() {
-        return false;
+        return Vec::new();
     }
 
     let candidates = app_process_candidates(app);
-    candidates.iter().any(|cand| {
-        running_procs.contains(cand.as_str())
-            || (cand.len() >= 5 && running_procs.iter().any(|proc_name| proc_name == cand))
-    })
+    let mut matched = Vec::new();
+    for proc_name in running_procs {
+        let proc_norm = normalize_alnum(proc_name);
+        let matches = candidates.iter().any(|cand| {
+            proc_name == cand || (cand.len() >= 5 && !proc_norm.is_empty() && proc_norm == *cand)
+        });
+        if matches && !matched.contains(proc_name) {
+            matched.push(proc_name.clone());
+        }
+    }
+    matched.sort();
+    matched
+}
+
+/// Checks whether `app` appears to have an active running process in `running_procs`.
+pub fn is_app_running(app: &InstalledApp, running_procs: &HashSet<String>) -> bool {
+    !matched_running_processes(app, running_procs).is_empty()
+}
+
+fn normalize_alnum(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn is_generic_helper_exe_stem(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    lower.starts_with("unins")
+        || matches!(
+            lower.as_str(),
+            "uninstall"
+                | "uninst"
+                | "update"
+                | "updater"
+                | "setup"
+                | "installer"
+                | "crashreporter"
+                | "crashpad_handler"
+                | "elevate"
+                | "squirrel"
+                | "vc_redist"
+                | "createdump"
+                | "helper"
+                | "maintenancetool"
+                | "nw_elf"
+                | "notification_helper"
+        )
+}
+
+fn push_raw_candidate(out: &mut Vec<String>, raw: &str) {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.len() >= 3 && !out.contains(&lower) {
+        out.push(lower);
+    }
+}
+
+fn push_norm_candidate(out: &mut Vec<String>, raw: &str) {
+    let clean = normalize_alnum(raw);
+    if clean.len() >= 3 && !out.contains(&clean) {
+        out.push(clean);
+    }
 }
 
 fn app_process_candidates(app: &InstalledApp) -> Vec<String> {
     let mut out = Vec::new();
-    let mut push_norm = |raw: &str| {
-        let clean: String = raw
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .flat_map(|c| c.to_lowercase())
-            .collect();
-        if clean.len() >= 3 && !out.contains(&clean) {
-            out.push(clean);
-        }
-    };
 
-    push_norm(&app.name);
+    push_norm_candidate(&mut out, &app.name);
     for token in app.name.split(|c: char| !c.is_ascii_alphanumeric()) {
         if token.len() >= 4
             && !matches!(
                 token.to_ascii_lowercase().as_str(),
-                "microsoft" | "windows" | "desktop" | "studio" | "player" | "editor" | "browser"
+                "microsoft"
+                    | "windows"
+                    | "desktop"
+                    | "studio"
+                    | "player"
+                    | "editor"
+                    | "browser"
+                    | "portable"
+                    | "client"
+                    | "viewer"
+                    | "edition"
+                    | "user"
             )
         {
-            push_norm(token);
+            push_norm_candidate(&mut out, token);
         }
     }
 
     if let Some(wg) = &app.winget_id {
         if let Some((_, suffix)) = wg.split_once('.') {
-            push_norm(suffix);
+            push_raw_candidate(&mut out, suffix);
+            push_norm_candidate(&mut out, suffix);
         }
         // Known executable aliases that differ from display/package names
         match wg.to_ascii_lowercase().as_str() {
-            "microsoft.visualstudiocode" => push_norm("code"),
-            "google.chrome" => push_norm("chrome"),
-            "mozilla.firefox" => push_norm("firefox"),
-            "7zip.7zip" => {
-                push_norm("7zfm");
-                push_norm("7zg");
+            "microsoft.visualstudiocode" => push_raw_candidate(&mut out, "code"),
+            "microsoft.visualstudiocode.insiders" => {
+                push_raw_candidate(&mut out, "code - insiders");
+                push_norm_candidate(&mut out, "codeinsiders");
             }
-            "obsproject.obsstudio" => push_norm("obs64"),
-            "microsoft.windowsterminal" => push_norm("windowsterminal"),
+            "google.chrome" => push_raw_candidate(&mut out, "chrome"),
+            "microsoft.edge" => push_raw_candidate(&mut out, "msedge"),
+            "brave.brave" => push_raw_candidate(&mut out, "brave"),
+            "mozilla.firefox" => push_raw_candidate(&mut out, "firefox"),
+            "7zip.7zip" => {
+                push_raw_candidate(&mut out, "7zfm");
+                push_raw_candidate(&mut out, "7zg");
+            }
+            "obsproject.obsstudio" => push_raw_candidate(&mut out, "obs64"),
+            "microsoft.windowsterminal" => push_raw_candidate(&mut out, "windowsterminal"),
+            "discord.discord" => push_raw_candidate(&mut out, "discord"),
+            "telegram.telegramdesktop" => push_raw_candidate(&mut out, "telegram"),
+            "spotify.spotify" => push_raw_candidate(&mut out, "spotify"),
+            "slacktechnologies.slack" => push_raw_candidate(&mut out, "slack"),
+            "zoom.zoom" => push_raw_candidate(&mut out, "zoom"),
+            "microsoft.teams" => {
+                push_raw_candidate(&mut out, "ms-teams");
+                push_raw_candidate(&mut out, "teams");
+            }
+            "obsidian.obsidian" => push_raw_candidate(&mut out, "obsidian"),
+            "anysphere.cursor" => push_raw_candidate(&mut out, "cursor"),
+            "videolan.vlc" => push_raw_candidate(&mut out, "vlc"),
+            "valvesoftware.steam" => push_raw_candidate(&mut out, "steam"),
+            "notion.notion" => push_raw_candidate(&mut out, "notion"),
+            "figma.figma" => push_raw_candidate(&mut out, "figma"),
+            "postman.postman" => push_raw_candidate(&mut out, "postman"),
+            "agilebits.1password" => push_raw_candidate(&mut out, "1password"),
+            "dropbox.dropbox" => push_raw_candidate(&mut out, "dropbox"),
+            "github.githubdesktop" => push_raw_candidate(&mut out, "githubdesktop"),
+            "notepad++.notepad++" => push_raw_candidate(&mut out, "notepad++"),
             _ => {}
         }
     }
 
-    if let Some(loc) = &app.install_location
-        && let Some(folder) = std::path::Path::new(loc)
-            .file_name()
-            .and_then(|n| n.to_str())
-    {
-        push_norm(folder);
+    if let Some(slug) = &app.catalog_slug {
+        push_raw_candidate(&mut out, slug);
+        push_norm_candidate(&mut out, slug);
+        match slug.to_ascii_lowercase().as_str() {
+            "vscode" => push_raw_candidate(&mut out, "code"),
+            "edge" => push_raw_candidate(&mut out, "msedge"),
+            "notepadplusplus" => push_raw_candidate(&mut out, "notepad++"),
+            _ => {}
+        }
+    }
+
+    if let Some(loc) = &app.install_location {
+        let loc_path = std::path::Path::new(loc);
+        if let Some(folder) = loc_path.file_name().and_then(|n| n.to_str()) {
+            push_norm_candidate(&mut out, folder);
+        }
+        if let Ok(entries) = std::fs::read_dir(loc_path) {
+            for entry in entries.take(32).flatten() {
+                let path = entry.path();
+                let is_exe = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+                if !is_exe {
+                    continue;
+                }
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && !is_generic_helper_exe_stem(stem)
+                {
+                    push_raw_candidate(&mut out, stem);
+                    push_norm_candidate(&mut out, stem);
+                }
+            }
+        }
     }
 
     out
+}
+
+/// Attempts a graceful close (`taskkill /IM <exe> /T`) for each process stem,
+/// waits briefly for clean exit, then force-kills (`taskkill /IM <exe> /F /T`)
+/// any stems that remain active and waits for file handles to release.
+#[cfg(windows)]
+pub fn close_processes_gracefully_then_force(process_stems: &[String]) -> CloseProcessOutcome {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let mut targets: Vec<String> = Vec::new();
+    for raw in process_stems {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 128
+            || trimmed.contains(['\\', '/', '\0', '"', '\r', '\n'])
+        {
+            continue;
+        }
+        let stem = trimmed
+            .strip_suffix(".exe")
+            .or_else(|| trimmed.strip_suffix(".EXE"))
+            .unwrap_or(trimmed)
+            .to_ascii_lowercase();
+        if !stem.is_empty() && !targets.contains(&stem) {
+            targets.push(stem);
+        }
+    }
+
+    if targets.is_empty() {
+        return CloseProcessOutcome::default();
+    }
+
+    for stem in &targets {
+        let exe = format!("{stem}.exe");
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", &exe, "/T"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+
+    let mut remaining = targets.clone();
+    for _ in 0..6 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let running = running_process_names();
+        remaining.retain(|stem| running.contains(stem.as_str()));
+        if remaining.is_empty() {
+            // Brief extra pause so Windows releases file/mutex locks on the closed app.
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            return CloseProcessOutcome {
+                attempted: targets,
+                force_killed: Vec::new(),
+                still_running: Vec::new(),
+            };
+        }
+    }
+
+    let mut force_killed = Vec::new();
+    for stem in &remaining {
+        let exe = format!("{stem}.exe");
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", &exe, "/F", "/T"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        force_killed.push(stem.clone());
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    let running_after = running_process_names();
+    let still_running = remaining
+        .into_iter()
+        .filter(|stem| running_after.contains(stem.as_str()))
+        .collect();
+
+    CloseProcessOutcome {
+        attempted: targets,
+        force_killed,
+        still_running,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn close_processes_gracefully_then_force(process_stems: &[String]) -> CloseProcessOutcome {
+    CloseProcessOutcome {
+        attempted: process_stems.to_vec(),
+        force_killed: Vec::new(),
+        still_running: Vec::new(),
+    }
 }
 
 #[cfg(windows)]
@@ -529,6 +743,44 @@ mod tests {
 
         assert!(is_app_running(&vscode, &procs));
         assert!(!is_app_running(&firefox, &procs));
+    }
+
+    #[test]
+    fn running_app_detection_scans_install_dir_exes_and_skips_helpers() {
+        let dir = std::env::temp_dir().join("altair_pm_guard_exe_scan_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        std::fs::write(dir.join("MyCustomTool-GUI.exe"), b"").expect("create app exe");
+        std::fs::write(dir.join("unins000.exe"), b"").expect("create helper exe");
+
+        let app = InstalledApp {
+            id: "Custom.Tool".into(),
+            name: "Custom Workspace Utility".into(),
+            publisher: "Custom".into(),
+            installed_version: "1.0.0".into(),
+            available_version: None,
+            source: PackageSourceKind::Unknown,
+            update_source: None,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: Some(dir.to_string_lossy().into_owned()),
+            uninstall_command: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+
+        let mut procs = HashSet::new();
+        procs.insert("unins000".to_string());
+        assert!(!is_app_running(&app, &procs));
+
+        procs.insert("mycustomtool-gui".to_string());
+        assert!(is_app_running(&app, &procs));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

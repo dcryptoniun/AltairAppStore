@@ -28,6 +28,14 @@ impl AltairApp {
         let settings_snapshot = self.state.settings.clone();
         let prev_installed = self.state.installed.clone();
         let prev_updates = self.state.updates.clone();
+        let prev_guards = self.state.guard_status.clone();
+        let prev_procs = self.state.running_processes.clone();
+        let prev_reg_hints = self.state.registry_github_hints.clone();
+        let prev_reg_apps: Vec<InstalledApp> = prev_installed
+            .iter()
+            .filter(|a| a.source == PackageSourceKind::Unknown)
+            .cloned()
+            .collect();
         let online = self.state.is_effective_online();
         let (tx, rx) = tokio::sync::oneshot::channel();
 
@@ -59,33 +67,66 @@ impl AltairApp {
                 let enabled = settings_snapshot.is_source_enabled(source);
                 let permit_sem = sem.clone();
                 let hms = checked_hms.clone();
-                handles.push(tokio::spawn(async move {
-                    let _permit = permit_sem.acquire_owned().await.ok();
-                    scan_single_provider_partition(source, enabled, online, manual, &hms).await
-                }));
+                handles.push((
+                    source,
+                    tokio::spawn(async move {
+                        let _permit = permit_sem.acquire_owned().await.ok();
+                        scan_single_provider_partition(source, enabled, online, manual, &hms).await
+                    }),
+                ));
             }
 
             let mut partitions: Vec<ProviderScanPartition> =
                 Vec::with_capacity(sources_to_scan.len());
-            for handle in handles {
-                if let Ok(part) = handle.await {
-                    partitions.push(part);
+            for (source, handle) in handles {
+                match handle.await {
+                    Ok(part) => partitions.push(part),
+                    Err(join_err) => {
+                        let reason = format!(
+                            "{} scan task failed: {}",
+                            source.display_name(),
+                            if join_err.is_panic() {
+                                "task panicked"
+                            } else {
+                                "task cancelled"
+                            }
+                        );
+                        tracing::error!(provider = %source.display_name(), error = %join_err, "provider scan task join failure");
+                        partitions.push(failed_provider_partition(source, &checked_hms, reason));
+                    }
                 }
             }
 
             let enable_github = settings_snapshot.enable_github_releases;
-            let (reg, reg_hints, portable_gh, guards, procs) =
-                tokio::task::spawn_blocking(move || {
+            let blocking_res = tokio::task::spawn_blocking(move || {
+                (
+                    altair_pm::scan_registry_installed_apps(),
+                    altair_pm::scan_registry_github_hints(),
+                    altair_pm::scan_portable_github_apps(),
+                    altair_pm::evaluate_guards(&settings_snapshot),
+                    altair_pm::running_process_names(),
+                )
+            })
+            .await;
+
+            let (reg, reg_hints, portable_gh, guards, procs, reg_error) = match blocking_res {
+                Ok(data) => (data.0, data.1, data.2, data.3, data.4, None),
+                Err(join_err) => {
+                    tracing::error!(error = %join_err, "Registry & system scan task failed");
                     (
-                        altair_pm::scan_registry_installed_apps(),
-                        altair_pm::scan_registry_github_hints(),
-                        altair_pm::scan_portable_github_apps(),
-                        altair_pm::evaluate_guards(&settings_snapshot),
-                        altair_pm::running_process_names(),
+                        prev_reg_apps,
+                        prev_reg_hints,
+                        Vec::new(),
+                        prev_guards,
+                        prev_procs,
+                        Some(if join_err.is_panic() {
+                            "Windows Registry scan panicked".to_string()
+                        } else {
+                            "Windows Registry scan cancelled".to_string()
+                        }),
                     )
-                })
-                .await
-                .unwrap_or_default();
+                }
+            };
 
             partitions.push(ProviderScanPartition {
                 source: PackageSourceKind::GitHub,
@@ -121,16 +162,11 @@ impl AltairApp {
                 &prev_updates,
             );
             let mut provider_entries = snap.diagnostics;
-            provider_entries.push(ProviderDiagnosticEntry {
-                source: PackageSourceKind::Unknown,
-                label: "Windows Registry (ARP)".to_string(),
-                inventory_state: ProviderHealthState::Ready,
-                update_state: ProviderHealthState::Ready,
-                inventory_count: reg.len(),
-                update_count: 0,
-                error_summary: None,
-                last_checked_hms: Some(checked_hms),
-            });
+            provider_entries.push(registry_diagnostic_entry(
+                reg.len(),
+                &checked_hms,
+                reg_error,
+            ));
             let scan_report = InventoryScanReport {
                 providers: provider_entries,
             };
@@ -158,7 +194,7 @@ impl AltairApp {
                     app.state.scan_report = scan_report;
                     app.state.provider_partitions = partition_map;
                     app.state.guard_status = guards;
-                    app.state.running_processes = procs;
+                    app.state.set_running_processes(procs);
                     app.state.discover_refresh_seed =
                         app.state.discover_refresh_seed.wrapping_add(1).max(1);
                     app.state.sync_installed_flags();
@@ -243,6 +279,11 @@ impl AltairApp {
         let mut partitions_snapshot = self.state.provider_partitions.clone();
         let prev_installed = self.state.installed.clone();
         let prev_updates = self.state.updates.clone();
+        let prev_reg_apps: Vec<InstalledApp> = prev_installed
+            .iter()
+            .filter(|a| a.source == PackageSourceKind::Unknown)
+            .cloned()
+            .collect();
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         rt.spawn(async move {
@@ -251,9 +292,24 @@ impl AltairApp {
             partitions_snapshot.insert(source, part.clone());
             let partitions_vec: Vec<altair_pm::ProviderScanPartition> =
                 partitions_snapshot.values().cloned().collect();
-            let reg = tokio::task::spawn_blocking(altair_pm::scan_registry_installed_apps)
-                .await
-                .unwrap_or_default();
+            let (reg, reg_error) = match tokio::task::spawn_blocking(
+                altair_pm::scan_registry_installed_apps,
+            )
+            .await
+            {
+                Ok(apps) => (apps, None),
+                Err(join_err) => {
+                    tracing::error!(error = %join_err, "Registry rescan task failed during retry");
+                    (
+                        prev_reg_apps,
+                        Some(if join_err.is_panic() {
+                            "Windows Registry scan panicked".to_string()
+                        } else {
+                            "Windows Registry scan cancelled".to_string()
+                        }),
+                    )
+                }
+            };
             let snap = altair_pm::merge_provider_partitions(
                 &partitions_vec,
                 reg.clone(),
@@ -261,27 +317,18 @@ impl AltairApp {
                 &prev_installed,
                 &prev_updates,
             );
-            let _ = tx.send((part, snap, reg.len(), hms));
+            let _ = tx.send((part, snap, reg.len(), reg_error, hms));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((part, snap, reg_len, hms)) = rx.await {
+            if let Ok((part, snap, reg_len, reg_error, hms)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.retrying_provider = None;
                     app.state.provider_partitions.insert(source, part.clone());
                     app.state.installed = snap.installed;
                     app.state.updates = snap.updates;
                     let mut entries = snap.diagnostics;
-                    entries.push(altair_pm::ProviderDiagnosticEntry {
-                        source: PackageSourceKind::Unknown,
-                        label: "Windows Registry (ARP)".to_string(),
-                        inventory_state: altair_pm::ProviderHealthState::Ready,
-                        update_state: altair_pm::ProviderHealthState::Ready,
-                        inventory_count: reg_len,
-                        update_count: 0,
-                        error_summary: None,
-                        last_checked_hms: Some(hms),
-                    });
+                    entries.push(registry_diagnostic_entry(reg_len, &hms, reg_error));
                     app.state.scan_report = altair_pm::InventoryScanReport { providers: entries };
                     app.state.sync_installed_flags();
                     app.sync_tray_status();
@@ -763,5 +810,49 @@ async fn scan_with_provider<P: PackageProvider>(
         },
         installed,
         updates,
+    }
+}
+
+pub(crate) fn failed_provider_partition(
+    source: PackageSourceKind,
+    checked_hms: &str,
+    error_summary: String,
+) -> altair_pm::ProviderScanPartition {
+    altair_pm::ProviderScanPartition {
+        source,
+        diagnostic: altair_pm::ProviderDiagnosticEntry {
+            source,
+            label: source.display_name().to_string(),
+            inventory_state: altair_pm::ProviderHealthState::ScanFailed,
+            update_state: altair_pm::ProviderHealthState::ScanFailed,
+            inventory_count: 0,
+            update_count: 0,
+            error_summary: Some(error_summary),
+            last_checked_hms: Some(checked_hms.to_string()),
+        },
+        installed: Vec::new(),
+        updates: Vec::new(),
+    }
+}
+
+pub(crate) fn registry_diagnostic_entry(
+    inventory_count: usize,
+    checked_hms: &str,
+    error_summary: Option<String>,
+) -> altair_pm::ProviderDiagnosticEntry {
+    let state = if error_summary.is_some() {
+        altair_pm::ProviderHealthState::ScanFailed
+    } else {
+        altair_pm::ProviderHealthState::Ready
+    };
+    altair_pm::ProviderDiagnosticEntry {
+        source: PackageSourceKind::Unknown,
+        label: "Windows Registry (ARP)".to_string(),
+        inventory_state: state,
+        update_state: state,
+        inventory_count,
+        update_count: 0,
+        error_summary,
+        last_checked_hms: Some(checked_hms.to_string()),
     }
 }

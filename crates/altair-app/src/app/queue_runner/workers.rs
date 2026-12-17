@@ -426,13 +426,15 @@ pub(super) fn run_standard_provider_op<'a>(
                             ctx.prog_tx,
                         )
                         .await?;
-                    } else if let Some(wid) = ctx.inst_winget_id {
+                    } else if !ctx.package_id.to_ascii_lowercase().starts_with("msix\\")
+                        && let Some(wid) = ctx.inst_winget_id
+                    {
                         WingetProvider::new()
                             .uninstall(wid, ctx.prog_tx.clone())
                             .await?;
                     } else {
                         anyhow::bail!(
-                            "No uninstall command or package ID recorded for {}.",
+                            "No standalone uninstall command recorded for {}.",
                             ctx.app_name
                         );
                     }

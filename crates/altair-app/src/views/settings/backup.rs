@@ -4,7 +4,9 @@ use altair_core::{BackupFormat, BackupSchedule};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -36,7 +38,7 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
 
     let retention_note = if s.backup_append_timestamp && s.backup_retention_count > 0 {
         format!(
-            "Retention policy: When saved backups reach Keep {}, the oldest matching backup file is automatically deleted before creating a new copy.",
+            "Retention policy: After a new timestamped backup commits safely, older matching files beyond Keep {} are pruned automatically.",
             s.backup_retention_count
         )
     } else if !s.backup_append_timestamp {
@@ -125,7 +127,7 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                 "backup-prefs",
                 "Include pinned, ignored, skipped & per-app install preferences",
                 s.backup_include_preferences,
-                Some("Embeds [preferences] into .toml backups so restoring a backup recovers your Altair configuration too"),
+                Some("Embeds pinned_packages, ignored_packages, skipped_versions, custom_github_repos & package_options into [preferences] — uncheck if you only want installed package lists backed up"),
                 cx,
                 {
                     let v = view.clone();
@@ -142,7 +144,7 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                 "backup-gist",
                 "Sync backup to a Secret GitHub Gist",
                 s.backup_gist_enabled,
-                Some("Uploads/updates a private Secret Gist automatically when scheduled backups run (requires GitHub PAT with `gist` scope in Packages & Hooks)"),
+                Some("Automatically uploads/updates an unlisted Secret Gist after scheduled backups using the dedicated Backup Gist Token below (never uses your read-only API token)"),
                 cx,
                 {
                     let v = view.clone();
@@ -159,6 +161,120 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                     }
                 },
             ))
+            .child({
+                let gist_pat_configured = state.backup_gist_token_configured;
+                let v_save_gist = view.clone();
+                let v_clear_gist = view.clone();
+                div()
+                    .p_3()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().secondary)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .child(
+                                                gpui_kit::component::Icon::new(IconName::Github)
+                                                    .small(),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child("Dedicated Backup Gist Token (Least-Privilege `gist` Scope)"),
+                                            )
+                                            .child(badge_pill(
+                                                if gist_pat_configured {
+                                                    "Gist Token Saved"
+                                                } else {
+                                                    "Gist Token Not Set"
+                                                },
+                                                if gist_pat_configured {
+                                                    cx.theme().success
+                                                } else {
+                                                    cx.theme().muted_foreground
+                                                },
+                                                if gist_pat_configured {
+                                                    cx.theme().success.opacity(0.16)
+                                                } else {
+                                                    cx.theme().popover
+                                                },
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Note: A GitHub Secret Gist is unlisted (hidden from search), NOT encrypted or access-controlled like a private vault — anyone with the URL can view it. This credential is stored separately from your read-only GitHub API quota token and only requires Gist write access."),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(240.0))
+                                            .child(Input::new(&app_root.backup_gist_pat_input).small()),
+                                    )
+                                    .child(
+                                        Button::new("bkp-gist-pat-create")
+                                            .outline()
+                                            .small()
+                                            .icon(IconName::ExternalLink)
+                                            .label("Create Gist Token")
+                                            .tooltip("Open GitHub token creation page with `gist` scope pre-selected")
+                                            .on_click(|_, _, cx| {
+                                                cx.open_url("https://github.com/settings/tokens/new?scopes=gist&description=Altair%20App%20Store%20Backup");
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("bkp-gist-pat-save")
+                                            .primary()
+                                            .small()
+                                            .icon(IconName::ShieldCheck)
+                                            .label(if gist_pat_configured {
+                                                "Update Token"
+                                            } else {
+                                                "Save Gist Token"
+                                            })
+                                            .on_click(move |_, window, cx| {
+                                                v_save_gist.update(cx, |app, cx| {
+                                                    app.save_backup_gist_pat(window, cx);
+                                                });
+                                            }),
+                                    )
+                                    .when(gist_pat_configured, |row| {
+                                        row.child(
+                                            Button::new("bkp-gist-pat-clear")
+                                                .danger()
+                                                .small()
+                                                .icon(IconName::Trash)
+                                                .label("Remove")
+                                                .on_click(move |_, window, cx| {
+                                                    v_clear_gist.update(cx, |app, cx| {
+                                                        app.clear_backup_gist_pat(window, cx);
+                                                    });
+                                                }),
+                                        )
+                                    }),
+                            ),
+                    )
+            })
             .child(render_backup_paths_box(app_root, view, cx))
             .child(
                 h_flex()
@@ -364,7 +480,7 @@ fn render_backup_selectors(
                             lbl,
                             s.backup_retention_count == keep,
                             None,
-                            Some("When timestamped backups hit this limit, oldest files are removed before creating new backups"),
+                            Some("When timestamped backups exceed this limit, oldest files are pruned after each new backup commits"),
                             cx,
                             move |_, cx| {
                                 v.update(cx, |app, cx| {

@@ -332,8 +332,20 @@ impl AltairApp {
             self.state.settings.pinned_packages.push(key.to_string());
             true
         };
+        let label = self
+            .state
+            .find_installed_by_package_id(key)
+            .map(|inst| inst.name.clone())
+            .unwrap_or_else(|| key.to_string());
         self.state.sync_installed_flags();
         self.state.save_settings();
+        let msg = if now_pinned {
+            format!("Pinned {label} — automatic updates paused.")
+        } else {
+            format!("Unpinned {label} — future updates enabled.")
+        };
+        self.set_status_banner(msg.clone(), cx);
+        self.push_toast(None, msg, Some(ToastLevel::Info), cx);
         self.log_audit(
             AuditCategory::Packages,
             AuditLevel::Info,
@@ -370,12 +382,11 @@ impl AltairApp {
                 .skipped_versions
                 .push((pkg_id.to_string(), version.to_string()));
             self.state.save_settings();
-            self.set_status_banner(
-                format!(
-                    "Skipped {label} v{version}. Restore anytime from Ignored / Skipped in Updates or Settings."
-                ),
-                cx,
+            let msg = format!(
+                "Skipped {label} v{version}. Restore anytime from Ignored / Skipped in Updates or Settings."
             );
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(None, msg, Some(ToastLevel::Info), cx);
             self.log_audit(
                 AuditCategory::Packages,
                 AuditLevel::Info,
@@ -400,7 +411,9 @@ impl AltairApp {
                 .map(|inst| inst.name.clone())
                 .unwrap_or_else(|| pkg_id.to_string());
             self.state.save_settings();
-            self.set_status_banner(format!("Restored v{version} updates for {label}."), cx);
+            let msg = format!("Restored v{version} updates for {label}.");
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(None, msg, Some(ToastLevel::Success), cx);
             self.log_audit(
                 AuditCategory::Packages,
                 AuditLevel::Info,
@@ -431,12 +444,11 @@ impl AltairApp {
                 .push(pkg_id.to_string());
             self.state.sync_installed_flags();
             self.state.save_settings();
-            self.set_status_banner(
-                format!(
-                    "Ignored updates for {label}. Restore anytime from Updates, Library → Ignored, or Settings."
-                ),
-                cx,
+            let msg = format!(
+                "Ignored updates for {label}. Restore anytime from Updates, Library → Ignored, or Settings."
             );
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(None, msg, Some(ToastLevel::Info), cx);
             self.log_audit(
                 AuditCategory::Packages,
                 AuditLevel::Warning,
@@ -462,7 +474,9 @@ impl AltairApp {
                 .unwrap_or_else(|| pkg_id.to_string());
             self.state.sync_installed_flags();
             self.state.save_settings();
-            self.set_status_banner(format!("Restored updates for {label}."), cx);
+            let msg = format!("Restored updates for {label}.");
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(None, msg, Some(ToastLevel::Success), cx);
             self.log_audit(
                 AuditCategory::Packages,
                 AuditLevel::Info,
@@ -497,10 +511,9 @@ impl AltairApp {
         self.state.settings.skipped_versions.clear();
         self.state.sync_installed_flags();
         self.state.save_settings();
-        self.set_status_banner(
-            format!("Restored updates for {count} ignored/skipped item(s)."),
-            cx,
-        );
+        let msg = format!("Restored updates for {count} ignored/skipped item(s).");
+        self.set_status_banner(msg.clone(), cx);
+        self.push_toast(None, msg, Some(ToastLevel::Success), cx);
         self.log_audit(
             AuditCategory::Packages,
             AuditLevel::Info,
@@ -797,6 +810,81 @@ impl AltairApp {
                 self.push_toast(
                     None,
                     format!("Failed to clear GitHub token: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub fn save_backup_gist_pat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let token = self.backup_gist_pat_input.read(cx).value().to_string();
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            self.push_toast(
+                None,
+                "Paste a GitHub Personal Access Token with Gist permission before saving.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
+            return;
+        }
+        match altair_pm::save_backup_gist_token(trimmed) {
+            Ok(()) => {
+                self.state.backup_gist_token_configured = true;
+                self.backup_gist_pat_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.log_audit(
+                    AuditCategory::System,
+                    AuditLevel::Success,
+                    "Backup Gist Token Saved",
+                    None,
+                    "Saved dedicated Backup Gist PAT in Windows Credential Manager",
+                );
+                self.push_toast(
+                    Some("Backup Gist Token Saved"),
+                    "Dedicated Backup Gist PAT saved securely in Windows Credential Manager.",
+                    Some(ToastLevel::Success),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_toast(
+                    None,
+                    format!("Failed to save Backup Gist token: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub fn clear_backup_gist_pat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match altair_pm::clear_backup_gist_token() {
+            Ok(()) => {
+                self.state.backup_gist_token_configured = false;
+                self.backup_gist_pat_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.log_audit(
+                    AuditCategory::System,
+                    AuditLevel::Info,
+                    "Backup Gist Token Removed",
+                    None,
+                    "Removed dedicated Backup Gist PAT from Windows Credential Manager",
+                );
+                self.push_toast(
+                    None,
+                    "Backup Gist token removed from Windows Credential Manager.",
+                    Some(ToastLevel::Info),
+                    cx,
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_toast(
+                    None,
+                    format!("Failed to clear Backup Gist token: {err}"),
                     Some(ToastLevel::Error),
                     cx,
                 );

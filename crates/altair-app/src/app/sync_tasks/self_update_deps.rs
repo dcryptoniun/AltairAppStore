@@ -24,7 +24,7 @@ impl AltairApp {
                 let _ = this.update(cx, |app, cx| {
                     let was_online = app.state.is_effective_online();
                     app.state.guard_status = guards;
-                    app.state.running_processes = procs;
+                    app.state.set_running_processes(procs);
                     let now_online = app.state.is_effective_online();
                     if !was_online && now_online {
                         app.state.offline_override = false;
@@ -33,6 +33,17 @@ impl AltairApp {
                             cx,
                         );
                         app.refresh_installed_inventory(false, cx);
+                    } else {
+                        let msg = if app.state.guard_status.is_clear() {
+                            "Smart Guards re-checked: all clear.".to_string()
+                        } else {
+                            format!(
+                                "Smart Guards paused: {}.",
+                                app.state.guard_status.summary_reasons()
+                            )
+                        };
+                        app.set_status_banner(msg.clone(), cx);
+                        app.push_toast(None, msg, Some(ToastLevel::Info), cx);
                     }
                     cx.notify();
                 });
@@ -214,7 +225,7 @@ impl AltairApp {
             while let Some(procs) = rx.recv().await {
                 let _ = this.update(cx, |app, cx| {
                     let was_online = app.state.is_effective_online();
-                    app.state.running_processes = procs;
+                    app.state.set_running_processes(procs);
                     app.state.refresh_guard_status();
                     let now_online = app.state.is_effective_online();
                     if !was_online && now_online {
@@ -608,9 +619,11 @@ impl AltairApp {
                             &format!("Altair {tag} is verified and ready to install & restart."),
                             cx,
                         );
+                        app.maybe_finish_deferred_self_update(cx);
                         cx.notify();
                     }
                     Ok(Err(err)) => {
+                        app.state.pending_self_update_after_queue = false;
                         app.state.self_update = SelfUpdateStatus::Failed(err.clone());
                         app.set_status_banner(format!("Self-update download failed: {err}"), cx);
                         app.log_audit(
@@ -629,7 +642,71 @@ impl AltairApp {
     }
 
     /// Launches the downloaded self-update helper (or Scoop detached updater) and quits Altair.
-    pub fn apply_self_update_and_restart(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn cancel_deferred_self_update(&mut self, cx: &mut Context<Self>) {
+        if self.state.pending_self_update_after_queue {
+            self.state.pending_self_update_after_queue = false;
+            self.set_status_banner("Cancelled automatic Altair restart after queue.", cx);
+            self.push_toast(
+                Some("Auto-Restart Cancelled"),
+                "Altair will remain open after the Activity Queue finishes. Install the update manually when ready.",
+                Some(ToastLevel::Info),
+                cx,
+            );
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn maybe_finish_deferred_self_update(&mut self, cx: &mut Context<Self>) {
+        if !self.state.pending_self_update_after_queue || self.state.has_active_queue_tasks() {
+            return;
+        }
+        let failed_count = self
+            .state
+            .queue
+            .iter()
+            .filter(|t| t.status == QueueTaskStatus::Failed)
+            .count();
+        if failed_count > 0 {
+            self.state.pending_self_update_after_queue = false;
+            let msg = format!(
+                "Activity Queue finished with {failed_count} failed task(s). Auto-restart paused so you can review or retry failures before updating Altair."
+            );
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(
+                Some("Self-Update Auto-Restart Paused"),
+                msg,
+                Some(ToastLevel::Warning),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+
+        let channel = altair_pm::current_altair_install_channel(self.state.paths.is_portable);
+        let ready = if channel == altair_pm::AltairInstallChannel::Scoop {
+            matches!(
+                self.state.self_update,
+                SelfUpdateStatus::Available(_) | SelfUpdateStatus::ReadyToInstall { .. }
+            )
+        } else {
+            matches!(
+                self.state.self_update,
+                SelfUpdateStatus::ReadyToInstall { .. }
+            )
+        };
+        if ready {
+            self.state.pending_self_update_after_queue = false;
+            self.launch_self_update_now(cx);
+        } else if !matches!(
+            self.state.self_update,
+            SelfUpdateStatus::Checking | SelfUpdateStatus::Downloading { .. }
+        ) {
+            self.state.pending_self_update_after_queue = false;
+            cx.notify();
+        }
+    }
+
+    fn launch_self_update_now(&mut self, cx: &mut Context<Self>) {
         if altair_pm::current_altair_install_channel(self.state.paths.is_portable)
             == altair_pm::AltairInstallChannel::Scoop
         {
@@ -674,6 +751,28 @@ impl AltairApp {
         }
     }
 
+    pub fn apply_self_update_and_restart(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.has_active_queue_tasks() {
+            let active = self.state.active_queue_count();
+            self.state.pending_self_update_after_queue = true;
+            let msg = format!(
+                "{active} task(s) are active in Activity Queue. Altair will install its update and restart automatically when the queue finishes."
+            );
+            self.set_status_banner(msg.clone(), cx);
+            self.push_toast(
+                Some("Altair Restart Queued"),
+                msg,
+                Some(ToastLevel::Info),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+
+        self.state.pending_self_update_after_queue = false;
+        self.launch_self_update_now(cx);
+    }
+
     /// Safely handles a user-initiated queue/Updates action targeting Altair App Store itself.
     /// Never runs in-process `winget upgrade` / `scoop update` on the active Altair binary.
     pub fn trigger_altair_self_update_from_queue(
@@ -681,83 +780,63 @@ impl AltairApp {
         allow_immediate_restart: bool,
         cx: &mut Context<Self>,
     ) {
+        let can_restart_now = allow_immediate_restart && !self.state.has_active_queue_tasks();
         let channel = altair_pm::current_altair_install_channel(self.state.paths.is_portable);
         if channel == altair_pm::AltairInstallChannel::Scoop {
-            if !allow_immediate_restart {
+            if !can_restart_now {
+                self.state.pending_self_update_after_queue = true;
                 self.push_toast(
                     Some("Altair Self-Update Deferred"),
-                    "Other queued updates were started first. Click Update on Altair once the queue finishes to run `scoop update altair` safely.",
+                    "Other queued tasks are running first. Altair will run `scoop update altair` and restart automatically when the queue finishes.",
                     Some(ToastLevel::Info),
                     cx,
                 );
+                cx.notify();
                 return;
             }
-            match altair_pm::launch_scoop_altair_update_and_relaunch(
-                self.state.settings.prefer_pwsh7,
-            ) {
-                Ok(()) => {
-                    self.quitting = true;
-                    cx.quit();
-                }
-                Err(err) => {
-                    self.push_toast(
-                        Some("Scoop Self-Update Error"),
-                        format!("Could not hand off to `scoop update altair`: {err}"),
-                        Some(ToastLevel::Error),
-                        cx,
-                    );
-                }
-            }
+            self.state.pending_self_update_after_queue = false;
+            self.launch_self_update_now(cx);
             return;
         }
 
         match self.state.self_update.clone() {
-            SelfUpdateStatus::ReadyToInstall {
-                downloaded_path, ..
-            } => {
-                if !allow_immediate_restart {
+            SelfUpdateStatus::ReadyToInstall { .. } => {
+                if !can_restart_now {
+                    self.state.pending_self_update_after_queue = true;
                     self.push_toast(
-                        Some("Altair Update Ready"),
-                        "Verified Altair update is ready — other queued updates are running first. Use Install & Restart when ready.",
+                        Some("Altair Restart Queued"),
+                        "Verified Altair update is ready — Altair will install it & restart automatically once the Activity Queue finishes.",
                         Some(ToastLevel::Info),
                         cx,
                     );
+                    cx.notify();
                     return;
                 }
-                match altair_pm::install_downloaded_update_and_relaunch(
-                    &downloaded_path,
-                    self.state.paths.is_portable,
-                ) {
-                    Ok(()) => {
-                        self.quitting = true;
-                        cx.quit();
-                    }
-                    Err(err) => {
-                        let msg = format!("Could not launch updater: {err}");
-                        self.state.self_update = SelfUpdateStatus::Failed(msg.clone());
-                        self.push_toast(
-                            Some("Self-Update Error"),
-                            msg,
-                            Some(ToastLevel::Error),
-                            cx,
-                        );
-                        cx.notify();
-                    }
-                }
+                self.state.pending_self_update_after_queue = false;
+                self.launch_self_update_now(cx);
             }
             SelfUpdateStatus::Available(rel) => {
+                self.state.pending_self_update_after_queue = !can_restart_now;
                 self.start_self_update_download(rel, cx);
-                self.push_toast(
-                    Some("Self-Update Started"),
-                    "Downloading & SHA-256 verifying Altair's self-update package.",
-                    Some(ToastLevel::Info),
-                    cx,
-                );
+                let msg = if can_restart_now {
+                    "Downloading & SHA-256 verifying Altair's self-update package."
+                } else {
+                    "Downloading & verifying Altair's update now — restart will happen automatically after the Activity Queue finishes."
+                };
+                self.push_toast(Some("Self-Update Started"), msg, Some(ToastLevel::Info), cx);
             }
             SelfUpdateStatus::Downloading { .. } => {
+                if !can_restart_now {
+                    self.state.pending_self_update_after_queue = true;
+                    cx.notify();
+                }
                 self.push_toast(
                     Some("Self-Update In Progress"),
-                    "Altair's verified update package is already downloading.",
+                    if self.state.pending_self_update_after_queue {
+                        "Altair's verified update is downloading and will restart automatically after the queue finishes."
+                    } else {
+                        "Altair's verified update package is already downloading."
+                    },
                     Some(ToastLevel::Info),
                     cx,
                 );

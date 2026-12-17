@@ -26,7 +26,7 @@ pub struct CatalogDb {
 impl CatalogDb {
     /// Applies SQLite performance pragmas shared across disk-backed connections.
     fn configure_pragmas(conn: &Connection) -> Result<()> {
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
