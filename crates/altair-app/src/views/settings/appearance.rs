@@ -8,7 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::{field_label, settings_section, toggle_row};
@@ -370,14 +370,36 @@ pub(super) fn render_appearance_tab(
             ))
             .child(
                 h_flex()
+                    .id("row-set-win-accent")
                     .justify_between()
                     .items_center()
-                    .py_1()
+                    .gap_4()
+                    .px_2p5()
+                    .py_2()
+                    .rounded(px(8.0))
+                    .hover(|s| s.bg(cx.theme().secondary.opacity(0.45)))
+                    .tooltip(|window, cx| {
+                        Tooltip::new("Read your Windows DWM accent color and apply it across buttons and highlights")
+                            .build(window, cx)
+                    })
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().foreground)
-                            .child(state.t("settings-sync-win-accent")),
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(state.t("settings-sync-win-accent")),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Match primary accent highlights with your Windows personalization color"),
+                            ),
                     )
                     .child(
                         Switch::new("set-win-accent")
