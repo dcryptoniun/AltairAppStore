@@ -48,7 +48,7 @@ pub(super) fn render_updates_guards_tab(
                 "upd-auto-on-detect",
                 &state.t("settings-auto-update-detect"),
                 s.is_auto_update_enabled(),
-                Some("On by default. Queues non-running updates automatically as soon as detected (respects Smart Guards, pinned/ignored apps, and Skip self-updating)."),
+                Some("Off by default (Notify Me). When enabled, queues non-running updates automatically as soon as detected (respects Smart Guards, pinned/ignored apps, and Skip self-updating)."),
                 cx,
                 {
                     let v = view.clone();

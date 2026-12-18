@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Safe Fresh-Install Auto-Update Defaults (`crates/altair-core/src/settings.rs`, `crates/altair-app/src/views/settings/updates_packages/mod.rs`):**
+  - Changed the default fresh-install update policy from `SilentAuto` (`auto_update_on_detection = true`) to `Notify` (**Notify Me**) with **Automatically update apps as soon as updates are detected** turned **OFF** (`auto_update_on_detection = false`) so new installations alert users to available updates first instead of silently mutating packages on launch (fixes #56).
+  - Preserved existing persisted `update_mode` and `auto_update_on_detection` choices in existing `settings.toml` files without overwriting prior user preferences.
+
 ## [0.6.1] - 2026-12-17
 
 ### Added

@@ -178,8 +178,9 @@ mod tests {
         assert!(defaults.show_installed_on_discover);
         assert!(defaults.show_installed_on_browse);
         assert!(defaults.auto_ignore_self_updaters);
-        assert!(defaults.auto_update_on_detection);
-        assert!(defaults.is_auto_update_enabled());
+        assert_eq!(defaults.update_mode, UpdateMode::Notify);
+        assert!(!defaults.auto_update_on_detection);
+        assert!(!defaults.is_auto_update_enabled());
     }
 
     #[test]

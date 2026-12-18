@@ -171,8 +171,8 @@ impl BackupFormat {
 #[serde(rename_all = "kebab-case")]
 pub enum UpdateMode {
     Manual,
-    Notify,
     #[default]
+    Notify,
     SilentAuto,
 }
 
@@ -610,7 +610,7 @@ pub struct AltairSettings {
 
     // Auto-Updates & Smart Guards
     pub update_mode: UpdateMode,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub auto_update_on_detection: bool,
     pub update_schedule: UpdateSchedule,
     #[serde(default)]
@@ -784,8 +784,8 @@ impl Default for AltairSettings {
             raw_search_all_sources: false,
             tool_custom_paths: ToolCustomPaths::default(),
 
-            update_mode: UpdateMode::SilentAuto,
-            auto_update_on_detection: true,
+            update_mode: UpdateMode::Notify,
+            auto_update_on_detection: false,
             update_schedule: UpdateSchedule::Every6Hours,
             background_scheduler_enabled: false,
             pause_on_gaming_fullscreen: true,
@@ -1344,6 +1344,66 @@ mod tests {
         let loaded_custom = AltairSettings::load(&cfg_custom).unwrap();
         assert!(loaded_custom.desktop_notifications);
         assert!(!loaded_custom.in_app_notifications);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fresh_install_defaults_to_notify_without_auto_update_and_preserves_existing_choices() {
+        let dir = std::env::temp_dir().join(format!(
+            "altair-settings-update-defaults-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Fresh install: no settings.toml on disk -> Notify Me + auto_update_on_detection = false.
+        let fresh_path = dir.join("fresh.toml");
+        let fresh = AltairSettings::load_with_recovery(&fresh_path).settings;
+        assert_eq!(fresh.update_mode, UpdateMode::Notify);
+        assert!(!fresh.auto_update_on_detection);
+        assert!(!fresh.is_auto_update_enabled());
+        assert!(fresh_path.is_file());
+
+        // Existing user who already had SilentAuto + auto_update_on_detection = true keeps it.
+        let silent_path = dir.join("existing_silent.toml");
+        let existing_silent = AltairSettings {
+            update_mode: UpdateMode::SilentAuto,
+            auto_update_on_detection: true,
+            ..AltairSettings::default()
+        };
+        existing_silent.save(&silent_path).unwrap();
+        let loaded_silent = AltairSettings::load_with_recovery(&silent_path).settings;
+        assert_eq!(loaded_silent.update_mode, UpdateMode::SilentAuto);
+        assert!(loaded_silent.auto_update_on_detection);
+        assert!(loaded_silent.is_auto_update_enabled());
+
+        // Existing user who chose Manual keeps Manual.
+        let manual_path = dir.join("existing_manual.toml");
+        let existing_manual = AltairSettings {
+            update_mode: UpdateMode::Manual,
+            auto_update_on_detection: false,
+            ..AltairSettings::default()
+        };
+        existing_manual.save(&manual_path).unwrap();
+        let loaded_manual = AltairSettings::load(&manual_path).unwrap();
+        assert_eq!(loaded_manual.update_mode, UpdateMode::Manual);
+        assert!(!loaded_manual.auto_update_on_detection);
+        assert!(!loaded_manual.is_auto_update_enabled());
+
+        // Legacy settings.toml without auto_update_on_detection still honors persisted update_mode.
+        let legacy_silent_path = dir.join("legacy_silent.toml");
+        fs::write(&legacy_silent_path, "update_mode = \"silent-auto\"\n").unwrap();
+        let loaded_legacy_silent = AltairSettings::load(&legacy_silent_path).unwrap();
+        assert_eq!(loaded_legacy_silent.update_mode, UpdateMode::SilentAuto);
+        assert!(loaded_legacy_silent.is_auto_update_enabled());
+
+        let legacy_notify_path = dir.join("legacy_notify.toml");
+        fs::write(&legacy_notify_path, "update_mode = \"notify\"\n").unwrap();
+        let loaded_legacy_notify = AltairSettings::load(&legacy_notify_path).unwrap();
+        assert_eq!(loaded_legacy_notify.update_mode, UpdateMode::Notify);
+        assert!(!loaded_legacy_notify.auto_update_on_detection);
+        assert!(!loaded_legacy_notify.is_auto_update_enabled());
 
         let _ = fs::remove_dir_all(&dir);
     }
