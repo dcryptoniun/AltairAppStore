@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: Mayank.Altair
-PackageVersion: 0.6.1
+PackageVersion: 0.6.2
 InstallerLocale: en-US
 Installers:
   - Architecture: x64
     Scope: user
     InstallerType: inno
-    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.6.1/altair-v0.6.1-windows-x64-setup.exe
-    InstallerSha256: 26623EE631EA1A03925312167AB2C0B8030B4C89E31D021BDB34D885B54D04B6
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.6.2/altair-v0.6.2-windows-x64-setup.exe
+    InstallerSha256: 577686C0BCAC6009004483CFC6DA021E71985FE4B0AC083ED049E6906E080945
     InstallerSwitches:
       Custom: /CURRENTUSER
     AppsAndFeaturesEntries:
@@ -17,8 +17,8 @@ Installers:
   - Architecture: x64
     Scope: machine
     InstallerType: inno
-    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.6.1/altair-v0.6.1-windows-x64-setup.exe
-    InstallerSha256: 26623EE631EA1A03925312167AB2C0B8030B4C89E31D021BDB34D885B54D04B6
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.6.2/altair-v0.6.2-windows-x64-setup.exe
+    InstallerSha256: 577686C0BCAC6009004483CFC6DA021E71985FE4B0AC083ED049E6906E080945
     InstallerSwitches:
       Custom: /ALLUSERS
     AppsAndFeaturesEntries:
@@ -31,7 +31,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: altair.exe
         PortableCommandAlias: altair
-    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.6.1/altair-v0.6.1-windows-x64-portable.zip
-    InstallerSha256: CA348922F17D56C661D980A26BDC5639CB243DA8B81DB959CD2247C4DB35CBF0
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.6.2/altair-v0.6.2-windows-x64-portable.zip
+    InstallerSha256: 9A3273ECD5D289EEADAD9EAB8522DC33EF4F92AE091063B998AAE2327F9CD41B
 ManifestType: installer
 ManifestVersion: 1.6.0
