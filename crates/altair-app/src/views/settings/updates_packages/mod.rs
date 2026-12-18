@@ -418,6 +418,28 @@ pub(super) fn render_updates_guards_tab(
                     }
                 },
             ))
+            .child(toggle_row(
+                "gd-edge",
+                &state.t("settings-check-edge-updates"),
+                s.check_edge_updates,
+                Some("Off by default: inbox Microsoft Edge updates itself via EdgeUpdate, whereas WinGet distributes MicrosoftEdgeEnterpriseX64.msi (install technology mismatch)."),
+                cx,
+                {
+                    let v = view.clone();
+                    move |c, cx| {
+                        v.update(cx, |app, cx| {
+                            app.state.settings.check_edge_updates = c;
+                            app.state.save_settings();
+                            app.audit_setting_change(
+                                "Check Microsoft Edge Updates",
+                                if c { "Enabled" } else { "Disabled" },
+                            );
+                            app.refresh_installed_inventory(true, cx);
+                            cx.notify();
+                        })
+                    }
+                },
+            ))
             .child(
                 div()
                     .mt_1()

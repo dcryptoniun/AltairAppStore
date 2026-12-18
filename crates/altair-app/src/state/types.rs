@@ -57,12 +57,11 @@ pub enum SettingsTab {
     PackagesHooks,
     LogsQueue,
     Backup,
-    IgnoreList,
     Shortcuts,
 }
 
 impl SettingsTab {
-    pub const fn all() -> [Self; 8] {
+    pub const fn all() -> [Self; 7] {
         [
             Self::General,
             Self::Appearance,
@@ -70,7 +69,6 @@ impl SettingsTab {
             Self::PackagesHooks,
             Self::LogsQueue,
             Self::Backup,
-            Self::IgnoreList,
             Self::Shortcuts,
         ]
     }
@@ -91,12 +89,18 @@ impl SettingsTab {
             Self::Backup => {
                 "Scheduled backups, UniGetUI .ubundle export/restore, retention limits, and Gist sync"
             }
-            Self::IgnoreList => {
-                "Ignored apps, skipped versions, and self-updating package exclusions"
-            }
             Self::Shortcuts => "Custom keybindings and quick navigation reference",
         }
     }
+}
+
+/// Sub-filter for the canonical Ignore List view inside Library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IgnoreListFilter {
+    #[default]
+    All,
+    IgnoredApps,
+    SkippedVersions,
 }
 
 /// Filter tabs on the persistent Audit Logs screen.
@@ -434,6 +438,9 @@ pub struct AltairState {
     pub library_filter: LibraryFilter,
     pub library_scope_filter: SourceScopeFilter,
     pub library_show_all: bool,
+    pub ignore_list_filter: IgnoreListFilter,
+    pub updates_health_expanded: bool,
+    pub expanded_queue_errors: HashSet<u64>,
     pub duplicate_groups: Vec<altair_pm::DuplicateAppGroup>,
     pub duplicate_preserve_appdata: bool,
     pub dismissed_duplicate_groups: HashSet<String>,
@@ -469,7 +476,6 @@ pub struct AltairState {
     pub last_refresh_at: Option<String>,
     pub capturing_shortcut: Option<ShortcutAction>,
     pub settings_tab: SettingsTab,
-    pub show_ignored_updates: bool,
     pub settings_recovery_warning: Option<String>,
     pub status_banner: Option<StatusBannerState>,
     pub next_banner_id: u64,

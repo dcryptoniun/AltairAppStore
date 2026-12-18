@@ -184,6 +184,9 @@ impl AltairState {
             library_filter: LibraryFilter::All,
             library_scope_filter: SourceScopeFilter::All,
             library_show_all: false,
+            ignore_list_filter: IgnoreListFilter::All,
+            updates_health_expanded: false,
+            expanded_queue_errors: HashSet::new(),
             duplicate_groups: Vec::new(),
             duplicate_preserve_appdata: true,
             dismissed_duplicate_groups: HashSet::new(),
@@ -219,7 +222,6 @@ impl AltairState {
             last_refresh_at: None,
             capturing_shortcut: None,
             settings_tab: SettingsTab::General,
-            show_ignored_updates: false,
             settings_recovery_warning,
             status_banner: None,
             next_banner_id: 1,
@@ -946,6 +948,20 @@ impl AltairState {
         if !app.has_pending_update() {
             return false;
         }
+        if self.active_task_for_installed(app).is_some() {
+            return false;
+        }
+        if app.is_altair_app()
+            && (matches!(self.self_update, SelfUpdateStatus::Downloading { .. })
+                || self.pending_self_update_after_queue)
+        {
+            return false;
+        }
+        if !self.settings.check_edge_updates
+            && altair_pm::is_os_managed_edge_id(app.effective_package_id())
+        {
+            return false;
+        }
         if self.settings.auto_ignore_self_updaters && app.is_self_updating {
             return false;
         }
@@ -1029,6 +1045,17 @@ impl AltairState {
         }
         let id = self.next_task_id;
         self.next_task_id += 1;
+        self.selected_update_ids
+            .retain(|sel| !sel.eq_ignore_ascii_case(&package_id));
+        if let Some(inst) = self
+            .find_installed_by_source_and_id(source, &package_id)
+            .or_else(|| self.find_installed_by_package_id(&package_id))
+        {
+            let eff = inst.effective_package_id().to_string();
+            let raw = inst.id.clone();
+            self.selected_update_ids
+                .retain(|sel| !sel.eq_ignore_ascii_case(&eff) && !sel.eq_ignore_ascii_case(&raw));
+        }
         self.queue.insert(
             0,
             QueueTask {

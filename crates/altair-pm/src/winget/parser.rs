@@ -682,14 +682,15 @@ pub fn is_clean_upgrade_error(err: Option<&str>, package_id: &str) -> bool {
     let Some(raw) = err else {
         return false;
     };
+    if crate::is_os_managed_edge_id(package_id)
+        || package_id.eq_ignore_ascii_case("chocolatey.chocolatey")
+    {
+        // Never offer one-click uninstall + Enterprise MSI reinstall on OS-managed Edge or Chocolatey's core package.
+        return false;
+    }
     let lower = raw.to_ascii_lowercase();
     if lower.contains("install technology is different") {
         return true;
-    }
-    if package_id.eq_ignore_ascii_case("chocolatey.chocolatey") {
-        // Never silently uninstall Chocolatey.Chocolatey MSI cleanly; users should upgrade via
-        // `choco upgrade chocolatey` and Pin/Ignore the WinGet entry.
-        return false;
     }
     lower.contains("0x8a150114")
         || lower.contains("-1978334956")

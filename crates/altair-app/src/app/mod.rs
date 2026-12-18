@@ -709,6 +709,24 @@ impl Render for AltairApp {
                         "l" => this.navigate(Screen::Logs, cx),
                         _ => {}
                     }
+                } else if key.eq_ignore_ascii_case("escape") && this.state.pending_update_plan.is_some()
+                {
+                    this.state.pending_update_plan = None;
+                    cx.notify();
+                } else if key.eq_ignore_ascii_case("escape")
+                    && this.state.running_conflict_prompt.is_some()
+                {
+                    this.resolve_running_app_prompt(false, false, cx);
+                } else if key.eq_ignore_ascii_case("escape")
+                    && this.state.confirm_delete_startup.is_some()
+                {
+                    this.state.confirm_delete_startup = None;
+                    cx.notify();
+                } else if key.eq_ignore_ascii_case("escape")
+                    && this.state.confirm_delete_startup_batch.is_some()
+                {
+                    this.state.confirm_delete_startup_batch = None;
+                    cx.notify();
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {
                     this.state.command_palette_open = false;
                     cx.notify();
@@ -811,6 +829,7 @@ impl Render for AltairApp {
                                         let v_dismiss = view.clone();
                                         let v_hover = view.clone();
                                         let v_admin = view.clone();
+                                        let v_queue = view.clone();
                                         let failed_n = self.state.failed_tasks().len();
                                         let msg = banner_state.message.clone();
                                         let show_admin_retry = failed_n > 0
@@ -818,6 +837,9 @@ impl Render for AltairApp {
                                             && (msg.contains("failed")
                                                 || msg.contains("1603")
                                                 || msg.contains("Admin"));
+                                        let show_open_queue = self.state.screen != Screen::Queue
+                                            && self.state.has_active_queue_tasks()
+                                            && (msg.contains("Queue") || msg.contains("queue"));
                                         let remaining_frac = banner_state
                                             .remaining_fraction(std::time::Instant::now());
                                         this.child(
@@ -862,6 +884,21 @@ impl Render for AltairApp {
                                                             h_flex()
                                                                 .gap_2()
                                                                 .items_center()
+                                                                .when(show_open_queue, |b| {
+                                                                    b.child(
+                                                                        Button::new("banner-open-queue")
+                                                                            .outline()
+                                                                            .xsmall()
+                                                                            .icon(IconName::Inbox)
+                                                                            .label("View Queue")
+                                                                            .tooltip("Open Activity Queue to inspect live download and install progress")
+                                                                            .on_click(move |_, _, cx| {
+                                                                                v_queue.update(cx, |app, cx| {
+                                                                                    app.navigate(Screen::Queue, cx);
+                                                                                });
+                                                                            }),
+                                                                    )
+                                                                })
                                                                 .when(show_admin_retry, |b| {
                                                                     b.child(
                                                                         Button::new(
@@ -986,6 +1023,7 @@ impl Render for AltairApp {
                                                 views::updates::render_updates(
                                                     &self.state,
                                                     view.clone(),
+                                                    window,
                                                     cx,
                                                 )
                                                 .into_any_element(),

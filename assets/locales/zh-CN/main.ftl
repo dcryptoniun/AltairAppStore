@@ -161,6 +161,7 @@ settings-storefront-section = 目录与商店展示
 settings-show-installed-discover = 在“发现”页面显示已安装的应用
 settings-show-installed-browse = 在“浏览全部”列表显示已安装的应用
 settings-skip-self-updaters = 更新检测时跳过自带更新器的应用（Discord、VS Code、Chrome 等）
+settings-check-edge-updates = 通过 WinGet 检查 Microsoft Edge 更新（系统预装版不建议开启）
 settings-appearance-section = 外观、配色与动画
 settings-themes-label = 内置与自定义 .toml 主题
 settings-import-theme = 导入 .toml 主题

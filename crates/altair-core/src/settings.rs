@@ -622,6 +622,10 @@ pub struct AltairSettings {
     pub quiet_hours_start: String,
     pub quiet_hours_end: String,
     pub auto_ignore_self_updaters: bool,
+    #[serde(default)]
+    pub check_edge_updates: bool,
+    #[serde(default)]
+    pub update_policy_notice_dismissed: bool,
 
     // Install & Uninstall Defaults
     pub install_scope: InstallScope,
@@ -795,6 +799,8 @@ impl Default for AltairSettings {
             quiet_hours_start: "23:00".to_string(),
             quiet_hours_end: "08:00".to_string(),
             auto_ignore_self_updaters: true,
+            check_edge_updates: false,
+            update_policy_notice_dismissed: false,
 
             install_scope: InstallScope::User,
             target_arch: TargetArch::Auto,
@@ -1404,6 +1410,16 @@ mod tests {
         assert_eq!(loaded_legacy_notify.update_mode, UpdateMode::Notify);
         assert!(!loaded_legacy_notify.auto_update_on_detection);
         assert!(!loaded_legacy_notify.is_auto_update_enabled());
+        assert!(!loaded_legacy_notify.update_policy_notice_dismissed);
+
+        let notice_path = dir.join("notice_dismissed.toml");
+        let dismissed = AltairSettings {
+            update_policy_notice_dismissed: true,
+            ..AltairSettings::default()
+        };
+        dismissed.save(&notice_path).unwrap();
+        let loaded_dismissed = AltairSettings::load(&notice_path).unwrap();
+        assert!(loaded_dismissed.update_policy_notice_dismissed);
 
         let _ = fs::remove_dir_all(&dir);
     }

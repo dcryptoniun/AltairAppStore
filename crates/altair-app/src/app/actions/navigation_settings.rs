@@ -364,6 +364,20 @@ impl AltairApp {
         cx.notify();
     }
 
+    /// Jumps straight to the canonical Ignore List inside Library.
+    pub fn open_ignore_list_in_library(&mut self, cx: &mut Context<Self>) {
+        self.state.library_filter = crate::state::LibraryFilter::Ignored;
+        self.state.ignore_list_filter = crate::state::IgnoreListFilter::All;
+        self.navigate(Screen::Library, cx);
+    }
+
+    /// Dismisses the first-run Notify Me / auto-update policy clarity notice permanently.
+    pub fn dismiss_update_policy_notice(&mut self, cx: &mut Context<Self>) {
+        self.state.settings.update_policy_notice_dismissed = true;
+        self.state.save_settings();
+        cx.notify();
+    }
+
     pub fn skip_version(&mut self, pkg_id: &str, version: &str, cx: &mut Context<Self>) {
         if !self
             .state
@@ -382,9 +396,8 @@ impl AltairApp {
                 .skipped_versions
                 .push((pkg_id.to_string(), version.to_string()));
             self.state.save_settings();
-            let msg = format!(
-                "Skipped {label} v{version}. Restore anytime from Ignored / Skipped in Updates or Settings."
-            );
+            let msg =
+                format!("Skipped {label} v{version}. Restore anytime from Library → Ignore List.");
             self.set_status_banner(msg.clone(), cx);
             self.push_toast(None, msg, Some(ToastLevel::Info), cx);
             self.log_audit(
@@ -444,9 +457,8 @@ impl AltairApp {
                 .push(pkg_id.to_string());
             self.state.sync_installed_flags();
             self.state.save_settings();
-            let msg = format!(
-                "Ignored updates for {label}. Restore anytime from Updates, Library → Ignored, or Settings."
-            );
+            let msg =
+                format!("Ignored updates for {label}. Restore anytime from Library → Ignore List.");
             self.set_status_banner(msg.clone(), cx);
             self.push_toast(None, msg, Some(ToastLevel::Info), cx);
             self.log_audit(

@@ -3,6 +3,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::animation::{EffectTransition, ease_out_cubic};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
@@ -481,6 +482,81 @@ pub fn installed_app_icon_with_cache(
 #[allow(dead_code)]
 pub fn app_squircle_icon(app: &CatalogApp, size_px: f32) -> Div {
     render_squircle_icon(app.monogram(), app.accent_bucket(), None, size_px)
+}
+
+/// Renders a standardized `…` overflow menu button anchored at `TopRight` for dense list rows.
+pub fn overflow_menu_button(
+    id: impl Into<SharedString>,
+    tooltip_text: impl Into<SharedString>,
+    builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> impl IntoElement {
+    let tip = tooltip_text.into();
+    Button::new(id.into())
+        .ghost()
+        .xsmall()
+        .icon(IconName::Ellipsis)
+        .tooltip(tip)
+        .dropdown_menu_with_anchor(Anchor::TopRight, builder)
+}
+
+/// Renders a consistent, calm empty-state card with icon, title, explanation, and optional CTA.
+pub fn empty_state_card(
+    id: impl Into<SharedString>,
+    icon: IconName,
+    title: &str,
+    subtitle: &str,
+    action: Option<AnyElement>,
+    cx: &App,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .p_6()
+        .rounded(px(12.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .flex_1()
+                        .min_w(px(220.0))
+                        .child(
+                            div()
+                                .p_2()
+                                .rounded(px(10.0))
+                                .bg(cx.theme().secondary)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(Icon::new(icon).small()),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(title.to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(subtitle.to_string()),
+                                ),
+                        ),
+                )
+                .when_some(action, |this, el| this.child(el)),
+        )
 }
 
 /// Renders a compact pill badge (e.g., `FOSS`, `Portable`, `WinGet`).

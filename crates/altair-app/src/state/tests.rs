@@ -582,7 +582,7 @@ fn sync_installed_flags_refreshes_browse_and_matches_msstore_entries() {
 }
 
 #[test]
-fn settings_tab_order_places_backup_and_ignore_list_before_shortcuts() {
+fn settings_tab_order_places_backup_before_shortcuts() {
     let tabs = SettingsTab::all();
     assert_eq!(
         tabs,
@@ -593,7 +593,6 @@ fn settings_tab_order_places_backup_and_ignore_list_before_shortcuts() {
             SettingsTab::PackagesHooks,
             SettingsTab::LogsQueue,
             SettingsTab::Backup,
-            SettingsTab::IgnoreList,
             SettingsTab::Shortcuts,
         ]
     );
@@ -719,4 +718,105 @@ fn failed_provider_and_registry_diagnostics_report_scan_failed() {
         altair_pm::ProviderHealthState::ScanFailed
     );
     assert_eq!(reg.inventory_count, 42);
+}
+
+#[test]
+fn active_update_tasks_hide_items_from_updates_and_reappear_on_failure_or_cancel() {
+    let (root, mut state) = bootstrap_isolated_state("updates_hide_active");
+    state.installed = vec![InstalledApp {
+        id: "Git.Git".into(),
+        name: "Git".into(),
+        publisher: "The Git Development Community".into(),
+        installed_version: "2.46.0".into(),
+        available_version: Some("2.47.0".into()),
+        source: PackageSourceKind::Winget,
+        update_source: None,
+        winget_id: Some("Git.Git".into()),
+        catalog_slug: Some("git".into()),
+        install_location: None,
+        uninstall_command: None,
+        install_scope: Some(altair_core::InstallScope::Machine),
+        is_pinned: false,
+        is_ignored: false,
+        is_self_updating: false,
+        estimated_size_kb: None,
+        install_date: None,
+    }];
+    state.selected_update_ids.insert("Git.Git".into());
+    assert_eq!(state.actionable_updates_count(), 1);
+
+    let tid = state.push_task(
+        Some("git".into()),
+        "Git".into(),
+        "Git.Git".into(),
+        PackageSourceKind::Winget,
+        QueueTaskKind::Update,
+        Some("2.46.0".into()),
+    );
+    assert!(
+        !state.selected_update_ids.contains("Git.Git"),
+        "queueing an update must clear its stale Updates selection"
+    );
+    assert_eq!(
+        state.actionable_updates_count(),
+        0,
+        "actively queued/updating app must be hidden from Updates"
+    );
+
+    if let Some(task) = state.queue.iter_mut().find(|t| t.id == tid) {
+        task.status = altair_core::QueueTaskStatus::Failed;
+    }
+    assert_eq!(
+        state.actionable_updates_count(),
+        1,
+        "failed update should reappear in Updates for retry"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn altair_self_update_active_or_deferred_hides_from_updates() {
+    let (root, mut state) = bootstrap_isolated_state("altair_self_hide");
+    state.installed = vec![InstalledApp {
+        id: "Mayank.Altair".into(),
+        name: "Altair App Store".into(),
+        publisher: "dcryptoniun".into(),
+        installed_version: "0.6.1".into(),
+        available_version: Some("0.6.2".into()),
+        source: PackageSourceKind::GitHub,
+        update_source: Some(PackageSourceKind::GitHub),
+        winget_id: Some("Mayank.Altair".into()),
+        catalog_slug: Some("altair".into()),
+        install_location: None,
+        uninstall_command: None,
+        install_scope: Some(altair_core::InstallScope::User),
+        is_pinned: false,
+        is_ignored: false,
+        is_self_updating: false,
+        estimated_size_kb: None,
+        install_date: None,
+    }];
+    assert_eq!(state.actionable_updates_count(), 1);
+
+    state.pending_self_update_after_queue = true;
+    assert_eq!(state.actionable_updates_count(), 0);
+
+    state.pending_self_update_after_queue = false;
+    state.self_update = SelfUpdateStatus::Downloading {
+        release: altair_pm::SelfUpdateRelease {
+            version: "0.6.2".into(),
+            tag_name: "v0.6.2".into(),
+            notes: String::new(),
+            html_url: String::new(),
+            asset_name: String::new(),
+            download_url: String::new(),
+            asset_size: 0,
+            expected_sha256: None,
+        },
+        percent: 25.0,
+    };
+    assert_eq!(state.actionable_updates_count(), 0);
+
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -1,189 +1,367 @@
 <div align="center">
-  <img src="assets/icons/altair.png" alt="Altair App Store Icon" width="112" height="112" />
+  <img src="assets/icons/altair.png" alt="Altair App Store icon" width="112" height="112" />
   <h1>Altair App Store</h1>
-  <p><strong>A fast, GPU-accelerated, 100% open-source Windows App Store built in pure Rust with GPUI.</strong></p>
+  <p><strong>A native Windows app store and package manager, built with Rust and GPUI.</strong></p>
+  <p>Discover, install, update, organize, and back up Windows applications and developer tools from one focused desktop app.</p>
   <p>
-    <a href="https://github.com/dcryptoniun/AltairAppStore/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Release-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download Latest Release" /></a>
-    <a href="https://altair.gerstudio.com"><img src="https://img.shields.io/badge/Website-altair.gerstudio.com-1F2937?style=for-the-badge" alt="Official Website" /></a>
+    <a href="https://github.com/dcryptoniun/AltairAppStore/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20Release-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download the latest release" /></a>
+    <a href="https://altair.gerstudio.com"><img src="https://img.shields.io/badge/Website-altair.gerstudio.com-1F2937?style=for-the-badge" alt="Altair website" /></a>
   </p>
   <p>
-    <a href="https://github.com/dcryptoniun/AltairAppStore/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dcryptoniun/AltairAppStore/ci.yml?branch=main&label=CI" alt="CI Status" /></a>
-    <a href="https://github.com/dcryptoniun/AltairAppStore/releases"><img src="https://img.shields.io/github/downloads/dcryptoniun/AltairAppStore/total?label=downloads&color=6366f1" alt="Total Downloads" /></a>
-    <a href="https://github.com/dcryptoniun/AltairAppStore/stargazers"><img src="https://img.shields.io/github/stars/dcryptoniun/AltairAppStore?label=stars&color=f59e0b" alt="GitHub Stars" /></a>
-    <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4" alt="Windows 10 / 11" />
-    <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-orange" alt="Built with Rust + GPUI" />
-    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue" alt="MIT / Apache-2.0 License" /></a>
+    <a href="https://github.com/dcryptoniun/AltairAppStore/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dcryptoniun/AltairAppStore/ci.yml?branch=main&label=CI" alt="CI status" /></a>
+    <a href="https://github.com/dcryptoniun/AltairAppStore/releases"><img src="https://img.shields.io/github/downloads/dcryptoniun/AltairAppStore/total?label=downloads&color=6366f1" alt="Total downloads" /></a>
+    <a href="https://github.com/dcryptoniun/AltairAppStore/stargazers"><img src="https://img.shields.io/github/stars/dcryptoniun/AltairAppStore?label=stars&color=f59e0b" alt="GitHub stars" /></a>
+    <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4" alt="Windows 10 and 11" />
+    <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-orange" alt="Built with Rust and GPUI" />
+    <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue" alt="MIT and Apache 2.0 license" /></a>
   </p>
 </div>
 
 ---
 
-Altair replaces slow storefronts and raw package-manager tables with a curated, native Windows software center. Built with **Rust + GPUI (`gpui-kit`)** and zero Electron or WebView2 overhead, Altair unifies curated app discovery with **WinGet (`source2.msix` + CLI)**, **Microsoft Store (`msstore`)**, **Scoop**, **Chocolatey**, **GitHub Releases**, and developer-tool providers (**npm**, **pipx**, **uv tool**, **.NET Global Tools**, **Cargo**, **PowerShell Gallery**, **Bun**, plus opt-in **pip** & **vcpkg**).
+Altair brings Windows software discovery and package management into one native desktop experience. Browse a curated catalog, search package sources, manage applications already installed on your PC, review updates, and keep reusable lists of the software you rely on.
 
-> **Early Stage Notice:** Altair App Store is in active development. If you run into a bug or have an idea, please open an [issue on GitHub](https://github.com/dcryptoniun/AltairAppStore/issues)—every report helps improve Altair.
+It is built in **Rust with GPUI and `gpui-kit`**. Altair does not use Electron or WebView2 for its desktop interface.
+
+- **One place for your software:** Work with WinGet, Microsoft Store, Scoop, Chocolatey, GitHub Releases, and supported global developer tools.
+- **Control over updates:** Review available updates before installing them, or opt into automatic updates and configure Windows-aware safeguards.
+- **Useful beyond installation:** Manage startup apps, detect duplicate installations, create package backups, and inspect activity logs.
+- **Local-first and open source:** No product-usage telemetry or paywalls. Package operations run through the relevant package managers and providers on your PC.
+
+> [!IMPORTANT]
+> **Feedback welcome:** Altair is actively developed. Package availability, installer behavior, and supported options depend on the package source and tools installed on your Windows system. Review the details and update plan shown by Altair before running package operations, and [open an issue](https://github.com/dcryptoniun/AltairAppStore/issues) if you hit a bug or have an idea.
+
+## Contents
+
+- [Download and install](#download-and-install)
+- [Screenshots](#screenshots)
+- [What Altair can do](#what-altair-can-do)
+- [Supported package sources](#supported-package-sources)
+- [Updates and safety](#updates-and-safety)
+- [Backups, packs, and restore](#backups-packs-and-restore)
+- [Privacy and security](#privacy-and-security)
+- [Command-line interface](#command-line-interface)
+- [Building from source](#building-from-source)
+- [Project structure](#project-structure)
+- [Contributing](#contributing)
+- [Support the project](#support-the-project)
+- [License](#license)
+
+## Download and install
+
+**The recommended way to get Altair is from the latest GitHub Release.** Choose the distribution that fits how you use Windows.
+
+<a href="https://github.com/dcryptoniun/AltairAppStore/releases/latest"><img src="https://img.shields.io/badge/Get%20Altair-Latest%20Windows%20Release-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Get Altair from GitHub Releases" /></a>
+
+| Download | Best for | What it does |
+| :--- | :--- | :--- |
+| **Windows Setup Installer** (`altair-vX.Y.Z-windows-x64-setup.exe`) | Most users | Installs Altair with Start Menu integration, optional startup and `PATH` CLI registration, and standard Windows uninstall support. |
+| **Portable ZIP** (`altair-vX.Y.Z-windows-x64-portable.zip`) | Portable or isolated use | Runs from an extracted folder and stores its data alongside the application in `./data` and `./cache`. |
+
+### Quick start
+
+1. Download and install the **Setup Installer** or extract the **Portable ZIP** from the [latest release](https://github.com/dcryptoniun/AltairAppStore/releases/latest), then launch Altair.
+2. Open **Discover** or **Browse** to find applications or Starter Packs.
+3. Review the selected package source and install options before queueing an installation.
+4. Open **Updates** to review available updates. Fresh installations default to **Notify Me** (not silent automatic updates), and package-source availability depends on the tools installed and enabled in **Settings → Packages & Hooks**.
+
+### Portable mode
+
+The Portable ZIP includes an `altair.portable` marker. When that marker is present, Altair stores its configuration, SQLite catalog, and cache in folders beside the executable (`./data` and `./cache`) instead of using the normal per-user `%LocalAppData%\com.dc.Altair` location.
 
 > [!NOTE]
-> **Windows SmartScreen & Antivirus False Positives:** Altair release binaries are currently **unsigned** (open-source code signing is pending). Because freshly compiled Rust + Inno Setup executables lack an Authenticode signature, **Microsoft Defender SmartScreen** ("Windows protected your PC") or a few minor AV engines can occasionally raise generic ML heuristic false positives. Every GitHub Release includes **ClamAV** & **VirusTotal v3** scan results, **GitHub SLSA Build Provenance Attestations** (`gh attestation verify`), and **`SHA256SUMS.txt`** digests so you can verify authenticity before running, or build directly from source below.
+> **Windows security notice:** Current release binaries are not Authenticode-signed. Windows SmartScreen or antivirus software may show a warning for a newly built executable. Each release provides SHA-256 checksums, scan summaries, and GitHub build-provenance attestations so you can verify the downloaded artifact before running it.
+
+### Verify your download
+
+Checksums and attestations verify artifact integrity and build provenance; they do not mean the binary is Authenticode-signed. Before running a downloaded release binary, you can:
+
+1. Read the ClamAV and VirusTotal scan information on the [latest release page](https://github.com/dcryptoniun/AltairAppStore/releases/latest).
+2. Compare the downloaded file against `SHA256SUMS.txt`:
+
+   ```powershell
+   Get-FileHash .\altair-vX.Y.Z-windows-x64-setup.exe -Algorithm SHA256
+   ```
+
+3. Verify the GitHub build attestation (requires the GitHub CLI):
+
+   ```powershell
+   gh attestation verify .\altair-vX.Y.Z-windows-x64-setup.exe --repo dcryptoniun/AltairAppStore
+   ```
 
 ## Screenshots
 
 <p align="center">
-  <img src="screenshots/home.png" alt="Altair Discover Home Storefront" width="900" />
+  <img src="screenshots/home.png" alt="Altair Discover home screen showing curated Windows apps and rails" width="900" />
 </p>
 
-| Browse & Live WinGet Search | Starter Packs |
+| Browse and search | Starter Packs |
 | :---: | :---: |
-| <img src="screenshots/browse.png" alt="Altair Browse and Search" width="440" /> | <img src="screenshots/starter-packs.png" alt="Altair Starter Packs" width="440" /> |
+| <img src="screenshots/browse.png" alt="Browse applications and search package sources with filters" width="440" /> | <img src="screenshots/starter-packs.png" alt="Curated Starter Packs and custom TOML bundles" width="440" /> |
+| *Search package sources and filter results before installing.* | *Install curated app collections or build reusable packs.* |
 
-| Installed Library | Updates & Smart Guards |
+| Installed Library | Updates |
 | :---: | :---: |
-| <img src="screenshots/library.png" alt="Altair Installed Library" width="440" /> | <img src="screenshots/updates.png" alt="Altair Updates Center" width="440" /> |
+| <img src="screenshots/library.png" alt="Installed application Library with primary actions and overflow menus" width="440" /> | <img src="screenshots/updates.png" alt="Updates center with version diffs, safety badges, and collapsible source health" width="440" /> |
+| *Review installed apps, exclusions, and duplicates in one place.* | *Review available updates and safety alerts before queueing.* |
 
-| Windows Startup Apps | Settings & Customization |
+| Startup Apps | Settings and customization |
 | :---: | :---: |
-| <img src="screenshots/startup-apps.png" alt="Altair Windows Startup Apps Manager" width="440" /> | <img src="screenshots/settings.png" alt="Altair Settings & Customization" width="440" /> |
+| <img src="screenshots/startup-apps.png" alt="Windows Startup Apps manager" width="440" /> | <img src="screenshots/settings.png" alt="Altair settings, appearance, and dependency controls" width="440" /> |
+| *Inspect, toggle, and clean up Windows startup entries.* | *Configure providers, update defaults, themes, and shortcuts.* |
 
----
+## What Altair can do
 
-## Features
+### Discover and install software
 
-### Storefront, Search & Catalog
-- **Curated + Live Community Feed (`dcryptoniun/altair-catalog`):** Bundled storefront entries plus nightly SHA-256 verified remote `catalog.sqlite.zst` sync with SQLite `PRAGMA integrity_check`, atomic rollback, stale sidecar pruning, externalized localized categories/Discover collections/Starter Packs (`categories.toml`, `discover_collections.toml`, `starter_packs.toml` with 3-tier locale fallback), separate non-editable toggleable Official Altair Catalog vs. optional Custom Catalog feed URL, dynamic Discover rail rotation on refresh cycles, and automatic backfill of hidden installed slots with unseen curated apps.
-- **Instant Hybrid Search, Dynamic Categories & Capability-Aware Provider Browse:** SQLite **FTS5** full-text + spaceless matching across dynamic catalog categories (16 built-in defaults with aliases and localized descriptions) and full `source2.msix` WinGet indexes, live **WinGet**, **Microsoft Store (`msstore`)**, **npm**, **NuGet .NET Tool**, **crates.io Cargo**, **PSGallery**, **Bun**, and **vcpkg** search, exact-ID PyPI install cards for **pipx**, **uv tool**, and **pip**, stackable **Open Source**, **Portable**, **No Admin**, **Verified**, **No Telemetry**, **Self-Updating**, **Install Status**, and **Source** filters, and inline **Reset Filters**.
-- **Rich App Detail View & Source-Aware Options:** Cached real icons, live GitHub README & `winget show` overview descriptions, README (`![...]` + `<img>`) / OpenGraph screenshot gallery with keyboard Lightbox (bounded streaming + dimension verification), installer technology (`MSI`, `MSIX`, `Inno`, `NSIS`, `Portable`) and `Admin UAC` badges, published GitHub Release & WinGet SHA-256 verification badges, WinGet version & GitHub tag pickers, live CLI / install mechanism preview, per-app **Source** selector (`WinGet`, `Scoop`, `GitHub`, `Chocolatey`), GitHub **Asset Mode** (`Auto` vs `Prefer Portable`) with exact `{version}`/`{tag}`/glob asset hint matching and live asset preview, and per-package custom overrides (`--location`, `--override`, scope, architecture, hash skip).
-- **Multi-Select Batch Actions:** Checkboxes and sticky batch toolbars across **Discover**, **Browse**, **Library**, **Updates**, and **Startup Apps** to bulk install, update, ignore, export, or save selections as custom packs.
+- Browse a curated catalog with categories, collections, and Starter Packs, plus optional community catalog sync from [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog).
+- Search the local catalog using SQLite FTS5 and search supported package sources live.
+- View app descriptions, icons, screenshots, publisher details, installer metadata, and available versions where the source provides them.
+- Compare supported installation sources and configure per-package options such as scope, architecture, install location, and installer arguments.
+- Select multiple apps and install them together or save the selection as a reusable pack.
 
-### Updates, Library & Reliability
-- **Unified Package Management, Dual-Source GitHub Fallback & Global Dev Tools:** Combines Windows Registry ARP scanning (including `QuietUninstallString` support and tracked portable installs under `%LocalAppData%\Programs\AltairPortable`) with **WinGet**, **Microsoft Store** (excluding MSIX system frameworks), **Scoop** (native manifest vs. bucket version diffing), **Chocolatey** (`choco outdated -r`), HTTPS **GitHub Releases** (native-first / GitHub-fallback update tracking with `ETag`/`If-None-Match` TTL caching and recommended read-only Credential Manager PAT raising quotas from `60` to `5,000 req/hr`), and auto-enabled **npm**, **pipx**, **uv tool**, **.NET Global Tools**, **Cargo**, **PowerShell Gallery**, and **Bun** (plus advanced opt-in **pip** & classic **vcpkg**) when installed.
-- **Library Duplicate App Detection, Sidebar Alert & Safe AppData Preservation:** Automatically detects duplicate installations across providers (`Setup + Portable`), versions (`v0.8.2` vs `v0.9.0`), install scopes (`User` vs `All Users`), and install folders while excluding intentional side-by-side runtimes (VC++, .NET SDKs, Python) and preview channels (`Insiders`, `Canary`, `Beta`). Surfaces an amber count badge on **Library** in the sidebar when duplicates exist, lets you choose which copy to keep, preserves **%APPDATA% & Settings** by default when removing duplicates (or lets you opt into cross-checked Clean Uninstall leftovers), and keeps pinned/GitHub tracking overrides intact.
-- **Smart Auto-Updates & Windows Guards:** Defaults to **Notify Me** on fresh installs so you can review, pin, or ignore pending updates first, with opt-in **Silent Auto-Update** (`Automatically update apps as soon as updates are detected`) that checks and updates apps while respecting pinned packages, ignored apps, skipped versions, self-updating apps, Windows **Smart Guards** (Fullscreen/Gaming detection, Metered Network awareness, Battery Saver, Quiet Hours), and Windows NLA **Connectivity State** (`Online`, `Constrained`, `Offline`) with automatic resume on reconnect.
-- **Update Safety, Per-Provider Health & Bulk Review Plan:** Surfaces a clickable per-provider scan health strip across WinGet, Scoop, Chocolatey, enabled dev tools, GitHub Releases, and Registry (`Ready`, `ScanFailed`, `Unavailable`, `Offline`, `Disabled`, timestamps, single-provider **Retry**, and stale-safe preservation on partial failure), previews owning vs. updating sources (`WinGet → Update via GitHub`), scopes, UAC expectations, running apps, and `! Host Changed` alerts in **Review Update Plan**, handles `0x8A150114` Clean Upgrade recovery, and offers inline release notes.
-- **In-House Admin Elevator (`altair-elevator.exe`):** Dedicated native Rust UAC elevation helper with Altair branding, command allowlists, single-UAC batching across packs/updates, and strict non-elevation preservation for user-scoped Scoop packages.
-- **Activity Queue & Sticky Terminal Drawer:** TitleBar live activity chip showing the current app, phase, and percentage; shared dynamic parallel concurrency (`1`–`5` across both standard and admin-elevated batches) with duplicate-process prevention and action confirmations; pinned bottom terminal stream (default-on via Settings, with smart auto-scroll that pauses on scroll-up and resumes at bottom, Compact/Expand height toggle, live `\r`/`\n` streaming logs, per-task filtering, `All` / `Active` / `Failed` filters), non-admin and admin Retry Failed, Task Rollback, and 1-click Markdown diagnostic export.
-- **Safety-Classified Clean Uninstall & Shortcut Guard:** Automatically scans `%APPDATA%`, `%LOCALAPPDATA%`, `%LOCALAPPDATA%Low`, and read-only `%ProgramData%` post-uninstall while cross-checking still-installed apps and running processes (`Safe to Remove`, `Caution / Shared`, `Needs Admin`, `In Use — Skipped`) with interactive checkboxes and File Explorer inspection, and suppresses newly created `.lnk`/`.url` shortcuts across Desktop and Start Menu folders.
+### Manage installed applications
 
-### Packs, Bundles & System Tools
-- **Starter Packs, PC Snapshots & Dedicated Backup Tab + Gist Sync:** One-click provisioning for curated Starter Packs, custom `.toml` pack builder, **UniGetUI (`.ubundle` / `.json`)** & **`winget import` JSON** import/restore, standalone `.toml` (with typed `[dev_tools]` & optional `[preferences]` snapshot), WinGet JSON, and hardened `.ps1` PC snapshot export, plus a dedicated **Settings → Backup** tab (`On Startup` / `Daily` / `Every 3 Days` / `Weekly`, timestamped filenames enabled by default, atomic staged writes with post-commit oldest-first copy limit pruning, **Backup Now**, isolated **Backup Gist Token** Secret Gist upload with unlisted-URL disclosure, and no-PAT **Browser Gist** clipboard/web flow) and a dedicated **Settings → Ignore List** tab.
-- **Windows Startup Apps Manager (`Ctrl+5`):** Discover, sort, pin, and inspect startup entries across **Registry** (`HKCU\...\Run`, `HKLM\...\Run`, and 32-bit `WOW6432Node\...\Run`), **Startup Folders** (User & All Users), **Task Scheduler** logon/boot tasks (including hidden tasks), and **Microsoft Store / MSIX** `StartupTask` registrations—complete with missing-target alerts, one-click **Clean Missing Targets** & multi-select batch cleanup, publisher metadata, `Show Hidden & System` toggle, single-UAC `altair-elevator.exe` routing for Machine-scope entries, Explorer target reveal, single/batch enable/disable, and guarded Recycle Bin / registration removal with confirmation modal.
-- **Persistent Activity Logs (`Ctrl+L`, inside Support), Local Diagnostics & FAQ:** Filterable, searchable, exportable `audit.jsonl` history (`15`-day default retention) and daily rolling `altair-diag-YYYY-MM-DD.log` diagnostic logs (`14`-day recommended auto-pruning, configurable in **Settings → Logs & Queue**) — strictly 100% local on-device with one-click **Copy Diagnostics** / **Open Logs Folder** for attaching to GitHub issues — plus an interactive **Support FAQ** covering SmartScreen, UAC, Unmanaged GitHub tracking, GitHub PAT setup, Dual-Source precedence, multi-provider/dev-tool search & install, scheduled backups & Gist sync, Official vs. Custom catalogs, and Clean Uninstall safety.
-- **Split Package Sources, GitHub Auth & System Dependencies:** Dedicated **Enabled Package Sources & GitHub Auth** controls (desktop + Microsoft Store sources, global dev tools, and optional/recommended Windows Credential Manager GitHub PAT) alongside **System Dependencies & Custom Paths** for **WinGet**, **PowerShell 7 (`pwsh`)** (plus **Windows PowerShell 5.1** fallback visibility), **Scoop**, **Chocolatey**, **Git**, **Node / npm**, **pipx**, **uv**, **.NET CLI**, **Cargo**, **Bun**, **pip**, and **vcpkg** with `Open Folder` shortcuts and custom executable overrides.
+- Combine installed-app inventory from Windows Registry uninstall entries and supported package managers.
+- Keep **Library** calm with one contextual primary action per row (`Launch`, `Update`, or active queue state) and secondary actions (`App Details`, `Pin / Unpin`, `Ignore / Restore`, `Open Install Folder`, `Track via GitHub Releases…`, and `Uninstall…`) inside an accessible `…` overflow menu and right-click context menu.
+- Manage **Library → Ignore List** as the single center for **Ignored Applications** and **Skipped Versions**, with search, sub-filters, Pin/Ignore/Skip guidance, and one-click restore.
+- Detect possible duplicate installations across package sources, setup/portable copies, versions, scopes, and installation paths, and remove unwanted copies while preserving shared application data by default.
+- Inspect uninstall leftovers before choosing what to remove—Altair classifies candidates and skips locations that are shared, in use, or require additional privileges.
 
-### Desktop Shell, Tray, Self-Update & Localization
-- **Customizable GPU UI with Smooth Scrolling & Virtualization:** Frameless Windows 10/11 shell with Mica, Acrylic, and Solid backdrops, 6 built-in `.toml` themes plus custom theme imports, curated + custom `#RRGGBB` Hex accent colors, UI font scaling (`90%`–`115%`), 120fps eased mouse-wheel scrolling, virtualized Browse catalog grids and Library app lists, subtle hover and entrance animations respecting Windows Reduced Motion, collapsible sidebar, icon-only TitleBar Refresh & `Ctrl+K` Command Palette triggers, persistent multi-monitor window bounds, and configurable shortcuts + sidebar-ordered screen navigation (`Ctrl+1`–`Ctrl+9`, `Ctrl+0`, `Ctrl+L` documented in **Settings → Shortcuts**).
-- **System Tray, Scheduler & Notifications:** Dynamic Tray status dots (`Updates`, `Updating`, `Paused`, `Error`), tray `Update All`, silent `--minimized` startup, optional Windows Task Scheduler `--background-check` pass, independent **Desktop Notifications** and **In-App Notifications** toggles, clickable Windows Action Center toasts (`altair://` deep-links), and isolated `[DEV]` debug profiles.
-- **Unified About, Sponsor & Fail-Closed Self-Updater:** Consolidated **About** sidebar screen (with quick **Sponsor** button preserved in the TitleBar and clickable **Catalog & Security** (`altair.gerstudio.com`) and **Help & Feedback** (`Support`) tiles) combining version/channel status, SemVer GitHub Releases checks (`SHA256SUMS.txt` digest verification, Zip Slip protection, Setup / Portable / Scoop update handoff, and queue-safe automatic restart deferral until active tasks finish cleanly), Sponsor links, and default-collapsed **Release Changelog** and **Third-Party Libraries & SDKs** panels.
-- **Full-Coverage Fluent Localization & Privacy:** Fluent (`.ftl`) multi-language UI across **8 languages** (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `zh-CN` — `271` keys covering navigation, storefront, Browse filters, Library, Updates, Support & FAQ & Activity Logs, Queue, About, and all 8 Settings tabs) with dropdown picker, automatic OS locale detection, corrupt `settings.toml` backup recovery, and live `%LocalAppData%` override reload—with zero telemetry and zero paywalls.
+### Keep Windows startup under control
 
----
+The **Startup Apps** screen (`Ctrl+5`) brings together entries from:
 
-## Headless CLI & Automation
+- Registry Run keys, including 32-bit `WOW6432Node` entries.
+- User and all-users Startup folders.
+- Windows Task Scheduler logon and boot tasks.
+- Microsoft Store / MSIX startup-task registrations.
 
-Run `altair` directly from PowerShell or Windows Task Scheduler via its dual-subsystem wrapper (`altair.com` + `altair.exe`) for synchronous terminal output and `$LASTEXITCODE` (registered on `PATH` by the Setup installer, or toggled inside **Settings → Shortcuts**):
+Inspect entry details, find missing targets, enable or disable supported entries, and remove eligible entries with confirmation. Machine-scope changes route through Altair's separate elevation helper when required.
+
+### Customize the desktop experience
+
+- Six built-in themes (`Altair Midnight`, `Catppuccin Mocha`, `Fluent Mica Dark`, `Fluent Mica Light`, `Nord`, `Tokyo Night`), plus custom `.toml` theme imports.
+- Mica, Acrylic, and Solid window backdrops, custom `#RRGGBB` accent colors, and UI scaling from 90% to 115%.
+- Collapsible navigation, configurable shortcuts, and a Command Palette (`Ctrl+K`).
+- Smooth scrolling, virtualized lists, and animations that respect Windows Reduced Motion settings.
+- Eight built-in interface languages: English (`en-US`), German (`de-DE`), Spanish (`es-ES`), French (`fr-FR`), Hindi (`hi-IN`), Japanese (`ja-JP`), Brazilian Portuguese (`pt-BR`), and Simplified Chinese (`zh-CN`).
+
+## Supported package sources
+
+Altair delegates package operations to the package manager or provider responsible for each application. Available sources and actions depend on which tools are installed, enabled, and supported for a given package.
+
+### Windows applications
+
+| Source | Typical use in Altair | Availability |
+| :--- | :--- | :--- |
+| **WinGet** | Search, install, inventory, and update Windows packages; uses the WinGet source and CLI. | Requires WinGet / App Installer. |
+| **Microsoft Store** | Discover and manage supported Store / MSIX applications while excluding known system frameworks and helper packages. | Subject to `msstore` source and package availability. |
+| **Scoop** | Search, install, inventory, and compare installed versions with bucket manifests. | Requires Scoop. |
+| **Chocolatey** | Manage supported packages and discover outdated packages. | Requires Chocolatey. |
+| **GitHub Releases** | Install supported Windows release assets and track updates for linked repositories, including eligible unmanaged applications. | Requires supported Windows release assets; GitHub API limits apply. |
+
+### Global developer tools
+
+| Source / tool | Typical use in Altair | Availability |
+| :--- | :--- | :--- |
+| **npm** | Global npm packages. | Requires Node.js / npm; global scope only. |
+| **pipx** | Python command-line applications installed in isolated environments. | Requires `pipx`. |
+| **uv tool** | Python command-line tools managed by `uv`. | Requires `uv`. |
+| **.NET Global Tools** | Global .NET CLI tools. | Requires the .NET CLI. |
+| **Cargo** | Installed Rust tools and supported crate metadata. | Requires Cargo. |
+| **PowerShell Gallery** | Supported PowerShell resources and modules (`CurrentUser` scope). | Requires PowerShell package tooling. |
+| **Bun** | Globally installed Bun packages. | Requires Bun. |
+| **pip** | Optional advanced global pip support. | Disabled by default; global `pip` changes can affect a Python environment (PEP 668). |
+| **vcpkg** | Optional classic vcpkg support for C/C++ ports. | Disabled by default; requires a configured `vcpkg` environment. |
+
+Altair's developer-tool integrations manage **global** tool environments only; they do not read or modify project-local virtual environments or project dependency manifests. Additionally, Windows Registry ARP scanning acts as an **inventory source** to surface already-installed desktop software alongside package managers rather than as an install source itself.
+
+## Updates and safety
+
+Altair is designed to let you understand pending changes before they happen.
+
+### Review updates first
+
+Fresh installations default to **Notify Me** (with automatic updates on detection turned off) and include a dismissible first-run explainer in **Updates**. Altair detects available updates and alerts you without silently mutating packages; you can opt into **Silent Auto-Update** in **Settings → Updates & Guards**. Existing installations keep their saved update preferences.
+
+For batch update operations, Altair shows a **Review Update Plan** previewing:
+
+- Installed and available versions.
+- The package source that owns the installation and the source that will perform the update.
+- User or Machine installation scope and whether administrator approval is required.
+- Detected running applications (with an option to close them cleanly) and installer-host changes (`! Host Changed`).
+
+### Clean handoff to Activity Queue
+
+When you start an update from **Updates**, the item moves off the Updates list into the **Activity Queue** while surfacing an inline **Moved to Activity Queue** confirmation strip and **Open Activity Queue** button (as well as toast/banner confirmations). If a queued update fails or is cancelled and remains outdated, it reappears in **Updates** cleanly.
+
+### Collapsible provider health & Windows-aware safeguards
+
+- **Package source health:** A compact summary strip in **Updates** reports operational vs. failed/degraded provider counts even while collapsed, and expands on demand for per-provider status, counts, timestamps, error summaries, and single-provider retry.
+- **Smart Guards:** Optional automatic updates honor Fullscreen/Gaming detection, Metered Network awareness, Battery Saver, Quiet Hours, Windows connectivity state, and pinned/ignored/skipped/self-updating rules.
+
+### Activity Queue
+
+The **Activity Queue** groups tasks into **Active & Queued**, **Needs Attention** (with summarized failure callouts and expandable full error details), and **Completed**, paired with a sticky terminal output drawer, task filtering, configurable concurrency (`1`–`5`), retry/admin-retry/rollback actions, and diagnostic export. Queue-safe self-update handling defers restarts until active tasks finish.
+
+### UAC and administrator operations
+
+Altair's main desktop process runs as a standard user. Operations that genuinely require Machine-scope privileges route through the separate `altair-elevator.exe` helper and Windows UAC. Standard user-scope Scoop operations are never elevated, even when queued alongside admin packages.
+
+## Backups, packs, and restore
+
+Keep a reusable record of the software and tools installed on your PC:
+
+- Create custom packs using Altair's `.toml` format or install curated Starter Packs.
+- Import supported UniGetUI (`.ubundle` / `.json`) and WinGet export `.json` files in the app.
+- Export installed applications as Altair `.toml` (with typed `[dev_tools]` and optional `[preferences]` snapshots), WinGet import JSON, or a PowerShell bootstrap script.
+- Schedule local backups on startup, daily, every three days, or weekly in **Settings → Backup**, with atomic staged writes and configurable retention limits.
+- Optionally upload a backup to a GitHub Secret Gist using a dedicated Backup Gist token stored in Windows Credential Manager, or use the browser-based Gist copy/open flow.
+
+> [!NOTE]
+> Cloud Gist upload is an explicit user-configured action. A GitHub Secret Gist is unlisted, not private—anyone with its URL may be able to view it. Review the contents before uploading.
+
+## Privacy and security
+
+Altair is local-first and contains **no product-usage telemetry** and no paywalls.
+
+- **Local data:** Settings (`settings.toml`), catalog database (`catalog.sqlite`), icon/screenshot caches, activity history (`audit.jsonl`), and diagnostic logs (`logs/`) are stored locally on your machine (under `./data` and `./cache` in Portable mode, or `%LocalAppData%\com.dc.Altair` in Setup mode).
+- **Network requests:** Altair contacts configured package managers, catalog feeds, and GitHub APIs when searching, refreshing inventory, checking releases, downloading installers, or uploading an explicitly configured Gist backup.
+- **Security safeguards:**
+  - Fail-closed SHA-256 verification for remote catalog updates and Altair self-updates.
+  - Bounded downloads and SQLite integrity validation before replacing the local catalog.
+  - Strict validation of package identifiers and isolated process arguments (never constructing raw shell strings for untrusted targets).
+  - Separate, allowlisted `altair-elevator.exe` helper rather than running the main GUI as Administrator.
+  - Optional GitHub API and Backup Gist tokens stored in Windows Credential Manager rather than plain-text config files.
+
+Read [SECURITY.md](SECURITY.md) for full security details and private vulnerability reporting instructions.
+
+## Command-line interface
+
+Altair includes a Windows CLI (`altair.com` console wrapper paired with `altair.exe`) for scripting, automation, and scheduled background checks. The Setup installer can add it to `PATH`, or you can toggle `PATH` registration in **Settings → Shortcuts**.
 
 ```powershell
-# Launch or focus the Altair GUI desktop window
+# Launch or focus the Altair desktop window
 altair ui
 
-# Sync remote SHA-256 verified community catalog and Scoop buckets
+# Sync the remote community catalog and Scoop buckets
 altair sync
 
-# List pending updates across enabled desktop providers, dev tools, & GitHub links (respecting pins & ignores)
+# Check for pending updates across enabled providers
 altair check
 
-# Install pending updates headlessly (all actionable or one package ID / dev-tool prefix)
+# Run all actionable pending updates headlessly
 altair update --all
+
+# Update a specific WinGet or global developer-tool package
 altair update --id Git.Git
 altair update --id npm:@typescript/native-preview
 
-# Export installed applications (.toml bundle, winget import JSON, or .ps1 bootstrap)
+# Export installed applications
 altair export --format toml --out apps.toml
 altair export --format winget-json --out apps.json
 altair export --format ps1 --out setup.ps1
-
-# Restore packages from an Altair .toml pack, UniGetUI .ubundle/.json, or winget JSON
-altair restore apps.toml
 ```
 
-**Deterministic CLI Exit Codes:** `0` = success / up to date, `1` = command failed, `2` = invalid arguments or package ID, `3` = provider unavailable or unsupported, `4` = partial batch update failure.
+### Exit codes
 
-**Window & Scheduler Flags:** `--minimized` (boot silently to System Tray), `--open-window` (force-show UI), `--background-check` (Task Scheduler headless pass), and `--open-uri altair://updates` (protocol deep-link activation).
+| Exit code | Meaning |
+| ---: | :--- |
+| `0` | Success or no updates available. |
+| `1` | Command failed. |
+| `2` | Invalid CLI arguments or package identifier. |
+| `3` | Provider unavailable or unsupported operation. |
+| `4` | Partial batch update failure. |
 
----
+### Window and scheduler options
 
-## Architecture
+| Option | Description |
+| :--- | :--- |
+| `--minimized` | Start minimized to the System Tray. |
+| `--open-window` | Force the desktop window to open. |
+| `--background-check` | Run the headless scheduled update-check and backup pass. |
+| `--open-uri altair://updates` | Open Altair and navigate to a supported deep-link target (`updates`, `queue`, `home`). |
 
-```text
-AltairAppStore/
-├── crates/
-│   ├── altair-core/       # Domain models, settings, .toml themes, Fluent i18n, packs/bundles
-│   ├── altair-catalog/    # SQLite + FTS5 engine, source2.msix parser, zstd catalog sync
-│   ├── altair-pm/         # PackageProvider trait, WinGet, Scoop, Choco, GitHub, npm/pipx/uv/dotnet, elevation, secrets
-│   └── altair-app/        # GPUI + gpui-kit desktop shell, CLI (altair.com/altair-cli), altair-elevator
-├── assets/
-│   ├── catalog/           # Bundled categories.toml, discover_collections.toml, curated.toml & starter_packs.toml
-│   ├── icons/             # Application icon (.png, .ico, .svg)
-│   ├── locales/           # Fluent (.ftl) UI translation bundles (8 built-in languages)
-│   └── themes/            # Built-in .toml theme presets
-├── packaging/
-│   ├── windows/           # Inno Setup 7 (7.1.1 x64) installer script & Portable ZIP packager
-│   ├── winget/            # Pre-submission WinGet manifests (Mayank.Altair)
-│   └── scoop/             # Scoop bucket manifest (altair.json)
-└── screenshots/           # README & release screenshots
-```
-
----
-
-## Building from Source (Windows 10 / 11)
+## Building from source
 
 ### Prerequisites
 
-- **Rust** (`rustup` toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml), Rust 1.100.1)
-- **Windows 10 / 11** with Visual Studio Build Tools (C++ workload + Windows SDK)
-- **WinGet** (`App Installer`, pre-installed on Windows 11)
+- Windows 10 or Windows 11.
+- Rust installed through [rustup](https://rustup.rs/) (exact toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml)).
+- Visual Studio Build Tools with the C++ workload and Windows SDK.
+- WinGet / App Installer for WinGet runtime and integration workflows.
 
-### Run & Test
+### Clone, test, and run
 
 ```powershell
+git clone https://github.com/dcryptoniun/AltairAppStore.git
+cd AltairAppStore
+
 # Run workspace tests
 cargo test --workspace --locked
 
-# Run Clippy checks
+# Run Clippy with warnings treated as errors
 cargo clippy --workspace --all-targets --locked -- -D warnings
 
 # Launch Altair in debug mode
 cargo run --locked -p altair-app
 
-# Build optimized release binaries
+# Build the optimized release binary
 cargo build --release --locked -p altair-app
+```
 
-# Package Setup Installer EXE (Inno Setup 7.1.1 x64), Portable ZIP & SHA-256 checksums
+### Package Windows installers
+
+On a Windows machine with the build toolchain and Inno Setup installed:
+
+```powershell
 .\packaging\windows\build-installer.ps1
 ```
 
-> **Install vs. Portable Mode:** Download the **Windows Setup Installer** (`altair-vX.Y.Z-windows-x64-setup.exe`) for Start Menu shortcuts, optional auto-start, and standard Windows uninstallation, or extract the **Portable ZIP** (`altair-vX.Y.Z-windows-x64-portable.zip`), which includes an `altair.portable` marker to store configuration, SQLite catalog, and cache in side-by-side `./data` and `./cache` folders instead of `%LocalAppData%\com.dc.Altair\`.
->
-> **Verify Downloads Before Running:** Check the ClamAV/VirusTotal summary on the [release page](https://github.com/dcryptoniun/AltairAppStore/releases/latest), compare `Get-FileHash <file> -Algorithm SHA256` against `SHA256SUMS.txt`, or run `gh attestation verify <file> --repo dcryptoniun/AltairAppStore`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full contributor setup, verification checklist, and governance guidelines.
 
----
+## Project structure
 
-## Star History
+| Crate | Responsibility |
+| :--- | :--- |
+| [`altair-core`](crates/altair-core) | Domain models, settings, `.toml` themes, Fluent localization, and package bundles |
+| [`altair-catalog`](crates/altair-catalog) | SQLite + FTS5 catalog database, `source2.msix` indexing, and SHA-256 catalog sync |
+| [`altair-pm`](crates/altair-pm) | Package providers, Windows inventory, elevation, cleanup, guards, and backups |
+| [`altair-app`](crates/altair-app) | GPUI desktop UI, application state, CLI (`altair.com`), tray, and `altair-elevator` |
 
-<a href="https://www.star-history.com/#dcryptoniun/AltairAppStore&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=dcryptoniun/AltairAppStore&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=dcryptoniun/AltairAppStore&type=Date" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=dcryptoniun/AltairAppStore&type=Date" width="100%" />
-  </picture>
-</a>
+Top-level assets and packaging directories: `assets/` (`catalog/`, `icons/`, `locales/`, `themes/`), `packaging/` (`windows/`, `winget/`, `scoop/`), and `screenshots/`.
 
 ## Contributing
 
-Contributions are warmly welcome! Whether you want to submit curated Windows apps to [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog), translate UI strings in [`assets/locales/`](CONTRIBUTING.md#translating-altair-ui-assetslocales), add themes in `assets/themes/`, or improve Rust package backends, please read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) first.
+Contributions are welcome across code, UI refinement, curated catalog entries, translations, and themes:
 
-## Sponsor
+- **Bug reports & feature ideas:** Use the [Bug Report](https://github.com/dcryptoniun/AltairAppStore/issues/new?template=bug_report.yml) or [Feature Request](https://github.com/dcryptoniun/AltairAppStore/issues) templates. When reporting a bug, you can copy diagnostics from **Support → Copy Diagnostics** or **Activity Queue → Copy Diagnostics** (review exported text before sharing publicly).
+- **Curated application catalog:** Submit app manifests to [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog) so catalog updates reach users without waiting for a new Altair release.
+- **Translations & themes:** Contribute Fluent translations under [`assets/locales/`](assets/locales/) or `.toml` themes under [`assets/themes/`](assets/themes/).
+- **Security vulnerabilities:** Follow [SECURITY.md](SECURITY.md) and report privately rather than opening a public issue.
 
-Altair is 100% free and open source. If you find it useful, consider supporting development via [GitHub Sponsors (@dcryptoniun)](https://github.com/sponsors/dcryptoniun) or [Buy Me a Coffee](https://buymeacoffee.com/mayankmeena).
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## Support the project
+
+Altair is free and open source. If you find it useful, consider supporting development:
+
+- [GitHub Sponsors (@dcryptoniun)](https://github.com/sponsors/dcryptoniun)
+- [Buy Me a Coffee](https://buymeacoffee.com/mayankmeena)
 
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.
+
+---
+
+<p align="center">
+  <a href="https://www.star-history.com/#dcryptoniun/AltairAppStore&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=dcryptoniun/AltairAppStore&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=dcryptoniun/AltairAppStore&type=Date" />
+      <img alt="Altair App Store star history" src="https://api.star-history.com/svg?repos=dcryptoniun/AltairAppStore&type=Date" width="100%" />
+    </picture>
+  </a>
+</p>

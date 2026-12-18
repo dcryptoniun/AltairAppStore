@@ -161,6 +161,7 @@ settings-storefront-section = Affichage du catalogue
 settings-show-installed-discover = Afficher les apps déjà installées dans Découvrir
 settings-show-installed-browse = Afficher les apps déjà installées dans Parcourir
 settings-skip-self-updaters = Ignorer les apps à mise à jour automatique (Discord, VS Code, Chrome)
+settings-check-edge-updates = Vérifier les mises à jour de Microsoft Edge via WinGet (déconseillé sur Edge intégré)
 settings-appearance-section = Apparence, couleurs et animations
 settings-themes-label = Thèmes intégrés et .toml personnalisés
 settings-import-theme = Importer un thème .toml

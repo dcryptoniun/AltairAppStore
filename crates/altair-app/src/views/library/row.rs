@@ -1,11 +1,14 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, badge_pill, installed_app_icon_with_cache, selectable_hover_row,
+    active_task_pill, badge_pill, installed_app_icon_with_cache, overflow_menu_button,
+    selectable_hover_row,
 };
 use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTask};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -24,7 +27,180 @@ pub(super) struct LibraryRowProps<'a> {
     pub view: Entity<AltairApp>,
 }
 
-pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Stateful<Div> {
+#[allow(clippy::too_many_arguments)]
+fn build_library_row_menu(
+    menu: PopupMenu,
+    app: &InstalledApp,
+    has_upd: bool,
+    task_active: bool,
+    primary_is_launch: bool,
+    linked_github_repo: Option<&str>,
+    view: &Entity<AltairApp>,
+) -> PopupMenu {
+    let key = app.effective_package_id().to_string();
+    let src = app.source;
+    let eff_upd_src = app.effective_update_source();
+    let avail_v =
+        altair_core::normalize_display_version(app.available_version.as_deref().unwrap_or(""));
+
+    let mut menu = menu.min_w(px(210.0));
+
+    // Open Details
+    {
+        let inst = app.clone();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("App Details")
+                .icon(IconName::Info)
+                .on_click(move |_, _, cx| {
+                    let inst = inst.clone();
+                    v.update(cx, |this, cx| {
+                        this.open_installed_app_detail(&inst, cx);
+                    });
+                }),
+        );
+    }
+
+    // Launch (always reachable from menu when primary button is Update/Active/Retry)
+    if !primary_is_launch {
+        let loc = app.install_location.clone();
+        let nm = app.name.clone();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Launch App")
+                .icon(IconName::ExternalLink)
+                .on_click(move |_, window, cx| {
+                    let loc = loc.clone();
+                    let nm = nm.clone();
+                    v.update(cx, |this, cx| {
+                        this.launch_app_from_library(loc, nm, window, cx);
+                    });
+                }),
+        );
+    }
+
+    // Update (when actionable and not active)
+    if has_upd && !task_active {
+        let id = key.clone();
+        let nm = app.name.clone();
+        let v = view.clone();
+        let lbl = if avail_v.is_empty() {
+            "Update App".to_string()
+        } else {
+            format!("Update to v{avail_v}")
+        };
+        menu = menu.item(PopupMenuItem::new(lbl).icon(IconName::ArrowUp).on_click(
+            move |_, window, cx| {
+                v.update(cx, |this, cx| {
+                    this.enqueue_upgrade_raw(&nm, &id, eff_upd_src, window, cx);
+                });
+            },
+        ));
+    }
+
+    menu = menu.separator();
+
+    // Pin / Unpin
+    {
+        let k = key.clone();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(if app.is_pinned {
+                "Unpin Version"
+            } else {
+                "Pin Version"
+            })
+            .icon(IconName::Bookmark)
+            .on_click(move |_, _, cx| {
+                let k = k.clone();
+                v.update(cx, |this, cx| this.toggle_pin(&k, cx));
+            }),
+        );
+    }
+
+    // Ignore / Restore Updates
+    {
+        let k = key.clone();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(if app.is_ignored {
+                "Restore Updates (Unignore)"
+            } else {
+                "Ignore Updates"
+            })
+            .icon(if app.is_ignored {
+                IconName::Eye
+            } else {
+                IconName::EyeOff
+            })
+            .on_click(move |_, _, cx| {
+                let k = k.clone();
+                v.update(cx, |this, cx| this.toggle_ignore_package(&k, cx));
+            }),
+        );
+    }
+
+    // Open Installation Folder
+    if let Some(loc) = app.install_location.clone() {
+        menu = menu.item(
+            PopupMenuItem::new("Open Install Folder")
+                .icon(IconName::FolderOpen)
+                .on_click(move |_, _, cx| {
+                    cx.open_with_system(Path::new(&loc));
+                }),
+        );
+    }
+
+    // GitHub tracking for Unmanaged (or already linked) apps
+    if app.source == PackageSourceKind::Unknown || linked_github_repo.is_some() {
+        let inst = app.clone();
+        let v = view.clone();
+        let label = if linked_github_repo.is_some() {
+            "Manage GitHub Tracking…"
+        } else {
+            "Track via GitHub Releases…"
+        };
+        menu = menu.item(PopupMenuItem::new(label).icon(IconName::Github).on_click(
+            move |_, window, cx| {
+                let inst = inst.clone();
+                v.update(cx, |this, cx| {
+                    let slug = this.state.register_installed_detail_app(&inst);
+                    let hint = this
+                        .state
+                        .suggested_github_hint_for(&inst)
+                        .map(str::to_string);
+                    let pkg = inst.effective_package_id().to_string();
+                    this.state.detail_tab = crate::state::AppDetailTab::Sources;
+                    this.sync_detail_github_input(&pkg, hint.as_deref(), window, cx);
+                    this.open_app_detail(&slug, cx);
+                });
+            },
+        ));
+    }
+
+    // Uninstall
+    if !task_active && (src != PackageSourceKind::Unknown || app.uninstall_command.is_some()) {
+        let id = key;
+        let nm = app.name.clone();
+        let v = view.clone();
+        menu = menu.separator().item(
+            PopupMenuItem::new("Uninstall…")
+                .icon(IconName::Trash)
+                .danger()
+                .on_click(move |_, window, cx| {
+                    let id = id.clone();
+                    let nm = nm.clone();
+                    v.update(cx, |this, cx| {
+                        this.enqueue_uninstall(&nm, &id, src, window, cx);
+                    });
+                }),
+        );
+    }
+
+    menu
+}
+
+pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl IntoElement {
     let LibraryRowProps {
         app,
         icon_path,
@@ -39,28 +215,20 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
     } = props;
     let key = app.effective_package_id().to_string();
     let inst_for_title = app.clone();
-    let inst_for_btn = app.clone();
     let v_sel = view.clone();
     let v_title = view.clone();
-    let v_det = view.clone();
     let v_upd = view.clone();
     let v_admin = view.clone();
-    let v_pin = view.clone();
-    let v_unign = view.clone();
-    let v_uninst = view.clone();
+    let v_launch = view.clone();
     let key_sel = key.clone();
     let key_upd = key.clone();
-    let key_pin = key.clone();
-    let key_unign = key.clone();
-    let key_uninst = key.clone();
     let name_upd = app.name.clone();
     let name_launch = app.name.clone();
-    let name_uninst = app.name.clone();
-    let install_loc = app.install_location.clone();
     let install_loc_launch = app.install_location.clone();
-    let v_launch = view.clone();
     let has_upd = app.has_pending_update();
     let src = app.source;
+    let task_active = active_task.is_some();
+    let primary_is_launch = !task_active && failed_task_id.is_none() && !has_upd;
 
     let row_pad_y = match density {
         CardDensity::Compact => px(6.0),
@@ -68,7 +236,16 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
         CardDensity::Spacious => px(14.0),
     };
 
-    selectable_hover_row(SharedString::from(format!("lib-row-{key}")), selected, cx)
+    let row_id = SharedString::from(format!("lib-row-{key}"));
+    let menu_app_overflow = app.clone();
+    let menu_linked_overflow = linked_github_repo.map(str::to_string);
+    let menu_view_overflow = view.clone();
+
+    let menu_app_ctx = app.clone();
+    let menu_linked_ctx = linked_github_repo.map(str::to_string);
+    let menu_view_ctx = view.clone();
+
+    selectable_hover_row(row_id, selected, cx)
         .px_4()
         .py(row_pad_y)
         .rounded(px(10.0))
@@ -85,6 +262,11 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                             IconName::Check
                         } else {
                             IconName::Square
+                        })
+                        .tooltip(if selected {
+                            "Deselect from batch actions"
+                        } else {
+                            "Select for batch update, export, ignore, or uninstall"
                         })
                         .on_click(move |_, _, cx| {
                             let k = key_sel.clone();
@@ -112,8 +294,9 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                         })
                         .child(
                             h_flex()
-                                .gap_2()
+                                .gap_1p5()
                                 .items_center()
+                                .min_w_0()
                                 .child(
                                     div()
                                         .text_sm()
@@ -122,29 +305,21 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                         .truncate()
                                         .child(app.name.clone()),
                                 )
-                                .when_some(app.install_scope, |this, sc| {
-                                    let label = match sc {
-                                        InstallScope::Machine => "All Users",
-                                        InstallScope::User => "Per-User",
-                                    };
-                                    this.child(badge_pill(
-                                        label,
-                                        cx.theme().muted_foreground,
-                                        cx.theme().secondary,
-                                    ))
-                                })
-                                .when(has_upd, |this| {
-                                    let inst_v = altair_core::normalize_display_version(
-                                        &app.installed_version,
-                                    );
-                                    let inst_disp = if inst_v.is_empty() { "?" } else { &inst_v };
+                                .when(has_upd && !task_active, |this| {
                                     let avail_v = altair_core::normalize_display_version(
                                         app.available_version.as_deref().unwrap_or(""),
                                     );
                                     this.child(badge_pill(
-                                        &format!("Update: v{inst_disp} → v{avail_v}"),
+                                        &format!("Update v{avail_v}"),
                                         cx.theme().accent,
                                         cx.theme().accent.opacity(0.16),
+                                    ))
+                                })
+                                .when(is_running, |this| {
+                                    this.child(badge_pill(
+                                        "Running",
+                                        cx.theme().warning,
+                                        cx.theme().warning.opacity(0.16),
                                     ))
                                 })
                                 .when(app.is_pinned, |this| {
@@ -167,13 +342,6 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                         cx.theme().muted_foreground,
                                         cx.theme().secondary,
                                     ))
-                                })
-                                .when(is_running, |this| {
-                                    this.child(badge_pill(
-                                        "Running",
-                                        cx.theme().warning,
-                                        cx.theme().warning.opacity(0.16),
-                                    ))
                                 }),
                         )
                         .child(
@@ -192,6 +360,11 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                     );
                                     let inst_disp = if inst_v.is_empty() { "—" } else { &inst_v };
                                     let id_str = app.effective_package_id();
+                                    let scope_part = match app.install_scope {
+                                        Some(InstallScope::Machine) => " • All Users",
+                                        Some(InstallScope::User) => " • Per-User",
+                                        None => "",
+                                    };
                                     let eff_src = app.effective_update_source();
                                     let upd_via = if has_upd && eff_src != src {
                                         format!(" (via {})", eff_src.display_name())
@@ -208,12 +381,12 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                             &avail_v
                                         };
                                         format!(
-                                            "{pub_str} • Installed: v{inst_disp} • Update: v{avail_disp}{upd_via} • {id_str}"
+                                            "{pub_str} • v{inst_disp} → v{avail_disp}{upd_via}{scope_part} • {id_str}"
                                         )
                                     } else if inst_v.is_empty() {
-                                        format!("{pub_str} • Installed: — • {id_str}")
+                                        format!("{pub_str} • —{scope_part} • {id_str}")
                                     } else {
-                                        format!("{pub_str} • Installed: v{inst_v} • {id_str}")
+                                        format!("{pub_str} • v{inst_v}{scope_part} • {id_str}")
                                     }
                                 }),
                         ),
@@ -222,106 +395,84 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                     h_flex()
                         .gap_1p5()
                         .items_center()
+                        .flex_shrink_0()
                         .child(
-                        if app.is_altair_app() && app.source == PackageSourceKind::GitHub {
-                            let tip = SharedString::from(
-                                "Altair App Store — managed via built-in GitHub Releases self-updater",
-                            );
-                            h_flex()
-                                .id(SharedString::from(format!("lib-gh-tip-{key}")))
-                                .child(badge_pill(
+                            if app.is_altair_app() && app.source == PackageSourceKind::GitHub {
+                                let tip = SharedString::from(
+                                    "Altair App Store — managed via built-in GitHub Releases self-updater",
+                                );
+                                h_flex()
+                                    .id(SharedString::from(format!("lib-gh-tip-{key}")))
+                                    .child(badge_pill(
+                                        app.source.display_name(),
+                                        cx.theme().primary,
+                                        cx.theme().secondary,
+                                    ))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(tip.clone()).build(window, cx)
+                                    })
+                                    .into_any_element()
+                            } else if let Some(repo) = linked_github_repo
+                                && (app.source == PackageSourceKind::Unknown
+                                    || app.effective_update_source() == PackageSourceKind::GitHub)
+                            {
+                                let owner_label = if app.source == PackageSourceKind::Unknown {
+                                    "GitHub".to_string()
+                                } else {
+                                    format!("{} → GitHub", app.source.display_name())
+                                };
+                                let repo_tip = SharedString::from(format!(
+                                    "Tracked via GitHub Releases ({repo}) — HTTPS API"
+                                ));
+                                h_flex()
+                                    .id(SharedString::from(format!("lib-gh-tip-{key}")))
+                                    .child(badge_pill(
+                                        &owner_label,
+                                        cx.theme().accent,
+                                        cx.theme().secondary,
+                                    ))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(repo_tip.clone()).build(window, cx)
+                                    })
+                                    .into_any_element()
+                            } else if app.source == PackageSourceKind::Unknown {
+                                let why = SharedString::from(unmanaged_tip);
+                                h_flex()
+                                    .id(SharedString::from(format!("lib-unm-tip-{key}")))
+                                    .child(badge_pill(
+                                        app.source.display_name(),
+                                        cx.theme().warning,
+                                        cx.theme().secondary,
+                                    ))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(why.clone()).build(window, cx)
+                                    })
+                                    .into_any_element()
+                            } else {
+                                badge_pill(
                                     app.source.display_name(),
                                     cx.theme().primary,
                                     cx.theme().secondary,
-                                ))
-                                .tooltip(move |window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                        .build(window, cx)
-                                })
-                                .into_any_element()
-                        } else if let Some(repo) = linked_github_repo
-                            && (app.source == PackageSourceKind::Unknown
-                                || app.effective_update_source() == PackageSourceKind::GitHub)
-                        {
-                            let owner_label = if app.source == PackageSourceKind::Unknown {
-                                "GitHub".to_string()
-                            } else {
-                                format!("{} → GitHub", app.source.display_name())
-                            };
-                            let repo_tip = SharedString::from(format!(
-                                "Tracked via GitHub Releases ({repo}) — HTTPS API"
-                            ));
-                            h_flex()
-                                .id(SharedString::from(format!("lib-gh-tip-{key}")))
-                                .child(badge_pill(
-                                    &owner_label,
-                                    cx.theme().accent,
-                                    cx.theme().secondary,
-                                ))
-                                .tooltip(move |window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(repo_tip.clone())
-                                        .build(window, cx)
-                                })
-                                .into_any_element()
-                        } else if app.source == PackageSourceKind::Unknown {
-                            let v_track = view.clone();
-                            let inst_track = app.clone();
-                            h_flex()
-                                .id(SharedString::from(format!("lib-unm-tip-{key}")))
-                                .gap_1()
-                                .items_center()
-                                .child(badge_pill(
-                                    app.source.display_name(),
-                                    cx.theme().warning,
-                                    cx.theme().secondary,
-                                ))
-                                .child(
-                                    Button::new(SharedString::from(format!("lib-track-gh-{key}")))
-                                        .outline()
-                                        .xsmall()
-                                        .icon(IconName::Github)
-                                        .tooltip("Link a GitHub repository to check updates for this unmanaged app")
-                                        .on_click(move |_, window, cx| {
-                                            let inst = inst_track.clone();
-                                            v_track.update(cx, |this, cx| {
-                                                let slug = this.state.register_installed_detail_app(&inst);
-                                                let hint = this
-                                                    .state
-                                                    .suggested_github_hint_for(&inst)
-                                                    .map(str::to_string);
-                                                let pkg = inst.effective_package_id().to_string();
-                                                this.state.detail_tab = crate::state::AppDetailTab::Sources;
-                                                this.sync_detail_github_input(
-                                                    &pkg,
-                                                    hint.as_deref(),
-                                                    window,
-                                                    cx,
-                                                );
-                                                this.open_app_detail(&slug, cx);
-                                            });
-                                        }),
                                 )
-                                .tooltip({
-                                    let why = SharedString::from(unmanaged_tip);
-                                    move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(why.clone())
-                                            .build(window, cx)
-                                    }
+                                .into_any_element()
+                            },
+                        )
+                        .child(if let Some(task) = active_task {
+                            active_task_pill(task, cx).into_any_element()
+                        } else if let Some(ftid) = failed_task_id {
+                            Button::new(SharedString::from(format!("lib-admin-{key}")))
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::ShieldCheck)
+                                .label("Retry Admin")
+                                .tooltip("Retry last failed operation with Administrator privileges")
+                                .on_click(move |_, window, cx| {
+                                    v_admin.update(cx, |app, cx| {
+                                        app.retry_task_as_admin(ftid, window, cx);
+                                    });
                                 })
                                 .into_any_element()
-                        } else {
-                            badge_pill(
-                                app.source.display_name(),
-                                cx.theme().primary,
-                                cx.theme().secondary,
-                            )
-                            .into_any_element()
-                        },
-                    )
-                        .when_some(active_task, |this, task| {
-                            this.child(active_task_pill(task, cx))
-                        })
-                        .when(active_task.is_none() && has_upd, |this| {
+                        } else if has_upd {
                             let id = key_upd.clone();
                             let nm = name_upd.clone();
                             let inst_v =
@@ -331,55 +482,24 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                 app.available_version.as_deref().unwrap_or(""),
                             );
                             let eff_upd_src = app.effective_update_source();
-                            this.child(
-                                Button::new(SharedString::from(format!("lib-upd-{key}")))
-                                    .primary()
-                                    .xsmall()
-                                    .icon(IconName::ArrowUp)
-                                    .label(format!("Update v{avail_v}"))
-                                    .tooltip(format!(
-                                        "Update from v{inst_disp} to v{avail_v} via {}",
-                                        eff_upd_src.display_name()
-                                    ))
-                                    .on_click(move |_, window, cx| {
-                                        v_upd.update(cx, |this, cx| {
-                                            this.enqueue_upgrade_raw(&nm, &id, eff_upd_src, window, cx)
-                                        });
-                                    }),
-                            )
-                        })
-                        .when_some(
-                            failed_task_id.filter(|_| active_task.is_none()),
-                            |this, ftid| {
-                                this.child(
-                                    Button::new(SharedString::from(format!("lib-admin-{key}")))
-                                        .outline()
-                                        .xsmall()
-                                        .icon(IconName::ShieldCheck)
-                                        .label("Retry Admin")
-                                        .on_click(move |_, window, cx| {
-                                            v_admin.update(cx, |app, cx| {
-                                                app.retry_task_as_admin(ftid, window, cx);
-                                            });
-                                        }),
-                                )
-                            },
-                        )
-                        .when_some(install_loc, |this, loc| {
-                            this.child(
-                                Button::new(SharedString::from(format!("lib-dir-{key}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::FolderOpen)
-                                    .tooltip("Open install location in File Explorer")
-                                    .on_click(move |_, _, cx| {
-                                        cx.open_with_system(Path::new(&loc));
-                                    }),
-                            )
-                        })
-                        .child(
+                            Button::new(SharedString::from(format!("lib-upd-{key}")))
+                                .primary()
+                                .xsmall()
+                                .icon(IconName::ArrowUp)
+                                .label(format!("Update v{avail_v}"))
+                                .tooltip(format!(
+                                    "Update from v{inst_disp} to v{avail_v} via {}",
+                                    eff_upd_src.display_name()
+                                ))
+                                .on_click(move |_, window, cx| {
+                                    v_upd.update(cx, |this, cx| {
+                                        this.enqueue_upgrade_raw(&nm, &id, eff_upd_src, window, cx)
+                                    });
+                                })
+                                .into_any_element()
+                        } else {
                             Button::new(SharedString::from(format!("lib-launch-{key}")))
-                                .ghost()
+                                .outline()
                                 .xsmall()
                                 .icon(IconName::ExternalLink)
                                 .label("Launch")
@@ -390,75 +510,24 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                                     v_launch.update(cx, |this, cx| {
                                         this.launch_app_from_library(loc, nm, window, cx)
                                     });
-                                }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("lib-open-{key}")))
-                                .ghost()
-                                .xsmall()
-                                .label("Details")
-                                .tooltip("Open full App Detail page")
-                                .on_click(move |_, _, cx| {
-                                    let inst = inst_for_btn.clone();
-                                    v_det.update(cx, |this, cx| {
-                                        this.open_installed_app_detail(&inst, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("lib-pin-{key}")))
-                                .ghost()
-                                .xsmall()
-                                .label(if app.is_pinned { "Unpin" } else { "Pin" })
-                                .tooltip(if app.is_pinned {
-                                    "Unpin version so future updates appear"
-                                } else {
-                                    "Pin current version to prevent updates"
                                 })
-                                .on_click(move |_, _, cx| {
-                                    let k = key_pin.clone();
-                                    v_pin.update(cx, |this, cx| this.toggle_pin(&k, cx));
-                                }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("lib-ign-{key}")))
-                                .when(app.is_ignored, |b| b.outline().icon(IconName::RotateCcw))
-                                .when(!app.is_ignored, |b| b.ghost())
-                                .xsmall()
-                                .label(if app.is_ignored { "Unignore" } else { "Ignore" })
-                                .tooltip(if app.is_ignored {
-                                    "Restore update notifications and Updates list visibility"
-                                } else {
-                                    "Hide future update notifications for this app"
-                                })
-                                .on_click(move |_, _, cx| {
-                                    let id = key_unign.clone();
-                                    v_unign
-                                        .update(cx, |this, cx| this.toggle_ignore_package(&id, cx));
-                                }),
-                        )
-                        .when(
-                            active_task.is_none()
-                                && (src != PackageSourceKind::Unknown
-                                    || app.uninstall_command.is_some()),
-                            |this| {
-                                this.child(
-                                    Button::new(SharedString::from(format!("lib-uninst-{key}")))
-                                        .danger()
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::Trash)
-                                        .tooltip("Uninstall package cleanly")
-                                        .on_click(move |_, window, cx| {
-                                            let id = key_uninst.clone();
-                                            let nm = name_uninst.clone();
-                                            v_uninst.update(cx, |this, cx| {
-                                                this.enqueue_uninstall(&nm, &id, src, window, cx)
-                                            });
-                                        }),
+                                .into_any_element()
+                        })
+                        .child(overflow_menu_button(
+                            SharedString::from(format!("lib-more-{key}")),
+                            "More actions (Details, Pin, Ignore, Folder, Uninstall)",
+                            move |menu, _, _| {
+                                build_library_row_menu(
+                                    menu,
+                                    &menu_app_overflow,
+                                    has_upd,
+                                    task_active,
+                                    primary_is_launch,
+                                    menu_linked_overflow.as_deref(),
+                                    &menu_view_overflow,
                                 )
                             },
-                        ),
+                        )),
                 ),
         )
         .when_some(active_task, |this, task| {
@@ -468,6 +537,17 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> Statef
                         .loading(task.progress <= 0.5)
                         .value(task.progress),
                 ),
+            )
+        })
+        .context_menu(move |menu, _, _| {
+            build_library_row_menu(
+                menu,
+                &menu_app_ctx,
+                has_upd,
+                task_active,
+                primary_is_launch,
+                menu_linked_ctx.as_deref(),
+                &menu_view_ctx,
             )
         })
 }

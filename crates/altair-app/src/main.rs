@@ -276,6 +276,11 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
             .unwrap_or_default();
         let reg_apps = altair_pm::scan_registry_installed_apps();
         pm_installed.extend(altair_pm::scan_portable_github_apps());
+        altair_pm::strip_edge_updates(
+            &mut pm_installed,
+            &mut pm_updates,
+            settings.check_edge_updates,
+        );
         let mut merged = altair_pm::merge_installed_inventory(
             pm_installed,
             pm_updates.clone(),

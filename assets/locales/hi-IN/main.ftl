@@ -161,6 +161,7 @@ settings-storefront-section = कैटलॉग और स्टोरफ्र
 settings-show-installed-discover = डिस्कवर में इंस्टॉल किए गए ऐप्स दिखाएँ
 settings-show-installed-browse = ब्राउज़ में इंस्टॉल किए गए ऐप्स दिखाएँ
 settings-skip-self-updaters = खुद अपडेट होने वाले ऐप्स को छोड़ें (Discord, VS Code, Chrome)
+settings-check-edge-updates = WinGet के ज़रिए Microsoft Edge अपडेट जांचें (बिल्ट-इन Edge पर अनुशंसित नहीं)
 settings-appearance-section = रूप-रंग, थीम और एनीमेशन
 settings-themes-label = इनबिल्ट और कस्टम .toml थीम्स
 settings-import-theme = .toml थीम इम्पोर्ट करें

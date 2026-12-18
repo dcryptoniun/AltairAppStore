@@ -161,6 +161,7 @@ settings-storefront-section = ストア表示と一覧設定
 settings-show-installed-discover = 「見つける」にもインストール済みアプリを表示する
 settings-show-installed-browse = 「一覧から探す」にもインストール済みアプリを表示する
 settings-skip-self-updaters = 自動更新機能を持つアプリをスキップ（Discord、VS Code、Chromeなど）
+settings-check-edge-updates = WinGet経由でMicrosoft Edgeの更新を確認する（標準搭載Edgeでは非推奨）
 settings-appearance-section = 外観・カラー・アニメーション
 settings-themes-label = 標準・カスタム (.toml) テーマ
 settings-import-theme = .tomlテーマを読み込む

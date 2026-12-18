@@ -274,3 +274,52 @@ fn unscoped_install_args_and_scope_mismatch_detection_work() {
         "No package found matching input criteria."
     ));
 }
+
+#[test]
+fn os_managed_edge_updates_and_clean_upgrade_are_skipped_by_default() {
+    use altair_core::{InstalledApp, PackageSourceKind};
+
+    assert!(!is_clean_upgrade_error(
+        Some(
+            "A newer version was found, but the install technology is different from the current version installed."
+        ),
+        "Microsoft.Edge"
+    ));
+    assert!(is_clean_upgrade_error(
+        Some(
+            "A newer version was found, but the install technology is different from the current version installed."
+        ),
+        "Some.OtherApp"
+    ));
+
+    let mut installed = vec![InstalledApp {
+        id: "Microsoft.Edge".into(),
+        name: "Microsoft Edge".into(),
+        publisher: "Microsoft".into(),
+        installed_version: "156.0.4314.58".into(),
+        available_version: Some("159.0.4402.70".into()),
+        source: PackageSourceKind::Winget,
+        update_source: Some(PackageSourceKind::Winget),
+        winget_id: Some("Microsoft.Edge".into()),
+        catalog_slug: None,
+        install_location: None,
+        uninstall_command: None,
+        install_scope: None,
+        is_pinned: false,
+        is_ignored: false,
+        is_self_updating: true,
+        estimated_size_kb: None,
+        install_date: None,
+    }];
+    let mut updates = vec![crate::PackageUpdateInfo {
+        package_id: "Microsoft.Edge".into(),
+        name: "Microsoft Edge".into(),
+        current_version: "156.0.4314.58".into(),
+        available_version: "159.0.4402.70".into(),
+        source: PackageSourceKind::Winget,
+    }];
+    crate::strip_edge_updates(&mut installed, &mut updates, false);
+    assert!(updates.is_empty());
+    assert_eq!(installed[0].available_version, None);
+    assert_eq!(installed[0].update_source, None);
+}

@@ -254,6 +254,44 @@ pub fn is_known_self_updating_id(package_id: &str) -> bool {
     ) || altair_core::is_altair_package_id(&lower)
 }
 
+/// Returns `true` when `package_id` identifies OS-managed Microsoft Edge (`Microsoft.Edge`),
+/// whose WinGet Enterprise MSI package differs in install technology from Windows' inbox EXE build.
+pub fn is_os_managed_edge_id(package_id: &str) -> bool {
+    package_id.trim().eq_ignore_ascii_case("microsoft.edge")
+}
+
+/// Strips pending `Microsoft.Edge` update markers from raw provider scans when `check_edge_updates` is disabled.
+pub fn strip_edge_updates(
+    installed: &mut [InstalledApp],
+    updates: &mut Vec<PackageUpdateInfo>,
+    check_edge_updates: bool,
+) {
+    if check_edge_updates {
+        return;
+    }
+    updates.retain(|u| !is_os_managed_edge_id(&u.package_id));
+    for inst in installed {
+        if is_os_managed_edge_id(&inst.id)
+            || inst.winget_id.as_deref().is_some_and(is_os_managed_edge_id)
+        {
+            inst.available_version = None;
+            inst.update_source = None;
+        }
+    }
+}
+
+/// Strips pending `Microsoft.Edge` update markers from a scanned `ProviderScanPartition` when disabled.
+pub fn strip_edge_updates_from_partition(
+    part: &mut ProviderScanPartition,
+    check_edge_updates: bool,
+) {
+    if check_edge_updates || part.source != altair_core::PackageSourceKind::Winget {
+        return;
+    }
+    strip_edge_updates(&mut part.installed, &mut part.updates, check_edge_updates);
+    part.diagnostic.update_count = part.updates.len();
+}
+
 /// Returns `true` when `app` represents Altair App Store itself across WinGet, Scoop, or Registry.
 pub fn is_altair_app_record(app: &InstalledApp) -> bool {
     app.is_altair_app()

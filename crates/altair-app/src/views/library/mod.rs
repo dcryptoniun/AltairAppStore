@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
-    loading_banner, sticky_page, sticky_page_viewport,
+    active_task_pill, animate_pop_in, attach_smooth_scroll, badge_pill, empty_state_card,
+    filter_chip_with_hint, loading_banner, sticky_page, sticky_page_viewport,
 };
 use crate::state::{AltairState, LibraryFilter, SourceScopeFilter};
 use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTaskStatus};
@@ -17,14 +17,18 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
+mod ignore_list;
 mod row;
+use ignore_list::render_ignore_list_body;
 use row::{LibraryRowProps, render_library_row};
 
-/// Screen 4: Library (Installed Apps, Adoption, Pinning, and Clean Uninstall Preview).
+/// Screen 4: Library (Installed Apps, Adoption, Pinning, Ignore List, and Clean Uninstall Preview).
 pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let state = &app_root.state;
     let filtered = filtered_installed(state);
     let dup_group_count = state.duplicate_groups.len();
+    let exclusion_count = state.suppressed_updates_count();
+    let is_ignore_view = state.library_filter == LibraryFilter::Ignored;
     let v_rescan = view.clone();
     let v_export = view.clone();
     let v_export_wg = view.clone();
@@ -59,31 +63,39 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "{}{}",
-                                    state.tf(
-                                        "library-summary",
-                                        &[
-                                            (
-                                                "shown",
-                                                altair_core::FluentValue::from(
-                                                    filtered.len() as i64,
+                                .child(if is_ignore_view {
+                                    format!(
+                                        "{} ignored app(s) • {} skipped version(s) • Managed in Library",
+                                        state.settings.ignored_packages.len(),
+                                        state.settings.skipped_versions.len(),
+                                    )
+                                } else {
+                                    format!(
+                                        "{}{}",
+                                        state.tf(
+                                            "library-summary",
+                                            &[
+                                                (
+                                                    "shown",
+                                                    altair_core::FluentValue::from(
+                                                        filtered.len() as i64,
+                                                    ),
                                                 ),
-                                            ),
-                                            (
-                                                "total",
-                                                altair_core::FluentValue::from(
-                                                    state.installed.len() as i64,
+                                                (
+                                                    "total",
+                                                    altair_core::FluentValue::from(
+                                                        state.installed.len() as i64,
+                                                    ),
                                                 ),
-                                            ),
-                                        ],
-                                    ),
-                                    state
-                                        .last_refresh_at
-                                        .as_deref()
-                                        .map(|t| format!(" • Last refreshed {t}"))
-                                        .unwrap_or_default()
-                                )),
+                                            ],
+                                        ),
+                                        state
+                                            .last_refresh_at
+                                            .as_deref()
+                                            .map(|t| format!(" • Last refreshed {t}"))
+                                            .unwrap_or_default()
+                                    )
+                                }),
                         ),
                 )
                 .child(
@@ -195,8 +207,12 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             cx,
                         ))
                         .child(lib_filter_chip(
-                            "Ignored",
-                            "Apps hidden from update notifications and the Updates view",
+                            &if exclusion_count > 0 {
+                                format!("Ignore List ({exclusion_count})")
+                            } else {
+                                "Ignore List".to_string()
+                            },
+                            "Manage ignored applications and skipped update versions",
                             LibraryFilter::Ignored,
                             state,
                             view.clone(),
@@ -218,46 +234,48 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             view.clone(),
                             cx,
                         ))
-                        .child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
-                        .children(
-                            [
-                                (
-                                    SourceScopeFilter::All,
-                                    "All Ecosystems",
-                                    "Include both Desktop/Store apps and Global Dev Tools",
-                                ),
-                                (
-                                    SourceScopeFilter::Desktop,
-                                    "Desktop & Store",
-                                    "Show WinGet, Microsoft Store, Scoop, Chocolatey, GitHub, and Registry apps",
-                                ),
-                                (
-                                    SourceScopeFilter::DevTools,
-                                    "Dev Tools",
-                                    "Show global npm, pipx, uv, .NET, Cargo, PSGallery, Bun, pip, and vcpkg tools",
-                                ),
-                            ]
-                            .into_iter()
-                            .map(|(scope_f, lbl, hint)| {
-                                let v_sc = view.clone();
-                                filter_chip_with_hint(
-                                    &format!("lib-scope-{scope_f:?}"),
-                                    lbl,
-                                    state.library_scope_filter == scope_f,
-                                    None,
-                                    Some(hint),
-                                    cx,
-                                    move |_, cx| {
-                                        v_sc.update(cx, |app, cx| {
-                                            app.state.library_scope_filter = scope_f;
-                                            cx.notify();
-                                        });
-                                    },
+                        .when(!is_ignore_view && state.library_filter != LibraryFilter::Duplicates, |this| {
+                            this.child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
+                                .children(
+                                    [
+                                        (
+                                            SourceScopeFilter::All,
+                                            "All Ecosystems",
+                                            "Include both Desktop/Store apps and Global Dev Tools",
+                                        ),
+                                        (
+                                            SourceScopeFilter::Desktop,
+                                            "Desktop & Store",
+                                            "Show WinGet, Microsoft Store, Scoop, Chocolatey, GitHub, and Registry apps",
+                                        ),
+                                        (
+                                            SourceScopeFilter::DevTools,
+                                            "Dev Tools",
+                                            "Show global npm, pipx, uv, .NET, Cargo, PSGallery, Bun, pip, and vcpkg tools",
+                                        ),
+                                    ]
+                                    .into_iter()
+                                    .map(|(scope_f, lbl, hint)| {
+                                        let v_sc = view.clone();
+                                        filter_chip_with_hint(
+                                            &format!("lib-scope-{scope_f:?}"),
+                                            lbl,
+                                            state.library_scope_filter == scope_f,
+                                            None,
+                                            Some(hint),
+                                            cx,
+                                            move |_, cx| {
+                                                v_sc.update(cx, |app, cx| {
+                                                    app.state.library_scope_filter = scope_f;
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )
+                                    }),
                                 )
-                            }),
-                        ),
+                        }),
                 )
-                .when(!state.selected_library_ids.is_empty(), |this| {
+                .when(!is_ignore_view && !state.selected_library_ids.is_empty(), |this| {
                     let count = state.selected_library_ids.len();
                     let v_clr = view.clone();
                     let v_bupd = view.clone();
@@ -662,40 +680,44 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
     };
 
     let list_viewport: AnyElement = if total_filtered == 0 {
+        let has_filters = state.library_filter != LibraryFilter::All
+            || state.library_scope_filter != SourceScopeFilter::All
+            || !state.search_text.trim().is_empty();
+        let v_reset = view.clone();
+        let reset_btn = has_filters.then(|| {
+            Button::new("lib-empty-reset")
+                .outline()
+                .small()
+                .label("Show All Apps")
+                .on_click(move |_, _, cx| {
+                    v_reset.update(cx, |app, cx| {
+                        app.state.library_filter = LibraryFilter::All;
+                        app.state.library_scope_filter = SourceScopeFilter::All;
+                        cx.notify();
+                    });
+                })
+                .into_any_element()
+        });
         div()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(
-                div()
-                    .p_8()
-                    .rounded(px(14.0))
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(if state.scanning_inventory {
-                                        "Scanning installed Windows apps..."
-                                    } else {
-                                        "No installed apps match the current filter."
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Try switching Library filter chips or clearing the search box."),
-                            ),
-                    ),
-            )
+            .child(empty_state_card(
+                "lib-empty-card",
+                IconName::FolderOpen,
+                if state.scanning_inventory {
+                    "Scanning installed Windows apps..."
+                } else {
+                    "No installed apps match the current filter"
+                },
+                if state.scanning_inventory {
+                    "Checking WinGet, Scoop, Chocolatey, enabled dev tools, and Windows Registry."
+                } else {
+                    "Try switching Library filter chips or clearing the search box."
+                },
+                reset_btn,
+                cx,
+            ))
             .into_any_element()
     } else {
         let mut item_sizes: Vec<Size<Pixels>> =
@@ -863,6 +885,17 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
             .vertical_scrollbar(&scroll_handle)
             .into_any_element()
     };
+
+    if state.library_filter == LibraryFilter::Ignored {
+        let ignore_body = render_ignore_list_body(state, view, cx);
+        return sticky_page(
+            "lib-ign-scroll",
+            state.effective_reduced_motion(),
+            header,
+            ignore_body,
+            cx,
+        );
+    }
 
     if state.library_filter == LibraryFilter::Duplicates {
         let dup_body = render_duplicates_body(state, view, cleanup_panel, cx);

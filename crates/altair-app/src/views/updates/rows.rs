@@ -1,16 +1,133 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, badge_pill, installed_app_icon_with_cache, selectable_hover_row,
+    badge_pill, installed_app_icon_with_cache, overflow_menu_button, selectable_hover_row,
 };
 use crate::state::AltairState;
-use altair_core::{InstallScope, InstalledApp};
+use altair_core::{InstallScope, InstalledApp, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::progress::Progress;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+#[allow(clippy::too_many_arguments)]
+fn build_update_row_menu(
+    menu: PopupMenu,
+    app: &InstalledApp,
+    pkg_id: &str,
+    avail: &str,
+    avail_disp: &str,
+    eff_src: PackageSourceKind,
+    is_self_altair: bool,
+    expanded_notes: bool,
+    view: &Entity<AltairApp>,
+) -> PopupMenu {
+    let mut menu = menu.min_w(px(210.0));
+
+    // Primary update action also accessible via context menu
+    {
+        let p = pkg_id.to_string();
+        let n = app.name.clone();
+        let v = view.clone();
+        let lbl = if is_self_altair {
+            "Self-Update Altair".to_string()
+        } else if avail_disp.is_empty() {
+            "Update Now".to_string()
+        } else {
+            format!("Update to v{avail_disp}")
+        };
+        menu = menu.item(PopupMenuItem::new(lbl).icon(IconName::ArrowUp).on_click(
+            move |_, window, cx| {
+                let p = p.clone();
+                let n = n.clone();
+                v.update(cx, |this, cx| {
+                    this.enqueue_upgrade_raw(&n, &p, eff_src, window, cx);
+                });
+            },
+        ));
+    }
+
+    // Release Notes
+    {
+        let p = pkg_id.to_string();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(if expanded_notes {
+                "Hide Release Notes"
+            } else {
+                "Release Notes"
+            })
+            .icon(IconName::FileText)
+            .on_click(move |_, _, cx| {
+                let p = p.clone();
+                v.update(cx, |this, cx| {
+                    this.toggle_update_notes(&p, cx);
+                });
+            }),
+        );
+    }
+
+    // Details
+    {
+        let inst = app.clone();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("App Details")
+                .icon(IconName::Info)
+                .on_click(move |_, _, cx| {
+                    let inst = inst.clone();
+                    v.update(cx, |this, cx| {
+                        this.open_installed_app_detail(&inst, cx);
+                    });
+                }),
+        );
+    }
+
+    menu = menu.separator();
+
+    // Skip this version
+    {
+        let p = pkg_id.to_string();
+        let av = avail.to_string();
+        let v = view.clone();
+        let lbl = if avail_disp.is_empty() {
+            "Skip This Version".to_string()
+        } else {
+            format!("Skip Version v{avail_disp}")
+        };
+        menu = menu.item(
+            PopupMenuItem::new(lbl)
+                .icon(IconName::Ban)
+                .on_click(move |_, _, cx| {
+                    let p = p.clone();
+                    let av = av.clone();
+                    v.update(cx, |this, cx| {
+                        this.skip_version(&p, &av, cx);
+                    });
+                }),
+        );
+    }
+
+    // Ignore application
+    {
+        let p = pkg_id.to_string();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Ignore Application")
+                .icon(IconName::EyeOff)
+                .on_click(move |_, _, cx| {
+                    let p = p.clone();
+                    v.update(cx, |this, cx| {
+                        this.ignore_package(&p, cx);
+                    });
+                }),
+        );
+    }
+
+    menu
+}
 
 pub(super) fn render_update_rows(
     state: &AltairState,
@@ -25,6 +142,10 @@ pub(super) fn render_update_rows(
             let pkg_id = app.effective_package_id().to_string();
             let is_self_altair = app.is_altair_app();
             let avail = app.available_version.clone().unwrap_or_default();
+            let inst_v = altair_core::normalize_display_version(&app.installed_version);
+            let inst_disp = if inst_v.is_empty() { "?" } else { &inst_v };
+            let avail_v = altair_core::normalize_display_version(&avail);
+            let avail_disp = if avail_v.is_empty() { "?" } else { &avail_v };
             let name = app.name.clone();
             let src = app.source;
             let eff_src = app.effective_update_source();
@@ -34,21 +155,11 @@ pub(super) fn render_update_rows(
                 .as_deref()
                 .and_then(|slug| state.icon_paths.get(slug))
                 .map(|p| p.as_path());
-            let active_task = state.active_task_for_installed(app);
             let failed_task_id = state.latest_failed_task_for_installed(app).map(|t| t.id);
             let is_running = !is_self_altair && state.is_installed_app_running(app);
             let v_upd = view.clone();
             let v_admin = view.clone();
-            let v_skip = view.clone();
-            let v_ign = view.clone();
-            let v_notes = view.clone();
-            let v_det = view.clone();
-            let inst_det = app.clone();
             let pkg1 = pkg_id.clone();
-            let pkg2 = pkg_id.clone();
-            let pkg3 = pkg_id.clone();
-            let pkg4 = pkg_id.clone();
-            let av2 = avail.clone();
             let expanded_notes = state.expanded_update_notes.contains(&pkg_id);
             let notes_text = state.update_release_notes.get(&pkg_id).cloned();
             let loading_notes = state.loading_update_notes.as_deref() == Some(&pkg_id);
@@ -56,6 +167,29 @@ pub(super) fn render_update_rows(
             let is_selected = state.selected_update_ids.contains(&pkg_id);
             let pkg_chk = pkg_id.clone();
             let v_chk = view.clone();
+
+            let scope_part = match app.install_scope {
+                Some(InstallScope::Machine) => "All Users",
+                Some(InstallScope::User) => "Per-User",
+                None => "Default Scope",
+            };
+            let source_label = if dual_source {
+                format!("{} → {}", src.display_name(), eff_src.display_name())
+            } else {
+                src.display_name().to_string()
+            };
+
+            let app_menu_overflow = app.clone();
+            let pkg_menu_overflow = pkg_id.clone();
+            let avail_menu_overflow = avail.clone();
+            let avail_disp_overflow = avail_v.clone();
+            let view_menu_overflow = view.clone();
+
+            let app_menu_ctx = app.clone();
+            let pkg_menu_ctx = pkg_id.clone();
+            let avail_menu_ctx = avail.clone();
+            let avail_disp_ctx = avail_v.clone();
+            let view_menu_ctx = view.clone();
 
             selectable_hover_row(SharedString::from(format!("upd-row-{pkg_id}")), is_selected, cx)
                 .px_4()
@@ -107,7 +241,7 @@ pub(super) fn render_update_rows(
                                         .id(SharedString::from(format!("upd-info-{pkg_id}")))
                                         .flex_1()
                                         .min_w_0()
-                                        .gap_1()
+                                        .gap_0p5()
                                         .cursor_pointer()
                                         .on_click(move |_, _, cx| {
                                             let inst = inst_title.clone();
@@ -117,27 +251,35 @@ pub(super) fn render_update_rows(
                                         })
                                         .child(
                                             h_flex()
-                                                .gap_2()
+                                                .gap_1p5()
                                                 .items_center()
                                                 .flex_wrap()
+                                                .min_w_0()
                                                 .child(
                                                     div()
                                                         .text_sm()
                                                         .font_semibold()
                                                         .text_color(cx.theme().foreground)
+                                                        .truncate()
                                                         .child(app.name.clone()),
                                                 )
                                                 .child(badge_pill(
-                                                    &format!(
-                                                        "v{} → v{avail}",
-                                                        if app.installed_version.is_empty() {
-                                                            "?"
-                                                        } else {
-                                                            &app.installed_version
-                                                        }
-                                                    ),
+                                                    &format!("v{inst_disp} → v{avail_disp}"),
                                                     cx.theme().accent,
                                                     cx.theme().accent.opacity(0.16),
+                                                ))
+                                                .child(badge_pill(
+                                                    &source_label,
+                                                    if dual_source {
+                                                        cx.theme().primary
+                                                    } else {
+                                                        cx.theme().muted_foreground
+                                                    },
+                                                    if dual_source {
+                                                        cx.theme().primary.opacity(0.14)
+                                                    } else {
+                                                        cx.theme().secondary
+                                                    },
                                                 ))
                                                 .when_some(host_change, |this, hc| {
                                                     let warn_color = cx.theme().warning;
@@ -166,41 +308,11 @@ pub(super) fn render_update_rows(
                                                             .child("! Host Changed"),
                                                     )
                                                 })
-                                                .child(badge_pill(
-                                                    &if dual_source {
-                                                        format!(
-                                                            "Installed via {} · Update via {}",
-                                                            src.display_name(),
-                                                            eff_src.display_name()
-                                                        )
-                                                    } else {
-                                                        src.display_name().to_string()
-                                                    },
-                                                    if dual_source {
-                                                        cx.theme().primary
-                                                    } else {
-                                                        cx.theme().muted_foreground
-                                                    },
-                                                    if dual_source {
-                                                        cx.theme().primary.opacity(0.14)
-                                                    } else {
-                                                        cx.theme().secondary
-                                                    },
-                                                ))
-                                                .child(badge_pill(
-                                                    app.installer_tech().display_label(),
-                                                    cx.theme().muted_foreground,
-                                                    cx.theme().secondary,
-                                                ))
-                                                .when_some(app.install_scope, |this, sc| {
-                                                    let label = match sc {
-                                                        InstallScope::Machine => "All Users",
-                                                        InstallScope::User => "Per-User",
-                                                    };
+                                                .when(is_running, |this| {
                                                     this.child(badge_pill(
-                                                        label,
-                                                        cx.theme().muted_foreground,
-                                                        cx.theme().secondary,
+                                                        "Running",
+                                                        cx.theme().danger,
+                                                        cx.theme().danger.opacity(0.16),
                                                     ))
                                                 })
                                                 .when(
@@ -226,111 +338,24 @@ pub(super) fn render_update_rows(
                                                         cx.theme().warning,
                                                         cx.theme().warning.opacity(0.16),
                                                     ))
-                                                })
-                                                .when(is_running, |this| {
-                                                    this.child(badge_pill(
-                                                        "Running",
-                                                        cx.theme().danger,
-                                                        cx.theme().danger.opacity(0.16),
-                                                    ))
                                                 }),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child({
-                                                    let inst_v = altair_core::normalize_display_version(
-                                                        &app.installed_version,
-                                                    );
-                                                    let inst_disp = if inst_v.is_empty() {
-                                                        "?"
-                                                    } else {
-                                                        &inst_v
-                                                    };
-                                                    let avail_v =
-                                                        altair_core::normalize_display_version(&avail);
-                                                    if dual_source {
-                                                        format!(
-                                                            "{pkg_id} • Installed via {} • Update via {} • Current: v{inst_disp} • Update: v{avail_v}",
-                                                            src.display_name(),
-                                                            eff_src.display_name(),
-                                                        )
-                                                    } else {
-                                                        format!(
-                                                            "{pkg_id} • {} • Current: v{inst_disp} • Update: v{avail_v}",
-                                                            src.display_name(),
-                                                        )
-                                                    }
-                                                }),
+                                                .truncate()
+                                                .child(format!(
+                                                    "{pkg_id} • {} • {scope_part}",
+                                                    app.installer_tech().display_label()
+                                                )),
                                         )
                                 })
-                                .child(if let Some(task) = active_task {
-                                    h_flex().child(active_task_pill(task, cx))
-                                } else {
+                                .child(
                                     h_flex()
                                         .gap_1p5()
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "upd-det-{pkg_id}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label("Details")
-                                            .on_click(move |_, _, cx| {
-                                                let inst = inst_det.clone();
-                                                v_det.update(cx, |this, cx| {
-                                                    this.open_installed_app_detail(&inst, cx);
-                                                });
-                                            }),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "upd-notes-{pkg_id}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label(if expanded_notes {
-                                                "Hide Notes"
-                                            } else {
-                                                "Release Notes"
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                let p = pkg4.clone();
-                                                v_notes.update(cx, |this, cx| {
-                                                    this.toggle_update_notes(&p, cx)
-                                                });
-                                            }),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "upd-skip-{pkg_id}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label("Skip Version")
-                                            .on_click(move |_, _, cx| {
-                                                let p = pkg2.clone();
-                                                let v = av2.clone();
-                                                v_skip.update(cx, |this, cx| {
-                                                    this.skip_version(&p, &v, cx)
-                                                });
-                                            }),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "upd-ign-{pkg_id}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label("Ignore")
-                                            .on_click(move |_, _, cx| {
-                                                let p = pkg3.clone();
-                                                v_ign.update(cx, |this, cx| {
-                                                    this.ignore_package(&p, cx)
-                                                });
-                                            }),
-                                        )
+                                        .items_center()
+                                        .flex_shrink_0()
                                         .when_some(
                                             failed_task_id.filter(|_| can_elevate),
                                             |this, ftid| {
@@ -342,6 +367,7 @@ pub(super) fn render_update_rows(
                                                     .small()
                                                     .icon(IconName::ShieldCheck)
                                                     .label("Retry Admin")
+                                                    .tooltip("Retry failed update with Administrator privileges")
                                                     .on_click(move |_, window, cx| {
                                                         v_admin.update(cx, |app, cx| {
                                                             app.retry_task_as_admin(
@@ -367,7 +393,7 @@ pub(super) fn render_update_rows(
                                             .tooltip(if is_self_altair {
                                                 "Uses Altair's safe verified self-updater (or Scoop detached handoff) instead of an in-process overwrite"
                                             } else {
-                                                "Queue update for this package"
+                                                "Move to Activity Queue and apply this update"
                                             })
                                             .on_click(move |_, window, cx| {
                                                 let p = pkg1.clone();
@@ -379,15 +405,25 @@ pub(super) fn render_update_rows(
                                                 });
                                             }),
                                         )
-                                }),
+                                        .child(overflow_menu_button(
+                                            SharedString::from(format!("upd-more-{pkg_id}")),
+                                            "More actions (Release Notes, Details, Skip Version, Ignore)",
+                                            move |menu, _, _| {
+                                                build_update_row_menu(
+                                                    menu,
+                                                    &app_menu_overflow,
+                                                    &pkg_menu_overflow,
+                                                    &avail_menu_overflow,
+                                                    &avail_disp_overflow,
+                                                    eff_src,
+                                                    is_self_altair,
+                                                    expanded_notes,
+                                                    &view_menu_overflow,
+                                                )
+                                            },
+                                        )),
+                                ),
                         )
-                        .when_some(active_task, |this, task| {
-                            this.child(
-                                Progress::new(SharedString::from(format!("upd-prog-{pkg_id}")))
-                                    .loading(task.progress <= 0.5)
-                                    .value(task.progress),
-                            )
-                        })
                         .when(expanded_notes, |this| {
                             this.child(
                                 div()
@@ -407,6 +443,19 @@ pub(super) fn render_update_rows(
                             )
                         }),
                 )
+                .context_menu(move |menu, _, _| {
+                    build_update_row_menu(
+                        menu,
+                        &app_menu_ctx,
+                        &pkg_menu_ctx,
+                        &avail_menu_ctx,
+                        &avail_disp_ctx,
+                        eff_src,
+                        is_self_altair,
+                        expanded_notes,
+                        &view_menu_ctx,
+                    )
+                })
         }))
         .into_any_element()
 }

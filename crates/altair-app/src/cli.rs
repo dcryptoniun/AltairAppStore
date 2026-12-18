@@ -745,6 +745,7 @@ fn filter_actionable_updates(
                     .pinned_packages
                     .iter()
                     .any(|p| p.eq_ignore_ascii_case(&u.package_id))
+                && (settings.check_edge_updates || !altair_pm::is_os_managed_edge_id(&u.package_id))
                 && !(settings.auto_ignore_self_updaters
                     && (altair_pm::is_known_self_updating_id(&u.package_id)
                         || altair_core::is_altair_target(Some(u.source), &u.package_id)))

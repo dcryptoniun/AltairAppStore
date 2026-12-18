@@ -161,6 +161,7 @@ settings-storefront-section = Katalog & Startseiten-Anzeige
 settings-show-installed-discover = Installierte Apps unter Entdecken anzeigen
 settings-show-installed-browse = Installierte Apps unter Stöbern anzeigen
 settings-skip-self-updaters = Selbstaktualisierende Apps bei Updates überspringen (Discord, VS Code, Chrome)
+settings-check-edge-updates = Microsoft Edge-Updates über WinGet prüfen (bei vorinstalliertem Edge nicht empfohlen)
 settings-appearance-section = Erscheinungsbild, Farben & Bewegung
 settings-themes-label = Integrierte & eigene .toml-Designs
 settings-import-theme = .toml-Design importieren

@@ -67,13 +67,18 @@ impl AltairApp {
 
             for source in sources_to_scan {
                 let enabled = settings_snapshot.is_source_enabled(source);
+                let check_edge = settings_snapshot.check_edge_updates;
                 let permit_sem = sem.clone();
                 let hms = checked_hms.clone();
                 handles.push((
                     source,
                     tokio::spawn(async move {
                         let _permit = permit_sem.acquire_owned().await.ok();
-                        scan_single_provider_partition(source, enabled, online, manual, &hms).await
+                        let mut part =
+                            scan_single_provider_partition(source, enabled, online, manual, &hms)
+                                .await;
+                        altair_pm::strip_edge_updates_from_partition(&mut part, check_edge);
+                        part
                     }),
                 ));
             }
@@ -289,6 +294,7 @@ impl AltairApp {
 
         let rt = self.state.runtime.clone();
         let enabled = self.state.settings.is_source_enabled(source);
+        let check_edge = self.state.settings.check_edge_updates;
         let online = self.state.is_effective_online();
         let curated = self.state.curated_apps.clone();
         let mut partitions_snapshot = self.state.provider_partitions.clone();
@@ -303,7 +309,9 @@ impl AltairApp {
 
         rt.spawn(async move {
             let hms = Local::now().format("%H:%M:%S").to_string();
-            let part = scan_single_provider_partition(source, enabled, online, true, &hms).await;
+            let mut part =
+                scan_single_provider_partition(source, enabled, online, true, &hms).await;
+            altair_pm::strip_edge_updates_from_partition(&mut part, check_edge);
             partitions_snapshot.insert(source, part.clone());
             let partitions_vec: Vec<altair_pm::ProviderScanPartition> =
                 partitions_snapshot.values().cloned().collect();

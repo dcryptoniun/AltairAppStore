@@ -7,10 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-18
+
 ### Changed
 - **Safe Fresh-Install Auto-Update Defaults (`crates/altair-core/src/settings.rs`, `crates/altair-app/src/views/settings/updates_packages/mod.rs`):**
   - Changed the default fresh-install update policy from `SilentAuto` (`auto_update_on_detection = true`) to `Notify` (**Notify Me**) with **Automatically update apps as soon as updates are detected** turned **OFF** (`auto_update_on_detection = false`) so new installations alert users to available updates first instead of silently mutating packages on launch (fixes #56).
   - Preserved existing persisted `update_mode` and `auto_update_on_detection` choices in existing `settings.toml` files without overwriting prior user preferences.
+- **Cleaner Library & Updates Row Hierarchy with Overflow & Context Menus (`crates/altair-app/src/{components,views/{library/{mod,row},updates/{mod,rows}}}.rs`):**
+  - Simplified **Library** rows to show app identity, meaningful status badges, compact source badge, one contextual primary action (`Launch`, `Update`, `Retry Admin`, or active queue indicator), and an accessible `…` overflow dropdown + right-click context menu (`App Details`, `Launch App`, `Update`, `Pin / Unpin`, `Ignore / Restore Updates`, `Open Install Folder`, `Track via GitHub Releases…`, and `Uninstall…`).
+  - Simplified **Updates** rows to focus on version changes (`vX → vY`), compact source badges, always-visible safety warnings (`! Host Changed`, `Running`, `Needs Admin`, `Self-Update Handoff`), primary `Update` action, conditional `Retry Admin`, and `…` overflow + right-click context menu (`Update Now`, `Release Notes`, `App Details`, `Skip Version`, `Ignore Application`).
+  - Reduced filter strip clutter in **Updates** by hiding zero-count non-failed provider chips while keeping `All`, `Desktop & Store`, `Dev Tools`, and non-zero/failed providers visible.
+- **Updates Queue Handoff & Confirmation (`crates/altair-app/src/{state/mod,app/mod,views/updates/mod}.rs`):**
+  - Automatically hide queued or actively updating packages (including active/deferred Altair self-updates) from the **Updates** list so progress lives exclusively in **Activity Queue**, while surfacing an inline **Moved to Activity Queue** confirmation banner with live summary and **Open Activity Queue** shortcut (plus **View Queue** on status banners), and restoring failed/cancelled items to **Updates** if still outdated.
+- **Canonical Ignore List Moved from Settings to Library (`crates/altair-app/src/{state/types,views/{library/{mod,ignore_list},settings/mod,updates/mod}}.rs`):**
+  - Moved the **Ignore List** from **Settings** into **Library → Ignore List** (reducing Settings to 7 focused tabs and removing duplicate inline exclusion panels from Updates).
+  - Separated **Ignored Applications** and **Skipped Versions** into dedicated searchable, filterable sections with source metadata, Pin/Ignore/Skip distinction guide, per-item **Details** & **Restore** actions, **Restore All**, and a compact `N excluded · Manage exclusions` link in **Updates**.
+- **Collapsible Package Source Health, Microsoft Edge Update Guard & First-Run Notify Me Clarity (`crates/altair-app/src/{app/actions/navigation_settings,views/{settings/updates_packages/mod,updates/mod}}.rs`, `crates/altair-pm/src/{lib,winget/parser}.rs`, `altair-core/src/settings.rs`):**
+  - Added a compact collapsible **Package source health** bar in **Updates** that surfaces operational vs. failed/degraded counts plus disabled provider counts even when collapsed, and expands on demand into an auto-adjustable equal-row grid of provider status cards, counts, timestamps, error summaries, and single-provider **Retry**.
+  - Skipped checking WinGet `Microsoft.Edge` updates by default (`check_edge_updates = false`, with an explicit opt-in toggle in **Settings → Updates & Smart Guards**) and disabled one-click Clean Upgrade on OS-managed `Microsoft.Edge` to avoid risky installer-technology switches from inbox `setup.exe` to `MicrosoftEdgeEnterpriseX64.msi`.
+  - Added a permanently dismissible contextual **How updates work by default (Notify Me)** notice in **Updates** (`update_policy_notice_dismissed` persisted in `settings.toml`).
+- **Activity Queue Grouping, Concise Error Summaries & Modal Keyboard Support (`crates/altair-app/src/{app/mod,views/queue}.rs`):**
+  - Grouped Activity Queue cards under **Active & Queued**, **Needs Attention**, and **Completed** headers with cleaner two-line app/source hierarchy, summarized single-line failure callouts with on-demand **Full Error** expansion, and `Esc` keyboard dismissal across Update Plan, Running Conflict, and Startup Delete modals.
 
 ## [0.6.1] - 2026-12-17
 
@@ -418,7 +435,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.9...v0.6.0
 [0.5.9]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.8...v0.5.9
