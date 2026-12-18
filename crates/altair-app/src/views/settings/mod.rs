@@ -248,9 +248,12 @@ pub(super) fn settings_section(title: &str, body: impl IntoElement, cx: &App) ->
         .border_color(cx.theme().border)
         .child(
             v_flex()
-                .gap_3()
+                .gap_3p5()
                 .child(
                     div()
+                        .pb_2p5()
+                        .border_b_1()
+                        .border_color(cx.theme().border.opacity(0.65))
                         .text_base()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
@@ -269,19 +272,39 @@ pub(super) fn toggle_row(
     on_change: impl Fn(bool, &mut App) + 'static,
 ) -> Stateful<Div> {
     let hint_owned = hint.map(SharedString::from);
+    let hint_line = hint.map(str::to_string);
     h_flex()
         .id(SharedString::from(format!("row-{id}")))
         .justify_between()
         .items_center()
-        .py_1()
+        .gap_4()
+        .px_2p5()
+        .py_2()
+        .rounded(px(8.0))
+        .hover(|s| s.bg(cx.theme().secondary.opacity(0.45)))
         .when_some(hint_owned, |this, text| {
             this.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
         })
         .child(
-            div()
-                .text_xs()
-                .text_color(cx.theme().foreground)
-                .child(label.to_string()),
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
+                        .child(label.to_string()),
+                )
+                .when_some(hint_line, |col, text| {
+                    col.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(text),
+                    )
+                }),
         )
         .child(
             Switch::new(SharedString::from(id.to_string()))

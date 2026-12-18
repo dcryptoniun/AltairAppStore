@@ -147,12 +147,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                 .primary()
                                 .small()
                                 .icon(IconName::RefreshCw)
-                                .loading(state.scanning_inventory)
-                                .label(if state.scanning_inventory {
-                                    state.t("library-rescanning")
-                                } else {
-                                    state.t("library-rescan")
-                                })
+                                .disabled(state.scanning_inventory)
+                                .label(state.t("library-rescan"))
                                 .tooltip(
                                     "Rescan Windows Registry, WinGet, Scoop, Chocolatey, and enabled dev tools (F5)",
                                 )

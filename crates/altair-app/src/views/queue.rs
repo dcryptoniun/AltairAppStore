@@ -13,7 +13,9 @@ use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -151,9 +153,26 @@ pub fn render_queue(
                                     });
                                 }),
                         )
+                        .when(active_count > 0, |this| {
+                            let v_cancel_all = view.clone();
+                            this.child(
+                                Button::new("queue-cancel-all")
+                                    .danger()
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::X)
+                                    .label(format!("Cancel All ({active_count})"))
+                                    .tooltip("Cancel all queued tasks and stop running operations")
+                                    .on_click(move |_, _, cx| {
+                                        v_cancel_all.update(cx, |app, cx| {
+                                            app.cancel_all_active_tasks(cx);
+                                        });
+                                    }),
+                            )
+                        })
                         .child(
                             Button::new("queue-copy-diag")
-                                .ghost()
+                                .outline()
                                 .small()
                                 .icon(IconName::Copy)
                                 .label(state.t("queue-copy-diag"))
@@ -173,7 +192,7 @@ pub fn render_queue(
                         )
                         .child(
                             Button::new("queue-clear-done")
-                                .ghost()
+                                .outline()
                                 .small()
                                 .label(state.t("queue-clear-completed"))
                                 .tooltip("Remove all finished/failed/cancelled cards from the Activity Queue")
@@ -543,7 +562,7 @@ pub fn render_queue(
                                             this.child(if active_only_on {
                                                 btn.primary()
                                             } else {
-                                                btn.ghost()
+                                                btn.outline()
                                             })
                                         })
                                         .when_some(state.terminal_task_filter, |this, tid| {
@@ -577,7 +596,7 @@ pub fn render_queue(
                                         .gap_1p5()
                                         .child(
                                             Button::new("terminal-jump-top")
-                                                .ghost()
+                                                .outline()
                                                 .xsmall()
                                                 .icon(IconName::ArrowUp)
                                                 .label("Top")
@@ -644,7 +663,7 @@ pub fn render_queue(
                                         })
                                         .child(
                                             Button::new("toggle-drawer-height")
-                                                .ghost()
+                                                .outline()
                                                 .xsmall()
                                                 .icon(IconName::ArrowUpDown)
                                                 .label(if state.terminal_drawer_expanded {
@@ -662,7 +681,8 @@ pub fn render_queue(
                                         )
                                         .child(
                                             Button::new("clear-logs")
-                                                .ghost()
+                                                .danger()
+                                                .outline()
                                                 .xsmall()
                                                 .icon(IconName::Trash)
                                                 .label("Clear Logs")
@@ -677,7 +697,7 @@ pub fn render_queue(
                                         )
                                         .child(
                                             Button::new("copy-logs")
-                                                .ghost()
+                                                .outline()
                                                 .xsmall()
                                                 .icon(IconName::Copy)
                                                 .label("Copy Log")
@@ -1147,9 +1167,16 @@ fn render_queue_task_card(
                                     this.child(
                                         Button::new(SharedString::from(format!("q-cancel-{tid}")))
                                             .danger()
-                                            .ghost()
+                                            .outline()
                                             .xsmall()
-                                            .label("Cancel")
+                                            .icon(IconName::X)
+                                            .disabled(task.cancelling)
+                                            .label(if task.cancelling {
+                                                "Cancelling..."
+                                            } else {
+                                                "Cancel"
+                                            })
+                                            .tooltip("Cancel this queued or running task")
                                             .on_click(move |_, _, cx| {
                                                 v_cancel.update(cx, |app, cx| {
                                                     app.cancel_task(tid, cx);
@@ -1360,7 +1387,7 @@ fn render_queue_task_card(
                                     let v_clr = view.clone();
                                     this.child(
                                         Button::new(SharedString::from(format!("q-clrlog-{tid}")))
-                                            .ghost()
+                                            .outline()
                                             .xsmall()
                                             .label("Clear Log")
                                             .tooltip("Clear captured terminal lines for this queue item")
@@ -1438,7 +1465,7 @@ fn render_queue_task_card(
                                             Button::new(SharedString::from(format!(
                                                 "q-err-more-{tid}"
                                             )))
-                                            .ghost()
+                                            .outline()
                                             .xsmall()
                                             .label(if expanded {
                                                 "Hide Details"

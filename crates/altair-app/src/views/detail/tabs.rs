@@ -93,7 +93,7 @@ pub(super) fn render_detail_tab_body(
                                                     let url = format!("https://github.com/{repo}");
                                                     row.child(
                                                         Button::new("detail-readme-open-gh")
-                                                            .ghost()
+                                                            .outline()
                                                             .xsmall()
                                                             .icon(IconName::ExternalLink)
                                                             .label(repo)
@@ -305,7 +305,7 @@ pub(super) fn render_detail_tab_body(
                                             )
                                             .child(
                                                 Button::new("detail-refresh-shots")
-                                                    .ghost()
+                                                    .outline()
                                                     .xsmall()
                                                     .icon(IconName::RefreshCw)
                                                     .label("Refresh")
@@ -376,7 +376,7 @@ pub(super) fn render_detail_tab_body(
                                 )
                                 .child(
                                     Button::new("rel-open")
-                                        .ghost()
+                                        .outline()
                                         .small()
                                         .icon(IconName::ExternalLink)
                                         .label("View on GitHub")
@@ -675,7 +675,7 @@ pub(super) fn render_detail_tab_body(
                                                     this.child(
                                                         Button::new("det-gh-unlink")
                                                             .danger()
-                                                            .ghost()
+                                                            .outline()
                                                             .xsmall()
                                                             .icon(IconName::Trash)
                                                             .label("Unlink")

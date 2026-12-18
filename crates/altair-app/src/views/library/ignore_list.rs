@@ -6,7 +6,7 @@ use crate::components::{
 use crate::state::{AltairState, IgnoreListFilter, LibraryFilter};
 use altair_core::PackageSourceKind;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -257,11 +257,13 @@ pub(super) fn render_ignore_list_body(
                                         }),
                                 ),
                         )
-                        // Policy distinction guide (Ignore vs Skip Version vs Pin)
+                        // Policy distinction guide (Ignore vs Skip Version vs Pin) — equal-height 3-column grid
                         .child(
-                            h_flex()
+                            div()
+                                .grid()
+                                .grid_cols(3)
                                 .gap_2()
-                                .flex_wrap()
+                                .w_full()
                                 .children([
                                     (
                                         "Ignore",
@@ -280,17 +282,19 @@ pub(super) fn render_ignore_list_body(
                                     ),
                                 ].into_iter().map(|(title, desc, color)| {
                                     div()
-                                        .flex_1()
-                                        .min_w(px(200.0))
+                                        .w_full()
+                                        .h_full()
+                                        .min_w_0()
                                         .px_3()
-                                        .py_2()
+                                        .py_2p5()
                                         .rounded(px(8.0))
                                         .bg(cx.theme().secondary.opacity(0.65))
                                         .border_1()
                                         .border_color(cx.theme().border)
                                         .child(
                                             v_flex()
-                                                .gap_0p5()
+                                                .h_full()
+                                                .gap_1()
                                                 .child(
                                                     div()
                                                         .text_xs()
@@ -561,7 +565,7 @@ pub(super) fn render_ignore_list_body(
                                                                         Button::new(SharedString::from(
                                                                             format!("lib-ign-det-{idx}"),
                                                                         ))
-                                                                        .ghost()
+                                                                        .outline()
                                                                         .xsmall()
                                                                         .label("Details")
                                                                         .tooltip("Open App Detail page")
@@ -776,7 +780,7 @@ pub(super) fn render_ignore_list_body(
                                                                         Button::new(SharedString::from(
                                                                             format!("lib-skip-det-{idx}"),
                                                                         ))
-                                                                        .ghost()
+                                                                        .outline()
                                                                         .xsmall()
                                                                         .label("Details")
                                                                         .tooltip("Open App Detail page")

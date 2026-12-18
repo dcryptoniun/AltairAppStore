@@ -436,7 +436,7 @@ fn render_imported_preview(
                                 )
                                 .child(
                                     Button::new("imp-dismiss")
-                                        .ghost()
+                                        .outline()
                                         .small()
                                         .label("Dismiss")
                                         .on_click(move |_, _, cx| {
@@ -709,7 +709,7 @@ fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> An
                                     )
                                     .child(
                                         Button::new("draft-toggle-picks")
-                                            .ghost()
+                                            .outline()
                                             .xsmall()
                                             .label(if show_all_picks {
                                                 "Show Top 24".to_string()
@@ -734,7 +734,7 @@ fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> An
                         .flex_wrap()
                         .child(
                             Button::new("draft-cancel")
-                                .ghost()
+                                .outline()
                                 .label("Cancel")
                                 .on_click(move |_, _, cx| {
                                     v_cancel.update(cx, |this, cx| {
@@ -911,7 +911,7 @@ fn render_custom_packs_section(
                                                     Button::new(SharedString::from(format!(
                                                         "cpack-edit-{slug}"
                                                     )))
-                                                    .ghost()
+                                                    .outline()
                                                     .xsmall()
                                                     .label("Edit")
                                                     .on_click(move |_, window, cx| {

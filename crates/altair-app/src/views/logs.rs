@@ -62,7 +62,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                                 .items_center()
                                 .child(
                                     Button::new("logs-back-support")
-                                        .ghost()
+                                        .outline()
                                         .xsmall()
                                         .icon(IconName::ArrowLeft)
                                         .label(state.t("nav-support"))
@@ -128,7 +128,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                         .child(
                             Button::new("logs-clear")
                                 .danger()
-                                .ghost()
+                                .outline()
                                 .small()
                                 .icon(IconName::Trash)
                                 .label(state.t("logs-clear"))

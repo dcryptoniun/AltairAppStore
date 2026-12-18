@@ -246,7 +246,7 @@ pub fn render_startup_section(
                     let visible_ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
                     this.child(
                         Button::new("st-sel-visible")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .icon(IconName::Check)
                             .label("Select Visible")

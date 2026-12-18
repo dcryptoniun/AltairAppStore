@@ -12,7 +12,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex, v_virtual_list,
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    v_virtual_list,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -199,12 +200,8 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                 .outline()
                                 .small()
                                 .icon(IconName::RefreshCw)
-                                .loading(state.scanning_inventory)
-                                .label(if state.scanning_inventory {
-                                    state.t("library-rescanning")
-                                } else {
-                                    state.t("action-refresh")
-                                })
+                                .disabled(state.scanning_inventory)
+                                .label(state.t("action-refresh"))
                                 .tooltip("Rescan installed Windows apps & update states")
                                 .on_click(move |_, _, cx| {
                                     v_refresh.update(cx, |app, cx| {
@@ -444,7 +441,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                     let v_clr_flt = view.clone();
                     this.child(
                         Button::new("browse-inline-reset")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .icon(IconName::RotateCcw)
                             .label(state.t("browse-reset-filters"))
@@ -462,7 +459,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                         state.browse_results.iter().map(|a| a.slug.clone()).collect();
                     this.child(
                         Button::new("browse-sel-visible")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .icon(IconName::Check)
                             .label(state.t("browse-select-visible"))
@@ -636,7 +633,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                     )
                     .child(
                         Button::new("browse-sel-clear")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .label("Clear")
                             .on_click(move |_, _, cx| {

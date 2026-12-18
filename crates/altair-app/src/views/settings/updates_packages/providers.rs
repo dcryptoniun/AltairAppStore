@@ -107,101 +107,148 @@ pub(super) fn render_providers_section(
             .map(&health_summary);
         let v_src = view.clone();
         let v_inst = view.clone();
-        div().p_3().rounded(px(8.0)).bg(cx.theme().secondary).child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .gap_3()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .flex_wrap()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .child(source.display_name()),
-                                )
-                                .when(!runtime_installed, |b| {
-                                    b.child(badge_pill(
-                                        "Not Installed",
-                                        cx.theme().warning,
-                                        cx.theme().warning.opacity(0.16),
-                                    ))
-                                })
-                                .when(runtime_installed, |b| {
-                                    b.child(badge_pill(
-                                        if effective_enabled {
-                                            "Enabled"
-                                        } else {
-                                            "Disabled"
-                                        },
-                                        if effective_enabled {
-                                            cx.theme().success
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        },
-                                        if effective_enabled {
-                                            cx.theme().success.opacity(0.16)
-                                        } else {
-                                            cx.theme().popover
-                                        },
-                                    ))
-                                })
-                                .when(source.is_dev_tool(), |b| {
-                                    b.child(badge_pill(
-                                        "Global CLI",
-                                        cx.theme().accent,
-                                        cx.theme().accent.opacity(0.14),
-                                    ))
-                                })
-                                .when_some(
-                                    health.as_ref().filter(|_| effective_enabled),
-                                    |b, (worst, hcolor, _)| {
-                                        b.child(badge_pill(
-                                            worst.label(),
-                                            *hcolor,
-                                            hcolor.opacity(0.16),
-                                        ))
-                                    },
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(if !runtime_installed {
-                                    format!(
-                                        "{desc} • Runtime CLI not detected — install {} first to enable",
-                                        dep_kind.map(|k| k.short_name()).unwrap_or("runtime")
+        div()
+            .w_full()
+            .h_full()
+            .min_w_0()
+            .p_3()
+            .rounded(px(10.0))
+            .bg(cx
+                .theme()
+                .secondary
+                .opacity(if effective_enabled { 0.85 } else { 0.55 }))
+            .border_1()
+            .border_color(if effective_enabled {
+                cx.theme().primary.opacity(0.32)
+            } else {
+                cx.theme().border.opacity(0.75)
+            })
+            .child(
+                v_flex()
+                    .h_full()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_start()
+                            .gap_2()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        h_flex()
+                                            .gap_1p5()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(source.display_name()),
+                                            )
+                                            .when(!runtime_installed, |b| {
+                                                b.child(badge_pill(
+                                                    "Not Installed",
+                                                    cx.theme().warning,
+                                                    cx.theme().warning.opacity(0.16),
+                                                ))
+                                            })
+                                            .when(runtime_installed, |b| {
+                                                b.child(badge_pill(
+                                                    if effective_enabled {
+                                                        "Enabled"
+                                                    } else {
+                                                        "Disabled"
+                                                    },
+                                                    if effective_enabled {
+                                                        cx.theme().success
+                                                    } else {
+                                                        cx.theme().muted_foreground
+                                                    },
+                                                    if effective_enabled {
+                                                        cx.theme().success.opacity(0.16)
+                                                    } else {
+                                                        cx.theme().popover
+                                                    },
+                                                ))
+                                            })
+                                            .when(source.is_dev_tool(), |b| {
+                                                b.child(badge_pill(
+                                                    "Global CLI",
+                                                    cx.theme().accent,
+                                                    cx.theme().accent.opacity(0.14),
+                                                ))
+                                            })
+                                            .when_some(
+                                                health.as_ref().filter(|_| effective_enabled),
+                                                |b, (worst, hcolor, _)| {
+                                                    b.child(badge_pill(
+                                                        worst.label(),
+                                                        *hcolor,
+                                                        hcolor.opacity(0.16),
+                                                    ))
+                                                },
+                                            ),
                                     )
-                                } else {
-                                    match &health {
-                                        Some((_, _, d)) if effective_enabled => {
-                                            format!("{desc} • {d}")
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(desc),
+                                    ),
+                            )
+                            .child(
+                                Switch::new(SharedString::from(format!("src-sw-{source:?}")))
+                                    .checked(effective_enabled)
+                                    .disabled(!runtime_installed)
+                                    .on_change(move |val, _, cx| {
+                                        let on = *val;
+                                        v_src.update(cx, |app, cx| {
+                                            app.set_package_source_enabled(source, on, cx);
+                                        });
+                                    }),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .gap_2()
+                            .pt_1()
+                            .border_t_1()
+                            .border_color(cx.theme().border.opacity(0.4))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(if !runtime_installed {
+                                        format!(
+                                            "Install {} runtime first to enable",
+                                            dep_kind.map(|k| k.short_name()).unwrap_or("runtime")
+                                        )
+                                    } else {
+                                        match &health {
+                                            Some((_, _, d)) if effective_enabled => d.clone(),
+                                            _ if effective_enabled => "Ready to scan".to_string(),
+                                            _ => "Disabled by user".to_string(),
                                         }
-                                        _ => desc.to_string(),
-                                    }
-                                }),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .when(!runtime_installed, |row| {
-                            if let Some(k) = dep_kind {
-                                row.child(
-                                    Button::new(SharedString::from(format!("src-inst-{source:?}")))
+                                    }),
+                            )
+                            .when(!runtime_installed, |row| {
+                                if let Some(k) = dep_kind {
+                                    row.child(
+                                        Button::new(SharedString::from(format!(
+                                            "src-inst-{source:?}"
+                                        )))
                                         .outline()
-                                        .small()
+                                        .xsmall()
                                         .loading(busy_this)
                                         .disabled(busy_any)
                                         .icon(IconName::Download)
@@ -215,29 +262,22 @@ pub(super) fn render_providers_section(
                                             k.short_name(),
                                             source.display_name()
                                         ))
-                                        .on_click(move |_, _, cx| {
-                                            v_inst.update(cx, |app, cx| {
-                                                app.install_or_update_pm_dependency(k, false, cx);
-                                            });
-                                        }),
-                                )
-                            } else {
-                                row
-                            }
-                        })
-                        .child(
-                            Switch::new(SharedString::from(format!("src-sw-{source:?}")))
-                                .checked(effective_enabled)
-                                .disabled(!runtime_installed)
-                                .on_change(move |val, _, cx| {
-                                    let on = *val;
-                                    v_src.update(cx, |app, cx| {
-                                        app.set_package_source_enabled(source, on, cx);
-                                    });
-                                }),
-                        ),
-                ),
-        )
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                v_inst.update(cx, |app, cx| {
+                                                    app.install_or_update_pm_dependency(
+                                                        k, false, cx,
+                                                    );
+                                                });
+                                            },
+                                        ),
+                                    )
+                                } else {
+                                    row
+                                }
+                            }),
+                    ),
+            )
     };
 
     let arp_entry = scan_providers
@@ -245,10 +285,102 @@ pub(super) fn render_providers_section(
         .find(|e| e.source == PackageSourceKind::Unknown)
         .map(&health_summary);
 
+    let desktop_sources = [
+        PackageSourceKind::Winget,
+        PackageSourceKind::MsStore,
+        PackageSourceKind::Scoop,
+        PackageSourceKind::Chocolatey,
+        PackageSourceKind::GitHub,
+    ];
+    let dev_sources = [
+        PackageSourceKind::Npm,
+        PackageSourceKind::Pipx,
+        PackageSourceKind::UvTool,
+        PackageSourceKind::DotNet,
+        PackageSourceKind::Cargo,
+        PackageSourceKind::PowerShellGallery,
+        PackageSourceKind::Bun,
+        PackageSourceKind::Pip,
+        PackageSourceKind::Vcpkg,
+    ];
+    let desktop_enabled = desktop_sources
+        .iter()
+        .filter(|src| s.is_source_enabled(**src))
+        .count();
+    let dev_enabled = dev_sources
+        .iter()
+        .filter(|src| s.is_source_enabled(**src))
+        .count();
+    let deps_detected = state.pm_dependencies.iter().filter(|d| d.installed).count();
+    let deps_total = state.pm_dependencies.len();
+
+    let summary_strip = div().grid().grid_cols(4).gap_2p5().w_full().children(
+        [
+            (
+                "Desktop & Store",
+                format!("{desktop_enabled} / {} enabled", desktop_sources.len()),
+                cx.theme().primary,
+            ),
+            (
+                "Global Dev CLIs",
+                format!("{dev_enabled} / {} enabled", dev_sources.len()),
+                cx.theme().accent,
+            ),
+            (
+                "Runtimes Detected",
+                if deps_total == 0 {
+                    "Pending scan".to_string()
+                } else {
+                    format!("{deps_detected} / {deps_total} ready")
+                },
+                if deps_total > 0 && deps_detected == deps_total {
+                    cx.theme().success
+                } else {
+                    cx.theme().foreground
+                },
+            ),
+            (
+                "GitHub API Quota",
+                if state.github_token_configured {
+                    "5,000 req/hr (PAT)".to_string()
+                } else {
+                    "60 req/hr (Anon)".to_string()
+                },
+                if state.github_token_configured {
+                    cx.theme().success
+                } else {
+                    cx.theme().warning
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(label, val, color)| {
+            div()
+                .w_full()
+                .h_full()
+                .p_3()
+                .rounded(px(10.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(label),
+                        )
+                        .child(div().text_sm().font_semibold().text_color(color).child(val)),
+                )
+        }),
+    );
+
     let sources_section = settings_section(
         &state.t("settings-sources-section"),
         v_flex()
-            .gap_3()
+            .gap_3p5()
             .child(
                 div()
                     .text_xs()
@@ -256,15 +388,18 @@ pub(super) fn render_providers_section(
                     .child(state.t("settings-sources-subtitle")),
             )
             .child(
-                v_flex()
-                    .gap_2()
+                div()
+                    .grid()
+                    .grid_cols(2)
+                    .gap_2p5()
+                    .w_full()
                     .child(render_source_toggle_row(
                         PackageSourceKind::Winget,
                         "Primary Windows application catalog and silent installer provider",
                     ))
                     .child(render_source_toggle_row(
                         PackageSourceKind::MsStore,
-                        "Per-user Microsoft Store apps via WinGet (`--source msstore`, excluding system frameworks)",
+                        "Per-user Microsoft Store apps via WinGet (--source msstore, no OS frameworks)",
                     ))
                     .child(render_source_toggle_row(
                         PackageSourceKind::Scoop,
@@ -276,60 +411,81 @@ pub(super) fn render_providers_section(
                     ))
                     .child(render_source_toggle_row(
                         PackageSourceKind::GitHub,
-                        "Fetches release notes, portable ZIPs, and fallback update checks for linked repositories",
+                        "Release notes, portable ZIPs, and fallback update checks for linked repos",
                     ))
-                    .when_some(arp_entry, |this, (worst, hcolor, detail)| {
-                        this.child(
-                            div()
-                                .p_3()
-                                .rounded(px(8.0))
-                                .bg(cx.theme().secondary)
-                                .child(
-                                    h_flex()
-                                        .justify_between()
-                                        .items_center()
-                                        .gap_3()
-                                        .child(
-                                            v_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .gap_0p5()
-                                                .child(
-                                                    h_flex()
-                                                        .gap_1p5()
-                                                        .items_center()
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child("Windows Registry (ARP)"),
-                                                        )
-                                                        .child(badge_pill(
+                    .child(
+                        div()
+                            .w_full()
+                            .h_full()
+                            .min_w_0()
+                            .p_3()
+                            .rounded(px(10.0))
+                            .bg(cx.theme().secondary.opacity(0.75))
+                            .border_1()
+                            .border_color(cx.theme().border.opacity(0.75))
+                            .child(
+                                v_flex()
+                                    .h_full()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .flex_wrap()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child("Windows Registry (ARP)"),
+                                                    )
+                                                    .child(badge_pill(
+                                                        "Built-in",
+                                                        cx.theme().primary,
+                                                        cx.theme().primary.opacity(0.14),
+                                                    ))
+                                                    .when_some(arp_entry.as_ref(), |b, (worst, hcolor, _)| {
+                                                        b.child(badge_pill(
                                                             worst.label(),
-                                                            hcolor,
+                                                            *hcolor,
                                                             hcolor.opacity(0.16),
-                                                        )),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(cx.theme().muted_foreground)
-                                                        .child(format!(
-                                                            "Built-in installed software inventory • {detail}"
-                                                        )),
-                                                ),
-                                        ),
-                                ),
-                        )
-                    }),
+                                                        ))
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child("Always-on installed software inventory from Windows Uninstall keys."),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .pt_1()
+                                            .border_t_1()
+                                            .border_color(cx.theme().border.opacity(0.4))
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .truncate()
+                                            .child(
+                                                arp_entry
+                                                    .map(|(_, _, d)| d)
+                                                    .unwrap_or_else(|| "Scans automatically".to_string()),
+                                            ),
+                                    ),
+                            ),
+                    ),
             )
             .child(
                 v_flex()
-                    .gap_2()
-                    .pt_2()
+                    .gap_2p5()
+                    .pt_2p5()
                     .border_t_1()
-                    .border_color(cx.theme().border)
+                    .border_color(cx.theme().border.opacity(0.65))
                     .child(
                         v_flex()
                             .gap_0p5()
@@ -347,42 +503,49 @@ pub(super) fn render_providers_section(
                                     .child(state.t("settings-dev-tools-scope-note")),
                             ),
                     )
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::Npm,
-                        "Global npm CLI packages (`npm ls -g` / `npm install -g` / npm registry search)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::Pipx,
-                        "Isolated Python CLI apps (`pipx list --json` / `pipx upgrade`)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::UvTool,
-                        "Fast Python toolchains (`uv tool list` / `uv tool upgrade`)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::DotNet,
-                        ".NET global CLI tools (`dotnet tool list --global` / NuGet search)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::Cargo,
-                        "Installed Rust binary crates (`~/.cargo/.crates2.json` / crates.io live search)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::PowerShellGallery,
-                        "PowerShell modules installed via PSResourceGet or PowerShellGet (CurrentUser scope)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::Bun,
-                        "Global Bun CLI tools (`bun pm ls -g` / `bun add -g` / npm registry search)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::Pip,
-                        "Global Python pip packages (Advanced, OFF by default — prefer pipx or uv tool on PEP 668 systems)",
-                    ))
-                    .child(render_source_toggle_row(
-                        PackageSourceKind::Vcpkg,
-                        "Classic-mode vcpkg C/C++ port triplets (active when VCPKG_ROOT or custom path is configured)",
-                    )),
+                    .child(
+                        div()
+                            .grid()
+                            .grid_cols(3)
+                            .gap_2p5()
+                            .w_full()
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::Npm,
+                                "Global npm CLI packages (npm ls -g / npm install -g)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::Pipx,
+                                "Isolated Python CLI apps (pipx list --json / pipx upgrade)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::UvTool,
+                                "Fast Python toolchains (uv tool list / uv tool upgrade)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::DotNet,
+                                ".NET global CLI tools (dotnet tool list --global)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::Cargo,
+                                "Rust binary crates (~/.cargo/.crates2.json / crates.io)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::PowerShellGallery,
+                                "PowerShell modules (PSResourceGet / CurrentUser)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::Bun,
+                                "Global Bun CLI tools (bun pm ls -g / bun add -g)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::Pip,
+                                "Global Python pip (Advanced — prefer pipx or uv tool)",
+                            ))
+                            .child(render_source_toggle_row(
+                                PackageSourceKind::Vcpkg,
+                                "Classic-mode vcpkg ports (VCPKG_ROOT or custom path)",
+                            )),
+                    ),
             )
             .child({
                 let v_save_pat = view.clone();
@@ -537,8 +700,11 @@ pub(super) fn render_providers_section(
             })
             .into_any_element()
     } else {
-        v_flex()
-            .gap_2()
+        div()
+            .grid()
+            .grid_cols(2)
+            .gap_2p5()
+            .w_full()
             .children(state.pm_dependencies.iter().map(|dep| {
                 let kind = dep.kind;
                 let installed = dep.installed;
@@ -598,19 +764,28 @@ pub(super) fn render_providers_section(
                 };
 
                 div()
+                    .w_full()
+                    .h_full()
+                    .min_w_0()
                     .p_3()
-                    .rounded(px(8.0))
-                    .bg(cx.theme().secondary)
+                    .rounded(px(10.0))
+                    .bg(cx.theme().secondary.opacity(0.75))
+                    .border_1()
+                    .border_color(if !installed && kind.is_core_dependency() {
+                        cx.theme().danger.opacity(0.45)
+                    } else {
+                        cx.theme().border.opacity(0.75)
+                    })
                     .child(
-                        h_flex()
+                        v_flex()
+                            .h_full()
                             .justify_between()
-                            .items_center()
-                            .gap_3()
+                            .gap_2()
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap_0p5()
+                                    .gap_1()
                                     .child(
                                         h_flex()
                                             .gap_1p5()
@@ -673,19 +848,24 @@ pub(super) fn render_providers_section(
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
+                                            .truncate()
                                             .child(subtitle_text),
                                     ),
                             )
                             .child(
                                 h_flex()
+                                    .pt_1()
+                                    .border_t_1()
+                                    .border_color(cx.theme().border.opacity(0.4))
                                     .gap_1p5()
+                                    .flex_wrap()
                                     .items_center()
                                     .when_some(open_dir, |this, dir| {
                                         this.child(
                                             Button::new(SharedString::from(format!(
                                                 "dep-open-{kind:?}"
                                             )))
-                                            .ghost()
+                                            .outline()
                                             .xsmall()
                                             .icon(IconName::FolderOpen)
                                             .label(state.t("settings-btn-open-folder"))
@@ -700,7 +880,7 @@ pub(super) fn render_providers_section(
                                             Button::new(SharedString::from(format!(
                                                 "dep-browse-{kind:?}"
                                             )))
-                                            .ghost()
+                                            .outline()
                                             .xsmall()
                                             .icon(IconName::Settings)
                                             .label("Set Path...")
@@ -717,9 +897,11 @@ pub(super) fn render_providers_section(
                                             Button::new(SharedString::from(format!(
                                                 "dep-clear-{kind:?}"
                                             )))
-                                            .ghost()
+                                            .danger()
+                                            .outline()
                                             .xsmall()
                                             .icon(IconName::X)
+                                            .label("Clear")
                                             .tooltip("Clear custom path and restore automatic detection")
                                             .on_click(move |_, _, cx| {
                                                 v_clear.update(cx, |app, cx| {
@@ -888,7 +1070,7 @@ pub(super) fn render_providers_section(
                                     .outline()
                                     .xsmall()
                                     .icon(IconName::RefreshCw)
-                                    .loading(state.scanning_inventory)
+                                    .disabled(state.scanning_inventory)
                                     .label(state.t("settings-btn-rescan-inventory"))
                                     .tooltip("Refresh inventory & live provider scan health now")
                                     .on_click(move |_, _, cx| {
@@ -955,7 +1137,7 @@ pub(super) fn render_providers_section(
                             )
                             .child(
                                 Button::new("health-logs")
-                                    .ghost()
+                                    .outline()
                                     .xsmall()
                                     .icon(IconName::ScrollText)
                                     .label(state.t("nav-logs"))
@@ -975,6 +1157,7 @@ pub(super) fn render_providers_section(
     v_flex()
         .gap_4()
         .w_full()
+        .child(summary_strip)
         .child(sources_section)
         .child(deps_section)
         .into_any_element()

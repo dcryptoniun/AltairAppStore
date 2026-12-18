@@ -294,7 +294,8 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                 )
                                 .child(
                                     Button::new("about-spon-ger")
-                                        .ghost()
+                                        .outline()
+                                        .small()
                                         .icon(IconName::Globe)
                                         .label("gerstudio.com")
                                         .tooltip("Visit gerstudio.com")
@@ -628,7 +629,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                                             "chg-gh-{}",
                                                             sec.version
                                                         )))
-                                                        .ghost()
+                                                        .outline()
                                                         .xsmall()
                                                         .icon(IconName::ExternalLink)
                                                         .label("GitHub Release")

@@ -92,7 +92,7 @@ pub fn render_app_detail(
         .items_center()
         .child(
             Button::new("detail-back")
-                .ghost()
+                .outline()
                 .small()
                 .icon(IconName::ArrowLeft)
                 .label(format!("Back ({primary_cat})"))

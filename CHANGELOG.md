@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unified Empty, Loading & Contextual Feedback States (`crates/altair-app/src/{components,views/*}.rs`, `assets/locales/*/main.ftl`):**
   - Added a theme-aware, reduced-motion-friendly `EmptyState` builder (`Page` centered and `Compact` panel variants with semantic tones and status badges) in `components.rs`, and localized empty/loading/error copy across all 8 built-in locales (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `zh-CN`).
   - Upgraded **Activity Queue**, **Updates**, **Library**, **Duplicates**, **Ignore List**, **Browse**, **Discover**, **Startup Apps**, **Activity Logs**, and **Backup** to distinguish initial loading, offline/scan failures, filtered misses, queued handoffs, and genuinely empty results cleanly without hiding provider status or terminal output.
+- **UI/UX Polish, Queue Cancel All, Settings Backup/Export/Import & Package Manager Redesign (`crates/altair-app/src/{app/{chrome,actions/navigation_settings,queue_runner/mod},views/*}.rs`, `crates/altair-core/src/settings.rs`):**
+  - Consolidated duplicate inventory-scan spinners so only one contextual loading indicator animates per screen (`loading_banner` on storefront/management screens, titlebar refresh spinner elsewhere), and made **Ignore / Skip Version / Pin** policy cards equal-height in a 3-column grid.
+  - Added **Cancel All** in **Activity Queue** (`cancel_all_active_tasks`) and styled individual **Cancel** and labeled secondary action buttons across views with crisp `.outline()` / `.danger().outline()` borders instead of unbordered `.ghost()` text.
+  - Added **App Settings Backup, Export & Import** (`altair-settings-*.toml`) in **Settings → Backup & Sync** with automatic safety backup before import and strict exclusion of Windows Credential Manager tokens.
+  - Redesigned **Settings** section headers & toggle rows with inline descriptions and hover states, and upgraded **Settings → Packages & Dependencies** with a 4-card summary strip, balanced 2-column Desktop & Store grid, 3×3 Global Developer Tool grid, and 2-column System Dependencies grid.
 
 ## [0.6.1] - 2026-12-17
 

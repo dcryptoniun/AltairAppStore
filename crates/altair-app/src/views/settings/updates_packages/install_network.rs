@@ -427,7 +427,7 @@ pub(super) fn render_install_network_section(
                         .when(s.catalog_manifest_url.is_some(), |this| {
                             this.child(
                                 Button::new("set-clear-custom-catalog")
-                                    .ghost()
+                                    .outline()
                                     .small()
                                     .icon(IconName::X)
                                     .label("Clear")

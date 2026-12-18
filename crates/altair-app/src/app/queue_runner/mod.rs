@@ -779,6 +779,65 @@ impl AltairApp {
         cx.notify();
     }
 
+    /// Cancels all queued tasks immediately and requests cancellation for all running tasks.
+    pub fn cancel_all_active_tasks(&mut self, cx: &mut Context<Self>) {
+        let mut cancelled_queued = 0_usize;
+        let mut requested_running = 0_usize;
+        let active_ids: Vec<u64> = self
+            .state
+            .queue
+            .iter()
+            .filter(|t| t.status.is_active())
+            .map(|t| t.id)
+            .collect();
+        if active_ids.is_empty() {
+            return;
+        }
+        for id in active_ids {
+            if let Some(flag) = self.cancel_flags.get(&id) {
+                flag.store(true, Ordering::Relaxed);
+            }
+            if let Some(t) = self.state.queue.iter_mut().find(|q| q.id == id)
+                && t.status.is_active()
+            {
+                if t.status == QueueTaskStatus::Queued {
+                    t.status = QueueTaskStatus::Cancelled;
+                    t.cancelling = false;
+                    t.finished_at = Some(Utc::now());
+                    t.logs.push(
+                        "[altair] Operation cancelled before start (Cancel All).".to_string(),
+                    );
+                    cancelled_queued += 1;
+                } else if !t.cancelling {
+                    t.cancelling = true;
+                    t.logs.push(
+                        "[altair] Cancellation requested (Cancel All) — stopping running process..."
+                            .to_string(),
+                    );
+                    requested_running += 1;
+                }
+            }
+        }
+        let summary = match (cancelled_queued, requested_running) {
+            (q, 0) if q > 0 => format!("Cancelled {q} queued task(s)."),
+            (0, r) if r > 0 => format!("Cancellation requested for {r} running task(s)."),
+            (q, r) if q > 0 || r > 0 => {
+                format!("Cancelled {q} queued and requested stop for {r} running task(s).")
+            }
+            _ => "Cancellation already requested for all active tasks.".to_string(),
+        };
+        self.log_audit(
+            AuditCategory::Packages,
+            AuditLevel::Info,
+            "Queue Cancel All",
+            None,
+            &summary,
+        );
+        self.push_toast(Some("Activity Queue"), summary, Some(ToastLevel::Info), cx);
+        self.maybe_finish_deferred_self_update(cx);
+        cx.notify();
+    }
+
     /// Removes a single finished/failed/cancelled entry from the Activity Queue.
     pub fn remove_queue_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
         self.state

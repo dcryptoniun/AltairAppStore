@@ -1166,6 +1166,39 @@ impl AltairSettings {
         Ok(Some(normalized))
     }
 
+    /// Serializes settings into pretty TOML (does not include Credential Manager tokens/PATs).
+    pub fn to_toml_string(&self) -> Result<String> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+
+    /// Parses settings from TOML and applies backwards-compatible migrations.
+    pub fn from_toml_str(raw: &str) -> Result<Self> {
+        let mut parsed: Self = toml::from_str(raw)?;
+        parsed.migrate_legacy_notifications();
+        Ok(parsed)
+    }
+
+    /// Writes a timestamped snapshot copy (`altair-settings-YYYY-MM-DD-HH-MM-SS.toml`) inside `backup_dir`.
+    pub fn backup_settings_snapshot(&self, backup_dir: &Path) -> Result<PathBuf> {
+        fs::create_dir_all(backup_dir)?;
+        let stamp = chrono::Local::now().format("%Y-%m-%d-%H-%M-%S");
+        for suffix in 0..32u32 {
+            let name = if suffix == 0 {
+                format!("altair-settings-{stamp}.toml")
+            } else {
+                format!("altair-settings-{stamp}-{suffix}.toml")
+            };
+            let dest = backup_dir.join(name);
+            if !dest.exists() {
+                self.save(&dest)?;
+                return Ok(dest);
+            }
+        }
+        Err(crate::error::AltairError::Config(
+            "Could not allocate a unique settings backup filename.".to_string(),
+        ))
+    }
+
     /// Saves settings atomically via a temporary file rename.
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
@@ -1420,6 +1453,17 @@ mod tests {
         dismissed.save(&notice_path).unwrap();
         let loaded_dismissed = AltairSettings::load(&notice_path).unwrap();
         assert!(loaded_dismissed.update_policy_notice_dismissed);
+
+        let exported = dismissed.to_toml_string().unwrap();
+        let reimported = AltairSettings::from_toml_str(&exported).unwrap();
+        assert!(reimported.update_policy_notice_dismissed);
+        let snap = reimported.backup_settings_snapshot(&dir).unwrap();
+        assert!(snap.exists());
+        assert!(
+            snap.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("altair-settings-") && n.ends_with(".toml"))
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

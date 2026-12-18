@@ -157,12 +157,8 @@ pub fn render_updates(
                                     Button::new("upd-check")
                                         .outline()
                                         .icon(IconName::RefreshCw)
-                                        .loading(state.scanning_inventory)
-                                        .label(if state.scanning_inventory {
-                                            state.t("updates-checking")
-                                        } else {
-                                            state.t("updates-check-now")
-                                        })
+                                        .disabled(state.scanning_inventory)
+                                        .label(state.t("updates-check-now"))
                                         .tooltip("Refresh enabled package managers and dev-tool upgrade lists right now")
                                         .on_click(move |_, _, cx| {
                                             v_check.update(cx, |app, cx| {
@@ -435,7 +431,7 @@ pub fn render_updates(
                                 .when(suppressed_count > 0, |this| {
                                     this.child(
                                         Button::new("upd-manage-exclusions")
-                                            .ghost()
+                                            .outline()
                                             .xsmall()
                                             .icon(IconName::EyeOff)
                                             .label(format!(
@@ -752,7 +748,7 @@ pub fn render_updates(
                     )
                     .child(
                         Button::new("upd-sel-clr")
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .label("Clear")
                             .on_click(move |_, _, cx| {
@@ -1107,7 +1103,7 @@ pub fn render_updates(
                                             })
                                             .child(
                                                 Button::new("upd-health-toggle")
-                                                    .ghost()
+                                                    .outline()
                                                     .xsmall()
                                                     .icon(if expanded {
                                                         IconName::ChevronDown
@@ -1275,7 +1271,7 @@ pub fn render_updates(
                                                 .pt_0p5()
                                                 .child(
                                                     Button::new("upd-health-open-pkgs")
-                                                        .ghost()
+                                                        .outline()
                                                         .xsmall()
                                                         .icon(IconName::Settings)
                                                         .label("Configure Sources & Dependencies")
