@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added a permanently dismissible contextual **How updates work by default (Notify Me)** notice in **Updates** (`update_policy_notice_dismissed` persisted in `settings.toml`).
 - **Activity Queue Grouping, Concise Error Summaries & Modal Keyboard Support (`crates/altair-app/src/{app/mod,views/queue}.rs`):**
   - Grouped Activity Queue cards under **Active & Queued**, **Needs Attention**, and **Completed** headers with cleaner two-line app/source hierarchy, summarized single-line failure callouts with on-demand **Full Error** expansion, and `Esc` keyboard dismissal across Update Plan, Running Conflict, and Startup Delete modals.
+- **Unified Empty, Loading & Contextual Feedback States (`crates/altair-app/src/{components,views/*}.rs`, `assets/locales/*/main.ftl`):**
+  - Added a theme-aware, reduced-motion-friendly `EmptyState` builder (`Page` centered and `Compact` panel variants with semantic tones and status badges) in `components.rs`, and localized empty/loading/error copy across all 8 built-in locales (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `zh-CN`).
+  - Upgraded **Activity Queue**, **Updates**, **Library**, **Duplicates**, **Ignore List**, **Browse**, **Discover**, **Startup Apps**, **Activity Logs**, and **Backup** to distinguish initial loading, offline/scan failures, filtered misses, queued handoffs, and genuinely empty results cleanly without hiding provider status or terminal output.
 
 ## [0.6.1] - 2026-12-17
 

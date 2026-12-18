@@ -305,3 +305,82 @@ settings-dev-tools-heading = Global Developer Tool Providers
 settings-dev-tools-scope-note = Global-scope only — Altair never reads or modifies project-local virtualenvs, node_modules, or .config/dotnet-tools.json. Unprivileged by default.
 settings-github-pat-heading = GitHub API Authentication (Optional, Recommended)
 settings-github-pat-info = Unauthenticated GitHub release checks share 60 requests/hr per IP. Adding a read-only Public-repos Personal Access Token (optional, strongly recommended — zero write scopes needed, stored encrypted in Windows Credential Manager) raises your quota to 5,000 requests/hr.
+
+
+## Empty States & Contextual Feedback
+empty-filtered-title = Nothing matches these filters.
+empty-clear-filters-cta = Clear filters
+empty-clear-search-cta = Clear search
+empty-provider-unavailable-title = This source is currently unavailable.
+empty-offline-title = You're offline.
+empty-offline-desc = You're offline. We'll reconnect when the network is back.
+empty-scan-failed-title = We couldn't complete this scan.
+empty-scan-failed-desc = One or more enabled package sources failed to scan. Expand Package source health above or retry scanning before assuming everything is up to date.
+empty-scan-failed-cta = Retry scan
+
+loading-initial-title = Getting things ready...
+loading-initial-desc = Preparing your apps and package information.
+loading-sources-title = Checking your software sources
+loading-sources-desc = Looking for available updates across enabled providers.
+loading-catalog-title = Refreshing the catalog
+loading-catalog-desc = Updating application information and search indexes.
+loading-startup-desc = Scanning Windows Registry, Startup folders, Scheduled Tasks, and packaged apps.
+
+empty-queue-status = QUEUE IDLE
+empty-queue-idle-title = All quiet on the install front.
+empty-queue-idle-desc = No active tasks right now. When you install or update an app, you'll see its progress and command output here.
+empty-queue-idle-cta = Explore apps
+empty-queue-filtered-title = No tasks match this view.
+empty-queue-filtered-desc = No queued or completed tasks match the active status filter.
+empty-queue-filtered-cta = Show all tasks
+
+empty-updates-clean-title = You're all caught up.
+empty-updates-clean-desc = Your installed apps are looking good. We'll let you know when updates are available.
+empty-updates-clean-cta = Check for updates
+empty-updates-filtered-desc = Clear the active provider or ecosystem filter to view all available updates.
+empty-updates-filtered-cta = Show all providers
+empty-updates-queued-title = All pending updates are in Activity Queue
+empty-updates-queued-desc = Progress for active downloads and installs is shown in the Activity Queue.
+empty-updates-queued-cta = Open Activity Queue
+empty-updates-suppressed-title = No actionable updates right now
+empty-updates-suppressed-desc = { $count } excluded application(s) or skipped version(s) are hidden from this list.
+empty-updates-suppressed-cta = Manage Exclusions ({ $count })
+
+empty-library-title = Your collection starts here.
+empty-library-desc = Installed applications will appear here once Altair scans your system.
+empty-library-cta = Scan installed apps
+empty-library-filtered-desc = Try clearing active Library filters or adjusting your search query.
+empty-duplicates-title = No duplicate installations found.
+empty-duplicates-filtered-desc = No duplicate groups match your current search filter.
+empty-duplicates-desc = Side-by-side runtimes (VC++ Redistributable, .NET SDKs, Python) and Insiders/Canary tracks are excluded automatically to avoid false positives.
+
+empty-discover-title = Great software is just around the corner.
+empty-discover-desc = Explore useful applications, discover new tools and build your perfect setup.
+empty-discover-cta = Browse apps
+
+empty-browse-title = No luck with that search.
+empty-browse-desc = Try another name, package ID or search term. You can also clear some filters.
+empty-browse-filtered-desc = No applications matched your active category or attribute filters.
+
+empty-startup-title = A quiet start to Windows.
+empty-startup-desc = No startup entries were detected on this system.
+empty-startup-filtered-desc = No startup entries were found matching this view.
+empty-startup-cta = Rescan startup entries
+
+empty-ignore-overview-title = No apps left behind.
+empty-ignore-overview-desc = Applications and skipped versions you exclude from updates will appear here.
+empty-ignore-apps-title = No apps are currently ignored.
+empty-ignore-apps-filtered-title = No ignored applications match your search.
+empty-ignore-apps-desc = Open the overflow menu (…) on any row in Library or Updates and choose 'Ignore Updates' to hide all future updates for that app.
+empty-ignore-skipped-title = No skipped versions.
+empty-ignore-skipped-filtered-title = No skipped versions match your search.
+empty-ignore-skipped-desc = In Updates, open the overflow menu (…) on any pending update and choose 'Skip This Version' to defer a specific release.
+empty-ignore-search-desc = Clear or adjust the top search box to view all excluded entries.
+
+empty-logs-title = Nothing to report just yet.
+empty-logs-desc = Installs, updates, uninstalls, and settings changes will appear here once recorded.
+empty-logs-filtered-desc = No recorded activity log events match the active category or search filter.
+
+empty-backup-title = Your first backup is waiting to be created.
+empty-backup-desc = Save a local .toml or .ubundle snapshot of your installed apps and preferences anytime.
+empty-backup-cta = Back up now

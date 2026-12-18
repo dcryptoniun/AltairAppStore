@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    badge_pill, filter_chip_with_hint, loading_banner, selectable_hover_row, sticky_page,
+    EmptyState, EmptyStateTone, EmptyStateVariant, badge_pill, filter_chip_with_hint,
+    selectable_hover_row, sticky_page,
 };
 use crate::state::{AltairState, StartupFilter, StartupSortMode};
 use altair_pm::StartupAppEntry;
@@ -396,23 +397,93 @@ pub fn render_startup_section(
             )
         });
 
+    let reduced_motion = state.effective_reduced_motion();
     let body = if state.loading_startup_apps && state.startup_apps.is_empty() {
-        loading_banner(
-            "Scanning Registry, Startup folders, Scheduled Tasks, and MSIX apps...",
-            cx,
+        EmptyState::new(
+            "st-loading-initial",
+            IconName::LoaderCircle,
+            state.t("loading-initial-title"),
+            state.t("loading-startup-desc"),
         )
-        .into_any_element()
+        .variant(EmptyStateVariant::Page)
+        .tone(EmptyStateTone::Primary)
+        .reduced_motion(reduced_motion)
+        .render(cx)
     } else if entries.is_empty() {
-        div()
-            .p_6()
-            .rounded(px(12.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child("No matching Windows startup entries detected.")
-            .into_any_element()
+        if state.startup_apps.is_empty() {
+            let v_rescan_empty = view.clone();
+            EmptyState::new(
+                "st-empty-none",
+                IconName::CalendarCheck,
+                state.t("empty-startup-title"),
+                state.t("empty-startup-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(reduced_motion)
+            .action(
+                Button::new("st-empty-rescan")
+                    .outline()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .disabled(state.loading_startup_apps)
+                    .label(state.t("empty-startup-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_rescan_empty.update(cx, |app, cx| app.refresh_startup_apps(cx));
+                    }),
+            )
+            .render(cx)
+        } else {
+            let has_filter_chip =
+                state.startup_filter != StartupFilter::All || !state.startup_show_hidden;
+            let has_search = !q.is_empty();
+            let v_clr = view.clone();
+            let cta = if has_filter_chip {
+                Some(
+                    Button::new("st-empty-clear-flt")
+                        .outline()
+                        .small()
+                        .label(state.t("empty-clear-filters-cta"))
+                        .on_click(move |_, _, cx| {
+                            v_clr.update(cx, |app, cx| {
+                                app.state.startup_filter = StartupFilter::All;
+                                app.state.startup_show_hidden = true;
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                )
+            } else if has_search {
+                Some(
+                    Button::new("st-empty-clear-q")
+                        .outline()
+                        .small()
+                        .label(state.t("empty-clear-search-cta"))
+                        .on_click(move |_, window, cx| {
+                            v_clr.update(cx, |app, cx| {
+                                app.state.search_text.clear();
+                                app.search_input
+                                    .update(cx, |inp, cx| inp.set_value("", window, cx));
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                )
+            } else {
+                None
+            };
+            EmptyState::new(
+                "st-empty-filtered",
+                IconName::FunnelX,
+                state.t("empty-filtered-title"),
+                state.t("empty-startup-filtered-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Neutral)
+            .reduced_motion(reduced_motion)
+            .action_opt(cta)
+            .render(cx)
+        }
     } else {
         v_flex()
             .gap_2()

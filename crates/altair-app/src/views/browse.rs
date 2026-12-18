@@ -1,7 +1,8 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, animate_pop_in, attach_smooth_scroll, badge_pill, filter_chip_with_hint,
-    loading_banner, render_app_card_with_selection, sticky_page_viewport,
+    CardAction, EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in,
+    attach_smooth_scroll, badge_pill, filter_chip_with_hint, loading_banner,
+    render_app_card_with_selection, sticky_page_viewport,
 };
 use crate::state::{AltairState, BrowseInstallFilter};
 use crate::toasts::ToastLevel;
@@ -22,7 +23,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     let state = &app_root.state;
     let compact = state.settings.card_density == CardDensity::Compact;
     let live_q = state.search_text.trim().to_string();
-    let has_active_filters = state.browse_category.is_some()
+    let has_non_search_filters = state.browse_category.is_some()
         || state.filter_foss
         || state.filter_portable
         || state.filter_no_admin
@@ -30,8 +31,8 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
         || state.filter_no_telemetry
         || state.filter_self_updating
         || state.browse_install_filter != BrowseInstallFilter::All
-        || state.browse_source.is_some()
-        || !live_q.is_empty();
+        || state.browse_source.is_some();
+    let has_active_filters = has_non_search_filters || !live_q.is_empty();
     let title = state
         .browse_category
         .as_deref()
@@ -651,136 +652,189 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     let body = if state.browse_results.is_empty() {
         let v_live = view.clone();
         let v_reset = view.clone();
-        div()
-                .p_10()
-                .rounded(px(12.0))
-                .bg(cx.theme().popover)
-                .border_1()
-                .border_color(cx.theme().border)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_base()
-                        .font_semibold()
-                        .text_color(cx.theme().foreground)
-                        .child(if state.searching_winget {
-                            "Searching WinGet catalog..."
-                        } else if state.searching_github {
-                            "Searching GitHub repositories..."
-                        } else if state.searching_dev_tools {
-                            "Searching live package registry..."
-                        } else {
-                            "No matching applications found"
-                        }),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(
-                            state
-                                .live_github_error
-                                .as_deref()
-                                .filter(|_| state.browse_source == Some(PackageSourceKind::GitHub))
-                                .or_else(|| {
-                                    state.live_dev_tool_error.as_deref().filter(|_| {
-                                        state.browse_source.is_some_and(|s| {
-                                            s.is_dev_tool() || s == PackageSourceKind::MsStore
-                                        })
-                                    })
-                                })
-                                .unwrap_or(
-                                    match state.browse_source {
-                                        Some(PackageSourceKind::MsStore) => {
-                                            "Type 2+ characters above to search Microsoft Store apps (`winget search --source msstore`)."
-                                        }
-                                        Some(PackageSourceKind::Npm) => {
-                                            "Type 2+ characters above to search the live npm registry (global `npm install -g`)."
-                                        }
-                                        Some(PackageSourceKind::DotNet) => {
-                                            "Type 2+ characters above to search NuGet .NET global tools (`dotnet tool install --global`)."
-                                        }
-                                        Some(PackageSourceKind::Cargo) => {
-                                            "Type 2+ characters above to search crates.io Rust binaries (`cargo install --locked`)."
-                                        }
-                                        Some(PackageSourceKind::PowerShellGallery) => {
-                                            "Type 2+ characters above to search PowerShell Gallery modules (CurrentUser scope)."
-                                        }
-                                        Some(PackageSourceKind::Bun) => {
-                                            "Type 2+ characters above to search npm packages for global Bun (`bun add -g`)."
-                                        }
-                                        Some(PackageSourceKind::Vcpkg) => {
-                                            "Type 2+ characters above to search classic-mode vcpkg ports (`vcpkg search`)."
-                                        }
-                                        Some(PackageSourceKind::Pipx | PackageSourceKind::UvTool | PackageSourceKind::Pip) => {
-                                            "PyPI does not provide a live search API — enter the exact package name in the panel above to install."
-                                        }
-                                        _ => {
-                                            "Searches curated apps, live WinGet packages, and GitHub repositories automatically. Clear restrictive filters or search below."
-                                        }
-                                    },
-                                )
-                                .to_string(),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .flex_wrap()
-                        .justify_center()
-                        .when(has_active_filters, |this| {
-                            this.child(
-                                Button::new("browse-reset-filters")
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::RotateCcw)
-                                    .label(state.t("browse-reset-filters"))
-                                    .tooltip("Clear category, search, source, and attribute filters")
-                                    .on_click(move |_, window, cx| {
-                                        v_reset.update(cx, |app, cx| {
-                                            reset_all_browse_filters(app, window, cx);
-                                        });
-                                    }),
-                            )
-                        })
-                        .when(live_q.len() >= 2, |this| {
-                            let q_gh = live_q.clone();
-                            let v_gh = v_live.clone();
-                            this.child(
-                                Button::new("browse-live-search")
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::Search)
-                                    .loading(state.searching_winget)
-                                    .label(format!("Search WinGet for \"{live_q}\""))
-                                    .on_click(move |_, _, cx| {
-                                        let q = live_q.clone();
-                                        v_live.update(cx, |app, cx| {
-                                            app.trigger_live_winget_search(&q, 0, cx);
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("browse-live-github")
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::Github)
-                                    .loading(state.searching_github)
-                                    .label(format!("Search GitHub for \"{q_gh}\""))
-                                    .on_click(move |_, _, cx| {
-                                        let q = q_gh.clone();
-                                        v_gh.update(cx, |app, cx| {
-                                            app.state.browse_source = Some(PackageSourceKind::GitHub);
-                                            app.trigger_live_github_search(&q, 0, cx);
-                                        });
-                                    }),
-                            )
-                        }),
-                )
-                .into_any_element()
+        let reduced_motion = state.effective_reduced_motion();
+        let provider_error = state
+            .live_github_error
+            .as_deref()
+            .filter(|_| state.browse_source == Some(PackageSourceKind::GitHub))
+            .or_else(|| {
+                state.live_dev_tool_error.as_deref().filter(|_| {
+                    state
+                        .browse_source
+                        .is_some_and(|s| s.is_dev_tool() || s == PackageSourceKind::MsStore)
+                })
+            });
+        let live_source_offline = !state.is_effective_online()
+            && state.browse_source.is_some_and(|s| {
+                s == PackageSourceKind::GitHub || s == PackageSourceKind::MsStore || s.is_dev_tool()
+            });
+        let (icon, tone, empty_title, empty_desc) = if state.syncing_index {
+            (
+                IconName::Database,
+                EmptyStateTone::Primary,
+                state.t("loading-catalog-title"),
+                state.t("loading-catalog-desc"),
+            )
+        } else if state.searching_winget || state.searching_github || state.searching_dev_tools {
+            let desc = if state.searching_winget {
+                "Searching live WinGet repository...".to_string()
+            } else if state.searching_github {
+                "Searching GitHub releases...".to_string()
+            } else {
+                "Searching live package registry...".to_string()
+            };
+            (
+                IconName::RefreshCw,
+                EmptyStateTone::Primary,
+                state.t("loading-sources-title"),
+                desc,
+            )
+        } else if live_source_offline {
+            (
+                IconName::WifiOff,
+                EmptyStateTone::Warning,
+                state.t("empty-offline-title"),
+                state.t("empty-offline-desc"),
+            )
+        } else if let Some(err) = provider_error {
+            (
+                IconName::CloudOff,
+                EmptyStateTone::Warning,
+                state.t("empty-provider-unavailable-title"),
+                err.to_string(),
+            )
+        } else {
+            let is_search_miss = !live_q.is_empty() && !has_non_search_filters;
+            let fallback_desc = match state.browse_source {
+                Some(PackageSourceKind::MsStore) => {
+                    "Type 2+ characters above to search Microsoft Store apps (`winget search --source msstore`)."
+                        .to_string()
+                }
+                Some(PackageSourceKind::Npm) => {
+                    "Type 2+ characters above to search the live npm registry (global `npm install -g`)."
+                        .to_string()
+                }
+                Some(PackageSourceKind::DotNet) => {
+                    "Type 2+ characters above to search NuGet .NET global tools (`dotnet tool install --global`)."
+                        .to_string()
+                }
+                Some(PackageSourceKind::Cargo) => {
+                    "Type 2+ characters above to search crates.io Rust binaries (`cargo install --locked`)."
+                        .to_string()
+                }
+                Some(PackageSourceKind::PowerShellGallery) => {
+                    "Type 2+ characters above to search PowerShell Gallery modules (CurrentUser scope)."
+                        .to_string()
+                }
+                Some(PackageSourceKind::Bun) => {
+                    "Type 2+ characters above to search npm packages for global Bun (`bun add -g`)."
+                        .to_string()
+                }
+                Some(PackageSourceKind::Vcpkg) => {
+                    "Type 2+ characters above to search classic-mode vcpkg ports (`vcpkg search`)."
+                        .to_string()
+                }
+                Some(
+                    PackageSourceKind::Pipx | PackageSourceKind::UvTool | PackageSourceKind::Pip,
+                ) => {
+                    "PyPI does not provide a live search API — enter the exact package name in the panel above to install."
+                        .to_string()
+                }
+                _ if !is_search_miss && has_non_search_filters => {
+                    state.t("empty-browse-filtered-desc")
+                }
+                _ => state.t("empty-browse-desc"),
+            };
+            (
+                if is_search_miss {
+                    IconName::SearchX
+                } else {
+                    IconName::FunnelX
+                },
+                EmptyStateTone::Neutral,
+                if !live_q.is_empty() {
+                    state.t("empty-browse-title")
+                } else {
+                    state.t("empty-filtered-title")
+                },
+                fallback_desc,
+            )
+        };
+
+        let primary_action = if has_non_search_filters
+            && !(state.syncing_index
+                || state.searching_winget
+                || state.searching_github
+                || state.searching_dev_tools)
+        {
+            Some(
+                Button::new("browse-reset-filters")
+                    .outline()
+                    .small()
+                    .icon(IconName::RotateCcw)
+                    .label(state.t("empty-clear-filters-cta"))
+                    .tooltip("Clear category, source, and attribute filters (keeps search query)")
+                    .on_click(move |_, _, cx| {
+                        v_reset.update(cx, |app, cx| {
+                            clear_browse_filters_keeping_search(app, cx);
+                        });
+                    })
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        let mut secondary_actions: Vec<AnyElement> = Vec::new();
+        if live_q.len() >= 2
+            && !(state.syncing_index
+                || state.searching_winget
+                || state.searching_github
+                || state.searching_dev_tools)
+        {
+            let q_wg = live_q.clone();
+            let q_gh = live_q.clone();
+            let v_gh = v_live.clone();
+            secondary_actions.push(
+                Button::new("browse-live-search")
+                    .outline()
+                    .small()
+                    .icon(IconName::Search)
+                    .loading(state.searching_winget)
+                    .label(format!("Search WinGet for \"{q_wg}\""))
+                    .on_click(move |_, _, cx| {
+                        let q = q_wg.clone();
+                        v_live.update(cx, |app, cx| {
+                            app.trigger_live_winget_search(&q, 0, cx);
+                        });
+                    })
+                    .into_any_element(),
+            );
+            secondary_actions.push(
+                Button::new("browse-live-github")
+                    .outline()
+                    .small()
+                    .icon(IconName::Github)
+                    .loading(state.searching_github)
+                    .label(format!("Search GitHub for \"{q_gh}\""))
+                    .on_click(move |_, _, cx| {
+                        let q = q_gh.clone();
+                        v_gh.update(cx, |app, cx| {
+                            app.state.browse_source = Some(PackageSourceKind::GitHub);
+                            app.trigger_live_github_search(&q, 0, cx);
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+
+        EmptyState::new("browse-empty-card", icon, empty_title, empty_desc)
+            .variant(EmptyStateVariant::Page)
+            .tone(tone)
+            .reduced_motion(reduced_motion)
+            .action_opt(primary_action)
+            .secondary_actions(secondary_actions)
+            .render(cx)
     } else {
         let base_row_h: f32 = if compact { 156.0 } else { 174.0 };
         let row_count = state.browse_results.len().div_ceil(3);
@@ -916,7 +970,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     sticky_page_viewport(header, body, cx)
 }
 
-fn reset_all_browse_filters(app: &mut AltairApp, window: &mut Window, cx: &mut Context<AltairApp>) {
+fn clear_browse_filters_keeping_search(app: &mut AltairApp, cx: &mut Context<AltairApp>) {
     app.state.browse_category = None;
     app.state.filter_foss = false;
     app.state.filter_portable = false;
@@ -926,12 +980,16 @@ fn reset_all_browse_filters(app: &mut AltairApp, window: &mut Window, cx: &mut C
     app.state.filter_self_updating = false;
     app.state.browse_install_filter = BrowseInstallFilter::All;
     app.state.browse_source = None;
+    app.state.refresh_browse_results();
+    cx.notify();
+}
+
+fn reset_all_browse_filters(app: &mut AltairApp, window: &mut Window, cx: &mut Context<AltairApp>) {
     app.state.search_text.clear();
     app.search_input.update(cx, |inp, cx| {
         inp.set_value("", window, cx);
     });
-    app.state.refresh_browse_results();
-    cx.notify();
+    clear_browse_filters_keeping_search(app, cx);
 }
 
 fn render_install_filter_chip(

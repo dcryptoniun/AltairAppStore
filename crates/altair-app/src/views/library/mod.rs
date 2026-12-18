@@ -1,7 +1,8 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, animate_pop_in, attach_smooth_scroll, badge_pill, empty_state_card,
-    filter_chip_with_hint, loading_banner, sticky_page, sticky_page_viewport,
+    EmptyState, EmptyStateTone, EmptyStateVariant, active_task_pill, animate_pop_in,
+    attach_smooth_scroll, badge_pill, filter_chip_with_hint, loading_banner, sticky_page,
+    sticky_page_viewport,
 };
 use crate::state::{AltairState, LibraryFilter, SourceScopeFilter};
 use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTaskStatus};
@@ -679,46 +680,96 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         CardDensity::Spacious => 78.0,
     };
 
+    let reduced_motion = state.effective_reduced_motion();
     let list_viewport: AnyElement = if total_filtered == 0 {
-        let has_filters = state.library_filter != LibraryFilter::All
-            || state.library_scope_filter != SourceScopeFilter::All
-            || !state.search_text.trim().is_empty();
-        let v_reset = view.clone();
-        let reset_btn = has_filters.then(|| {
-            Button::new("lib-empty-reset")
-                .outline()
-                .small()
-                .label("Show All Apps")
-                .on_click(move |_, _, cx| {
-                    v_reset.update(cx, |app, cx| {
-                        app.state.library_filter = LibraryFilter::All;
-                        app.state.library_scope_filter = SourceScopeFilter::All;
-                        cx.notify();
-                    });
-                })
-                .into_any_element()
-        });
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(empty_state_card(
+        if state.scanning_inventory && state.installed.is_empty() {
+            EmptyState::new(
+                "lib-loading-initial",
+                IconName::LoaderCircle,
+                state.t("loading-initial-title"),
+                state.t("loading-initial-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(reduced_motion)
+            .render(cx)
+        } else if state.installed.is_empty() {
+            let v_scan = view.clone();
+            EmptyState::new(
+                "lib-empty-installed",
+                IconName::PackageOpen,
+                state.t("empty-library-title"),
+                state.t("empty-library-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(reduced_motion)
+            .action(
+                Button::new("lib-empty-scan")
+                    .primary()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .disabled(state.scanning_inventory)
+                    .label(state.t("empty-library-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_scan.update(cx, |app, cx| {
+                            app.refresh_installed_inventory(true, cx);
+                        });
+                    }),
+            )
+            .render(cx)
+        } else {
+            let has_chip_filters = state.library_filter != LibraryFilter::All
+                || state.library_scope_filter != SourceScopeFilter::All;
+            let has_search = !state.search_text.trim().is_empty();
+            let v_reset = view.clone();
+            let reset_btn = if has_chip_filters {
+                Some(
+                    Button::new("lib-empty-reset")
+                        .outline()
+                        .small()
+                        .label(state.t("empty-clear-filters-cta"))
+                        .on_click(move |_, _, cx| {
+                            v_reset.update(cx, |app, cx| {
+                                app.state.library_filter = LibraryFilter::All;
+                                app.state.library_scope_filter = SourceScopeFilter::All;
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                )
+            } else if has_search {
+                Some(
+                    Button::new("lib-empty-clear-search")
+                        .outline()
+                        .small()
+                        .label(state.t("empty-clear-search-cta"))
+                        .on_click(move |_, window, cx| {
+                            v_reset.update(cx, |app, cx| {
+                                app.state.search_text.clear();
+                                app.search_input
+                                    .update(cx, |inp, cx| inp.set_value("", window, cx));
+                                app.state.refresh_browse_results();
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                )
+            } else {
+                None
+            };
+            EmptyState::new(
                 "lib-empty-card",
-                IconName::FolderOpen,
-                if state.scanning_inventory {
-                    "Scanning installed Windows apps..."
-                } else {
-                    "No installed apps match the current filter"
-                },
-                if state.scanning_inventory {
-                    "Checking WinGet, Scoop, Chocolatey, enabled dev tools, and Windows Registry."
-                } else {
-                    "Try switching Library filter chips or clearing the search box."
-                },
-                reset_btn,
-                cx,
-            ))
-            .into_any_element()
+                IconName::FunnelX,
+                state.t("empty-filtered-title"),
+                state.t("empty-library-filtered-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Neutral)
+            .reduced_motion(reduced_motion)
+            .action_opt(reset_btn)
+            .render(cx)
+        }
     } else {
         let mut item_sizes: Vec<Size<Pixels>> =
             Vec::with_capacity(visible_count + usize::from(has_footer));
@@ -1079,34 +1130,32 @@ fn render_duplicates_body(
         )
         .when(matching_groups.is_empty(), |this| {
             this.child(
-                div()
-                    .p_8()
-                    .rounded(px(14.0))
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(if state.duplicate_groups.is_empty() {
-                                        "No duplicate application installations detected."
-                                    } else {
-                                        "No duplicate groups match your current search filter."
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Side-by-side runtimes (VC++ Redistributable, .NET SDKs, Python) and Insiders/Canary tracks are excluded automatically to avoid false positives."),
-                            ),
-                    ),
+                EmptyState::new(
+                    "dup-empty-card",
+                    if state.duplicate_groups.is_empty() {
+                        IconName::CopyCheck
+                    } else {
+                        IconName::FunnelX
+                    },
+                    if state.duplicate_groups.is_empty() {
+                        state.t("empty-duplicates-title")
+                    } else {
+                        state.t("empty-filtered-title")
+                    },
+                    if state.duplicate_groups.is_empty() {
+                        state.t("empty-duplicates-desc")
+                    } else {
+                        state.t("empty-duplicates-filtered-desc")
+                    },
+                )
+                .variant(EmptyStateVariant::Compact)
+                .tone(if state.duplicate_groups.is_empty() {
+                    EmptyStateTone::Success
+                } else {
+                    EmptyStateTone::Neutral
+                })
+                .reduced_motion(state.effective_reduced_motion())
+                .render(cx),
             )
         })
         .children(matching_groups.into_iter().enumerate().map(|(g_idx, group)| {

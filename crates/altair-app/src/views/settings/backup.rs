@@ -1,5 +1,7 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, filter_chip_with_hint};
+use crate::components::{
+    EmptyState, EmptyStateTone, EmptyStateVariant, badge_pill, filter_chip_with_hint,
+};
 use altair_core::{BackupFormat, BackupSchedule};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -277,7 +279,36 @@ fn render_backup_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App
                             ),
                     )
             })
-            .child(render_backup_paths_box(app_root, view, cx))
+            .child(render_backup_paths_box(app_root, view.clone(), cx))
+            .when(s.backup_last_run_utc.is_none(), |this| {
+                let v_b_first = view.clone();
+                this.child(
+                    EmptyState::new(
+                        "bkp-empty-first",
+                        IconName::Archive,
+                        state.t("empty-backup-title"),
+                        state.t("empty-backup-desc"),
+                    )
+                    .variant(EmptyStateVariant::Compact)
+                    .tone(EmptyStateTone::Primary)
+                    .reduced_motion(state.effective_reduced_motion())
+                    .action(
+                        Button::new("bkp-empty-run-now")
+                            .primary()
+                            .small()
+                            .icon(IconName::Download)
+                            .loading(state.backing_up_now)
+                            .disabled(state.backing_up_now)
+                            .label(state.t("empty-backup-cta"))
+                            .on_click(move |_, _, cx| {
+                                v_b_first.update(cx, |app, cx| {
+                                    app.run_backup_now(true, true, cx);
+                                });
+                            }),
+                    )
+                    .render(cx),
+                )
+            })
             .child(
                 h_flex()
                     .justify_between()

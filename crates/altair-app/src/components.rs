@@ -499,64 +499,267 @@ pub fn overflow_menu_button(
         .dropdown_menu_with_anchor(Anchor::TopRight, builder)
 }
 
-/// Renders a consistent, calm empty-state card with icon, title, explanation, and optional CTA.
-pub fn empty_state_card(
-    id: impl Into<SharedString>,
+/// Visual layout mode for [`EmptyState`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyStateVariant {
+    /// Centered full-content-area treatment (`76px` rounded container + `48px` icon).
+    Page,
+    /// Compact panel treatment for sections, tabs, and filtered inline regions.
+    Compact,
+}
+
+/// Semantic accent tone for [`EmptyState`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyStateTone {
+    Neutral,
+    Primary,
+    Success,
+    Warning,
+    Danger,
+}
+
+/// Builder for consistent, theme-aware, reduced-motion-friendly empty, loading, and error states.
+pub struct EmptyState {
+    id: SharedString,
     icon: IconName,
-    title: &str,
-    subtitle: &str,
+    title: String,
+    description: String,
+    status_label: Option<String>,
     action: Option<AnyElement>,
-    cx: &App,
-) -> Stateful<Div> {
-    div()
-        .id(id.into())
-        .p_6()
-        .rounded(px(12.0))
-        .bg(cx.theme().popover)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(
-            h_flex()
-                .justify_between()
+    secondary_actions: Vec<AnyElement>,
+    variant: EmptyStateVariant,
+    tone: EmptyStateTone,
+    reduced_motion: bool,
+}
+
+impl EmptyState {
+    pub fn new(
+        id: impl Into<SharedString>,
+        icon: IconName,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            icon,
+            title: title.into(),
+            description: description.into(),
+            status_label: None,
+            action: None,
+            secondary_actions: Vec::new(),
+            variant: EmptyStateVariant::Page,
+            tone: EmptyStateTone::Neutral,
+            reduced_motion: false,
+        }
+    }
+
+    pub fn variant(mut self, variant: EmptyStateVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    pub fn tone(mut self, tone: EmptyStateTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    pub fn status_label(mut self, label: impl Into<String>) -> Self {
+        let s = label.into();
+        if !s.trim().is_empty() {
+            self.status_label = Some(s);
+        }
+        self
+    }
+
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
+
+    pub fn action_opt(mut self, action: Option<AnyElement>) -> Self {
+        self.action = action;
+        self
+    }
+
+    pub fn secondary_actions(mut self, actions: Vec<AnyElement>) -> Self {
+        self.secondary_actions = actions;
+        self
+    }
+
+    pub fn reduced_motion(mut self, reduced_motion: bool) -> Self {
+        self.reduced_motion = reduced_motion;
+        self
+    }
+
+    pub fn render(self, cx: &App) -> AnyElement {
+        let (icon_fg, icon_bg, icon_border) = match self.tone {
+            EmptyStateTone::Neutral => (
+                cx.theme().muted_foreground,
+                cx.theme().secondary,
+                cx.theme().border.opacity(0.65),
+            ),
+            EmptyStateTone::Primary => (
+                cx.theme().primary,
+                cx.theme().primary.opacity(0.14),
+                cx.theme().primary.opacity(0.32),
+            ),
+            EmptyStateTone::Success => (
+                cx.theme().success,
+                cx.theme().success.opacity(0.14),
+                cx.theme().success.opacity(0.32),
+            ),
+            EmptyStateTone::Warning => (
+                cx.theme().warning,
+                cx.theme().warning.opacity(0.14),
+                cx.theme().warning.opacity(0.35),
+            ),
+            EmptyStateTone::Danger => (
+                cx.theme().danger,
+                cx.theme().danger.opacity(0.14),
+                cx.theme().danger.opacity(0.35),
+            ),
+        };
+        let has_actions = self.action.is_some() || !self.secondary_actions.is_empty();
+        let id = self.id;
+        let anim_id = SharedString::from(format!("{id}-anim"));
+
+        let card = match self.variant {
+            EmptyStateVariant::Page => div()
+                .id(id)
+                .flex_1()
+                .w_full()
+                .min_h(px(240.0))
+                .flex()
+                .flex_col()
                 .items_center()
-                .flex_wrap()
-                .gap_3()
+                .justify_center()
+                .px_6()
+                .py_8()
                 .child(
-                    h_flex()
-                        .gap_3()
+                    v_flex()
+                        .max_w(px(460.0))
                         .items_center()
-                        .flex_1()
-                        .min_w(px(220.0))
+                        .gap_3()
                         .child(
                             div()
-                                .p_2()
-                                .rounded(px(10.0))
-                                .bg(cx.theme().secondary)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(Icon::new(icon).small()),
+                                .w(px(76.0))
+                                .h(px(76.0))
+                                .rounded(px(18.0))
+                                .bg(icon_bg)
+                                .border_1()
+                                .border_color(icon_border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(icon_fg)
+                                .child(Icon::new(self.icon).size(px(48.0))),
+                        )
+                        .when_some(self.status_label, |this, status| {
+                            this.child(badge_pill(&status, icon_fg, icon_bg))
+                        })
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .text_center()
+                                .child(self.title),
                         )
                         .child(
-                            v_flex()
-                                .gap_0p5()
+                            div()
+                                .max_w(px(420.0))
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .text_center()
+                                .child(self.description),
+                        )
+                        .when(has_actions, |this| {
+                            this.child(
+                                h_flex()
+                                    .pt_1()
+                                    .gap_2()
+                                    .flex_wrap()
+                                    .justify_center()
+                                    .when_some(self.action, |row, act| row.child(act))
+                                    .children(self.secondary_actions),
+                            )
+                        }),
+                ),
+            EmptyStateVariant::Compact => div()
+                .id(id)
+                .p_6()
+                .w_full()
+                .rounded(px(12.0))
+                .bg(cx.theme().popover)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .items_center()
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(220.0))
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .child(title.to_string()),
+                                        .w(px(44.0))
+                                        .h(px(44.0))
+                                        .flex_shrink_0()
+                                        .rounded(px(10.0))
+                                        .bg(icon_bg)
+                                        .border_1()
+                                        .border_color(icon_border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(icon_fg)
+                                        .child(Icon::new(self.icon).size(px(22.0))),
                                 )
                                 .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(subtitle.to_string()),
+                                    v_flex()
+                                        .gap_1()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .when_some(self.status_label, |col, status| {
+                                            col.child(
+                                                h_flex()
+                                                    .child(badge_pill(&status, icon_fg, icon_bg)),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(self.title),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(self.description),
+                                        ),
                                 ),
-                        ),
-                )
-                .when_some(action, |this, el| this.child(el)),
-        )
+                        )
+                        .when(has_actions, |this| {
+                            this.child(
+                                h_flex()
+                                    .gap_2()
+                                    .flex_wrap()
+                                    .when_some(self.action, |row, act| row.child(act))
+                                    .children(self.secondary_actions),
+                            )
+                        }),
+                ),
+        };
+
+        animate_pop_in(anim_id, self.reduced_motion, card).into_any_element()
+    }
 }
 
 /// Renders a compact pill badge (e.g., `FOSS`, `Portable`, `WinGet`).

@@ -300,3 +300,82 @@ settings-dev-tools-heading = Provedores globais de ferramentas de dev
 settings-dev-tools-scope-note = Apenas escopo global — o Altair nunca lê nem altera virtualenvs locais, node_modules ou .config/dotnet-tools.json. Sem UAC de administrador por padrão.
 settings-github-pat-heading = Autenticação na API do GitHub (Opcional, recomendado)
 settings-github-pat-info = Verificações sem token compartilham 60 requisições/h por IP. Adicionar um PAT somente leitura para repositórios públicos (opcional e altamente recomendado — criptografado no Gerenciador de Credenciais do Windows) amplia para 5.000/h.
+
+
+## Empty States & Contextual Feedback
+empty-filtered-title = Nada corresponde a estes filtros.
+empty-clear-filters-cta = Limpar filtros
+empty-clear-search-cta = Limpar busca
+empty-provider-unavailable-title = Esta fonte está indisponível no momento.
+empty-offline-title = Você está offline.
+empty-offline-desc = Você está offline. Reconectaremos quando a rede voltar.
+empty-scan-failed-title = Não foi possível concluir esta verificação.
+empty-scan-failed-desc = Uma ou mais fontes habilitadas falharam. Expanda Saúde das fontes acima ou tente verificar novamente.
+empty-scan-failed-cta = Tentar novamente
+
+loading-initial-title = Preparando tudo...
+loading-initial-desc = Carregando seus aplicativos e informações de pacotes.
+loading-sources-title = Verificando suas fontes de software
+loading-sources-desc = Procurando atualizações disponíveis nos provedores habilitados.
+loading-catalog-title = Atualizando o catálogo
+loading-catalog-desc = Atualizando informações dos aplicativos e índices de pesquisa.
+loading-startup-desc = Verificando Registro do Windows, pastas de Inicialização, Tarefas Agendadas e apps empacotados.
+
+empty-queue-status = FILA OCIOSA
+empty-queue-idle-title = Tudo tranquilo na fila de instalação.
+empty-queue-idle-desc = Nenhuma tarefa ativa no momento. Quando você instalar ou atualizar um app, verá o progresso e a saída de comandos aqui.
+empty-queue-idle-cta = Explorar aplicativos
+empty-queue-filtered-title = Nenhuma tarefa corresponde a esta visualização.
+empty-queue-filtered-desc = Nenhuma tarefa corresponde ao filtro de status ativo.
+empty-queue-filtered-cta = Mostrar todas as tarefas
+
+empty-updates-clean-title = Tudo atualizado por aqui.
+empty-updates-clean-desc = Seus aplicativos instalados estão em dia. Avisaremos quando houver atualizações disponíveis.
+empty-updates-clean-cta = Verificar atualizações
+empty-updates-filtered-desc = Limpe o filtro de provedor ou ecossistema para ver todas as atualizações disponíveis.
+empty-updates-filtered-cta = Mostrar todos os provedores
+empty-updates-queued-title = Todas as atualizações pendentes estão na Fila de Atividade
+empty-updates-queued-desc = O progresso de downloads e instalações ativos é exibido na Fila de Atividade.
+empty-updates-queued-cta = Abrir Fila de Atividade
+empty-updates-suppressed-title = Nenhuma atualização ativa no momento
+empty-updates-suppressed-desc = { $count } aplicativo(s) ignorado(s) ou versão(ões) pulada(s) estão ocultos nesta lista.
+empty-updates-suppressed-cta = Gerenciar exclusões ({ $count })
+
+empty-library-title = Sua coleção começa aqui.
+empty-library-desc = Os aplicativos instalados aparecerão aqui assim que o Altair verificar seu sistema.
+empty-library-cta = Verificar apps instalados
+empty-library-filtered-desc = Tente limpar os filtros da Biblioteca ou ajustar sua pesquisa.
+empty-duplicates-title = Nenhuma instalação duplicada encontrada.
+empty-duplicates-filtered-desc = Nenhum grupo de duplicados corresponde ao filtro atual.
+empty-duplicates-desc = Runtimes lado a lado (VC++ Redistributable, .NET SDKs, Python) e canais Insiders/Canary são excluídos automaticamente.
+
+empty-discover-title = Ótimos aplicativos estão esperando por você.
+empty-discover-desc = Explore ferramentas úteis, descubra novidades e monte sua configuração ideal.
+empty-discover-cta = Navegar pelos apps
+
+empty-browse-title = Sem resultados para essa busca.
+empty-browse-desc = Tente outro nome, ID de pacote ou termo de pesquisa. Você também pode limpar alguns filtros.
+empty-browse-filtered-desc = Nenhum aplicativo corresponde aos filtros de categoria ou atributos ativos.
+
+empty-startup-title = Uma inicialização tranquila do Windows.
+empty-startup-desc = Nenhuma entrada de inicialização foi detectada neste sistema.
+empty-startup-filtered-desc = Nenhuma entrada de inicialização encontrada para esta visualização.
+empty-startup-cta = Verificar inicialização novamente
+
+empty-ignore-overview-title = Nenhum app deixado para trás.
+empty-ignore-overview-desc = Aplicativos e versões ignoradas que você excluir das atualizações aparecerão aqui.
+empty-ignore-apps-title = Nenhum aplicativo ignorado no momento.
+empty-ignore-apps-filtered-title = Nenhum app ignorado corresponde à sua pesquisa.
+empty-ignore-apps-desc = Abra o menu (…) em qualquer item de Biblioteca ou Atualizações e escolha "Ignorar atualizações".
+empty-ignore-skipped-title = Nenhuma versão pulada.
+empty-ignore-skipped-filtered-title = Nenhuma versão pulada corresponde à sua pesquisa.
+empty-ignore-skipped-desc = Em Atualizações, abra o menu (…) de uma atualização pendente e escolha "Pular esta versão".
+empty-ignore-search-desc = Limpe ou ajuste o campo de busca acima para visualizar todas as exclusões.
+
+empty-logs-title = Nada para relatar ainda.
+empty-logs-desc = Instalações, atualizações, desinstalações e alterações de configurações serão registradas aqui.
+empty-logs-filtered-desc = Nenhum evento do histórico corresponde aos filtros ativos.
+
+empty-backup-title = Seu primeiro backup está pronto para ser criado.
+empty-backup-desc = Salve a qualquer momento uma cópia local .toml ou .ubundle dos seus apps e preferências.
+empty-backup-cta = Fazer backup agora

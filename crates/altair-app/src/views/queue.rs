@@ -1,9 +1,10 @@
 use crate::app::AltairApp;
 use crate::components::{
-    animate_pop_in, badge_pill, empty_state_card, filter_chip_with_hint, format_task_status_label,
-    hover_card_div, installed_app_icon_with_cache, sticky_page_with_footer,
+    EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, badge_pill,
+    filter_chip_with_hint, format_task_status_label, hover_card_div, installed_app_icon_with_cache,
+    sticky_page_with_footer,
 };
-use crate::state::{AltairState, QueueFilter};
+use crate::state::{AltairState, QueueFilter, Screen};
 use crate::toasts::ToastLevel;
 use altair_core::{QueueTask, QueueTaskKind, QueueTaskStatus};
 use chrono::Utc;
@@ -243,28 +244,62 @@ pub fn render_queue(
             )
         });
 
+    let reduced_motion = state.effective_reduced_motion();
     let body = v_flex()
         .gap_4()
+        .flex_1()
         .w_full()
         .child(if filtered_tasks.is_empty() {
-            let empty_msg = if state.queue.is_empty() {
-                state.t("queue-empty")
+            if state.queue.is_empty() {
+                let v_explore = view.clone();
+                EmptyState::new(
+                    "queue-empty-card",
+                    IconName::ListChecks,
+                    state.t("empty-queue-idle-title"),
+                    state.t("empty-queue-idle-desc"),
+                )
+                .variant(EmptyStateVariant::Page)
+                .tone(EmptyStateTone::Primary)
+                .status_label(state.t("empty-queue-status"))
+                .reduced_motion(reduced_motion)
+                .action(
+                    Button::new("queue-empty-explore")
+                        .primary()
+                        .small()
+                        .icon(IconName::Rocket)
+                        .label(state.t("empty-queue-idle-cta"))
+                        .on_click(move |_, _, cx| {
+                            v_explore.update(cx, |app, cx| {
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        }),
+                )
+                .render(cx)
             } else {
-                "No queue tasks match the selected filter.".to_string()
-            };
-            empty_state_card(
-                "queue-empty-card",
-                IconName::Inbox,
-                if state.queue.is_empty() {
-                    "Activity Queue is idle"
-                } else {
-                    "No matching queue tasks"
-                },
-                &empty_msg,
-                None,
-                cx,
-            )
-            .into_any_element()
+                let v_all_tasks = view.clone();
+                EmptyState::new(
+                    "queue-empty-filtered",
+                    IconName::ListFilter,
+                    state.t("empty-queue-filtered-title"),
+                    state.t("empty-queue-filtered-desc"),
+                )
+                .variant(EmptyStateVariant::Page)
+                .tone(EmptyStateTone::Neutral)
+                .reduced_motion(reduced_motion)
+                .action(
+                    Button::new("queue-empty-show-all")
+                        .outline()
+                        .small()
+                        .label(state.t("empty-queue-filtered-cta"))
+                        .on_click(move |_, _, cx| {
+                            v_all_tasks.update(cx, |app, cx| {
+                                app.state.queue_filter = QueueFilter::All;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .render(cx)
+            }
         } else if state.queue_filter == QueueFilter::All {
             let active_tasks: Vec<&QueueTask> = filtered_tasks
                 .iter()

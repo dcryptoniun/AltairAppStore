@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    badge_pill, empty_state_card, filter_chip_with_hint, installed_app_icon_with_cache,
+    EmptyState, EmptyStateTone, EmptyStateVariant, badge_pill, filter_chip_with_hint,
+    installed_app_icon_with_cache,
 };
 use crate::state::{AltairState, IgnoreListFilter, LibraryFilter};
 use altair_core::PackageSourceKind;
@@ -154,11 +155,14 @@ pub(super) fn render_ignore_list_body(
     let show_ignored_section = matches!(
         active_subfilter,
         IgnoreListFilter::All | IgnoreListFilter::IgnoredApps
-    );
+    ) && total > 0;
     let show_skipped_section = matches!(
         active_subfilter,
         IgnoreListFilter::All | IgnoreListFilter::SkippedVersions
-    );
+    ) && total > 0;
+    let show_single_empty = total == 0 && active_subfilter == IgnoreListFilter::All;
+    let show_filtered_section_ignored = active_subfilter == IgnoreListFilter::IgnoredApps;
+    let show_filtered_section_skipped = active_subfilter == IgnoreListFilter::SkippedVersions;
 
     v_flex()
         .gap_4()
@@ -355,8 +359,23 @@ pub(super) fn render_ignore_list_body(
                         ),
                 ),
         )
+        // Empty state when no exclusions exist at all
+        .when(show_single_empty, |this| {
+            this.child(
+                EmptyState::new(
+                    "ign-overview-empty",
+                    IconName::Archive,
+                    state.t("empty-ignore-overview-title"),
+                    state.t("empty-ignore-overview-desc"),
+                )
+                .variant(EmptyStateVariant::Compact)
+                .tone(EmptyStateTone::Neutral)
+                .reduced_motion(state.effective_reduced_motion())
+                .render(cx),
+            )
+        })
         // Section 1: Ignored Applications
-        .when(show_ignored_section, |this| {
+        .when(show_ignored_section || show_filtered_section_ignored, |this| {
             this.child(
                 div()
                     .p_4()
@@ -401,23 +420,28 @@ pub(super) fn render_ignore_list_body(
                                     ),
                             )
                             .child(if matching_ignored.is_empty() {
-                                empty_state_card(
+                                EmptyState::new(
                                     "ign-apps-empty",
-                                    IconName::EyeOff,
                                     if ignored.is_empty() {
-                                        "No ignored applications"
+                                        IconName::Archive
                                     } else {
-                                        "No ignored applications match your search"
+                                        IconName::SearchX
                                     },
                                     if ignored.is_empty() {
-                                        "Open the overflow menu (…) on any row in Library or Updates and choose 'Ignore Updates' to hide all future updates for that app."
+                                        state.t("empty-ignore-apps-title")
                                     } else {
-                                        "Clear or adjust the top search box to view all ignored applications."
+                                        state.t("empty-ignore-apps-filtered-title")
                                     },
-                                    None,
-                                    cx,
+                                    if ignored.is_empty() {
+                                        state.t("empty-ignore-apps-desc")
+                                    } else {
+                                        state.t("empty-ignore-search-desc")
+                                    },
                                 )
-                                .into_any_element()
+                                .variant(EmptyStateVariant::Compact)
+                                .tone(EmptyStateTone::Neutral)
+                                .reduced_motion(state.effective_reduced_motion())
+                                .render(cx)
                             } else {
                                 v_flex()
                                     .gap_2()
@@ -580,7 +604,7 @@ pub(super) fn render_ignore_list_body(
             )
         })
         // Section 2: Skipped Versions
-        .when(show_skipped_section, |this| {
+        .when(show_skipped_section || show_filtered_section_skipped, |this| {
             this.child(
                 div()
                     .p_4()
@@ -625,23 +649,28 @@ pub(super) fn render_ignore_list_body(
                                     ),
                             )
                             .child(if matching_skipped.is_empty() {
-                                empty_state_card(
+                                EmptyState::new(
                                     "ign-skip-empty",
-                                    IconName::Ban,
                                     if skipped.is_empty() {
-                                        "No skipped versions"
+                                        IconName::Ban
                                     } else {
-                                        "No skipped versions match your search"
+                                        IconName::SearchX
                                     },
                                     if skipped.is_empty() {
-                                        "In Updates, open the overflow menu (…) on any pending update and choose 'Skip This Version' to defer a specific release."
+                                        state.t("empty-ignore-skipped-title")
                                     } else {
-                                        "Clear or adjust the top search box to view all skipped versions."
+                                        state.t("empty-ignore-skipped-filtered-title")
                                     },
-                                    None,
-                                    cx,
+                                    if skipped.is_empty() {
+                                        state.t("empty-ignore-skipped-desc")
+                                    } else {
+                                        state.t("empty-ignore-search-desc")
+                                    },
                                 )
-                                .into_any_element()
+                                .variant(EmptyStateVariant::Compact)
+                                .tone(EmptyStateTone::Neutral)
+                                .reduced_motion(state.effective_reduced_motion())
+                                .render(cx)
                             } else {
                                 v_flex()
                                     .gap_2()

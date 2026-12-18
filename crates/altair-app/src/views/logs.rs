@@ -1,5 +1,8 @@
 use crate::app::AltairApp;
-use crate::components::{badge_pill, filter_chip_with_hint, hover_card_div, sticky_page};
+use crate::components::{
+    EmptyState, EmptyStateTone, EmptyStateVariant, badge_pill, filter_chip_with_hint,
+    hover_card_div, sticky_page,
+};
 use crate::state::{AuditLogFilter, Screen};
 use altair_core::{AuditCategory, AuditLevel};
 use chrono::Local;
@@ -183,7 +186,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                             "Show startup, sync, cleanup, and dependency setup events",
                             AuditLogFilter::System,
                             state.audit_filter,
-                            view,
+                            view.clone(),
                             cx,
                         )),
                 )
@@ -195,17 +198,68 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                 ),
         );
 
+    let reduced_motion = state.effective_reduced_motion();
     let body = if filtered.is_empty() {
-        div()
-            .p_8()
-            .rounded(px(12.0))
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(state.t("logs-empty"))
-            .into_any_element()
+        if state.audit_logs.is_empty() {
+            EmptyState::new(
+                "logs-empty-card",
+                IconName::ScrollText,
+                state.t("empty-logs-title"),
+                state.t("empty-logs-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Neutral)
+            .reduced_motion(reduced_motion)
+            .render(cx)
+        } else {
+            let has_filter_chip = state.audit_filter != AuditLogFilter::All;
+            let has_query = !query.is_empty();
+            let v_clr_logs = view.clone();
+            let cta = if has_filter_chip {
+                Some(
+                    Button::new("logs-empty-clear-flt")
+                        .outline()
+                        .small()
+                        .label(state.t("empty-clear-filters-cta"))
+                        .on_click(move |_, _, cx| {
+                            v_clr_logs.update(cx, |app, cx| {
+                                app.state.audit_filter = AuditLogFilter::All;
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                )
+            } else if has_query {
+                Some(
+                    Button::new("logs-empty-clear-q")
+                        .outline()
+                        .small()
+                        .label(state.t("empty-clear-search-cta"))
+                        .on_click(move |_, window, cx| {
+                            v_clr_logs.update(cx, |app, cx| {
+                                app.state.audit_search.clear();
+                                app.audit_search_input
+                                    .update(cx, |inp, cx| inp.set_value("", window, cx));
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                )
+            } else {
+                None
+            };
+            EmptyState::new(
+                "logs-empty-filtered",
+                IconName::FunnelX,
+                state.t("empty-filtered-title"),
+                state.t("empty-logs-filtered-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Neutral)
+            .reduced_motion(reduced_motion)
+            .action_opt(cta)
+            .render(cx)
+        }
     } else {
         v_flex()
             .gap_1p5()

@@ -300,3 +300,82 @@ settings-dev-tools-heading = 全局开发工具提供程序
 settings-dev-tools-scope-note = 仅限全局用户范围 — Altair 绝不会读取或修改项目本地虚拟环境、node_modules 或 .config/dotnet-tools.json。默认无需管理员权限。
 settings-github-pat-heading = GitHub API 身份验证（可选，推荐）
 settings-github-pat-info = 未认证的 GitHub 检查每 IP 每小时共享 60 次请求。添加仅含公开仓库只读权限的个人访问令牌（可选但强烈推荐 — 加密保存于 Windows 凭据管理器）可将配额提升至 5,000 次/小时。
+
+
+## Empty States & Contextual Feedback
+empty-filtered-title = 没有符合当前筛选条件的内容。
+empty-clear-filters-cta = 清除筛选
+empty-clear-search-cta = 清空搜索
+empty-provider-unavailable-title = 该软件源当前不可用。
+empty-offline-title = 当前处于离线状态。
+empty-offline-desc = 网络恢复后将自动重新连接并检查更新。
+empty-scan-failed-title = 无法完成本次扫描。
+empty-scan-failed-desc = 一个或多个已启用的软件源扫描失败。请展开上方的软件源健康状态或重试扫描。
+empty-scan-failed-cta = 重试扫描
+
+loading-initial-title = 正在准备就绪...
+loading-initial-desc = 正在准备您的应用列表与软件包信息。
+loading-sources-title = 正在检查软件源
+loading-sources-desc = 正在检查已启用软件源中的可用更新。
+loading-catalog-title = 正在刷新软件目录
+loading-catalog-desc = 正在更新应用信息与搜索索引。
+loading-startup-desc = 正在扫描 Windows 注册表、启动文件夹、计划任务与打包应用。
+
+empty-queue-status = 队列空闲
+empty-queue-idle-title = 任务队列一片宁静。
+empty-queue-idle-desc = 当前没有进行中的任务。安装或更新应用时，进度与命令行输出会显示在此处。
+empty-queue-idle-cta = 浏览应用
+empty-queue-filtered-title = 当前视图下没有匹配的任务。
+empty-queue-filtered-desc = 没有符合当前状态筛选条件的队列任务。
+empty-queue-filtered-cta = 显示全部任务
+
+empty-updates-clean-title = 已全部更新到最新版本。
+empty-updates-clean-desc = 您安装的应用状态良好。有新版本发布时我们会第一时间通知您。
+empty-updates-clean-cta = 检查更新
+empty-updates-filtered-desc = 清除当前软件源或分类筛选以查看所有可用更新。
+empty-updates-filtered-cta = 显示全部软件源
+empty-updates-queued-title = 所有待处理更新均已移至活动队列
+empty-updates-queued-desc = 正在下载和安装的实时进度请在活动队列中查看。
+empty-updates-queued-cta = 打开活动队列
+empty-updates-suppressed-title = 当前没有可执行更新
+empty-updates-suppressed-desc = 有 { $count } 个已忽略的应用或已跳过的版本在此列表中隐藏。
+empty-updates-suppressed-cta = 管理排除项 ({ $count })
+
+empty-library-title = 您的软件库从这里开始。
+empty-library-desc = Altair 完成系统扫描后，已安装的应用将显示在此处。
+empty-library-cta = 扫描已安装应用
+empty-library-filtered-desc = 请尝试清除软件库筛选条件或调整搜索关键词。
+empty-duplicates-title = 未检测到重复安装。
+empty-duplicates-filtered-desc = 没有符合当前搜索条件的重复安装分组。
+empty-duplicates-desc = 并存运行库（VC++、.NET SDK、Python）与 Insiders/Canary 测试通道已自动排除。
+
+empty-discover-title = 精彩软件触手可及。
+empty-discover-desc = 探索实用应用、发现新工具，打造您的理想工作环境。
+empty-discover-cta = 浏览应用目录
+
+empty-browse-title = 未找到相关搜索结果。
+empty-browse-desc = 请尝试更换应用名称、包 ID 或关键词，也可以清除部分筛选条件。
+empty-browse-filtered-desc = 没有应用符合当前选中的分类或属性筛选条件。
+
+empty-startup-title = 清爽的 Windows 启动体验。
+empty-startup-desc = 未在此系统中检测到启动项。
+empty-startup-filtered-desc = 没有符合当前视图的启动项。
+empty-startup-cta = 重新扫描启动项
+
+empty-ignore-overview-title = 暂无排除的应用。
+empty-ignore-overview-desc = 您在更新中忽略的应用或跳过的具体版本将显示在此处。
+empty-ignore-apps-title = 当前没有已忽略的应用。
+empty-ignore-apps-filtered-title = 没有符合当前搜索的已忽略应用。
+empty-ignore-apps-desc = 在“已安装”或“更新”列表中打开任意应用行的 (…) 菜单并选择“忽略更新”，即可隐藏该应用的后续更新提示。
+empty-ignore-skipped-title = 暂无已跳过版本。
+empty-ignore-skipped-filtered-title = 没有符合当前搜索的已跳过版本。
+empty-ignore-skipped-desc = 在“更新”列表中打开待更新行的 (…) 菜单并选择“跳过此版本”，即可暂缓安装该版本。
+empty-ignore-search-desc = 清空或修改顶部搜索框即可查看所有排除项。
+
+empty-logs-title = 暂无活动记录。
+empty-logs-desc = 安装、更新、卸载及设置更改记录将显示在此处。
+empty-logs-filtered-desc = 没有符合当前分类或搜索条件的日志记录。
+
+empty-backup-title = 您的首次备份尚未创建。
+empty-backup-desc = 随时将已安装应用与偏好设置保存为本地 .toml 或 .ubundle 快照文件。
+empty-backup-cta = 立即备份

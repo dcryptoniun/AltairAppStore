@@ -300,3 +300,82 @@ settings-dev-tools-heading = Globale Entwickler-Tool-Quellen
 settings-dev-tools-scope-note = Nur globaler Benutzerbereich — Altair liest oder ändert niemals lokale Virtualenvs, node_modules oder .config/dotnet-tools.json. Standardmäßig ohne Adminrechte.
 settings-github-pat-heading = GitHub-API-Authentifizierung (Optional, empfohlen)
 settings-github-pat-info = Nicht authentifizierte GitHub-Abfragen teilen sich 60 Anfragen/Std. pro IP. Ein schreibgeschützter Public-Repos-PAT (optional, aber dringend empfohlen — verschlüsselt im Windows-Tresor) erhöht das Limit auf 5.000 Anfragen/Std.
+
+
+## Empty States & Contextual Feedback
+empty-filtered-title = Nichts passt zu diesen Filtern.
+empty-clear-filters-cta = Filter zurücksetzen
+empty-clear-search-cta = Suche leeren
+empty-provider-unavailable-title = Diese Quelle ist derzeit nicht verfügbar.
+empty-offline-title = Sie sind offline.
+empty-offline-desc = Sie sind offline. Wir verbinden uns erneut, sobald das Netzwerk wieder verfügbar ist.
+empty-scan-failed-title = Dieser Scan konnte nicht abgeschlossen werden.
+empty-scan-failed-desc = Mindestens eine aktivierte Paketquelle konnte nicht gescannt werden. Prüfen Sie oben den Paketquellen-Status oder wiederholen Sie den Scan.
+empty-scan-failed-cta = Scan wiederholen
+
+loading-initial-title = Alles wird vorbereitet...
+loading-initial-desc = Ihre Apps und Paketinformationen werden geladen.
+loading-sources-title = Softwarequellen werden geprüft
+loading-sources-desc = Suche nach verfügbaren Updates über aktivierte Anbieter.
+loading-catalog-title = Katalog wird aktualisiert
+loading-catalog-desc = Anwendungsinformationen und Suchindizes werden aktualisiert.
+loading-startup-desc = Durchsuchen von Registry, Autostart-Ordnern, geplanten Aufgaben und Paket-Apps.
+
+empty-queue-status = WARTESCHLANGE LEER
+empty-queue-idle-title = Alles ruhig an der Installationsfront.
+empty-queue-idle-desc = Derzeit keine aktiven Aufgaben. Wenn Sie eine App installieren oder aktualisieren, sehen Sie hier Fortschritt und Befehlsausgabe.
+empty-queue-idle-cta = Apps entdecken
+empty-queue-filtered-title = Keine Aufgaben passen zu dieser Ansicht.
+empty-queue-filtered-desc = Keine Aufgaben entsprechen dem aktiven Statusfilter.
+empty-queue-filtered-cta = Alle Aufgaben anzeigen
+
+empty-updates-clean-title = Sie sind auf dem neuesten Stand.
+empty-updates-clean-desc = Ihre installierten Apps sehen gut aus. Wir benachrichtigen Sie, sobald Updates verfügbar sind.
+empty-updates-clean-cta = Nach Updates suchen
+empty-updates-filtered-desc = Löschen Sie den aktiven Anbieter- oder Ökosystem-Filter, um alle verfügbaren Updates anzuzeigen.
+empty-updates-filtered-cta = Alle Anbieter anzeigen
+empty-updates-queued-title = Alle ausstehenden Updates sind in der Aktivitätswarteschlange
+empty-updates-queued-desc = Der Fortschritt aktiver Downloads und Installationen wird in der Aktivitätswarteschlange angezeigt.
+empty-updates-queued-cta = Aktivitätswarteschlange öffnen
+empty-updates-suppressed-title = Derzeit keine anstehenden Updates
+empty-updates-suppressed-desc = { $count } ausgeschlossene Anwendung(en) oder übersprungene Version(en) sind in dieser Liste ausgeblendet.
+empty-updates-suppressed-cta = Ausschlüsse verwalten ({ $count })
+
+empty-library-title = Ihre Sammlung beginnt hier.
+empty-library-desc = Installierte Anwendungen erscheinen hier, sobald Altair Ihr System gescannt hat.
+empty-library-cta = Installierte Apps scannen
+empty-library-filtered-desc = Versuchen Sie, aktive Bibliotheksfilter zurückzusetzen oder den Suchbegriff anzupassen.
+empty-duplicates-title = Keine doppelten Installationen gefunden.
+empty-duplicates-filtered-desc = Keine Duplikatgruppen entsprechen Ihrem aktuellen Suchfilter.
+empty-duplicates-desc = Parallele Laufzeiten (VC++ Redistributable, .NET SDKs, Python) sowie Insiders/Canary-Kanäle werden automatisch ausgeschlossen.
+
+empty-discover-title = Großartige Software wartet schon auf Sie.
+empty-discover-desc = Entdecken Sie nützliche Anwendungen, finden Sie neue Tools und stellen Sie Ihr ideales Setup zusammen.
+empty-discover-cta = Apps durchsuchen
+
+empty-browse-title = Kein Treffer für diese Suche.
+empty-browse-desc = Versuchen Sie einen anderen Namen, eine Paket-ID oder einen Suchbegriff. Sie können auch Filter zurücksetzen.
+empty-browse-filtered-desc = Keine Anwendungen entsprechen Ihren aktiven Kategorie- oder Attributfiltern.
+
+empty-startup-title = Ein ruhiger Start in Windows.
+empty-startup-desc = Auf diesem System wurden keine Autostart-Einträge gefunden.
+empty-startup-filtered-desc = Keine Autostart-Einträge für diese Ansicht gefunden.
+empty-startup-cta = Autostart neu scannen
+
+empty-ignore-overview-title = Keine App zurückgelassen.
+empty-ignore-overview-desc = Anwendungen und übersprungene Versionen, die Sie von Updates ausschließen, erscheinen hier.
+empty-ignore-apps-title = Derzeit sind keine Apps ignoriert.
+empty-ignore-apps-filtered-title = Keine ignorierten Apps passen zu Ihrer Suche.
+empty-ignore-apps-desc = Öffnen Sie das Menü (…) in Bibliothek oder Updates und wählen Sie „Updates ignorieren“, um künftige Updates für diese App auszublenden.
+empty-ignore-skipped-title = Keine übersprungenen Versionen.
+empty-ignore-skipped-filtered-title = Keine übersprungenen Versionen passen zu Ihrer Suche.
+empty-ignore-skipped-desc = Öffnen Sie in Updates das Menü (…) eines Updates und wählen Sie „Diese Version überspringen“, um ein Release zurückzustellen.
+empty-ignore-search-desc = Leeren oder ändern Sie die Suchleiste oben, um alle Ausschlüsse anzuzeigen.
+
+empty-logs-title = Noch nichts zu berichten.
+empty-logs-desc = Installationen, Updates, Deinstallationen und Einstellungsänderungen werden hier protokolliert.
+empty-logs-filtered-desc = Keine protokollierten Ereignisse entsprechen dem aktiven Filter oder Suchbegriff.
+
+empty-backup-title = Ihr erstes Backup wartet darauf, erstellt zu werden.
+empty-backup-desc = Speichern Sie jederzeit eine lokale .toml- oder .ubundle-Sicherung Ihrer installierten Apps und Einstellungen.
+empty-backup-cta = Jetzt sichern

@@ -300,3 +300,82 @@ settings-dev-tools-heading = ग्लोबल डेवलपर टूल स
 settings-dev-tools-scope-note = केवल ग्लोबल यूज़र स्तर — Altair कभी भी प्रोजेक्ट-लोकल virtualenvs, node_modules या .config/dotnet-tools.json को नहीं छूता। डिफ़ॉल्ट रूप से बिना एडमिन अधिकार के।
 settings-github-pat-heading = GitHub API प्रमाणीकरण (वैकल्पिक, अनुशंसित)
 settings-github-pat-info = बिना टोकन GitHub जाँच प्रति IP 60 अनुरोध/घंटा तक सीमित है। रीड-ओनली पब्लिक-रेपो PAT जोड़ना (वैकल्पिक लेकिन अत्यधिक अनुशंसित — Windows Credential Manager में सुरक्षित) सीमा 5,000 अनुरोध/घंटा कर देता है।
+
+
+## Empty States & Contextual Feedback
+empty-filtered-title = इन फ़िल्टर से कुछ मेल नहीं खाता।
+empty-clear-filters-cta = फ़िल्टर हटाएं
+empty-clear-search-cta = खोज साफ़ करें
+empty-provider-unavailable-title = यह स्रोत अभी उपलब्ध नहीं है।
+empty-offline-title = आप ऑफ़लाइन हैं।
+empty-offline-desc = आप ऑफ़लाइन हैं। नेटवर्क वापस आने पर हम फिर से जुड़ जाएंगे।
+empty-scan-failed-title = हम यह स्कैन पूरा नहीं कर सके।
+empty-scan-failed-desc = एक या अधिक सक्रिय स्रोत स्कैन करने में विफल रहे। ऊपर स्रोत स्वास्थ्य खोलें या फिर से स्कैन करें।
+empty-scan-failed-cta = फिर से स्कैन करें
+
+loading-initial-title = सब कुछ तैयार हो रहा है...
+loading-initial-desc = आपके ऐप्स और पैकेज की जानकारी तैयार की जा रही है।
+loading-sources-title = आपके सॉफ़्टवेयर स्रोतों की जांच हो रही है
+loading-sources-desc = सक्रिय प्रदाताओं में उपलब्ध अपडेट खोजे जा रहे हैं।
+loading-catalog-title = कैटलॉग ताज़ा किया जा रहा है
+loading-catalog-desc = ऐप जानकारी और खोज इंडेक्स अपडेट किए जा रहे हैं।
+loading-startup-desc = Windows रजिस्ट्री, स्टार्टअप फ़ोल्डर, शेड्यूल्ड टास्क और पैकेज ऐप्स स्कैन हो रहे हैं।
+
+empty-queue-status = कतार खाली है
+empty-queue-idle-title = इंस्टॉल कतार बिल्कुल शांत है।
+empty-queue-idle-desc = अभी कोई सक्रिय कार्य नहीं है। जब आप कोई ऐप इंस्टॉल या अपडेट करेंगे, तो उसकी प्रगति और कमांड आउटपुट यहां दिखेगा।
+empty-queue-idle-cta = ऐप्स देखें
+empty-queue-filtered-title = इस दृश्य से कोई कार्य मेल नहीं खाता।
+empty-queue-filtered-desc = सक्रिय स्थिति फ़िल्टर से कोई कार्य मेल नहीं खाता।
+empty-queue-filtered-cta = सभी कार्य दिखाएं
+
+empty-updates-clean-title = सब कुछ अप-टू-डेट है।
+empty-updates-clean-desc = आपके इंस्टॉल किए गए ऐप्स बढ़िया हैं। नए अपडेट आने पर हम आपको बताएंगे।
+empty-updates-clean-cta = अपडेट जांचें
+empty-updates-filtered-desc = सभी उपलब्ध अपडेट देखने के लिए सक्रिय प्रदाता या श्रेणी फ़िल्टर साफ़ करें।
+empty-updates-filtered-cta = सभी प्रदाता दिखाएं
+empty-updates-queued-title = सभी लंबित अपडेट गतिविधि कतार में हैं
+empty-updates-queued-desc = सक्रिय डाउनलोड और इंस्टॉल की प्रगति गतिविधि कतार में दिखाई जाती है।
+empty-updates-queued-cta = गतिविधि कतार खोलें
+empty-updates-suppressed-title = अभी कोई सक्रिय अपडेट नहीं
+empty-updates-suppressed-desc = { $count } अनदेखा ऐप या छोड़े गए संस्करण इस सूची से छिपे हुए हैं।
+empty-updates-suppressed-cta = अपवाद प्रबंधित करें ({ $count })
+
+empty-library-title = आपका संग्रह यहां से शुरू होता है।
+empty-library-desc = Altair द्वारा सिस्टम स्कैन करने के बाद इंस्टॉल किए गए ऐप्स यहां दिखाई देंगे।
+empty-library-cta = इंस्टॉल किए गए ऐप्स स्कैन करें
+empty-library-filtered-desc = लाइब्रेरी फ़िल्टर हटाएं या अपनी खोज बदलकर देखें।
+empty-duplicates-title = कोई डुप्लिकेट इंस्टॉलेशन नहीं मिला।
+empty-duplicates-filtered-desc = आपकी वर्तमान खोज से कोई डुप्लिकेट समूह मेल नहीं खाता।
+empty-duplicates-desc = साइड-बाय-साइड रनटाइम (VC++, .NET SDK, Python) और Insiders/Canary संस्करण अपने आप बाहर रखे जाते हैं।
+
+empty-discover-title = बेहतरीन सॉफ़्टवेयर बस एक क्लिक दूर है।
+empty-discover-desc = उपयोगी एप्लिकेशन खोजें, नए टूल आज़माएं और अपना आदर्श सेटअप बनाएं।
+empty-discover-cta = ऐप्स ब्राउज़ करें
+
+empty-browse-title = इस खोज में कोई नतीजा नहीं मिला।
+empty-browse-desc = कोई दूसरा नाम, पैकेज आईडी या शब्द आज़माएं। आप कुछ फ़िल्टर भी साफ़ कर सकते हैं।
+empty-browse-filtered-desc = सक्रिय श्रेणी या विशेषता फ़िल्टर से कोई ऐप मेल नहीं खाया।
+
+empty-startup-title = Windows की शांत शुरुआत।
+empty-startup-desc = इस सिस्टम पर कोई स्टार्टअप प्रविष्टि नहीं मिली।
+empty-startup-filtered-desc = इस दृश्य से मेल खाने वाली कोई स्टार्टअप प्रविष्टि नहीं मिली।
+empty-startup-cta = स्टार्टअप फिर से स्कैन करें
+
+empty-ignore-overview-title = कोई ऐप पीछे नहीं छूटा।
+empty-ignore-overview-desc = अपडेट से बाहर रखे गए ऐप और छोड़े गए संस्करण यहां दिखाई देंगे।
+empty-ignore-apps-title = अभी कोई ऐप अनदेखा नहीं किया गया है।
+empty-ignore-apps-filtered-title = आपकी खोज से कोई अनदेखा ऐप मेल नहीं खाता।
+empty-ignore-apps-desc = लाइब्रेरी या अपडेट की किसी भी पंक्ति में (…) मेनू खोलें और 'अपडेट अनदेखा करें' चुनें।
+empty-ignore-skipped-title = कोई छोड़ा गया संस्करण नहीं है।
+empty-ignore-skipped-filtered-title = आपकी खोज से कोई छोड़ा गया संस्करण मेल नहीं खाता।
+empty-ignore-skipped-desc = अपडेट में किसी पेंडिंग अपडेट के (…) मेनू से 'यह संस्करण छोड़ें' चुनें।
+empty-ignore-search-desc = सभी अपवाद देखने के लिए ऊपर खोज बॉक्स साफ़ करें या बदलें।
+
+empty-logs-title = अभी बताने के लिए कुछ नहीं है।
+empty-logs-desc = इंस्टॉल, अपडेट, अनइंस्टॉल और सेटिंग्स बदलाव यहां दर्ज होंगे।
+empty-logs-filtered-desc = वर्तमान श्रेणी या खोज फ़िल्टर से कोई लॉग घटना मेल नहीं खाती।
+
+empty-backup-title = आपका पहला बैकअप बनने के लिए तैयार है।
+empty-backup-desc = अपने इंस्टॉल किए गए ऐप्स और प्राथमिकताओं का स्थानीय .toml या .ubundle स्नैपशॉट कभी भी सहेजें।
+empty-backup-cta = अभी बैकअप लें

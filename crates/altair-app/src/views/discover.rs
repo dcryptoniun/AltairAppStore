@@ -1,7 +1,8 @@
 use crate::app::AltairApp;
 use crate::components::{
-    CardAction, animate_pop_in, app_squircle_icon_with_cache, badge_pill, filter_chip_with_hint,
-    loading_banner, render_app_card_with_selection, section_header, sticky_page,
+    CardAction, EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in,
+    app_squircle_icon_with_cache, badge_pill, filter_chip_with_hint, loading_banner,
+    render_app_card_with_selection, section_header, sticky_page,
 };
 use crate::state::{AltairState, Screen};
 use altair_core::{CardDensity, CatalogApp, DiscoverCollectionMeta};
@@ -296,187 +297,234 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             ))
         });
 
-    let body = v_flex()
-        .gap_6()
-        .w_full()
-        // Hero Spotlight Banner (240px rounded card)
-        .when_some(spotlight_pack, |this, pack| {
-            let v_prev = view.clone();
-            let v_next = view.clone();
-            let v_open = view.clone();
-            let v_install = view.clone();
-            let pack_slug = pack.slug.clone();
-            let app_slugs = pack.app_slugs.clone();
+    let has_discover_content =
+        spotlight_pack.is_some() || !state.discover_rails_cache.collections.is_empty();
+    let v_browse_empty = view.clone();
+    let body: AnyElement = if !has_discover_content {
+        if state.curated_apps.is_empty() && state.syncing_index {
+            EmptyState::new(
+                "disc-loading-catalog",
+                IconName::Database,
+                state.t("loading-catalog-title"),
+                state.t("loading-catalog-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(state.effective_reduced_motion())
+            .render(cx)
+        } else {
+            EmptyState::new(
+                "disc-empty-welcome",
+                IconName::Rocket,
+                state.t("empty-discover-title"),
+                state.t("empty-discover-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(state.effective_reduced_motion())
+            .action(
+                Button::new("disc-empty-browse")
+                    .primary()
+                    .small()
+                    .icon(IconName::LayoutGrid)
+                    .label(state.t("empty-discover-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_browse_empty.update(cx, |app, cx| {
+                            app.state.browse_category = None;
+                            app.state.refresh_browse_results();
+                            app.navigate(Screen::Browse, cx);
+                        });
+                    }),
+            )
+            .render(cx)
+        }
+    } else {
+        v_flex()
+            .gap_6()
+            .w_full()
+            // Hero Spotlight Banner (240px rounded card)
+            .when_some(spotlight_pack, |this, pack| {
+                let v_prev = view.clone();
+                let v_next = view.clone();
+                let v_open = view.clone();
+                let v_install = view.clone();
+                let pack_slug = pack.slug.clone();
+                let app_slugs = pack.app_slugs.clone();
 
-            this.child({
-                let primary = cx.theme().primary;
-                let border = primary.opacity(0.35);
-                div()
-                    .id("disc-hero-banner")
-                    .w_full()
-                    .min_h(px(230.0))
-                    .p_6()
-                    .rounded(px(16.0))
-                    .bg(cx.theme().secondary)
-                    .border_1()
-                    .border_color(border)
-                    .hover(move |s| s.border_color(primary.opacity(0.6)).shadow_md())
-                    .child(
-                        v_flex()
-                            .h_full()
-                            .justify_between()
-                            .gap_4()
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(badge_pill(
-                                        "FEATURED STARTER PACK",
-                                        cx.theme().accent,
-                                        cx.theme().accent.opacity(0.16),
-                                    ))
-                                    .child(
-                                        h_flex()
-                                            .gap_1p5()
-                                            .child(
-                                                Button::new("hero-prev")
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .icon(IconName::ChevronLeft)
-                                                    .on_click(move |_, _, cx| {
-                                                        v_prev.update(cx, |app, cx| {
-                                                            let len = app
-                                                                .state
-                                                                .starter_packs
-                                                                .len()
-                                                                .max(1);
-                                                            app.state.spotlight_index =
-                                                                (app.state.spotlight_index + len
-                                                                    - 1)
-                                                                    % len;
-                                                            cx.notify();
-                                                        });
-                                                    }),
-                                            )
-                                            .child(
-                                                Button::new("hero-next")
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .icon(IconName::ChevronRight)
-                                                    .on_click(move |_, _, cx| {
-                                                        v_next.update(cx, |app, cx| {
-                                                            let len = app
-                                                                .state
-                                                                .starter_packs
-                                                                .len()
-                                                                .max(1);
-                                                            app.state.spotlight_index =
-                                                                (app.state.spotlight_index + 1)
-                                                                    % len;
-                                                            cx.notify();
-                                                        });
-                                                    }),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                v_flex()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_2xl()
-                                            .font_bold()
-                                            .text_color(cx.theme().foreground)
-                                            .child(state.localized_pack_name(pack)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .max_w(px(680.0))
-                                            .child(state.localized_pack_description(pack)),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .flex_wrap()
-                                    .gap_3()
-                                    .child(h_flex().gap_2().children(
-                                        pack.app_slugs.iter().take(6).filter_map(|slug| {
-                                            state.curated_app_by_slug(slug).map(|a| {
-                                                app_squircle_icon_with_cache(
-                                                    a,
-                                                    state
-                                                        .icon_paths
-                                                        .get(&a.slug)
-                                                        .map(|p| p.as_path()),
-                                                    34.0,
+                this.child({
+                    let primary = cx.theme().primary;
+                    let border = primary.opacity(0.35);
+                    div()
+                        .id("disc-hero-banner")
+                        .w_full()
+                        .min_h(px(230.0))
+                        .p_6()
+                        .rounded(px(16.0))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(border)
+                        .hover(move |s| s.border_color(primary.opacity(0.6)).shadow_md())
+                        .child(
+                            v_flex()
+                                .h_full()
+                                .justify_between()
+                                .gap_4()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(badge_pill(
+                                            "FEATURED STARTER PACK",
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.16),
+                                        ))
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(
+                                                    Button::new("hero-prev")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(IconName::ChevronLeft)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_prev.update(cx, |app, cx| {
+                                                                let len = app
+                                                                    .state
+                                                                    .starter_packs
+                                                                    .len()
+                                                                    .max(1);
+                                                                app.state.spotlight_index =
+                                                                    (app.state.spotlight_index
+                                                                        + len
+                                                                        - 1)
+                                                                        % len;
+                                                                cx.notify();
+                                                            });
+                                                        }),
                                                 )
-                                            })
-                                        }),
-                                    ))
-                                    .child(
-                                        h_flex()
-                                            .gap_2()
-                                            .child(
-                                                Button::new("hero-explore")
-                                                    .outline()
-                                                    .label("Explore Pack")
-                                                    .on_click(move |_, _, cx| {
-                                                        let _ = &pack_slug;
-                                                        v_open.update(cx, |app, cx| {
-                                                            app.navigate(Screen::Packs, cx);
-                                                        });
-                                                    }),
-                                            )
-                                            .child(
-                                                Button::new("hero-install")
-                                                    .primary()
-                                                    .icon(IconName::Download)
-                                                    .label(format!(
-                                                        "Install All ({})",
-                                                        app_slugs.len()
-                                                    ))
-                                                    .on_click(move |_, window, cx| {
-                                                        let slugs = app_slugs.clone();
-                                                        v_install.update(cx, |app, cx| {
-                                                            app.install_pack(&slugs, window, cx);
-                                                        });
-                                                    }),
-                                            ),
-                                    ),
-                            ),
-                    )
+                                                .child(
+                                                    Button::new("hero-next")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(IconName::ChevronRight)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_next.update(cx, |app, cx| {
+                                                                let len = app
+                                                                    .state
+                                                                    .starter_packs
+                                                                    .len()
+                                                                    .max(1);
+                                                                app.state.spotlight_index =
+                                                                    (app.state.spotlight_index + 1)
+                                                                        % len;
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_2xl()
+                                                .font_bold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(state.localized_pack_name(pack)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .max_w(px(680.0))
+                                                .child(state.localized_pack_description(pack)),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .gap_3()
+                                        .child(h_flex().gap_2().children(
+                                            pack.app_slugs.iter().take(6).filter_map(|slug| {
+                                                state.curated_app_by_slug(slug).map(|a| {
+                                                    app_squircle_icon_with_cache(
+                                                        a,
+                                                        state
+                                                            .icon_paths
+                                                            .get(&a.slug)
+                                                            .map(|p| p.as_path()),
+                                                        34.0,
+                                                    )
+                                                })
+                                            }),
+                                        ))
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child(
+                                                    Button::new("hero-explore")
+                                                        .outline()
+                                                        .label("Explore Pack")
+                                                        .on_click(move |_, _, cx| {
+                                                            let _ = &pack_slug;
+                                                            v_open.update(cx, |app, cx| {
+                                                                app.navigate(Screen::Packs, cx);
+                                                            });
+                                                        }),
+                                                )
+                                                .child(
+                                                    Button::new("hero-install")
+                                                        .primary()
+                                                        .icon(IconName::Download)
+                                                        .label(format!(
+                                                            "Install All ({})",
+                                                            app_slugs.len()
+                                                        ))
+                                                        .on_click(move |_, window, cx| {
+                                                            let slugs = app_slugs.clone();
+                                                            v_install.update(cx, |app, cx| {
+                                                                app.install_pack(
+                                                                    &slugs, window, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                ),
+                                        ),
+                                ),
+                        )
+                })
             })
-        })
-        .children(state.discover_rails_cache.collections.iter().filter_map(
-            |(col_id, app_indices)| {
-                let col_meta = state
-                    .taxonomy
-                    .discover_collections
-                    .iter()
-                    .find(|c| c.id == *col_id)?;
-                let title = state
-                    .taxonomy
-                    .localized_collection_title(col_meta, state.active_locale_tag());
-                let subtitle = state
-                    .taxonomy
-                    .localized_collection_subtitle(col_meta, state.active_locale_tag());
-                let subtitle_opt = (!subtitle.trim().is_empty()).then_some(subtitle);
-                Some(render_rail(
-                    &format!("disc-{col_id}"),
-                    &title,
-                    subtitle_opt.as_deref(),
-                    app_indices,
-                    state,
-                    view.clone(),
-                    compact,
-                    cx,
-                ))
-            },
-        ));
+            .children(state.discover_rails_cache.collections.iter().filter_map(
+                |(col_id, app_indices)| {
+                    let col_meta = state
+                        .taxonomy
+                        .discover_collections
+                        .iter()
+                        .find(|c| c.id == *col_id)?;
+                    let title = state
+                        .taxonomy
+                        .localized_collection_title(col_meta, state.active_locale_tag());
+                    let subtitle = state
+                        .taxonomy
+                        .localized_collection_subtitle(col_meta, state.active_locale_tag());
+                    let subtitle_opt = (!subtitle.trim().is_empty()).then_some(subtitle);
+                    Some(render_rail(
+                        &format!("disc-{col_id}"),
+                        &title,
+                        subtitle_opt.as_deref(),
+                        app_indices,
+                        state,
+                        view.clone(),
+                        compact,
+                        cx,
+                    ))
+                },
+            ))
+            .into_any_element()
+    };
 
     sticky_page(
         "scroll-discover",

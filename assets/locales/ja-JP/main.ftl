@@ -300,3 +300,82 @@ settings-dev-tools-heading = グローバル開発ツールプロバイダー
 settings-dev-tools-scope-note = グローバル領域のみ — Altair はプロジェクト固有の virtualenv、node_modules、.config/dotnet-tools.json を一切読み書きしません。原則として管理者権限不要です。
 settings-github-pat-heading = GitHub API 認証 (任意・推奨)
 settings-github-pat-info = 未認証の GitHub チェックは IP ごとに 60 回/時です。公開リポジトリ読み取り専用の PAT（任意ですが強く推奨 — Windows 資格情報マネージャーに暗号化保存）を設定すると 5,000 回/時に拡張されます。
+
+
+## Empty States & Contextual Feedback
+empty-filtered-title = この条件に一致する項目はありません。
+empty-clear-filters-cta = フィルターを解除
+empty-clear-search-cta = 検索をクリア
+empty-provider-unavailable-title = このソースは現在利用できません。
+empty-offline-title = オフラインです。
+empty-offline-desc = ネットワーク接続が戻ると自動的に再接続します。
+empty-scan-failed-title = スキャンを完了できませんでした。
+empty-scan-failed-desc = 有効なソースの1つ以上でスキャンに失敗しました。上の「パッケージソースの状態」を確認するか、再スキャンしてください。
+empty-scan-failed-cta = 再スキャン
+
+loading-initial-title = 準備しています...
+loading-initial-desc = アプリとパッケージ情報を読み込んでいます。
+loading-sources-title = ソフトウェアソースを確認中
+loading-sources-desc = 有効なプロバイダー全体で利用可能な更新を確認しています。
+loading-catalog-title = カタログを更新中
+loading-catalog-desc = アプリ情報と検索インデックスを更新しています。
+loading-startup-desc = Windowsレジストリ、スタートアップ、タスクスケジューラ、パッケージアプリをスキャンしています。
+
+empty-queue-status = キュー待機中
+empty-queue-idle-title = インストールキューは静かです。
+empty-queue-idle-desc = 現在アクティブなタスクはありません。アプリをインストールまたは更新すると、進行状況とコマンド出力がここに表示されます。
+empty-queue-idle-cta = アプリを探す
+empty-queue-filtered-title = この表示に一致するタスクはありません。
+empty-queue-filtered-desc = アクティブなステータスフィルターに一致するタスクがありません。
+empty-queue-filtered-cta = すべてのタスクを表示
+
+empty-updates-clean-title = すべて最新です。
+empty-updates-clean-desc = インストール済みのアプリは最新の状態です。新しい更新が見つかるとお知らせします。
+empty-updates-clean-cta = 更新を確認
+empty-updates-filtered-desc = すべての更新を表示するには、プロバイダーまたは種別フィルターを解除してください。
+empty-updates-filtered-cta = すべてのプロバイダーを表示
+empty-updates-queued-title = 保留中の更新はアクティビティキューに移動しました
+empty-updates-queued-desc = 進行中のダウンロードとインストールの状況はアクティビティキューに表示されます。
+empty-updates-queued-cta = アクティビティキューを開く
+empty-updates-suppressed-title = 現在対応が必要な更新はありません
+empty-updates-suppressed-desc = { $count } 件の除外アプリまたはスキップ済みバージョンが非表示になっています。
+empty-updates-suppressed-cta = 除外設定を管理 ({ $count })
+
+empty-library-title = コレクションはここから始まります。
+empty-library-desc = Altairがシステムをスキャンすると、インストール済みアプリがここに表示されます。
+empty-library-cta = アプリをスキャン
+empty-library-filtered-desc = ライブラリフィルターを解除するか、検索語を変更してみてください。
+empty-duplicates-title = 重複インストールは見つかりませんでした。
+empty-duplicates-filtered-desc = 現在の検索条件に一致する重複グループはありません。
+empty-duplicates-desc = ランタイム（VC++、.NET SDK、Python）および Insiders/Canary 版は誤検出防止のため自動的に除外されます。
+
+empty-discover-title = すばらしいソフトが待っています。
+empty-discover-desc = 便利なアプリや新しいツールを見つけて、理想の環境を整えましょう。
+empty-discover-cta = アプリを閲覧
+
+empty-browse-title = 検索結果が見つかりませんでした。
+empty-browse-desc = 別の名前、パッケージID、またはキーワードを試すか、フィルターを解除してみてください。
+empty-browse-filtered-desc = 選択したカテゴリまたは属性フィルターに一致するアプリはありません。
+
+empty-startup-title = 静かな Windows スタートアップ。
+empty-startup-desc = このシステムではスタートアップ項目が検出されませんでした。
+empty-startup-filtered-desc = この条件に一致するスタートアップ項目はありません。
+empty-startup-cta = スタートアップを再スキャン
+
+empty-ignore-overview-title = 除外設定は空です。
+empty-ignore-overview-desc = 更新チェックから除外したアプリやスキップしたバージョンがここに表示されます。
+empty-ignore-apps-title = 無視されたアプリはありません。
+empty-ignore-apps-filtered-title = 検索に一致する無視アプリはありません。
+empty-ignore-apps-desc = ライブラリまたは更新の行の (…) メニューから「更新を無視」を選ぶと、今後の更新が非表示になります。
+empty-ignore-skipped-title = スキップされたバージョンはありません。
+empty-ignore-skipped-filtered-title = 検索に一致するスキップ済みバージョンはありません。
+empty-ignore-skipped-desc = 更新画面の (…) メニューから「このバージョンをスキップ」を選ぶと、特定のリリースを見送れます。
+empty-ignore-search-desc = すべての除外項目を表示するには、上の検索欄をクリアまたは変更してください。
+
+empty-logs-title = まだ記録はありません。
+empty-logs-desc = インストール、更新、アンインストール、設定変更の履歴がここに記録されます。
+empty-logs-filtered-desc = アクティブなカテゴリや検索条件に一致するログイベントはありません。
+
+empty-backup-title = 最初のバックアップを作成できます。
+empty-backup-desc = インストール済みアプリと設定のローカル .toml / .ubundle スナップショットをいつでも保存できます。
+empty-backup-cta = 今すぐバックアップ

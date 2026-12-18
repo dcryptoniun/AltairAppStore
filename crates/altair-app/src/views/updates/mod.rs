@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    animate_pop_in, badge_pill, empty_state_card, filter_chip_with_hint, format_task_status_label,
-    loading_banner, sticky_page,
+    EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, badge_pill,
+    filter_chip_with_hint, format_task_status_label, loading_banner, sticky_page,
 };
 use crate::state::{AltairState, Screen, SelfUpdateStatus, SettingsTab, SourceScopeFilter};
 use altair_core::{PackageSourceKind, QueueTask, QueueTaskKind, UpdateMode};
@@ -1297,105 +1297,171 @@ pub fn render_updates(
         None
     };
 
-    // Update rows or calm empty state
+    // Update rows or contextual empty / loading / failure state
+    let reduced_motion = state.effective_reduced_motion();
+    let has_provider_failures = state.scan_report.providers.iter().any(|e| {
+        e.update_state == ProviderHealthState::ScanFailed
+            || e.inventory_state == ProviderHealthState::ScanFailed
+    });
     let update_list = if updates.is_empty() {
         if !all_updates.is_empty() {
             let v_reset = view.clone();
-            empty_state_card(
+            EmptyState::new(
                 "upd-empty-filtered",
-                IconName::ArrowUp,
-                "No pending updates match the selected filter",
-                "Clear the active provider or ecosystem filter to view all available updates.",
-                Some(
-                    Button::new("upd-empty-show-all")
-                        .outline()
-                        .small()
-                        .label("Show All Providers")
-                        .on_click(move |_, _, cx| {
-                            v_reset.update(cx, |app, cx| {
-                                app.state.update_provider_filter = None;
-                                app.state.update_scope_filter = SourceScopeFilter::All;
-                                cx.notify();
-                            });
-                        })
-                        .into_any_element(),
-                ),
-                cx,
+                IconName::FunnelX,
+                state.t("empty-filtered-title"),
+                state.t("empty-updates-filtered-desc"),
             )
-            .into_any_element()
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Neutral)
+            .reduced_motion(reduced_motion)
+            .action(
+                Button::new("upd-empty-show-all")
+                    .outline()
+                    .small()
+                    .label(state.t("empty-updates-filtered-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_reset.update(cx, |app, cx| {
+                            app.state.update_provider_filter = None;
+                            app.state.update_scope_filter = SourceScopeFilter::All;
+                            cx.notify();
+                        });
+                    }),
+            )
+            .render(cx)
         } else if queued_updates_count > 0 {
             let v_open_q = view.clone();
-            empty_state_card(
+            EmptyState::new(
                 "upd-empty-queued",
-                IconName::Inbox,
-                "All pending updates are in Activity Queue",
-                "Progress for active downloads and installs is shown in the Activity Queue.",
-                Some(
-                    Button::new("upd-empty-open-queue")
-                        .primary()
-                        .small()
-                        .icon(IconName::Inbox)
-                        .label("Open Activity Queue")
-                        .on_click(move |_, _, cx| {
-                            v_open_q.update(cx, |app, cx| {
-                                app.navigate(Screen::Queue, cx);
-                            });
-                        })
-                        .into_any_element(),
-                ),
-                cx,
+                IconName::ListChecks,
+                state.t("empty-updates-queued-title"),
+                state.t("empty-updates-queued-desc"),
             )
-            .into_any_element()
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(reduced_motion)
+            .action(
+                Button::new("upd-empty-open-queue")
+                    .primary()
+                    .small()
+                    .icon(IconName::Inbox)
+                    .label(state.t("empty-updates-queued-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_open_q.update(cx, |app, cx| {
+                            app.navigate(Screen::Queue, cx);
+                        });
+                    }),
+            )
+            .render(cx)
+        } else if state.scanning_inventory && state.scan_report.providers.is_empty() {
+            EmptyState::new(
+                "upd-loading-initial",
+                IconName::RefreshCw,
+                state.t("loading-sources-title"),
+                state.t("loading-sources-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(reduced_motion)
+            .render(cx)
+        } else if !state.is_effective_online() {
+            EmptyState::new(
+                "upd-empty-offline",
+                IconName::WifiOff,
+                state.t("empty-offline-title"),
+                state.t("empty-offline-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Warning)
+            .reduced_motion(reduced_motion)
+            .render(cx)
+        } else if has_provider_failures {
+            let v_retry_scan = view.clone();
+            EmptyState::new(
+                "upd-empty-scan-failed",
+                IconName::TriangleAlert,
+                state.t("empty-scan-failed-title"),
+                state.t("empty-scan-failed-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Danger)
+            .reduced_motion(reduced_motion)
+            .action(
+                Button::new("upd-empty-retry-scan")
+                    .outline()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .disabled(state.scanning_inventory)
+                    .label(state.t("empty-scan-failed-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_retry_scan.update(cx, |app, cx| {
+                            app.refresh_installed_inventory(true, cx);
+                        });
+                    }),
+            )
+            .render(cx)
         } else if suppressed_count > 0 {
             let v_open_ign = view.clone();
-            empty_state_card(
+            EmptyState::new(
                 "upd-empty-suppressed",
                 IconName::EyeOff,
-                "No actionable updates right now",
-                &format!(
-                    "{suppressed_count} excluded application(s) or skipped version(s) are hidden from this list."
+                state.t("empty-updates-suppressed-title"),
+                state.tf(
+                    "empty-updates-suppressed-desc",
+                    &[(
+                        "count",
+                        altair_core::FluentValue::from(suppressed_count as i64),
+                    )],
                 ),
-                Some(
-                    Button::new("upd-empty-manage-ign")
-                        .outline()
-                        .small()
-                        .icon(IconName::EyeOff)
-                        .label(format!("Manage Exclusions ({suppressed_count})"))
-                        .tooltip("Open Library → Ignore List to review or restore excluded updates")
-                        .on_click(move |_, _, cx| {
-                            v_open_ign.update(cx, |app, cx| {
-                                app.open_ignore_list_in_library(cx);
-                            });
-                        })
-                        .into_any_element(),
-                ),
-                cx,
             )
-            .into_any_element()
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Neutral)
+            .reduced_motion(reduced_motion)
+            .action(
+                Button::new("upd-empty-manage-ign")
+                    .outline()
+                    .small()
+                    .icon(IconName::EyeOff)
+                    .label(state.tf(
+                        "empty-updates-suppressed-cta",
+                        &[(
+                            "count",
+                            altair_core::FluentValue::from(suppressed_count as i64),
+                        )],
+                    ))
+                    .tooltip("Open Library → Ignore List to review or restore excluded updates")
+                    .on_click(move |_, _, cx| {
+                        v_open_ign.update(cx, |app, cx| {
+                            app.open_ignore_list_in_library(cx);
+                        });
+                    }),
+            )
+            .render(cx)
         } else {
             let v_recheck = view.clone();
-            empty_state_card(
+            EmptyState::new(
                 "upd-empty-clean",
                 IconName::CircleCheck,
-                "All apps are up to date",
-                "No pending updates were detected across your enabled package providers.",
-                Some(
-                    Button::new("upd-empty-check")
-                        .outline()
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .disabled(state.scanning_inventory)
-                        .label("Check Now")
-                        .on_click(move |_, _, cx| {
-                            v_recheck.update(cx, |app, cx| {
-                                app.refresh_installed_inventory(true, cx);
-                            });
-                        })
-                        .into_any_element(),
-                ),
-                cx,
+                state.t("empty-updates-clean-title"),
+                state.t("empty-updates-clean-desc"),
             )
-            .into_any_element()
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Success)
+            .reduced_motion(reduced_motion)
+            .action(
+                Button::new("upd-empty-check")
+                    .outline()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .disabled(state.scanning_inventory)
+                    .label(state.t("empty-updates-clean-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_recheck.update(cx, |app, cx| {
+                            app.refresh_installed_inventory(true, cx);
+                        });
+                    }),
+            )
+            .render(cx)
         }
     } else {
         rows::render_update_rows(state, &updates, view.clone(), cx)
@@ -1403,6 +1469,7 @@ pub fn render_updates(
 
     let body = v_flex()
         .gap_3()
+        .flex_1()
         .w_full()
         .when_some(queue_handoff_banner, |this, el| this.child(el))
         .when_some(policy_notice_card, |this, el| this.child(el))
