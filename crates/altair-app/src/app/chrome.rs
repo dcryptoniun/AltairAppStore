@@ -522,7 +522,6 @@ impl AltairApp {
                                     .small()
                                     .icon(IconName::RefreshCw)
                                     .loading(self.state.scanning_inventory)
-                                    .disabled(self.state.scanning_inventory)
                                     .tooltip(refresh_tooltip)
                                     .on_click(move |_, _, cx| {
                                         v_ref.update(cx, |app, cx| {
