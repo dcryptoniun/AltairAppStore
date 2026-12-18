@@ -516,28 +516,20 @@ impl AltairApp {
                                     });
                                 this.child(animate_fade("tb-offline-anim", reduced, chip))
                             })
-                            .child({
-                                let show_titlebar_spinner = self.state.scanning_inventory
-                                    && !matches!(
-                                        self.state.screen,
-                                        Screen::Discover
-                                            | Screen::Browse
-                                            | Screen::Library
-                                            | Screen::Updates
-                                    );
+                            .child(
                                 Button::new("tb-refresh")
                                     .outline()
                                     .small()
                                     .icon(IconName::RefreshCw)
-                                    .loading(show_titlebar_spinner)
+                                    .loading(self.state.scanning_inventory)
                                     .disabled(self.state.scanning_inventory)
                                     .tooltip(refresh_tooltip)
                                     .on_click(move |_, _, cx| {
                                         v_ref.update(cx, |app, cx| {
                                             app.refresh_installed_inventory(true, cx)
                                         });
-                                    })
-                            }),
+                                    }),
+                            ),
                     ),
             )
             .into_any_element()

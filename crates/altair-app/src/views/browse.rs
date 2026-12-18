@@ -12,8 +12,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-    v_virtual_list,
+    ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex, v_virtual_list,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -49,7 +48,6 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     let v_raw = view.clone();
     let v_sort = view.clone();
     let v_sync = view.clone();
-    let v_refresh = view.clone();
 
     let header = v_flex()
         .gap_3()
@@ -195,20 +193,6 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(
-                            Button::new("browse-refresh-inv")
-                                .outline()
-                                .small()
-                                .icon(IconName::RefreshCw)
-                                .disabled(state.scanning_inventory)
-                                .label(state.t("action-refresh"))
-                                .tooltip("Rescan installed Windows apps & update states")
-                                .on_click(move |_, _, cx| {
-                                    v_refresh.update(cx, |app, cx| {
-                                        app.refresh_installed_inventory(true, cx);
-                                    });
-                                }),
-                        )
                         .child(
                             Button::new("browse-sync-winget")
                                 .outline()

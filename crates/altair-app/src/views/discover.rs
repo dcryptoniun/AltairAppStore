@@ -8,9 +8,7 @@ use crate::state::{AltairState, Screen};
 use altair_core::{CardDensity, CatalogApp, DiscoverCollectionMeta};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -104,7 +102,6 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
 
     let pending_updates = state.actionable_updates_count();
     let v_go_upd = view.clone();
-    let v_disc_ref = view.clone();
 
     let header = v_flex()
         .gap_3()
@@ -167,20 +164,6 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                                         });
                                     }),
                             )
-                        }),
-                )
-                .child(
-                    Button::new("disc-refresh")
-                        .outline()
-                        .xsmall()
-                        .icon(IconName::RefreshCw)
-                        .disabled(state.scanning_inventory)
-                        .label(state.t("action-refresh"))
-                        .tooltip("Rescan installed Windows apps & check updates (F5)")
-                        .on_click(move |_, _, cx| {
-                            v_disc_ref.update(cx, |app, cx| {
-                                app.refresh_installed_inventory(true, cx);
-                            });
                         }),
                 ),
         )
