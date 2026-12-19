@@ -447,7 +447,20 @@ impl AltairApp {
                     }
                     TrayEvent::OpenApp { id, source } => {
                         app.restore_from_tray(cx);
-                        app.open_deeplink_app(&id, source.as_deref(), cx);
+                        let wh = app.window_handle;
+                        let search_ent = app.search_input.clone();
+                        app.open_deeplink_app(&id, source.as_deref(), None, cx);
+                        if matches!(app.state.screen, Screen::Browse) {
+                            let q = id.clone();
+                            cx.spawn(async move |_, cx| {
+                                let _ = wh.update(cx, |_, window, cx| {
+                                    search_ent.update(cx, |inp, cx| {
+                                        inp.set_value(q, window, cx);
+                                    });
+                                });
+                            })
+                            .detach();
+                        }
                     }
                     TrayEvent::CheckUpdates => {
                         app.restore_from_tray(cx);
@@ -550,7 +563,7 @@ impl AltairApp {
         app.start_auto_update_scheduler(cx);
         app.start_queue_auto_clear_loop(cx);
         if let Some((id, source)) = initial_app_target {
-            app.open_deeplink_app(&id, source.as_deref(), cx);
+            app.open_deeplink_app(&id, source.as_deref(), Some(window), cx);
         }
         app
     }

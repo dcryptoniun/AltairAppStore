@@ -66,15 +66,28 @@ impl AltairApp {
     }
 
     /// Resolves an `altair://app/<slug>` or `altair://install?id=<id>&source=<src>` deeplink
-    /// against the curated catalog (falling back to Browse search if not curated yet).
-    pub fn open_deeplink_app(&mut self, id: &str, source: Option<&str>, cx: &mut Context<Self>) {
+    /// against the curated catalog, falling back to pre-filled Browse + live WinGet search.
+    pub fn open_deeplink_app(
+        &mut self,
+        id: &str,
+        source: Option<&str>,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(slug) = find_deeplink_catalog_slug(&self.state.curated_apps, id, source) {
             self.open_app_detail(&slug, cx);
             return;
         }
-        // Fallback: open Browse filtered to the requested ID so the user can locate & install it.
-        self.state.search_text = id.to_string();
+        // Fallback: open Browse with the visible search bar pre-filled and trigger live search.
+        let query = id.to_string();
+        self.state.search_text = query.clone();
+        if let Some(win) = window {
+            self.search_input.update(cx, |inp, cx| {
+                inp.set_value(query.clone(), win, cx);
+            });
+        }
         self.state.refresh_browse_results();
+        self.trigger_live_winget_search(&query, 0, cx);
         self.navigate(Screen::Browse, cx);
         self.push_toast(
             Some("Altair Link"),
@@ -1186,13 +1199,18 @@ pub(crate) fn find_deeplink_catalog_slug(
     }
 
     // 3. Any provider exact ID match
+    if let Some(app) = apps.iter().find(|a| {
+        src_match(a, "winget")
+            || src_match(a, "scoop")
+            || src_match(a, "choco")
+            || src_match(a, "github")
+    }) {
+        return Some(app.slug.clone());
+    }
+
+    // 4. Exact human-readable app name match (case-insensitive)
     apps.iter()
-        .find(|a| {
-            src_match(a, "winget")
-                || src_match(a, "scoop")
-                || src_match(a, "choco")
-                || src_match(a, "github")
-        })
+        .find(|a| a.name.eq_ignore_ascii_case(needle))
         .map(|a| a.slug.clone())
 }
 
@@ -1262,6 +1280,10 @@ mod deeplink_tests {
         );
         assert_eq!(
             find_deeplink_catalog_slug(&apps, "CherryHQ/cherry-studio", Some("github")).as_deref(),
+            Some("cherrystudio")
+        );
+        assert_eq!(
+            find_deeplink_catalog_slug(&apps, "CherryStudio", None).as_deref(),
             Some("cherrystudio")
         );
         assert_eq!(

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **App & Install Deeplink Routing (`altair://app/<slug>` & `altair://install?id=<id>&source=<src>`):**
   - Extended `NotificationTarget::from_uri` (`crates/altair-app/src/notifications.rs`) with strict percent-decoding and identifier validation (preserving exact case for WinGet IDs while rejecting traversal/injection characters) so clicking **Install with Altair** on `altair.gerstudio.com` opens the exact App Detail view in Altair (or falls back to Browse search if not curated yet).
-  - Forwarded validated `altair://` app URIs to already-running instances via a single-use profile-scoped handoff file (`crates/altair-app/src/single_instance.rs`, `tray.rs`, `app/mod.rs`, `app/actions/navigation_settings.rs`) with unit tests covering URI parsing and slug/provider resolution.
+  - Forwarded validated `altair://` app URIs to already-running instances via a single-use profile-scoped handoff file (`crates/altair-app/src/single_instance.rs`, `tray.rs`, `app/mod.rs`, `app/actions/navigation_settings.rs`) with unit tests covering URI parsing and slug/provider/name resolution, syncing the visible Browse search bar and triggering live WinGet search on uncurated fallbacks.
 
 ## [0.6.2] - 2026-12-18
 
