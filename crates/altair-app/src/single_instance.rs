@@ -142,7 +142,49 @@ pub fn is_gui_instance_running() -> bool {
     false
 }
 
-/// Signals the already-running Altair GUI instance to restore and optionally navigate to a screen target (`0=current`, `1=Updates`, `2=Queue`).
+/// Returns the profile-scoped handoff file used to pass validated `altair://` URIs
+/// from a second process invocation into the already-running GUI instance.
+pub fn pending_uri_file_path() -> std::path::PathBuf {
+    let filename = if cfg!(debug_assertions) {
+        "altair-dev-pending-uri.txt"
+    } else {
+        "altair-pending-uri.txt"
+    };
+    std::env::temp_dir().join(filename)
+}
+
+/// Persists a validated `altair://` URI atomically for single-use pickup by the running instance.
+pub fn write_pending_uri_file(uri: &str) -> bool {
+    let path = pending_uri_file_path();
+    std::fs::write(&path, uri.trim()).is_ok()
+}
+
+/// Reads and immediately removes any pending `altair://` handoff URI.
+pub fn take_pending_uri_file() -> Option<String> {
+    let path = pending_uri_file_path();
+    let content = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let trimmed = content.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Signals the already-running Altair GUI instance to restore and open a validated `altair://` URI.
+pub fn signal_existing_instance_with_uri(uri: &str) -> bool {
+    if !write_pending_uri_file(uri) {
+        return signal_existing_instance_with_target(0);
+    }
+    let ok = signal_existing_instance_with_target(crate::notifications::PENDING_URI_WPARAM);
+    if !ok {
+        let _ = std::fs::remove_file(pending_uri_file_path());
+    }
+    ok
+}
+
+/// Signals the already-running Altair GUI instance to restore and optionally navigate to a screen target (`0=current`, `1=Updates`, `2=Queue`, `3=pending URI`).
 #[cfg(windows)]
 pub fn signal_existing_instance_with_target(target_code: usize) -> bool {
     use windows::Win32::Foundation::{LPARAM, WPARAM};

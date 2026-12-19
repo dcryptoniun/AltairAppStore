@@ -17,20 +17,27 @@ pub const ALTAIR_PROTOCOL_SCHEME: &str = if cfg!(debug_assertions) {
 };
 
 /// Screen target opened when clicking a Windows toast notification or protocol link.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum NotificationTarget {
     #[default]
     Home,
     Updates,
     Queue,
+    App {
+        id: String,
+        source: Option<String>,
+    },
 }
 
+pub const PENDING_URI_WPARAM: usize = 3;
+
 impl NotificationTarget {
-    pub const fn to_wparam(self) -> usize {
+    pub fn to_wparam(&self) -> usize {
         match self {
             Self::Home => 0,
             Self::Updates => 1,
             Self::Queue => 2,
+            Self::App { .. } => PENDING_URI_WPARAM,
         }
     }
 
@@ -42,28 +49,147 @@ impl NotificationTarget {
         }
     }
 
-    pub fn to_uri(self) -> String {
-        let host = match self {
-            Self::Home => "open",
-            Self::Updates => "updates",
-            Self::Queue => "queue",
-        };
-        format!("{ALTAIR_PROTOCOL_SCHEME}://{host}")
+    pub fn to_uri(&self) -> String {
+        match self {
+            Self::Home => format!("{ALTAIR_PROTOCOL_SCHEME}://open"),
+            Self::Updates => format!("{ALTAIR_PROTOCOL_SCHEME}://updates"),
+            Self::Queue => format!("{ALTAIR_PROTOCOL_SCHEME}://queue"),
+            Self::App { id, source } => {
+                if let Some(src) = source {
+                    format!("{ALTAIR_PROTOCOL_SCHEME}://install?id={id}&source={src}")
+                } else {
+                    format!("{ALTAIR_PROTOCOL_SCHEME}://app/{id}")
+                }
+            }
+        }
     }
 
     pub fn from_uri(uri: &str) -> Option<Self> {
         let trimmed = uri.trim().trim_matches('"');
-        let lower = trimmed.to_ascii_lowercase();
-        let rest = lower
-            .strip_prefix("altair-dev://")
-            .or_else(|| lower.strip_prefix("altair://"))?;
-        let route = rest.trim_end_matches('/');
-        match route {
-            "updates" => Some(Self::Updates),
-            "queue" => Some(Self::Queue),
-            "" | "open" | "home" => Some(Self::Home),
-            _ => Some(Self::Home),
+        let rest = strip_altair_scheme(trimmed)?;
+        let (path_part, query_part) = match rest.split_once('?') {
+            Some((p, q)) => (p, Some(q)),
+            None => (rest, None),
+        };
+        let route = path_part.trim_end_matches('/');
+        let route_lower = route.to_ascii_lowercase();
+
+        if route_lower == "updates" {
+            return Some(Self::Updates);
         }
+        if route_lower == "queue" {
+            return Some(Self::Queue);
+        }
+        if route_lower.is_empty() || route_lower == "open" || route_lower == "home" {
+            return Some(Self::Home);
+        }
+        if let Some(raw_slug) = route
+            .split_once('/')
+            .filter(|(prefix, _)| prefix.eq_ignore_ascii_case("app"))
+            .map(|(_, slug)| slug)
+        {
+            let decoded = percent_decode_uri_component(raw_slug)?;
+            let clean = validate_deeplink_id(&decoded)?;
+            return Some(Self::App {
+                id: clean,
+                source: None,
+            });
+        }
+        if route_lower == "install"
+            && let Some(query) = query_part
+        {
+            let mut id: Option<String> = None;
+            let mut source: Option<String> = None;
+            for pair in query.split('&') {
+                let Some((k, v)) = pair.split_once('=') else {
+                    continue;
+                };
+                if k.eq_ignore_ascii_case("id") {
+                    if let Some(decoded) = percent_decode_uri_component(v) {
+                        id = validate_deeplink_id(&decoded);
+                    }
+                } else if k.eq_ignore_ascii_case("source")
+                    && let Some(decoded) = percent_decode_uri_component(v)
+                {
+                    let s = decoded.trim().to_ascii_lowercase();
+                    if matches!(
+                        s.as_str(),
+                        "winget" | "scoop" | "choco" | "chocolatey" | "github" | "msstore"
+                    ) {
+                        source = Some(s);
+                    }
+                }
+            }
+            if let Some(clean_id) = id {
+                return Some(Self::App {
+                    id: clean_id,
+                    source,
+                });
+            }
+        }
+        Some(Self::Home)
+    }
+}
+
+fn strip_altair_scheme(input: &str) -> Option<&str> {
+    if input.len() >= "altair-dev://".len()
+        && input[.."altair-dev://".len()].eq_ignore_ascii_case("altair-dev://")
+    {
+        return Some(&input["altair-dev://".len()..]);
+    }
+    if input.len() >= "altair://".len()
+        && input[.."altair://".len()].eq_ignore_ascii_case("altair://")
+    {
+        return Some(&input["altair://".len()..]);
+    }
+    None
+}
+
+fn percent_decode_uri_component(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return None;
+                }
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+                let val = u8::from_str_radix(hex, 16).ok()?;
+                out.push(val);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Validates untrusted browser `altair://` package/slug identifiers strictly.
+fn validate_deeplink_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 160 || trimmed.contains("..") {
+        return None;
+    }
+    let slash_count = trimmed.chars().filter(|&c| c == '/').count();
+    if slash_count > 1 || trimmed.starts_with('/') || trimmed.ends_with('/') {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '+'))
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
     }
 }
 
@@ -152,7 +278,7 @@ pub fn show_windows_toast_for(title: &str, message: &str, target: NotificationTa
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
     use windows::core::{HSTRING, IInspectable};
 
-    let xml_str = build_toast_xml_for(title, message, target);
+    let xml_str = build_toast_xml_for(title, message, target.clone());
     let Ok(doc) = XmlDocument::new() else {
         return false;
     };
@@ -214,5 +340,40 @@ mod tests {
             Some(NotificationTarget::Home)
         );
         assert_eq!(NotificationTarget::from_uri("https://example.com"), None);
+    }
+
+    #[test]
+    fn notification_target_parses_app_and_install_deeplinks_safely() {
+        assert_eq!(
+            NotificationTarget::from_uri("altair://app/powertoys"),
+            Some(NotificationTarget::App {
+                id: "powertoys".to_string(),
+                source: None,
+            })
+        );
+        assert_eq!(
+            NotificationTarget::from_uri(
+                "altair://install?id=kangfenmao.CherryStudio&source=winget"
+            ),
+            Some(NotificationTarget::App {
+                id: "kangfenmao.CherryStudio".to_string(),
+                source: Some("winget".to_string()),
+            })
+        );
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?source=scoop&id=extras%2Fvlc"),
+            Some(NotificationTarget::App {
+                id: "extras/vlc".to_string(),
+                source: Some("scoop".to_string()),
+            })
+        );
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?id=../../cmd.exe&source=winget"),
+            Some(NotificationTarget::Home)
+        );
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?id=foo;whoami&source=winget"),
+            Some(NotificationTarget::Home)
+        );
     }
 }

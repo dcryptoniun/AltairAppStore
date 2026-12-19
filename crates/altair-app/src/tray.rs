@@ -11,6 +11,7 @@ pub enum TrayEvent {
     ShowWindow,
     OpenUpdates,
     OpenQueue,
+    OpenApp { id: String, source: Option<String> },
     CheckUpdates,
     UpdateAll,
     QuitApp,
@@ -601,11 +602,26 @@ mod win32 {
                 return Action::ReAdd(state.nid);
             }
             if state.show_window_msg != 0 && msg == state.show_window_msg {
-                use crate::notifications::NotificationTarget;
-                let ev = match NotificationTarget::from_wparam(wparam.0) {
-                    NotificationTarget::Updates => TrayEvent::OpenUpdates,
-                    NotificationTarget::Queue => TrayEvent::OpenQueue,
-                    NotificationTarget::Home => TrayEvent::ShowWindow,
+                use crate::notifications::{NotificationTarget, PENDING_URI_WPARAM};
+                let ev = if wparam.0 == PENDING_URI_WPARAM {
+                    match crate::single_instance::take_pending_uri_file()
+                        .and_then(|uri| NotificationTarget::from_uri(&uri))
+                    {
+                        Some(NotificationTarget::App { id, source }) => {
+                            TrayEvent::OpenApp { id, source }
+                        }
+                        Some(NotificationTarget::Updates) => TrayEvent::OpenUpdates,
+                        Some(NotificationTarget::Queue) => TrayEvent::OpenQueue,
+                        Some(NotificationTarget::Home) | None => TrayEvent::ShowWindow,
+                    }
+                } else {
+                    match NotificationTarget::from_wparam(wparam.0) {
+                        NotificationTarget::Updates => TrayEvent::OpenUpdates,
+                        NotificationTarget::Queue => TrayEvent::OpenQueue,
+                        NotificationTarget::Home | NotificationTarget::App { .. } => {
+                            TrayEvent::ShowWindow
+                        }
+                    }
                 };
                 let _ = state.tx.send(ev);
                 return Action::Handled;

@@ -65,6 +65,25 @@ impl AltairApp {
         self.open_app_detail(&slug, cx);
     }
 
+    /// Resolves an `altair://app/<slug>` or `altair://install?id=<id>&source=<src>` deeplink
+    /// against the curated catalog (falling back to Browse search if not curated yet).
+    pub fn open_deeplink_app(&mut self, id: &str, source: Option<&str>, cx: &mut Context<Self>) {
+        if let Some(slug) = find_deeplink_catalog_slug(&self.state.curated_apps, id, source) {
+            self.open_app_detail(&slug, cx);
+            return;
+        }
+        // Fallback: open Browse filtered to the requested ID so the user can locate & install it.
+        self.state.search_text = id.to_string();
+        self.state.refresh_browse_results();
+        self.navigate(Screen::Browse, cx);
+        self.push_toast(
+            Some("Altair Link"),
+            format!("Searching catalog for '{id}'…"),
+            Some(ToastLevel::Info),
+            cx,
+        );
+    }
+
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         let target = match &self.state.previous_screen {
             Screen::AppDetail(_) => Screen::Discover,
@@ -1112,5 +1131,142 @@ impl AltairApp {
             Some(())
         })
         .detach();
+    }
+}
+
+/// Resolves an `altair://` deeplink `id` (slug or provider package ID) against `apps`.
+/// Exact slug / provider matches take priority over Scoop unprefixed basename fallback.
+pub(crate) fn find_deeplink_catalog_slug(
+    apps: &[CatalogApp],
+    id: &str,
+    source: Option<&str>,
+) -> Option<String> {
+    let needle = id.trim();
+    if needle.is_empty() {
+        return None;
+    }
+
+    // 1. Exact slug match (case-insensitive)
+    if let Some(app) = apps.iter().find(|a| a.slug.eq_ignore_ascii_case(needle)) {
+        return Some(app.slug.clone());
+    }
+
+    // 2. Source-preferred exact package ID match
+    let src_match = |app: &CatalogApp, src: &str| -> bool {
+        match src {
+            "winget" => app
+                .sources
+                .winget
+                .as_deref()
+                .is_some_and(|v| v.eq_ignore_ascii_case(needle)),
+            "scoop" => app.sources.scoop.as_deref().is_some_and(|v| {
+                v.eq_ignore_ascii_case(needle)
+                    || v.rsplit('/')
+                        .next()
+                        .is_some_and(|b| b.eq_ignore_ascii_case(needle))
+            }),
+            "choco" | "chocolatey" => app
+                .sources
+                .choco
+                .as_deref()
+                .is_some_and(|v| v.eq_ignore_ascii_case(needle)),
+            "github" => app
+                .sources
+                .github_repo
+                .as_deref()
+                .is_some_and(|v| v.eq_ignore_ascii_case(needle)),
+            _ => false,
+        }
+    };
+
+    if let Some(src) = source
+        && let Some(app) = apps.iter().find(|a| src_match(a, src))
+    {
+        return Some(app.slug.clone());
+    }
+
+    // 3. Any provider exact ID match
+    apps.iter()
+        .find(|a| {
+            src_match(a, "winget")
+                || src_match(a, "scoop")
+                || src_match(a, "choco")
+                || src_match(a, "github")
+        })
+        .map(|a| a.slug.clone())
+}
+
+#[cfg(test)]
+mod deeplink_tests {
+    use super::find_deeplink_catalog_slug;
+    use altair_core::{CatalogApp, PackageSources};
+
+    fn sample_app(slug: &str, sources: PackageSources) -> CatalogApp {
+        CatalogApp {
+            slug: slug.to_string(),
+            name: slug.to_string(),
+            publisher: "Test".to_string(),
+            summary: "Test app".to_string(),
+            description: String::new(),
+            categories: Vec::new(),
+            tags: Vec::new(),
+            badges: Vec::new(),
+            license: "MIT".to_string(),
+            homepage: "https://example.com".to_string(),
+            repository: None,
+            version: "1.0.0".to_string(),
+            size_mb: Some(10.0),
+            installer_type: "exe".to_string(),
+            self_updating: false,
+            no_admin_required: true,
+            is_curated: true,
+            popularity_score: 50,
+            updated_at: None,
+            sources,
+            media: Default::default(),
+        }
+    }
+
+    #[test]
+    fn resolves_slug_winget_and_scoop_deeplinks() {
+        let apps = vec![
+            sample_app(
+                "powertoys",
+                PackageSources {
+                    winget: Some("Microsoft.PowerToys".to_string()),
+                    scoop: Some("extras/powertoys".to_string()),
+                    ..Default::default()
+                },
+            ),
+            sample_app(
+                "cherrystudio",
+                PackageSources {
+                    winget: Some("kangfenmao.CherryStudio".to_string()),
+                    github_repo: Some("CherryHQ/cherry-studio".to_string()),
+                    ..Default::default()
+                },
+            ),
+        ];
+
+        assert_eq!(
+            find_deeplink_catalog_slug(&apps, "powertoys", None).as_deref(),
+            Some("powertoys")
+        );
+        assert_eq!(
+            find_deeplink_catalog_slug(&apps, "Microsoft.PowerToys", Some("winget")).as_deref(),
+            Some("powertoys")
+        );
+        assert_eq!(
+            find_deeplink_catalog_slug(&apps, "extras/powertoys", Some("scoop")).as_deref(),
+            Some("powertoys")
+        );
+        assert_eq!(
+            find_deeplink_catalog_slug(&apps, "CherryHQ/cherry-studio", Some("github")).as_deref(),
+            Some("cherrystudio")
+        );
+        assert_eq!(
+            find_deeplink_catalog_slug(&apps, "nonexistent.app", Some("winget")),
+            None
+        );
     }
 }

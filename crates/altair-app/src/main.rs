@@ -595,16 +595,17 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
     });
 }
 
-fn parse_open_uri_target() -> Option<notifications::NotificationTarget> {
+fn parse_open_uri_target() -> Option<(String, notifications::NotificationTarget)> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     for (idx, arg) in args.iter().enumerate() {
         if arg.eq_ignore_ascii_case("--open-uri")
             && let Some(uri) = args.get(idx + 1)
+            && let Some(target) = notifications::NotificationTarget::from_uri(uri)
         {
-            return notifications::NotificationTarget::from_uri(uri);
+            return Some((uri.clone(), target));
         }
         if let Some(target) = notifications::NotificationTarget::from_uri(arg) {
-            return Some(target);
+            return Some((arg.clone(), target));
         }
     }
     None
@@ -687,7 +688,8 @@ fn main() {
         .init();
 
     let background_check = std::env::args().any(|a| a.eq_ignore_ascii_case("--background-check"));
-    let open_uri_target = parse_open_uri_target();
+    let open_uri_pair = parse_open_uri_target();
+    let open_uri_target = open_uri_pair.as_ref().map(|(_, t)| t.clone());
     let force_open = open_uri_target.is_some()
         || std::env::args().any(|a| {
             a.eq_ignore_ascii_case("--open-window") || a.eq_ignore_ascii_case("--show-window")
@@ -704,8 +706,14 @@ fn main() {
             single_instance::AcquireOutcome::Primary(guard) => Some(guard),
             single_instance::AcquireOutcome::DuplicateRunning => {
                 if !force_minimized {
-                    let target_code = open_uri_target.map_or(0, |t| t.to_wparam());
-                    let _ = single_instance::signal_existing_instance_with_target(target_code);
+                    if let Some((raw_uri, notifications::NotificationTarget::App { .. })) =
+                        &open_uri_pair
+                    {
+                        let _ = single_instance::signal_existing_instance_with_uri(raw_uri);
+                    } else {
+                        let target_code = open_uri_target.as_ref().map_or(0, |t| t.to_wparam());
+                        let _ = single_instance::signal_existing_instance_with_target(target_code);
+                    }
                 }
                 return;
             }
@@ -783,7 +791,8 @@ fn main() {
             };
 
             gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| AltairApp::new(window, start_minimized, open_uri_target, cx))
+                let target = open_uri_target.clone();
+                cx.new(|cx| AltairApp::new(window, start_minimized, target, cx))
             })
             .detach_and_log_err(cx);
         });

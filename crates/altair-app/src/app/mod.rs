@@ -150,11 +150,18 @@ impl AltairApp {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut state = AltairState::bootstrap().expect("Failed to initialize Altair state");
-        match initial_target {
-            Some(NotificationTarget::Updates) => state.screen = Screen::Updates,
-            Some(NotificationTarget::Queue) => state.screen = Screen::Queue,
-            Some(NotificationTarget::Home) | None => {}
-        }
+        let initial_app_target = match initial_target {
+            Some(NotificationTarget::Updates) => {
+                state.screen = Screen::Updates;
+                None
+            }
+            Some(NotificationTarget::Queue) => {
+                state.screen = Screen::Queue;
+                None
+            }
+            Some(NotificationTarget::App { id, source }) => Some((id, source)),
+            Some(NotificationTarget::Home) | None => None,
+        };
 
         if start_minimized && let Some(wp) = state.settings.window_placement {
             match wp.mode {
@@ -438,6 +445,10 @@ impl AltairApp {
                         app.restore_from_tray(cx);
                         app.navigate(Screen::Queue, cx);
                     }
+                    TrayEvent::OpenApp { id, source } => {
+                        app.restore_from_tray(cx);
+                        app.open_deeplink_app(&id, source.as_deref(), cx);
+                    }
                     TrayEvent::CheckUpdates => {
                         app.restore_from_tray(cx);
                         app.navigate(Screen::Updates, cx);
@@ -538,6 +549,9 @@ impl AltairApp {
         }
         app.start_auto_update_scheduler(cx);
         app.start_queue_auto_clear_loop(cx);
+        if let Some((id, source)) = initial_app_target {
+            app.open_deeplink_app(&id, source.as_deref(), cx);
+        }
         app
     }
 }
