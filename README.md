@@ -91,6 +91,21 @@ altair export --format toml --out apps.toml     # Export (toml | winget-json | p
 Exit codes: `0` success / up to date · `1` failed · `2` invalid args/ID · `3` provider unavailable · `4` partial batch failure.  
 Window flags: `--minimized`, `--open-window`, `--background-check`, `--open-uri altair://updates` (`updates`, `queue`, `home`, `app/<slug>`, `install?id=<id>&source=<provider>`).
 
+## Developer badges
+
+If your app is listed in [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog), embed a **Listed on Altair** or **Install with Altair** badge in your README, docs, or website. Use the interactive generator at **[altair.gerstudio.com/docs#badges](https://altair.gerstudio.com/docs#badges)** to copy Markdown, HTML, reStructuredText, AsciiDoc, or BBCode snippets in 7 colors (`sky`, `indigo`, `emerald`, `slate`, `violet`, `amber`, `rose`).
+
+```markdown
+<!-- Listed on Altair (default sky blue) -->
+[![Listed on Altair](https://altair.gerstudio.com/badge.svg)](https://altair.gerstudio.com/apps/<slug>?launch=1)
+
+<!-- Install with Altair (pick any color: sky | indigo | emerald | slate | violet | amber | rose) -->
+[![Install with Altair](https://altair.gerstudio.com/badges/install-indigo.svg)](https://altair.gerstudio.com/apps/<slug>?launch=1)
+```
+
+- Linking with `?launch=1` stays HTTPS-safe on GitHub/GitLab/PyPI, attempts to open your app directly in Altair (`altair://app/<slug>` on v0.6.3+), and falls back cleanly to your app's web page if Altair is not installed.
+- Static SVG URLs: `/badge.svg` (default sky blue), `/badges/listed-<color>.svg` (`102×20`), and `/badges/install-<color>.svg` (`114×20`).
+
 ## Building from source
 
 Requires Windows 10/11, [rustup](https://rustup.rs/) (pinned via [`rust-toolchain.toml`](rust-toolchain.toml)), Visual Studio Build Tools (C++ workload + Windows SDK), and WinGet.
