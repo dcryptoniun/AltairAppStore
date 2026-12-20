@@ -95,6 +95,25 @@ Window flags: `--minimized`, `--open-window`, `--background-check`, `--open-uri 
 
 If your app is listed in [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog), embed a **Listed on Altair** or **Install with Altair** badge in your README, docs, or website. Use the interactive generator at **[altair.gerstudio.com/docs#badges](https://altair.gerstudio.com/docs#badges)** to copy Markdown, HTML, reStructuredText, AsciiDoc, or BBCode snippets in 7 colors (`sky`, `indigo`, `emerald`, `slate`, `violet`, `amber`, `rose`).
 
+<p>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-sky.svg" alt="Listed on Altair (sky)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-indigo.svg" alt="Listed on Altair (indigo)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-emerald.svg" alt="Listed on Altair (emerald)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-slate.svg" alt="Listed on Altair (slate)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-violet.svg" alt="Listed on Altair (violet)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-amber.svg" alt="Listed on Altair (amber)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-rose.svg" alt="Listed on Altair (rose)" height="20" /></a>
+</p>
+<p>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-sky.svg" alt="Install with Altair (sky)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-indigo.svg" alt="Install with Altair (indigo)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-emerald.svg" alt="Install with Altair (emerald)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-slate.svg" alt="Install with Altair (slate)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-violet.svg" alt="Install with Altair (violet)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-amber.svg" alt="Install with Altair (amber)" height="20" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-rose.svg" alt="Install with Altair (rose)" height="20" /></a>
+</p>
+
 ```markdown
 <!-- Listed on Altair (default sky blue) -->
 [![Listed on Altair](https://altair.gerstudio.com/badge.svg)](https://altair.gerstudio.com/apps/<slug>?launch=1)
@@ -105,6 +124,7 @@ If your app is listed in [`dcryptoniun/altair-catalog`](https://github.com/dcryp
 
 - Linking with `?launch=1` stays HTTPS-safe on GitHub/GitLab/PyPI, attempts to open your app directly in Altair (`altair://app/<slug>` on v0.6.3+), and falls back cleanly to your app's web page if Altair is not installed.
 - Static SVG URLs: `/badge.svg` (default sky blue), `/badges/listed-<color>.svg` (`102×20`), and `/badges/install-<color>.svg` (`114×20`).
+- Not listed yet? [Submit a PR](https://github.com/dcryptoniun/altair-catalog/blob/main/CONTRIBUTING.md) or [suggest your app](https://github.com/dcryptoniun/altair-catalog/issues/new/choose) in [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog).
 
 ## Building from source
 
