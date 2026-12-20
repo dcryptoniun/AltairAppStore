@@ -213,11 +213,20 @@ impl AltairApp {
         let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
         let custom_location = override_location.or(effective_opts.custom_location);
-        let hooks_enabled = self.state.settings.enable_install_hooks
-            && matches!(
-                kind,
-                QueueTaskKind::Install | QueueTaskKind::Update | QueueTaskKind::Adopt
-            );
+        let hook_action_match = match kind {
+            QueueTaskKind::Install | QueueTaskKind::Adopt => self.state.settings.hook_on_install,
+            QueueTaskKind::Update => self.state.settings.hook_on_update,
+            QueueTaskKind::Uninstall => self.state.settings.hook_on_uninstall,
+        };
+        let hooks_enabled = self.state.settings.enable_install_hooks && hook_action_match;
+        let hook_abort_on_pre_failure = self.state.settings.hook_abort_on_pre_failure;
+        let hook_timeout_secs = self.state.settings.sanitized_hook_timeout_secs();
+        let hook_action_label = match kind {
+            QueueTaskKind::Install | QueueTaskKind::Adopt => "install",
+            QueueTaskKind::Update => "update",
+            QueueTaskKind::Uninstall => "uninstall",
+        };
+        let hook_source_label = format!("{source:?}").to_ascii_lowercase();
         let pre_hook = if hooks_enabled {
             self.state.settings.pre_install_hook.clone()
         } else {
@@ -332,15 +341,28 @@ impl AltairApp {
                 let gh_repo_for_op = resolved_github_repo.clone();
                 let op_fut = async {
                     if let Some(script) = pre_hook.as_deref() {
-                        altair_pm::run_install_hook(
+                        let pre_res = altair_pm::run_install_hook_with_context(
                             script,
                             &app_name_bg,
                             &package_id,
+                            &hook_source_label,
+                            hook_action_label,
                             "pre",
                             prefer_pwsh7,
+                            hook_timeout_secs,
                             &prog_tx,
                         )
-                        .await?;
+                        .await;
+                        if let Err(err) = pre_res {
+                            if hook_abort_on_pre_failure {
+                                return Err(err);
+                            }
+                            let _ = prog_tx
+                                .send(ProgressEvent::LogLine(format!(
+                                    "[hook:pre] WARNING (continuing): {err}"
+                                )))
+                                .await;
+                        }
                     }
                     if source == PackageSourceKind::GitHub {
                         run_github_package_op(GitHubOpContext {
@@ -415,12 +437,15 @@ impl AltairApp {
                         }
                     }
                     if let Some(script) = post_hook.as_deref() {
-                        altair_pm::run_install_hook(
+                        altair_pm::run_install_hook_with_context(
                             script,
                             &app_name_bg,
                             &package_id,
+                            &hook_source_label,
+                            hook_action_label,
                             "post",
                             prefer_pwsh7,
+                            hook_timeout_secs,
                             &prog_tx,
                         )
                         .await?;

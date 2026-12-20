@@ -305,6 +305,42 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(filter_chip_with_hint(
+                    "flt-favorites",
+                    &format!("★ Favorites ({})", state.favorite_count()),
+                    state.browse_favorites_only,
+                    None,
+                    Some("Show only your starred favorite apps"),
+                    cx,
+                    {
+                        let v_fav_flt = view.clone();
+                        move |_, cx| {
+                            v_fav_flt.update(cx, |app, cx| {
+                                app.state.browse_favorites_only = !app.state.browse_favorites_only;
+                                app.state.refresh_browse_results();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(filter_chip_with_hint(
+                    "flt-fav-first",
+                    "Favorites First",
+                    state.favorites_first,
+                    None,
+                    Some("Keep starred favorite apps sorted to the top of results"),
+                    cx,
+                    {
+                        let v_ff = view.clone();
+                        move |_, cx| {
+                            v_ff.update(cx, |app, cx| {
+                                app.state.favorites_first = !app.state.favorites_first;
+                                app.state.refresh_browse_results();
+                                cx.notify();
+                            });
+                        }
+                    },
+                ))
+                .child(filter_chip_with_hint(
                     "flt-foss",
                     &state.t("browse-flt-foss"),
                     state.filter_foss,
@@ -415,6 +451,47 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                         });
                     },
                 ))
+                .when(state.browse_favorites_only, |this| {
+                    let missing_n = state.uninstalled_favorites().len();
+                    let v_inst_favs = view.clone();
+                    let v_exp_favs = view.clone();
+                    this.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .w_full()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(cx.theme().border.opacity(0.6))
+                            .when(missing_n > 0, |bar| {
+                                bar.child(
+                                    Button::new("browse-fav-install-missing")
+                                        .primary()
+                                        .xsmall()
+                                        .icon(IconName::Download)
+                                        .label(format!("Install Missing Favorites ({missing_n})"))
+                                        .on_click(move |_, window, cx| {
+                                            v_inst_favs.update(cx, |app, cx| {
+                                                app.install_missing_favorites(window, cx);
+                                            });
+                                        }),
+                                )
+                            })
+                            .child(
+                                Button::new("browse-fav-export")
+                                    .outline()
+                                    .xsmall()
+                                    .icon(IconName::Package)
+                                    .label("Export Favorites (.toml)")
+                                    .on_click(move |_, window, cx| {
+                                        v_exp_favs.update(cx, |app, cx| {
+                                            app.export_favorites_bundle(window, cx);
+                                        });
+                                    }),
+                            ),
+                    )
+                })
                 .child(render_source_cycle_chip(
                     state,
                     state.browse_source,
@@ -874,10 +951,13 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                     let active_task = state.active_task_for_app(app);
                                     let is_selected =
                                         state.selected_catalog_slugs.contains(&app.slug);
+                                    let is_fav = state.is_catalog_app_favorited(app);
+                                    let app_fav = app.clone();
                                     let slug_sel = app.slug.clone();
                                     let slug_open = app.slug.clone();
                                     let slug_act = app.slug.clone();
                                     let v_sel = view_ent.clone();
+                                    let v_fav = view_ent.clone();
                                     let v_open = view_ent.clone();
                                     let v_act = view_ent.clone();
                                     render_app_card_with_selection(
@@ -888,6 +968,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                         active_task,
                                         compact_row,
                                         is_selected,
+                                        is_fav,
                                         move |_, cx| {
                                             let s = slug_sel.clone();
                                             v_sel.update(cx, |this, cx| {
@@ -895,6 +976,12 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                                     this.state.selected_catalog_slugs.insert(s);
                                                 }
                                                 cx.notify();
+                                            });
+                                        },
+                                        move |_, cx| {
+                                            let a = app_fav.clone();
+                                            v_fav.update(cx, |this, cx| {
+                                                this.toggle_favorite_catalog(&a, cx);
                                             });
                                         },
                                         cx,

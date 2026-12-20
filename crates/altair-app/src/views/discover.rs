@@ -323,6 +323,197 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
         v_flex()
             .gap_6()
             .w_full()
+            // Collapsible ★ Your Favorites shelf near top of Discover
+            .when(state.favorite_count() > 0, |this| {
+                let fav_count = state.favorite_count();
+                let collapsed = state.discover_favorites_collapsed;
+                let v_tog = view.clone();
+                let v_all = view.clone();
+                let fav_items: Vec<altair_core::FavoriteAppEntry> =
+                    state.settings.favorite_apps.iter().take(6).cloned().collect();
+                this.child(
+                    v_flex()
+                        .gap_3()
+                        .p_4()
+                        .rounded(px(14.0))
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().warning.opacity(0.32))
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_bold()
+                                                .text_color(cx.theme().warning)
+                                                .child("★"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(format!("Your Favorites ({fav_count})")),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            Button::new("disc-fav-view-all")
+                                                .ghost()
+                                                .xsmall()
+                                                .label("View all in Browse →")
+                                                .on_click(move |_, _, cx| {
+                                                    v_all.update(cx, |app, cx| {
+                                                        app.state.browse_favorites_only = true;
+                                                        app.state.refresh_browse_results();
+                                                        app.navigate(Screen::Browse, cx);
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("disc-fav-collapse")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(if collapsed {
+                                                    IconName::ChevronDown
+                                                } else {
+                                                    IconName::ChevronUp
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    v_tog.update(cx, |app, cx| {
+                                                        app.state.discover_favorites_collapsed =
+                                                            !app.state.discover_favorites_collapsed;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )
+                        .when(!collapsed, |shelf| {
+                            shelf.child(
+                                div()
+                                    .grid()
+                                    .grid_cols(3)
+                                    .gap_2p5()
+                                    .children(fav_items.into_iter().map(|fav| {
+                                        let is_inst = state.is_favorite_installed(&fav);
+                                        let v_act_inst = view.clone();
+                                        let v_act_open = view.clone();
+                                        let fav_name = fav.display_name.clone();
+                                        let fav_slug_inst = fav.catalog_slug.clone();
+                                        let fav_slug_open = fav.catalog_slug.clone();
+                                        let fav_src = fav.preferred_source;
+                                        let fav_pkg = fav.package_id.clone();
+                                        let has_src = fav_src.is_some()
+                                            && fav_src != Some(altair_core::PackageSourceKind::Unknown)
+                                            && fav_pkg.is_some();
+                                        div()
+                                            .p_2p5()
+                                            .rounded(px(10.0))
+                                            .bg(cx.theme().secondary.opacity(0.75))
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        v_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .gap_0p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_semibold()
+                                                                    .text_color(cx.theme().foreground)
+                                                                    .truncate()
+                                                                    .child(fav.display_name.clone()),
+                                                            )
+                                                            .child(badge_pill(
+                                                                if is_inst {
+                                                                    "Installed"
+                                                                } else {
+                                                                    "Not Installed"
+                                                                },
+                                                                if is_inst {
+                                                                    cx.theme().success
+                                                                } else {
+                                                                    cx.theme().muted_foreground
+                                                                },
+                                                                if is_inst {
+                                                                    cx.theme().success.opacity(0.14)
+                                                                } else {
+                                                                    cx.theme().popover
+                                                                },
+                                                            )),
+                                                    )
+                                                    .when(!is_inst && has_src, |row| {
+                                                        row.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "disc-fav-inst-{}",
+                                                                fav.canonical_key
+                                                            )))
+                                                            .primary()
+                                                            .xsmall()
+                                                            .label("Install")
+                                                            .on_click(move |_, window, cx| {
+                                                                if let (Some(src), Some(pkg)) =
+                                                                    (fav_src, fav_pkg.clone())
+                                                                {
+                                                                    let slug = fav_slug_inst.clone();
+                                                                    let nm = fav_name.clone();
+                                                                    v_act_inst.update(cx, |app, cx| {
+                                                                        app.enqueue_package_op(
+                                                                            slug,
+                                                                            pkg,
+                                                                            nm,
+                                                                            src,
+                                                                            altair_core::QueueTaskKind::Install,
+                                                                            false,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    });
+                                                                }
+                                                            }),
+                                                        )
+                                                    })
+                                                    .when(is_inst && fav_slug_open.is_some(), |row| {
+                                                        let slug_open = fav_slug_open.clone().unwrap_or_default();
+                                                        row.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "disc-fav-open-{}",
+                                                                fav.canonical_key
+                                                            )))
+                                                            .outline()
+                                                            .xsmall()
+                                                            .label("Details")
+                                                            .on_click(move |_, _, cx| {
+                                                                let s = slug_open.clone();
+                                                                v_act_open.update(cx, |app, cx| {
+                                                                    app.open_app_detail(&s, cx);
+                                                                });
+                                                            }),
+                                                        )
+                                                    }),
+                                            )
+                                    })),
+                            )
+                        }),
+                )
+            })
             // Hero Spotlight Banner (240px rounded card)
             .when_some(spotlight_pack, |this, pack| {
                 let v_prev = view.clone();
@@ -540,10 +731,13 @@ fn render_rail(
                     let installed = state.discover_installed_for_curated(curated_idx);
                     let active_task = state.active_task_for_app(app);
                     let is_selected = state.selected_catalog_slugs.contains(&app.slug);
+                    let is_fav = state.is_catalog_app_favorited(app);
+                    let app_fav = app.clone();
                     let slug_sel = app.slug.clone();
                     let slug_open = app.slug.clone();
                     let slug_act = app.slug.clone();
                     let v_sel = view.clone();
+                    let v_fav = view.clone();
                     let v_open = view.clone();
                     let v_act = view.clone();
                     Some(render_app_card_with_selection(
@@ -554,6 +748,7 @@ fn render_rail(
                         active_task,
                         compact,
                         is_selected,
+                        is_fav,
                         move |_, cx| {
                             let s = slug_sel.clone();
                             v_sel.update(cx, |this, cx| {
@@ -561,6 +756,12 @@ fn render_rail(
                                     this.state.selected_catalog_slugs.insert(s);
                                 }
                                 cx.notify();
+                            });
+                        },
+                        move |_, cx| {
+                            let a = app_fav.clone();
+                            v_fav.update(cx, |this, cx| {
+                                this.toggle_favorite_catalog(&a, cx);
                             });
                         },
                         cx,

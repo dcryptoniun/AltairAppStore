@@ -328,9 +328,42 @@ impl AltairApp {
     /// automatically keeping banners with an actionable Admin retry button pinned until resolved.
     pub fn set_status_banner(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         let msg = message.into();
-        let keep_pinned_for_retry = !self.state.failed_tasks().is_empty()
+        let can_admin_retry = !self.state.failed_tasks().is_empty()
             && !altair_pm::is_running_elevated()
             && (msg.contains("failed") || msg.contains("1603") || msg.contains("Admin"));
+        let can_open_queue = self.state.screen != Screen::Queue
+            && self.state.has_active_queue_tasks()
+            && (msg.contains("Queue") || msg.contains("queue"));
+        let severity = if can_admin_retry {
+            BannerSeverity::Error
+        } else if msg.to_ascii_lowercase().contains("warning") {
+            BannerSeverity::Warning
+        } else {
+            BannerSeverity::Info
+        };
+        let action = if can_admin_retry {
+            Some(BannerAction::RetryFailedAdmin)
+        } else if can_open_queue {
+            Some(BannerAction::OpenQueue)
+        } else {
+            None
+        };
+        self.set_status_banner_typed(msg, severity, action, cx);
+    }
+
+    /// Sets the top workspace status banner with explicit typed severity and contextual action,
+    /// avoiding locale-fragile substring matching.
+    pub fn set_status_banner_typed(
+        &mut self,
+        message: impl Into<String>,
+        severity: BannerSeverity,
+        action: Option<BannerAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let msg = message.into();
+        let keep_pinned_for_retry = action == Some(BannerAction::RetryFailedAdmin)
+            && !self.state.failed_tasks().is_empty()
+            && !altair_pm::is_running_elevated();
         let duration = if keep_pinned_for_retry {
             None
         } else {
@@ -338,76 +371,71 @@ impl AltairApp {
         };
         let id = self.state.next_banner_id;
         self.state.next_banner_id += 1;
-        self.state.status_banner = Some(StatusBannerState::new(
-            id,
-            msg,
-            duration,
-            std::time::Instant::now(),
+        let now = std::time::Instant::now();
+        self.state.status_banner = Some(StatusBannerState::new_typed(
+            id, msg, severity, action, duration, now,
         ));
+        // Cancel any previous timer immediately so replacements never drift.
+        self.banner_dismiss_task = None;
         if duration.is_some() {
-            self.ensure_banner_timer(cx);
+            self.schedule_banner_dismiss(cx);
         }
         cx.notify();
     }
 
     pub fn dismiss_status_banner(&mut self, cx: &mut Context<Self>) {
         self.state.status_banner = None;
+        self.banner_dismiss_task = None;
         cx.notify();
     }
 
     pub fn set_status_banner_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        if let Some(banner) = self.state.status_banner.as_mut() {
+        let should_reschedule = if let Some(banner) = self.state.status_banner.as_mut() {
+            let changed = banner.hovered != hovered;
             banner.set_hovered(hovered, std::time::Instant::now());
+            changed
+        } else {
+            false
+        };
+        if should_reschedule {
+            if hovered {
+                self.banner_dismiss_task = None;
+            } else {
+                self.schedule_banner_dismiss(cx);
+            }
             cx.notify();
         }
     }
 
-    pub(in crate::app) fn ensure_banner_timer(&mut self, cx: &mut Context<Self>) {
-        if self.banner_timer_running
-            || self
-                .state
-                .status_banner
-                .as_ref()
-                .and_then(|b| b.duration_secs)
-                .is_none()
-        {
+    /// Schedules a single-shot cancellable task that clears the active banner exactly at expiration.
+    pub(in crate::app) fn schedule_banner_dismiss(&mut self, cx: &mut Context<Self>) {
+        self.banner_dismiss_task = None;
+        let now = std::time::Instant::now();
+        let Some(banner) = self.state.status_banner.as_ref() else {
+            return;
+        };
+        if banner.hovered {
             return;
         }
-        self.banner_timer_running = true;
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(350))
-                    .await;
-                let keep_going = this
-                    .update(cx, |app, cx| {
-                        let now = std::time::Instant::now();
-                        let Some(banner) = app.state.status_banner.as_ref() else {
-                            app.banner_timer_running = false;
-                            return false;
-                        };
-                        if banner.duration_secs.is_none() {
-                            app.banner_timer_running = false;
-                            return false;
-                        }
-                        if banner.is_expired(now) {
-                            app.state.status_banner = None;
-                            app.banner_timer_running = false;
-                            cx.notify();
-                            return false;
-                        }
-                        if !banner.hovered {
-                            cx.notify();
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+        let Some(remaining) = banner.remaining_duration(now) else {
+            return;
+        };
+        let target_id = banner.id;
+        let target_epoch = banner.resume_epoch;
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(remaining).await;
+            let _ = this.update(cx, |app, cx| {
+                let matches = app.state.status_banner.as_ref().is_some_and(|b| {
+                    b.id == target_id && b.resume_epoch == target_epoch && !b.hovered
+                });
+                if matches {
+                    app.state.status_banner = None;
+                    app.banner_dismiss_task = None;
+                    cx.notify();
                 }
-            }
-        })
-        .detach();
+            });
+        });
+        self.banner_dismiss_task = Some(task);
     }
 
     /// Starts the background interval loop that removes finished Activity Queue entries once

@@ -28,6 +28,51 @@ pub struct ToastItem {
     pub created_at: Instant,
     pub duration_secs: u64,
     pub hovered: bool,
+    pub elapsed_accum: Duration,
+    pub active_since: Option<Instant>,
+    pub resume_epoch: u64,
+}
+
+impl ToastItem {
+    pub fn set_hovered(&mut self, hovered: bool, now: Instant) {
+        if self.hovered == hovered {
+            return;
+        }
+        self.hovered = hovered;
+        if hovered {
+            if let Some(since) = self.active_since.take() {
+                self.elapsed_accum += now.saturating_duration_since(since);
+            }
+        } else {
+            self.active_since = Some(now);
+            self.resume_epoch = self.resume_epoch.wrapping_add(1);
+        }
+    }
+
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        self.elapsed_accum
+            + self
+                .active_since
+                .map(|since| now.saturating_duration_since(since))
+                .unwrap_or(Duration::ZERO)
+    }
+
+    pub fn remaining_duration(&self, now: Instant) -> Duration {
+        let total = Duration::from_secs(self.duration_secs.max(1));
+        total.saturating_sub(self.elapsed(now))
+    }
+
+    pub fn remaining_fraction(&self, now: Instant) -> f32 {
+        let total = Duration::from_secs(self.duration_secs.max(1)).as_secs_f32();
+        (1.0 - (self.elapsed(now).as_secs_f32() / total)).clamp(0.0, 1.0)
+    }
+
+    pub fn is_expired(&self, now: Instant) -> bool {
+        if self.hovered {
+            return false;
+        }
+        self.elapsed(now) >= Duration::from_secs(self.duration_secs.max(1))
+    }
 }
 
 /// Pure helper appending a toast and capping visible history at `MAX_VISIBLE_TOASTS`.
@@ -47,6 +92,9 @@ pub fn push_toast_item(
     {
         existing.created_at = now;
         existing.duration_secs = duration_secs.clamp(2, 15);
+        existing.elapsed_accum = Duration::ZERO;
+        existing.active_since = (!existing.hovered).then_some(now);
+        existing.resume_epoch = existing.resume_epoch.wrapping_add(1);
         return existing.id;
     }
 
@@ -60,6 +108,9 @@ pub fn push_toast_item(
         created_at: now,
         duration_secs: duration_secs.clamp(2, 15),
         hovered: false,
+        elapsed_accum: Duration::ZERO,
+        active_since: Some(now),
+        resume_epoch: 0,
     });
     if toasts.len() > MAX_VISIBLE_TOASTS {
         let drop_n = toasts.len() - MAX_VISIBLE_TOASTS;
@@ -71,9 +122,7 @@ pub fn push_toast_item(
 /// Removes non-hovered toasts whose display lifetime has elapsed, returning `true` if any dropped.
 pub fn prune_expired_toasts(toasts: &mut Vec<ToastItem>, now: Instant) -> bool {
     let before = toasts.len();
-    toasts.retain(|t| {
-        t.hovered || now.duration_since(t.created_at) < Duration::from_secs(t.duration_secs)
-    });
+    toasts.retain(|t| !t.is_expired(now));
     toasts.len() != before
 }
 
@@ -165,12 +214,50 @@ pub fn render_toast_overlay(
                 ToastLevel::Error => (IconName::CircleX, cx.theme().danger),
             };
 
+            let now = Instant::now();
+            let rem_frac = item.remaining_fraction(now);
+            let rem_dur = item.remaining_duration(now);
+            let bar_id = SharedString::from(format!(
+                "altair-toast-bar-{}-{}",
+                item.id, item.resume_epoch
+            ));
+            let progress_bar = div()
+                .w_full()
+                .h(px(2.0))
+                .mt_2()
+                .rounded_full()
+                .overflow_hidden()
+                .bg(accent_color.opacity(0.14))
+                .child(if item.hovered || reduced_motion || rem_dur.is_zero() {
+                    div()
+                        .h_full()
+                        .w(relative(rem_frac))
+                        .rounded_full()
+                        .bg(if item.hovered {
+                            cx.theme().warning
+                        } else {
+                            accent_color.opacity(0.75)
+                        })
+                        .into_any_element()
+                } else {
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .bg(accent_color.opacity(0.75))
+                        .with_animation(bar_id, Animation::new(rem_dur), move |el, delta| {
+                            el.w(relative((rem_frac * (1.0 - delta)).clamp(0.0, 1.0)))
+                        })
+                        .into_any_element()
+                });
+
             let card = div()
                 .id(SharedString::from(format!("altair-toast-{tid}")))
                 .occlude()
                 .w_full()
+                .overflow_hidden()
                 .px_3p5()
-                .py_3()
+                .pt_3()
+                .pb_2()
                 .rounded(px(12.0))
                 .bg(cx.theme().popover)
                 .border_1()
@@ -227,7 +314,8 @@ pub fn render_toast_overlay(
                                     dismiss_cb(tid, cx);
                                 }),
                         ),
-                );
+                )
+                .child(progress_bar);
 
             animate_fade(format!("altair-toast-anim-{tid}"), reduced_motion, card)
         }));
@@ -310,7 +398,7 @@ mod tests {
         assert_eq!(list.len(), MAX_VISIBLE_TOASTS);
 
         // Hover pauses expiration for first entry while others expire.
-        list[0].hovered = true;
+        list[0].set_hovered(true, t0 + Duration::from_secs(1));
         let kept_id = list[0].id;
         assert!(prune_expired_toasts(
             &mut list,
@@ -319,7 +407,29 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, kept_id);
 
-        assert!(dismiss_toast_item(&mut list, kept_id));
+        // Unhovering after a long pause keeps the remaining 3s instead of vanishing immediately.
+        list[0].set_hovered(false, t0 + Duration::from_secs(10));
+        assert!(!prune_expired_toasts(
+            &mut list,
+            t0 + Duration::from_secs(12)
+        ));
+        assert_eq!(list.len(), 1);
+        assert!(prune_expired_toasts(
+            &mut list,
+            t0 + Duration::from_secs(14)
+        ));
+        assert!(list.is_empty());
+
+        let new_id = push_toast_item(
+            &mut list,
+            &mut next_id,
+            None,
+            "Fresh".into(),
+            ToastLevel::Info,
+            4,
+            t0 + Duration::from_secs(15),
+        );
+        assert!(dismiss_toast_item(&mut list, new_id));
         assert!(list.is_empty());
     }
 }

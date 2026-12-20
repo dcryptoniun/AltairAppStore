@@ -9,7 +9,9 @@ use gpui_kit::*;
 
 use super::{field_label, settings_section, toggle_row};
 
-mod install_network;
+mod hooks_workbench;
+mod install_defaults;
+mod network_catalog;
 mod packages_hooks;
 mod providers;
 pub(super) use packages_hooks::render_packages_hooks_tab;

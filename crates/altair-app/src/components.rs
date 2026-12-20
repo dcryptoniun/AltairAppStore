@@ -976,7 +976,31 @@ pub enum CardAction {
     Update,
 }
 
-/// Renders an interactive App Card with an optional multi-select checkbox toggle.
+/// Renders a compact Star toggle button used for Favorites across Discover, Browse, Library, and Detail.
+pub fn favorite_star_button(
+    id: impl Into<SharedString>,
+    favorited: bool,
+    cx: &App,
+    on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+) -> Button {
+    let gold = cx.theme().warning;
+    Button::new(id.into())
+        .ghost()
+        .xsmall()
+        .label(if favorited { "★" } else { "☆" })
+        .when(favorited, |b| b.text_color(gold))
+        .tooltip(if favorited {
+            "Remove from Favorites"
+        } else {
+            "Add to Favorites"
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_toggle(window, cx);
+        })
+}
+
+/// Renders an interactive App Card with an optional multi-select checkbox toggle and favorite star.
 #[allow(clippy::too_many_arguments)]
 pub fn render_app_card_with_selection(
     id_prefix: &str,
@@ -986,7 +1010,9 @@ pub fn render_app_card_with_selection(
     active_task: Option<&QueueTask>,
     compact: bool,
     selected: bool,
+    favorited: bool,
     on_toggle_select: impl Fn(&mut Window, &mut App) + 'static,
+    on_toggle_favorite: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
     on_open_detail: impl Fn(&mut Window, &mut App) + 'static,
     on_action: impl Fn(CardAction, &mut Window, &mut App) + 'static,
@@ -1104,6 +1130,12 @@ pub fn render_app_card_with_selection(
                                         .child(app.publisher.clone()),
                                 ),
                         )
+                        .child(favorite_star_button(
+                            format!("{id_prefix}-fav-{}", app.slug),
+                            favorited,
+                            cx,
+                            on_toggle_favorite,
+                        ))
                         .child(if let Some(task) = active_task {
                             active_task_pill(task, cx).into_any_element()
                         } else {

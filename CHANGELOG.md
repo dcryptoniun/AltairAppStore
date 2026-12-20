@@ -7,10 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-20
+
 ### Added
+- **Unified Favorites App List (`altair-core/src/{settings,bundle}.rs`, `altair-app/src/{state/favorites,app/actions/favorites_hooks,components,views/{discover,browse,library/{mod,row},detail/mod,palette}}.rs`):**
+  - Added a persistent `favorite_apps` bookmark/wishlist collection independent of version pins, backed by an O(1) `favorite_keys` lookup index and canonical cross-provider matching (`WinGet`, `Scoop`, `Chocolatey`, `GitHub`, and Registry ARP).
+  - Added `★` star toggles on Discover cards, Browse cards, and App Detail headers, plus a collapsible **Your Favorites** shelf on Discover, a **`★ Favorites (N)`** filter chip & **Favorites First** sort toggle on Browse, **`Favorites (N)`** tab with missing-favorites install strip & overflow/context menu actions in Library, **Show Favorite Apps** in the `Ctrl+K` Command Palette, backup `[preferences]` persistence, and **Export Favorites (.toml)** bundle generation.
+- **PowerShell Hooks Workbench (`altair-core/src/settings.rs`, `altair-pm/src/winget/parser.rs`, `altair-app/src/views/settings/updates_packages/hooks_workbench.rs`):**
+  - Upgraded **Settings → Packages & Hooks** with stacked full-width labeled **Pre-Operation** and **Post-Operation** inputs, clickable injected env-var chips (`$env:ALTAIR_APP_NAME`, `$env:ALTAIR_APP_ID`, `$env:ALTAIR_SOURCE`, `$env:ALTAIR_ACTION`, `$env:ALTAIR_HOOK_PHASE`), operation scope chips (`Install`, `Update`, `Uninstall`), configurable timeout (`30s` / `60s` / `120s`), fail-fast Pre-Hook abort policy, inline **Dry-Run Test** preview, and dirty-state save indicators.
+- **Settings Live Search Bar (`crates/altair-app/src/views/settings/mod.rs`):**
+  - Added a compact live filter input at the top of **Settings** to quickly locate and jump straight to matching settings sections across all 7 tabs.
 - **App & Install Deeplink Routing (`altair://app/<slug>` & `altair://install?id=<id>&source=<src>`):**
   - Extended `NotificationTarget::from_uri` (`crates/altair-app/src/notifications.rs`) with strict percent-decoding and identifier validation (preserving exact case for WinGet IDs while rejecting traversal/injection characters) so clicking **Install with Altair** on `altair.gerstudio.com` opens the exact App Detail view in Altair (or falls back to Browse search if not curated yet).
   - Forwarded validated `altair://` app URIs to already-running instances via a single-use profile-scoped handoff file (`crates/altair-app/src/single_instance.rs`, `tray.rs`, `app/mod.rs`, `app/actions/navigation_settings.rs`) with unit tests covering URI parsing and slug/provider/name resolution, syncing the visible Browse search bar and triggering live WinGet search on uncurated fallbacks.
+
+### Changed
+- **Redesigned & Modularized `Settings → Packages & Hooks` (`crates/altair-app/src/views/settings/updates_packages/*`):**
+  - Split monolithic `providers.rs` and `install_network.rs` into focused modules (`providers/{mod,summary,sources_grid,github_pat_card,dependencies_grid}.rs`, `install_defaults.rs`, `network_catalog.rs`, `hooks_workbench.rs`).
+  - Collapsed **System Dependencies & Runtime Paths** behind an expandable drawer to remove duplicate tool cards, streamlined provider badges to a single semantic status dot + concise pill + inline version, added full error tooltips and per-provider **Retry** buttons on `ScanFailed` cards, masked the GitHub PAT input with a reveal toggle and collapsible setup guide + **Refresh Quota** button, moved **Clear Cache** onto the **Cache Limit** row with live disk usage measurement, and moved **Prefer PowerShell 7** into the Hooks & Runtime section.
+  - Added `Enter` submission for Proxy URL, Custom Catalog URL, GitHub PAT, and Hook inputs, plus a **Test** proxy connectivity check and **Clear** button.
+
+### Fixed
+- **Auto-Refresh Scoop Buckets Before Update Scans (fixes #63):**
+  - Updated `scan_single_provider_partition` (`crates/altair-app/src/app/sync_tasks/mod.rs`) to run `ScoopProvider::refresh_buckets()` on all online scans (startup, scheduled background checks, and manual refreshes) with a 45-second timeout and captured stderr warnings instead of restricting refreshes to manual scans only (`crates/altair-pm/src/scoop.rs`).
+- **Smooth GPU Status Banner & Toast Countdown Bars (`crates/altair-app/src/{app/{mod,actions/audit_extras},state/types,toasts}.rs`):**
+  - Replaced the 350 ms status banner polling loop with GPUI's native `with_animation` countdown bar and a single-shot cancellable expiration `Task`, eliminating stepped bar jumps, full-window re-renders, and replacement phase drift, while inset-rounding the progress track cleanly.
+  - Added typed `BannerSeverity` and `BannerAction` fields to replace locale-fragile English substring heuristics (`msg.contains("failed")` / `msg.contains("Queue")`).
+  - Fixed `ToastItem` hover pause accumulation so unhovering after pausing past `duration_secs` preserves remaining display time instead of dismissing instantly, and added a matching smooth GPU countdown bar.
+- **`Settings → Packages & Hooks` Summary Count & `vcpkg` Button Accuracy:**
+  - Fixed the summary strip to count `effective_enabled` (enabled AND runtime installed) with missing-runtime breakdown instead of raw enabled flags.
+  - Fixed missing `vcpkg` cards to show **Set Path...** (opening custom path configuration) instead of a misleading **Install** button.
 
 ## [0.6.2] - 2026-12-18
 
@@ -448,7 +474,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.5.9...v0.6.0

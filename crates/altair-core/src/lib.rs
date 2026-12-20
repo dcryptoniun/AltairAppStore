@@ -40,9 +40,10 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, BackupFormat, BackupSchedule, CardDensity,
-    InstallScope, KeyboardShortcuts, NotificationPlacement, PackageInstallOptions,
-    QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch, ToolCustomPaths, UpdateMode,
-    UpdateSchedule, WindowModeState, WindowPlacementState, build_channel_label, is_debug_build,
+    FavoriteAppEntry, InstallScope, KeyboardShortcuts, NotificationPlacement,
+    PackageInstallOptions, QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch,
+    ToolCustomPaths, UpdateMode, UpdateSchedule, WindowModeState, WindowPlacementState,
+    build_channel_label, is_debug_build,
 };
 pub use taxonomy::{
     CatalogTaxonomy, CategoryLocaleText, CategoryMeta, CollectionLocaleText,

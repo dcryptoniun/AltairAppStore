@@ -553,6 +553,19 @@ impl AltairApp {
                 restored += 1;
             }
         }
+        for fav in &prefs.favorite_apps {
+            if !self
+                .state
+                .settings
+                .favorite_apps
+                .iter()
+                .any(|f| f.canonical_key.eq_ignore_ascii_case(&fav.canonical_key))
+            {
+                self.state.settings.favorite_apps.push(fav.clone());
+                restored += 1;
+            }
+        }
+        self.state.rebuild_favorite_keys();
         for id in &prefs.ignored_packages {
             if !self
                 .state

@@ -212,20 +212,30 @@ impl ScoopProvider {
         let cmd_kind = Self::resolve_command(true);
         let mut cmd = Self::build_tokio_command(&cmd_kind, &["update".to_string()]);
         cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
-        let status = cmd
-            .status()
+        let output = cmd
+            .output()
             .await
             .context("Failed to refresh Scoop buckets")?;
-        if !status.success() {
+        if !output.status.success() {
+            let err_clean = strip_ansi_escapes(&String::from_utf8_lossy(&output.stderr));
+            let out_clean = strip_ansi_escapes(&String::from_utf8_lossy(&output.stdout));
+            let reason = err_clean
+                .lines()
+                .rev()
+                .chain(out_clean.lines().rev())
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("Scoop bucket refresh failed");
             return Err(ProviderError::CommandFailed {
                 program: "scoop".into(),
-                code: status.code(),
-                summary: "Scoop bucket refresh failed".into(),
-                detail: String::new(),
+                code: output.status.code(),
+                summary: format!("Scoop bucket refresh failed: {reason}"),
+                detail: format!("{out_clean}\n{err_clean}"),
             }
             .into());
         }

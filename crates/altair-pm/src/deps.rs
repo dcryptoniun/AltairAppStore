@@ -91,6 +91,41 @@ impl PackageManagerKind {
         }
     }
 
+    /// Returns a concise tooltip describing how Altair installs or updates this dependency.
+    pub const fn install_tooltip(self, installed: bool) -> &'static str {
+        match (self, installed) {
+            (Self::Winget, false) => "Download & install Microsoft App Installer (WinGet)",
+            (Self::Winget, true) => "Update WinGet / Microsoft.AppInstaller",
+            (Self::PowerShell7, false) => {
+                "Install PowerShell 7 (Microsoft.PowerShell) via WinGet or Scoop"
+            }
+            (Self::PowerShell7, true) => "Upgrade PowerShell 7 (pwsh) via WinGet or Scoop",
+            (Self::Scoop, false) => "Install Scoop via official get.scoop.sh PowerShell script",
+            (Self::Scoop, true) => "Run 'scoop update' to refresh Scoop and buckets",
+            (Self::Chocolatey, false) => "Install Chocolatey via UAC-elevated official script",
+            (Self::Chocolatey, true) => "Upgrade Chocolatey via UAC ('choco upgrade chocolatey')",
+            (Self::Git, false) => "Install Git.Git via WinGet or Scoop",
+            (Self::Git, true) => "Upgrade Git for Windows",
+            (Self::Node, false) => "Install Node.js LTS & npm via WinGet or Scoop",
+            (Self::Node, true) => "Upgrade Node.js LTS & npm",
+            (Self::Pipx, false) => "Install pipx via Scoop, Python pip (--user), or uv",
+            (Self::Pipx, true) => "Upgrade pipx",
+            (Self::Uv, false) => "Install uv via WinGet or Scoop",
+            (Self::Uv, true) => "Upgrade uv",
+            (Self::DotNet, false) => "Install .NET SDK via WinGet or Scoop",
+            (Self::DotNet, true) => "Upgrade .NET SDK",
+            (Self::Cargo, false) => "Install Rustup toolchain & Cargo via WinGet or Scoop",
+            (Self::Cargo, true) => "Update Rustup toolchain & Cargo",
+            (Self::Bun, false) => "Install Bun runtime via WinGet or Scoop",
+            (Self::Bun, true) => "Upgrade Bun runtime (`bun upgrade` / WinGet)",
+            (Self::Pip, false) => "Install Python 3 & pip via WinGet or Scoop",
+            (Self::Pip, true) => "Upgrade Python pip",
+            (Self::Vcpkg, false) => "Configure classic-mode vcpkg via custom path or VCPKG_ROOT",
+            (Self::Vcpkg, true) => "Configure vcpkg",
+            (Self::WindowsPowerShell, _) => "Built-in Windows PowerShell 5.1 fallback runtime",
+        }
+    }
+
     pub const fn is_core_dependency(self) -> bool {
         matches!(self, Self::Winget)
     }

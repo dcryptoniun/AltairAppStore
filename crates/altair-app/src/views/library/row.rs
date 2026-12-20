@@ -18,6 +18,7 @@ pub(super) struct LibraryRowProps<'a> {
     pub app: &'a InstalledApp,
     pub icon_path: Option<&'a Path>,
     pub selected: bool,
+    pub favorited: bool,
     pub active_task: Option<&'a QueueTask>,
     pub failed_task_id: Option<u64>,
     pub is_running: bool,
@@ -31,6 +32,7 @@ pub(super) struct LibraryRowProps<'a> {
 fn build_library_row_menu(
     menu: PopupMenu,
     app: &InstalledApp,
+    favorited: bool,
     has_upd: bool,
     task_active: bool,
     primary_is_launch: bool,
@@ -99,6 +101,24 @@ fn build_library_row_menu(
     }
 
     menu = menu.separator();
+
+    // Favorite / Remove Favorite
+    {
+        let inst_fav = app.clone();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new(if favorited {
+                "Remove from Favorites"
+            } else {
+                "Add to Favorites"
+            })
+            .icon(IconName::Star)
+            .on_click(move |_, _, cx| {
+                let inst = inst_fav.clone();
+                v.update(cx, |this, cx| this.toggle_favorite_installed(&inst, cx));
+            }),
+        );
+    }
 
     // Pin / Unpin
     {
@@ -205,6 +225,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
         app,
         icon_path,
         selected,
+        favorited,
         active_task,
         failed_task_id,
         is_running,
@@ -305,6 +326,15 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                         .truncate()
                                         .child(app.name.clone()),
                                 )
+                                .when(favorited, |this| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .font_bold()
+                                            .text_color(cx.theme().warning)
+                                            .child("★"),
+                                    )
+                                })
                                 .when(has_upd && !task_active, |this| {
                                     let avail_v = altair_core::normalize_display_version(
                                         app.available_version.as_deref().unwrap_or(""),
@@ -520,6 +550,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                 build_library_row_menu(
                                     menu,
                                     &menu_app_overflow,
+                                    favorited,
                                     has_upd,
                                     task_active,
                                     primary_is_launch,
@@ -543,6 +574,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
             build_library_row_menu(
                 menu,
                 &menu_app_ctx,
+                favorited,
                 has_upd,
                 task_active,
                 primary_is_launch,

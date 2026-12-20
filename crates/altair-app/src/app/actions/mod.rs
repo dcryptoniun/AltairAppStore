@@ -1,6 +1,7 @@
 use super::*;
 
 mod audit_extras;
+mod favorites_hooks;
 mod navigation_settings;
 mod packs_bundles;
 
@@ -429,6 +430,7 @@ impl AltairApp {
 
         self.state.icon_paths.clear();
         self.state.cached_screenshots.clear();
+        self.state.cache_usage_bytes = Some(0);
         let freed_mb = freed_bytes as f64 / (1024.0 * 1024.0);
         self.push_toast(
             None,
@@ -445,7 +447,6 @@ impl AltairApp {
         self.state.queue_gate.set_limit(clamped);
         self.state.save_settings();
         let msg = format!("Parallel queue limit set to {clamped} concurrent operation(s).");
-        self.set_status_banner(msg.clone(), cx);
         self.push_toast(None, msg, Some(ToastLevel::Info), cx);
         cx.notify();
     }

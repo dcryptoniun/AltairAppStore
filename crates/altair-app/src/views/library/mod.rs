@@ -180,6 +180,14 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             cx,
                         ))
                         .child(lib_filter_chip(
+                            &format!("★ Favorites ({})", state.favorite_count()),
+                            "Show your starred favorite apps",
+                            LibraryFilter::Favorites,
+                            state,
+                            view.clone(),
+                            cx,
+                        ))
+                        .child(lib_filter_chip(
                             "Managed",
                             "Apps managed by WinGet, Scoop, Chocolatey, GitHub, or enabled global dev tools",
                             LibraryFilter::Managed,
@@ -833,6 +841,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     .and_then(|slug| state.icon_paths.get(slug))
                                     .map(|p| p.as_path());
                                 let is_running = state.is_installed_app_running(app);
+                                let is_fav = state.is_installed_app_favorited(app);
                                 let linked_gh = state.custom_or_catalog_github_repo(app);
 
                                 let row_el = div()
@@ -844,6 +853,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             app,
                                             icon_path,
                                             selected,
+                                            favorited: is_fav,
                                             active_task,
                                             failed_task_id,
                                             is_running,
@@ -955,9 +965,133 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         );
     }
 
-    let dup_banner: Option<AnyElement> = if state.library_filter == LibraryFilter::All
-        && dup_group_count > 0
-    {
+    let dup_banner: Option<AnyElement> = if state.library_filter == LibraryFilter::Favorites {
+        let missing_favs: Vec<altair_core::FavoriteAppEntry> =
+            state.uninstalled_favorites().into_iter().cloned().collect();
+        let show_missing = state.library_show_uninstalled_favorites;
+        if missing_favs.is_empty() {
+            None
+        } else {
+            let v_tog = view.clone();
+            let v_inst_all = view.clone();
+            let missing_n = missing_favs.len();
+            Some(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().warning.opacity(0.08))
+                    .border_1()
+                    .border_color(cx.theme().warning.opacity(0.32))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(format!(
+                                        "{missing_n} favorited app(s) are not installed on this PC"
+                                    )),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("lib-fav-install-missing")
+                                            .primary()
+                                            .xsmall()
+                                            .icon(IconName::Download)
+                                            .label(format!("Install Missing ({missing_n})"))
+                                            .on_click(move |_, window, cx| {
+                                                v_inst_all.update(cx, |app, cx| {
+                                                    app.install_missing_favorites(window, cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("lib-fav-toggle-missing")
+                                            .outline()
+                                            .xsmall()
+                                            .label(if show_missing { "Hide" } else { "Show" })
+                                            .on_click(move |_, _, cx| {
+                                                v_tog.update(cx, |app, cx| {
+                                                    app.state.library_show_uninstalled_favorites =
+                                                        !app.state
+                                                            .library_show_uninstalled_favorites;
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .when(show_missing, |box_el| {
+                        box_el.child(h_flex().gap_2().flex_wrap().children(
+                            missing_favs.into_iter().map(|fav| {
+                                let v_one = view.clone();
+                                let nm = fav.display_name.clone();
+                                let slug = fav.catalog_slug.clone();
+                                let src = fav.preferred_source;
+                                let pkg = fav.package_id.clone();
+                                let can_inst = src.is_some()
+                                    && src != Some(PackageSourceKind::Unknown)
+                                    && pkg.is_some();
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded(px(8.0))
+                                    .bg(cx.theme().popover)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_medium()
+                                            .text_color(cx.theme().foreground)
+                                            .child(fav.display_name),
+                                    )
+                                    .when(can_inst, |chip| {
+                                        chip.child(
+                                            Button::new(SharedString::from(format!(
+                                                "lib-fav-one-{}",
+                                                fav.canonical_key
+                                            )))
+                                            .outline()
+                                            .xsmall()
+                                            .label("Install")
+                                            .on_click(move |_, window, cx| {
+                                                if let (Some(s), Some(p)) = (src, pkg.clone()) {
+                                                    let sl = slug.clone();
+                                                    let name = nm.clone();
+                                                    v_one.update(cx, |app, cx| {
+                                                        app.enqueue_package_op(
+                                                            sl,
+                                                            p,
+                                                            name,
+                                                            s,
+                                                            altair_core::QueueTaskKind::Install,
+                                                            false,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    });
+                                                }
+                                            }),
+                                        )
+                                    })
+                            }),
+                        ))
+                    })
+                    .into_any_element(),
+            )
+        }
+    } else if state.library_filter == LibraryFilter::All && dup_group_count > 0 {
         let v_go_dups = view.clone();
         Some(
                 div()
@@ -1460,6 +1594,7 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
             }
             match state.library_filter {
                 LibraryFilter::All => true,
+                LibraryFilter::Favorites => state.is_installed_app_favorited(app),
                 LibraryFilter::Managed => app.source != PackageSourceKind::Unknown,
                 LibraryFilter::Unmanaged => app.source == PackageSourceKind::Unknown,
                 LibraryFilter::Pinned => app.is_pinned,

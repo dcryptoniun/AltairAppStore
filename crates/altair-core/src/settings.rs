@@ -6,6 +6,27 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// User-curated favorite/bookmark app entry persisted independently of version pins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteAppEntry {
+    /// Canonical normalized identity key (matches across WinGet/Scoop/Choco/GitHub/ARP).
+    pub canonical_key: String,
+    /// Human-readable display name cached for offline/uninstalled display.
+    pub display_name: String,
+    /// Optional catalog slug (for curated apps / `altair://app/<slug>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_slug: Option<String>,
+    /// Preferred provider for 1-click reinstall from Favorites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_source: Option<PackageSourceKind>,
+    /// Provider package ID for 1-click reinstall from Favorites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_id: Option<String>,
+    /// UTC ISO-8601 timestamp when favorited.
+    #[serde(default)]
+    pub added_at_utc: String,
+}
+
 /// Custom user-specified executable overrides for Windows package managers & runtime tools.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -508,6 +529,10 @@ impl KeyboardShortcuts {
 }
 
 /// Default helper returning `true` for newly introduced opt-out boolean settings.
+const fn default_hook_timeout_secs() -> u64 {
+    60
+}
+
 const fn default_true() -> bool {
     true
 }
@@ -651,6 +676,16 @@ pub struct AltairSettings {
     pub pre_install_hook: Option<String>,
     #[serde(default)]
     pub post_install_hook: Option<String>,
+    #[serde(default = "default_true")]
+    pub hook_on_install: bool,
+    #[serde(default = "default_true")]
+    pub hook_on_update: bool,
+    #[serde(default)]
+    pub hook_on_uninstall: bool,
+    #[serde(default = "default_true")]
+    pub hook_abort_on_pre_failure: bool,
+    #[serde(default = "default_hook_timeout_secs")]
+    pub hook_timeout_secs: u64,
 
     // Network, Catalog Sync & Performance
     pub max_parallel_downloads: u8,
@@ -720,6 +755,9 @@ pub struct AltairSettings {
     /// User-pinned Windows Startup entry IDs kept prioritized at the top of the Startup screen.
     #[serde(default)]
     pub pinned_startup_ids: Vec<String>,
+    /// User-curated favorite/bookmark apps shown across Discover, Browse, Library, and App Detail.
+    #[serde(default)]
+    pub favorite_apps: Vec<FavoriteAppEntry>,
 
     // Installed Package List Backup (Scheduled Local + Optional GitHub Gist Cloud Sync)
     #[serde(default)]
@@ -816,6 +854,11 @@ impl Default for AltairSettings {
             enable_install_hooks: false,
             pre_install_hook: None,
             post_install_hook: None,
+            hook_on_install: true,
+            hook_on_update: true,
+            hook_on_uninstall: false,
+            hook_abort_on_pre_failure: true,
+            hook_timeout_secs: default_hook_timeout_secs(),
 
             max_parallel_downloads: 3,
             proxy_url: None,
@@ -855,6 +898,7 @@ impl Default for AltairSettings {
             installer_hosts: BTreeMap::new(),
             custom_github_repos: BTreeMap::new(),
             pinned_startup_ids: Vec::new(),
+            favorite_apps: Vec::new(),
 
             backup_enabled: false,
             backup_schedule: BackupSchedule::Daily,
@@ -991,6 +1035,11 @@ impl AltairSettings {
     }
 
     /// Returns top status banner auto-dismiss duration (`None` = stay until dismissed manually).
+    /// Clamps hook execution timeout to a safe operational range (`5..=300` seconds).
+    pub fn sanitized_hook_timeout_secs(&self) -> u64 {
+        self.hook_timeout_secs.clamp(5, 300)
+    }
+
     pub fn sanitized_status_banner_duration(&self) -> Option<u64> {
         if self.status_banner_duration_secs == 0 {
             None

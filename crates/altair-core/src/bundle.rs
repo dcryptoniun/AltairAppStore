@@ -103,7 +103,7 @@ impl BundleAppEntry {
     }
 }
 
-use crate::settings::{AltairSettings, PackageInstallOptions};
+use crate::settings::{AltairSettings, FavoriteAppEntry, PackageInstallOptions};
 use std::collections::BTreeMap;
 
 /// Optional user preferences snapshot bundled into automated/manual `.toml` backups.
@@ -115,6 +115,7 @@ pub struct BackupPreferencesSnapshot {
     pub skipped_versions: Vec<(String, String)>,
     pub custom_github_repos: BTreeMap<String, String>,
     pub package_options: BTreeMap<String, PackageInstallOptions>,
+    pub favorite_apps: Vec<FavoriteAppEntry>,
 }
 
 /// Exportable & importable `.toml` software bundle and user pack format.
@@ -160,7 +161,53 @@ impl AltairBundle {
         }
     }
 
-    /// Attaches pinned, ignored, skipped, custom-GitHub, and per-app overrides into the snapshot.
+    /// Builds a portable `.toml` reinstall bundle from the user's favorited apps.
+    pub fn from_favorites(name: impl Into<String>, favorites: &[FavoriteAppEntry]) -> Self {
+        let mut apps = Vec::new();
+        let mut dev_tools = Vec::new();
+        for fav in favorites {
+            let Some(source) = fav.preferred_source else {
+                continue;
+            };
+            let Some(package_id) = fav.package_id.as_deref().filter(|s| !s.trim().is_empty())
+            else {
+                continue;
+            };
+            if source == PackageSourceKind::Unknown {
+                continue;
+            }
+            let entry = BundleAppEntry {
+                name: fav.display_name.clone(),
+                slug: fav.catalog_slug.clone(),
+                source,
+                package_id: package_id.to_string(),
+                version: None,
+                pinned: false,
+                custom_args: None,
+            };
+            if source.is_dev_tool() {
+                dev_tools.push(entry);
+            } else {
+                apps.push(entry);
+            }
+        }
+        let machine_name = std::env::var("COMPUTERNAME").ok();
+        Self {
+            meta: BundleMeta {
+                name: name.into(),
+                pack_id: None,
+                description: Some("Exported from Altair Favorites".to_string()),
+                exported_at: Utc::now(),
+                altair_version: env!("CARGO_PKG_VERSION").to_string(),
+                machine_name,
+            },
+            apps,
+            dev_tools,
+            preferences: None,
+        }
+    }
+
+    /// Attaches pinned, ignored, skipped, custom-GitHub, favorites, and per-app overrides into the snapshot.
     pub fn with_preferences_snapshot(mut self, settings: &AltairSettings) -> Self {
         self.preferences = Some(BackupPreferencesSnapshot {
             pinned_packages: settings.pinned_packages.clone(),
@@ -168,6 +215,7 @@ impl AltairBundle {
             skipped_versions: settings.skipped_versions.clone(),
             custom_github_repos: settings.custom_github_repos.clone(),
             package_options: settings.package_options.clone(),
+            favorite_apps: settings.favorite_apps.clone(),
         });
         self
     }

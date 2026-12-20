@@ -533,10 +533,36 @@ pub fn render_app_detail(
                                 .when(active_task.is_none(), |this| {
                                     let v_opts = view.clone();
                                     let v_adm = v_admin.clone();
+                                    let is_fav = state.is_catalog_app_favorited(&app);
+                                    let v_fav = view.clone();
+                                    let app_for_fav = app.clone();
+                                    let gold = cx.theme().warning;
                                     this.child(
                                         h_flex()
                                             .gap_2()
                                             .flex_wrap()
+                                            .child(
+                                                Button::new("detail-favorite-toggle")
+                                                    .outline()
+                                                    .small()
+                                                    .label(if is_fav {
+                                                        "★ Favorited"
+                                                    } else {
+                                                        "☆ Favorite"
+                                                    })
+                                                    .when(is_fav, |b| b.text_color(gold))
+                                                    .tooltip(if is_fav {
+                                                        "Remove from Favorites"
+                                                    } else {
+                                                        "Bookmark this app in your Favorites list"
+                                                    })
+                                                    .on_click(move |_, _, cx| {
+                                                        let a = app_for_fav.clone();
+                                                        v_fav.update(cx, |this, cx| {
+                                                            this.toggle_favorite_catalog(&a, cx);
+                                                        });
+                                                    }),
+                                            )
                                             .when_some(installed.zip(installed_key.clone()), |this, (inst, pkg_key)| {
                                                 let v_pin = view.clone();
                                                 let v_ign = view.clone();

@@ -128,26 +128,65 @@ impl AuditLogFilter {
     }
 }
 
-/// Top workspace status banner with optional auto-dismiss timer and smooth hover pause.
+/// Semantic severity for the top workspace status banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BannerSeverity {
+    #[default]
+    Info,
+    #[allow(dead_code)]
+    Success,
+    Warning,
+    Error,
+}
+
+/// Optional contextual action button displayed on the top workspace status banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerAction {
+    OpenQueue,
+    RetryFailedAdmin,
+}
+
+/// Top workspace status banner with optional auto-dismiss timer, smooth hover pause,
+/// and GPU-paced progress animation epoch.
 #[derive(Debug, Clone)]
 pub struct StatusBannerState {
     pub id: u64,
     pub message: String,
+    pub severity: BannerSeverity,
+    pub action: Option<BannerAction>,
     pub duration_secs: Option<u64>,
     pub hovered: bool,
     pub elapsed_accum: Duration,
     pub active_since: Option<Instant>,
+    /// Incremented whenever the banner is created or unhovered so GPUI replays the
+    /// smooth `with_animation` countdown bar from the exact remaining fraction.
+    pub resume_epoch: u64,
 }
 
 impl StatusBannerState {
+    #[cfg(test)]
     pub fn new(id: u64, message: String, duration_secs: Option<u64>, now: Instant) -> Self {
+        Self::new_typed(id, message, BannerSeverity::Info, None, duration_secs, now)
+    }
+
+    pub fn new_typed(
+        id: u64,
+        message: String,
+        severity: BannerSeverity,
+        action: Option<BannerAction>,
+        duration_secs: Option<u64>,
+        now: Instant,
+    ) -> Self {
         Self {
             id,
             message,
+            severity,
+            action,
             duration_secs,
             hovered: false,
             elapsed_accum: Duration::ZERO,
             active_since: duration_secs.map(|_| now),
+            resume_epoch: 0,
         }
     }
 
@@ -162,6 +201,7 @@ impl StatusBannerState {
             }
         } else if self.duration_secs.is_some() {
             self.active_since = Some(now);
+            self.resume_epoch = self.resume_epoch.wrapping_add(1);
         }
     }
 
@@ -173,6 +213,13 @@ impl StatusBannerState {
                 .unwrap_or(Duration::ZERO)
     }
 
+    /// Returns exact remaining duration before expiration, or `None` for pinned banners.
+    pub fn remaining_duration(&self, now: Instant) -> Option<Duration> {
+        let secs = self.duration_secs?;
+        let total = Duration::from_secs(secs.max(1));
+        Some(total.saturating_sub(self.elapsed(now)))
+    }
+
     /// Returns fraction remaining (`0.0..=1.0`) for visual countdown strip rendering.
     pub fn remaining_fraction(&self, now: Instant) -> Option<f32> {
         let secs = self.duration_secs?;
@@ -182,6 +229,7 @@ impl StatusBannerState {
     }
 
     /// Returns `true` when non-hovered banner lifetime has elapsed.
+    #[cfg(test)]
     pub fn is_expired(&self, now: Instant) -> bool {
         if self.hovered {
             return false;
@@ -215,6 +263,7 @@ pub enum SelfUpdateStatus {
 pub enum LibraryFilter {
     #[default]
     All,
+    Favorites,
     Managed,
     Unmanaged,
     Pinned,
@@ -360,6 +409,9 @@ pub struct AltairState {
     pub filter_no_telemetry: bool,
     pub filter_self_updating: bool,
     pub browse_install_filter: BrowseInstallFilter,
+    pub browse_favorites_only: bool,
+    pub favorites_first: bool,
+    pub discover_favorites_collapsed: bool,
     pub browse_source: Option<PackageSourceKind>,
     pub browse_sort: CatalogSort,
     pub browse_raw_sources: bool,
@@ -438,6 +490,8 @@ pub struct AltairState {
     pub library_filter: LibraryFilter,
     pub library_scope_filter: SourceScopeFilter,
     pub library_show_all: bool,
+    pub library_show_uninstalled_favorites: bool,
+    pub favorite_keys: HashSet<String>,
     pub ignore_list_filter: IgnoreListFilter,
     pub updates_health_expanded: bool,
     pub expanded_queue_errors: HashSet<u64>,
@@ -476,6 +530,12 @@ pub struct AltairState {
     pub last_refresh_at: Option<String>,
     pub capturing_shortcut: Option<ShortcutAction>,
     pub settings_tab: SettingsTab,
+    pub settings_search_query: String,
+    pub show_all_runtime_paths: bool,
+    pub show_pat_setup_guide: bool,
+    pub cache_usage_bytes: Option<u64>,
+    pub testing_hook: bool,
+    pub hook_test_output: Option<(bool, String)>,
     pub settings_recovery_warning: Option<String>,
     pub status_banner: Option<StatusBannerState>,
     pub next_banner_id: u64,

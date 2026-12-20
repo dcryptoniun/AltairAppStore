@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use super::{install_network, providers};
+use super::{hooks_workbench, install_defaults, network_catalog, providers};
 
 pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {
     v_flex()
@@ -13,7 +13,17 @@ pub fn render_packages_hooks_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
             view.clone(),
             cx,
         ))
-        .child(install_network::render_install_network_section(
+        .child(install_defaults::render_install_defaults_section(
+            app_root,
+            view.clone(),
+            cx,
+        ))
+        .child(network_catalog::render_network_catalog_section(
+            app_root,
+            view.clone(),
+            cx,
+        ))
+        .child(hooks_workbench::render_hooks_workbench_section(
             app_root, view, cx,
         ))
 }

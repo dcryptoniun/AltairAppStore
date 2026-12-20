@@ -73,6 +73,26 @@ pub fn render_command_palette(
                                         .px_2()
                                         .flex_wrap()
                                         .child(
+                                            Button::new("pal-fav")
+                                                .outline()
+                                                .xsmall()
+                                                .label(format!(
+                                                    "★ Favorites ({})",
+                                                    state.favorite_count()
+                                                ))
+                                                .on_click({
+                                                    let v_fav = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_fav.update(cx, |app, cx| {
+                                                            app.state.command_palette_open = false;
+                                                            app.state.browse_favorites_only = true;
+                                                            app.state.refresh_browse_results();
+                                                            app.navigate(Screen::Browse, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
                                             Button::new("pal-upd")
                                                 .outline()
                                                 .xsmall()

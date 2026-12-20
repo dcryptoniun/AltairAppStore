@@ -9,8 +9,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod favorites;
 mod matching;
 mod types;
+pub use favorites::*;
 pub use matching::*;
 pub use types::*;
 
@@ -110,6 +112,9 @@ impl AltairState {
             filter_no_telemetry: false,
             filter_self_updating: false,
             browse_install_filter: BrowseInstallFilter::All,
+            browse_favorites_only: false,
+            favorites_first: false,
+            discover_favorites_collapsed: false,
             browse_source: None,
             browse_sort: CatalogSort::Popular,
             browse_raw_sources,
@@ -184,6 +189,8 @@ impl AltairState {
             library_filter: LibraryFilter::All,
             library_scope_filter: SourceScopeFilter::All,
             library_show_all: false,
+            library_show_uninstalled_favorites: true,
+            favorite_keys: HashSet::new(),
             ignore_list_filter: IgnoreListFilter::All,
             updates_health_expanded: false,
             expanded_queue_errors: HashSet::new(),
@@ -222,6 +229,12 @@ impl AltairState {
             last_refresh_at: None,
             capturing_shortcut: None,
             settings_tab: SettingsTab::General,
+            settings_search_query: String::new(),
+            show_all_runtime_paths: false,
+            show_pat_setup_guide: !github_token_configured,
+            cache_usage_bytes: None,
+            testing_hook: false,
+            hook_test_output: None,
             settings_recovery_warning,
             status_banner: None,
             next_banner_id: 1,
@@ -256,6 +269,7 @@ impl AltairState {
             terminal_auto_scroll: true,
             terminal_active_only: false,
         };
+        state.rebuild_favorite_keys();
         state.sync_installed_flags();
         state.refresh_github_rate_limit_info();
         Ok(state)
@@ -491,6 +505,23 @@ impl AltairState {
             self.browse_install_filter,
             self.settings.show_installed_on_browse,
         );
+        if self.browse_favorites_only {
+            let fav_keys = &self.favorite_keys;
+            self.browse_results.retain(|app| {
+                !fav_keys.is_empty()
+                    && catalog_favorite_aliases(app)
+                        .iter()
+                        .any(|a| fav_keys.contains(a))
+            });
+        } else if self.favorites_first && !self.favorite_keys.is_empty() {
+            let fav_keys = &self.favorite_keys;
+            self.browse_results.sort_by_key(|app| {
+                let is_fav = catalog_favorite_aliases(app)
+                    .iter()
+                    .any(|a| fav_keys.contains(a));
+                !is_fav
+            });
+        }
     }
 
     /// Recomputes cached Discover rail indices and O(1) curated installed/slug lookup maps.

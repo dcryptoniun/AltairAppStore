@@ -4,6 +4,7 @@ use crate::state::{SettingsTab, ShortcutAction};
 use altair_core::{KeyboardShortcuts, is_debug_build};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -95,6 +96,79 @@ pub fn render_settings(
                         cx.theme().accent.opacity(0.14)
                     },
                 )),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    div()
+                        .w(px(300.0))
+                        .child(
+                            Input::new(&app_root.settings_search_input)
+                                .small()
+                                .cleanable(true)
+                                .prefix(
+                                    gpui_kit::component::Icon::new(IconName::Search).small(),
+                                ),
+                        ),
+                )
+                .when(!state.settings_search_query.trim().is_empty(), |row| {
+                    let q = state.settings_search_query.trim().to_ascii_lowercase();
+                    let index: [(&str, &str, SettingsTab); 14] = [
+                        ("Notifications & Tray", "toast desktop banner tray startup login", SettingsTab::General),
+                        ("Language & Region", "locale fluent language translation", SettingsTab::General),
+                        ("Theme & Accent", "dark light accent color backdrop font density", SettingsTab::Appearance),
+                        ("Update Schedule & Edge", "auto update schedule edge quiet hours battery metered", SettingsTab::UpdatesGuards),
+                        ("Package Sources", "winget scoop chocolatey msstore npm pipx uv cargo dotnet bun pip vcpkg github pat token", SettingsTab::PackagesHooks),
+                        ("Install Defaults", "scope arch portable shortcut interactive hash clean uninstall parallel", SettingsTab::PackagesHooks),
+                        ("Cache & Storage", "cache limit clear disk usage", SettingsTab::PackagesHooks),
+                        ("Proxy & Catalog URL", "proxy http socks5 catalog sync official custom", SettingsTab::PackagesHooks),
+                        ("PowerShell Hooks", "hooks pre post pwsh powershell7 timeout abort env", SettingsTab::PackagesHooks),
+                        ("Runtime Paths & Repair", "repair winget pins dependencies git path", SettingsTab::PackagesHooks),
+                        ("Activity Logs & Queue", "logs retention audit queue auto clear terminal", SettingsTab::LogsQueue),
+                        ("Backups & Gist Sync", "backup schedule toml ubundle gist export import", SettingsTab::Backup),
+                        ("Keyboard Shortcuts", "shortcut hotkey keybind ctrl", SettingsTab::Shortcuts),
+                        ("Self-Update", "altair self update channel", SettingsTab::UpdatesGuards),
+                    ];
+                    let hits: Vec<(&str, SettingsTab)> = index
+                        .into_iter()
+                        .filter(|(label, keywords, tab)| {
+                            label.to_ascii_lowercase().contains(&q)
+                                || keywords.contains(&q)
+                                || format!("{tab:?}").to_ascii_lowercase().contains(&q)
+                        })
+                        .map(|(label, _, tab)| (label, tab))
+                        .collect();
+                    if hits.is_empty() {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("No matching settings sections"),
+                        )
+                    } else {
+                        row.children(hits.into_iter().map(|(label, tab)| {
+                            let v_jump = view.clone();
+                            Button::new(SharedString::from(format!("set-hit-{label}")))
+                                .outline()
+                                .xsmall()
+                                .label(label)
+                                .on_click(move |_, _, cx| {
+                                    v_jump.update(cx, |app, cx| {
+                                        app.state.settings_tab = tab;
+                                        if tab == SettingsTab::PackagesHooks
+                                            && label == "Runtime Paths & Repair"
+                                        {
+                                            app.state.show_all_runtime_paths = true;
+                                        }
+                                        cx.notify();
+                                    });
+                                })
+                        }))
+                    }
+                }),
         )
         .child(
             h_flex()

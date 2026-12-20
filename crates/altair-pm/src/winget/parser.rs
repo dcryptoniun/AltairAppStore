@@ -833,13 +833,71 @@ pub fn parse_winget_versions_table(raw: &str) -> Vec<String> {
     versions
 }
 
-/// Executes an optional PowerShell hook command before or after package installation.
-pub async fn run_install_hook(
+/// Outcome of a dry-run / test PowerShell hook invocation.
+#[derive(Debug, Clone)]
+pub struct HookTestResult {
+    pub phase: String,
+    pub exit_code: Option<i32>,
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Runs a PowerShell hook with dummy `ALTAIR_*` context variables for Settings dry-run preview.
+pub async fn dry_run_install_hook(
+    script: &str,
+    phase: &str,
+    prefer_pwsh7: bool,
+    timeout_secs: u64,
+) -> Result<HookTestResult> {
+    let trimmed = script.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("Hook command is empty"));
+    }
+    let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
+    let mut cmd = Command::new(ps_exe);
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", trimmed])
+        .env("ALTAIR_APP_NAME", "Example App")
+        .env("ALTAIR_PACKAGE_ID", "Example.App")
+        .env("ALTAIR_APP_ID", "Example.App")
+        .env("ALTAIR_SOURCE", "winget")
+        .env("ALTAIR_ACTION", "install")
+        .env("ALTAIR_HOOK_PHASE", phase)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(timeout_secs.clamp(5, 300)),
+        cmd.output(),
+    )
+    .await
+    .map_err(|_| anyhow!("Hook timed out after {}s", timeout_secs.clamp(5, 300)))?
+    .context("Failed to execute test hook")?;
+
+    Ok(HookTestResult {
+        phase: phase.to_string(),
+        exit_code: output.status.code(),
+        success: output.status.success(),
+        stdout: String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+    })
+}
+
+/// Executes an optional PowerShell hook command before or after package operations.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_install_hook_with_context(
     script: &str,
     app_name: &str,
     package_id: &str,
+    source_name: &str,
+    action_name: &str,
     phase: &str,
     prefer_pwsh7: bool,
+    timeout_secs: u64,
     tx: &mpsc::Sender<ProgressEvent>,
 ) -> Result<()> {
     let trimmed = script.trim();
@@ -857,17 +915,25 @@ pub async fn run_install_hook(
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", trimmed])
         .env("ALTAIR_APP_NAME", app_name)
         .env("ALTAIR_PACKAGE_ID", package_id)
+        .env("ALTAIR_APP_ID", package_id)
+        .env("ALTAIR_SOURCE", source_name)
+        .env("ALTAIR_ACTION", action_name)
         .env("ALTAIR_HOOK_PHASE", phase)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = cmd
-        .output()
-        .await
-        .context("Failed to execute install hook")?;
+    let clamped_timeout = timeout_secs.clamp(5, 300);
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(clamped_timeout),
+        cmd.output(),
+    )
+    .await
+    .map_err(|_| anyhow!("{phase}-operation hook timed out after {clamped_timeout}s"))?
+    .context("Failed to execute install hook")?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let _ = tx
@@ -877,12 +943,35 @@ pub async fn run_install_hook(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(anyhow!(
-            "{phase}-install hook exited with {}: {}",
+            "{phase}-operation hook exited with {}: {}",
             output.status,
             stderr.trim()
         ));
     }
     Ok(())
+}
+
+/// Executes an optional PowerShell hook command before or after package installation.
+pub async fn run_install_hook(
+    script: &str,
+    app_name: &str,
+    package_id: &str,
+    phase: &str,
+    prefer_pwsh7: bool,
+    tx: &mpsc::Sender<ProgressEvent>,
+) -> Result<()> {
+    run_install_hook_with_context(
+        script,
+        app_name,
+        package_id,
+        "winget",
+        "install",
+        phase,
+        prefer_pwsh7,
+        60,
+        tx,
+    )
+    .await
 }
 
 fn parse_size_mb(segment: &str) -> Option<f32> {

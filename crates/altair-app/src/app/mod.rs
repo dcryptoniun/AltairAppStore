@@ -13,8 +13,9 @@ use crate::media::{
 };
 use crate::notifications::NotificationTarget;
 use crate::state::{
-    AltairState, InstallerHostChange, MediaSource, Screen, SelfUpdateStatus, ShortcutAction,
-    StatusBannerState, prune_expired_queue_tasks, winget_hit_to_catalog_app,
+    AltairState, BannerAction, BannerSeverity, InstallerHostChange, MediaSource, Screen,
+    SelfUpdateStatus, ShortcutAction, StatusBannerState, prune_expired_queue_tasks,
+    winget_hit_to_catalog_app,
 };
 use crate::theme_loader::{apply_theme, find_theme};
 use crate::toasts::{
@@ -80,6 +81,7 @@ pub struct AltairApp {
     pub accent_hex_input: Entity<InputState>,
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
+    pub settings_search_input: Entity<InputState>,
     pub github_pat_input: Entity<InputState>,
     pub backup_gist_pat_input: Entity<InputState>,
     pub dev_tool_exact_input: Entity<InputState>,
@@ -100,7 +102,7 @@ pub struct AltairApp {
     tray: TrayController,
     quitting: bool,
     toast_timer_running: bool,
-    banner_timer_running: bool,
+    banner_dismiss_task: Option<Task<()>>,
     queue_cleanup_timer_running: bool,
     bounds_save_seq: u64,
     focus_handle: FocusHandle,
@@ -257,8 +259,12 @@ impl AltairApp {
         let audit_search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Filter logs by app, action, or detail...")
         });
+        let settings_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search settings, providers, or options...")
+        });
         let github_pat_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .masked(true)
                 .placeholder("Paste read-only GitHub PAT (github_pat_... or ghp_...)")
         });
         let backup_gist_pat_input = cx.new(|cx| {
@@ -292,6 +298,61 @@ impl AltairApp {
                     this.state.audit_search = state_entity.read(cx).value().to_string();
                     cx.notify();
                 }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &settings_search_input,
+            window,
+            |this, state_entity, event, _, cx| {
+                if let InputEvent::Change = event {
+                    this.state.settings_search_query = state_entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &proxy_url_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.apply_proxy_setting(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &catalog_url_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.apply_custom_catalog_url(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &github_pat_input,
+            window,
+            |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.save_github_pat(window, cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &pre_hook_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.save_install_hooks(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &post_hook_input,
+            window,
+            |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.save_install_hooks(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe_in(
@@ -496,6 +557,7 @@ impl AltairApp {
             accent_hex_input,
             catalog_url_input,
             audit_search_input,
+            settings_search_input,
             github_pat_input,
             backup_gist_pat_input,
             dev_tool_exact_input,
@@ -516,7 +578,7 @@ impl AltairApp {
             tray,
             quitting: false,
             toast_timer_running: false,
-            banner_timer_running: false,
+            banner_dismiss_task: None,
             queue_cleanup_timer_running: false,
             bounds_save_seq: 0,
             focus_handle: cx.focus_handle(),
@@ -859,16 +921,28 @@ impl Render for AltairApp {
                                         let v_queue = view.clone();
                                         let failed_n = self.state.failed_tasks().len();
                                         let msg = banner_state.message.clone();
-                                        let show_admin_retry = failed_n > 0
-                                            && !altair_pm::is_running_elevated()
-                                            && (msg.contains("failed")
-                                                || msg.contains("1603")
-                                                || msg.contains("Admin"));
-                                        let show_open_queue = self.state.screen != Screen::Queue
-                                            && self.state.has_active_queue_tasks()
-                                            && (msg.contains("Queue") || msg.contains("queue"));
-                                        let remaining_frac = banner_state
-                                            .remaining_fraction(std::time::Instant::now());
+                                        let show_admin_retry = banner_state.action
+                                            == Some(BannerAction::RetryFailedAdmin)
+                                            && failed_n > 0
+                                            && !altair_pm::is_running_elevated();
+                                        let show_open_queue = banner_state.action
+                                            == Some(BannerAction::OpenQueue)
+                                            && self.state.screen != Screen::Queue
+                                            && self.state.has_active_queue_tasks();
+                                        let accent_color = match banner_state.severity {
+                                            BannerSeverity::Info => cx.theme().primary,
+                                            BannerSeverity::Success => cx.theme().success,
+                                            BannerSeverity::Warning => cx.theme().warning,
+                                            BannerSeverity::Error => cx.theme().danger,
+                                        };
+                                        let now = std::time::Instant::now();
+                                        let remaining_frac = banner_state.remaining_fraction(now);
+                                        let remaining_dur = banner_state.remaining_duration(now);
+                                        let reduced = self.state.effective_reduced_motion();
+                                        let bar_id = SharedString::from(format!(
+                                            "status-banner-bar-{}-{}",
+                                            banner_state.id, banner_state.resume_epoch
+                                        ));
                                         this.child(
                                             v_flex()
                                                 .id(SharedString::from(format!(
@@ -878,9 +952,9 @@ impl Render for AltairApp {
                                                 .flex_shrink_0()
                                                 .overflow_hidden()
                                                 .rounded(px(10.0))
-                                                .bg(cx.theme().primary.opacity(0.14))
+                                                .bg(accent_color.opacity(0.14))
                                                 .border_1()
-                                                .border_color(cx.theme().primary.opacity(0.35))
+                                                .border_color(accent_color.opacity(0.35))
                                                 .tooltip(|window, cx| {
                                                     Tooltip::new(
                                                         "Hover to pause auto-dismiss • Click × to close",
@@ -971,20 +1045,52 @@ impl Render for AltairApp {
                                                         ),
                                                 )
                                                 .when_some(remaining_frac, |bar, frac| {
+                                                    let dur = remaining_dur.unwrap_or_default();
                                                     bar.child(
                                                         div()
-                                                            .w_full()
+                                                            .mx_1p5()
+                                                            .mb_1()
                                                             .h(px(3.0))
-                                                            .bg(cx.theme().primary.opacity(0.12))
+                                                            .rounded_full()
+                                                            .overflow_hidden()
+                                                            .bg(accent_color.opacity(0.14))
                                                             .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .w(relative(frac))
-                                                                    .bg(if banner_state.hovered {
-                                                                        cx.theme().warning
-                                                                    } else {
-                                                                        cx.theme().primary
-                                                                    }),
+                                                                if banner_state.hovered
+                                                                    || reduced
+                                                                    || dur.is_zero()
+                                                                {
+                                                                    div()
+                                                                        .h_full()
+                                                                        .w(relative(frac))
+                                                                        .rounded_full()
+                                                                        .bg(if banner_state.hovered {
+                                                                            cx.theme().warning
+                                                                        } else {
+                                                                            accent_color
+                                                                        })
+                                                                        .into_any_element()
+                                                                } else {
+                                                                    div()
+                                                                        .h_full()
+                                                                        .rounded_full()
+                                                                        .bg(accent_color)
+                                                                        .with_animation(
+                                                                            bar_id,
+                                                                            Animation::new(dur),
+                                                                            move |el, delta| {
+                                                                                el.w(relative(
+                                                                                    (frac
+                                                                                        * (1.0
+                                                                                            - delta))
+                                                                                        .clamp(
+                                                                                            0.0,
+                                                                                            1.0,
+                                                                                        ),
+                                                                                ))
+                                                                            },
+                                                                        )
+                                                                        .into_any_element()
+                                                                },
                                                             ),
                                                     )
                                                 }),
@@ -1126,11 +1232,15 @@ impl Render for AltairApp {
                                     {
                                         let v_hover = view.clone();
                                         move |tid, hovered, cx| {
-                                            v_hover.update(cx, |app, _cx| {
+                                            v_hover.update(cx, |app, cx| {
                                                 if let Some(t) =
                                                     app.state.toasts.iter_mut().find(|x| x.id == tid)
                                                 {
-                                                    t.hovered = hovered;
+                                                    t.set_hovered(
+                                                        hovered,
+                                                        std::time::Instant::now(),
+                                                    );
+                                                    cx.notify();
                                                 }
                                             });
                                         }

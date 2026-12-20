@@ -702,10 +702,40 @@ async fn scan_single_provider_partition(
         }
         PackageSourceKind::Scoop => {
             let p = ScoopProvider::new();
-            if p.is_available().await && manual && online {
-                let _ = ScoopProvider::refresh_buckets().await;
+            let mut bucket_refresh_warning: Option<String> = None;
+            if p.is_available().await && online {
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(45),
+                    ScoopProvider::refresh_buckets(),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {
+                        tracing::info!(manual, "Refreshed Scoop buckets before update scan");
+                    }
+                    Ok(Err(err)) => {
+                        let msg = format!(
+                            "Scoop bucket refresh warning: {}",
+                            altair_pm::concise_error(&err)
+                        );
+                        tracing::warn!(%msg, "Scoop bucket refresh failed; continuing with local manifests");
+                        bucket_refresh_warning = Some(msg);
+                    }
+                    Err(_) => {
+                        let msg = "Scoop bucket refresh timed out after 45s; using local manifests"
+                            .to_string();
+                        tracing::warn!(%msg);
+                        bucket_refresh_warning = Some(msg);
+                    }
+                }
             }
-            scan_with_provider(&p, source, online, false, checked_hms).await
+            let mut part = scan_with_provider(&p, source, online, false, checked_hms).await;
+            if part.diagnostic.error_summary.is_none()
+                && let Some(warn) = bucket_refresh_warning
+            {
+                part.diagnostic.error_summary = Some(warn);
+            }
+            part
         }
         PackageSourceKind::Chocolatey => {
             scan_with_provider(&ChocoProvider::new(), source, online, true, checked_hms).await
