@@ -176,7 +176,7 @@ pub(crate) fn write_registry_native(
                 bytes.extend_from_slice(&u.to_le_bytes());
             }
             let raw = winreg::RegValue {
-                bytes,
+                bytes: bytes.into(),
                 vtype: REG_EXPAND_SZ,
             };
             key.set_raw_value(name, &raw)?;
@@ -202,9 +202,9 @@ pub(crate) fn delete_registry_value_native(hive: RegHive, path: &str, name: &str
 #[cfg(windows)]
 pub(crate) fn set_service_start_native(name: &str, mode: ServiceStartMode) -> Result<()> {
     use windows::Win32::System::Services::{
-        ChangeServiceConfigW, CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT,
-        SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_DEMAND_START, SERVICE_DISABLED,
-        SERVICE_NO_CHANGE, SERVICE_START_TYPE,
+        ChangeServiceConfigW, CloseServiceHandle, ENUM_SERVICE_TYPE, OpenSCManagerW, OpenServiceW,
+        SC_MANAGER_CONNECT, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_DEMAND_START,
+        SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_START_TYPE,
     };
     use windows::core::PCWSTR;
 
@@ -230,9 +230,9 @@ pub(crate) fn set_service_start_native(name: &str, mode: ServiceStartMode) -> Re
         };
         let change_res = ChangeServiceConfigW(
             svc,
-            SERVICE_NO_CHANGE,
+            ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
             start_type,
-            SERVICE_NO_CHANGE,
+            SERVICE_ERROR(SERVICE_NO_CHANGE),
             PCWSTR::null(),
             PCWSTR::null(),
             None,

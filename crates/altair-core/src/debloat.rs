@@ -119,7 +119,7 @@ impl TweakScope {
 }
 
 /// Contextual hardware, usage, or enterprise warning tags displayed inline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HardwareWarningTag {
     LaptopBattery,
