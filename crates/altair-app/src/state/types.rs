@@ -932,7 +932,6 @@ pub struct DebloatUiState {
     pub remove_all_users: bool,
     pub risk_filter: DebloatRiskFilter,
     pub app_filter: DebloatAppFilter,
-    pub search_query: String,
     pub expanded_tweak_ids: std::collections::HashSet<String>,
     pub preview_plan: Option<altair_pm::debloat::DebloatExecutionPlan>,
     pub advanced_ack: bool,
