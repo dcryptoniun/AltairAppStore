@@ -119,6 +119,22 @@ pub fn render_command_palette(
                                                 }),
                                         )
                                         .child(
+                                            Button::new("pal-recovery")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::ShieldCheck)
+                                                .label("Restore Points")
+                                                .on_click({
+                                                    let v_rec = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_rec.update(cx, |app, cx| {
+                                                            app.state.command_palette_open = false;
+                                                            app.navigate(Screen::Recovery, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
                                             Button::new("pal-set")
                                                 .outline()
                                                 .xsmall()

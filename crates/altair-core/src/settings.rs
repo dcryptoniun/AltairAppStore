@@ -446,6 +446,14 @@ impl AppPaths {
     pub fn self_update_dir(&self) -> PathBuf {
         self.cache_dir.join("self-update")
     }
+
+    pub fn quarantine_dir(&self) -> PathBuf {
+        self.data_dir.join("Quarantine")
+    }
+
+    pub fn uninstall_backups_dir(&self) -> PathBuf {
+        self.data_dir.join("Backups").join("Uninstall")
+    }
 }
 
 /// Configurable global keyboard shortcuts persisted in `settings.toml`.
@@ -529,6 +537,10 @@ impl KeyboardShortcuts {
 }
 
 /// Default helper returning `true` for newly introduced opt-out boolean settings.
+const fn default_quarantine_retention_days() -> u32 {
+    14
+}
+
 const fn default_hook_timeout_secs() -> u64 {
     60
 }
@@ -666,6 +678,14 @@ pub struct AltairSettings {
     #[serde(default)]
     pub default_skip_hash_check: bool,
     pub clean_uninstall_scan: bool,
+    #[serde(default = "default_true")]
+    pub uninstall_create_restore_point: bool,
+    #[serde(default = "default_true")]
+    pub uninstall_silent_fallback_interactive: bool,
+    #[serde(default = "default_true")]
+    pub uninstall_close_running_auto: bool,
+    #[serde(default = "default_quarantine_retention_days")]
+    pub uninstall_quarantine_retention_days: u32,
     #[serde(default = "default_true")]
     pub auto_elevate_admin_packages: bool,
     #[serde(default = "default_true")]
@@ -849,6 +869,10 @@ impl Default for AltairSettings {
             default_interactive_installs: false,
             default_skip_hash_check: false,
             clean_uninstall_scan: true,
+            uninstall_create_restore_point: true,
+            uninstall_silent_fallback_interactive: true,
+            uninstall_close_running_auto: true,
+            uninstall_quarantine_retention_days: default_quarantine_retention_days(),
             auto_elevate_admin_packages: true,
             prefer_pwsh7: true,
             enable_install_hooks: false,

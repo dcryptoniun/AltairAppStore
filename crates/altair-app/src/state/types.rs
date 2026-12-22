@@ -31,6 +31,7 @@ pub enum Screen {
     AppDetail(String),
     Library,
     Startup,
+    Recovery,
     Updates,
     Queue,
     Logs,
@@ -540,6 +541,19 @@ pub struct AltairState {
     pub status_banner: Option<StatusBannerState>,
     pub next_banner_id: u64,
     pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,
+    pub uninstall_confirm_prompt: Option<UninstallConfirmPrompt>,
+    pub deep_cleanup_preview: Option<altair_pm::uninstaller::DeepUninstallScanResult>,
+    pub show_risky_leftovers: bool,
+    pub interactive_fallback_queue: Vec<InteractiveFallbackItem>,
+    pub uninstall_backup_sessions: Vec<altair_pm::uninstaller::UninstallBackupSession>,
+    pub scanning_program_orphans: bool,
+    pub program_files_orphans: Vec<altair_pm::uninstaller::OrphanProgramDir>,
+    pub program_files_orphans_open: bool,
+    pub restore_points_status: Option<altair_pm::uninstaller::SystemRestoreStatus>,
+    pub loading_restore_points: bool,
+    pub creating_restore_point: bool,
+    pub deleting_restore_point: Option<u32>,
+    pub confirm_delete_rp: Option<u32>,
 
     // Audit Logs & System Dependencies
     pub audit_logs: Vec<AuditLogEntry>,
@@ -780,6 +794,32 @@ pub struct RunningAppPrompt {
     pub custom_args: Option<String>,
     pub preserve_appdata: bool,
     pub bulk_uninstall_targets: Vec<(Option<String>, String, String, PackageSourceKind)>,
+}
+
+/// Pre-uninstall confirmation dialog state supporting restore point, silent fallback,
+/// running-process closure, leftover scan, dry-run simulation, and Force Uninstall.
+#[derive(Debug, Clone)]
+pub struct UninstallConfirmPrompt {
+    pub targets: Vec<altair_core::InstalledApp>,
+    pub total_size_kb: u64,
+    pub shared_runtime_names: Vec<String>,
+    pub no_remove_names: Vec<String>,
+    pub create_restore_point: bool,
+    pub silent_with_interactive_fallback: bool,
+    pub close_running_processes: bool,
+    pub scan_leftovers: bool,
+    pub dry_run: bool,
+    pub force_uninstall: bool,
+}
+
+/// Queued entry for an uninstall whose silent execution failed and needs interactive fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InteractiveFallbackItem {
+    pub app_slug: Option<String>,
+    pub app_name: String,
+    pub package_id: String,
+    pub source: PackageSourceKind,
+    pub reason: String,
 }
 
 /// Image source for Detail gallery & Lightbox (distinguishes local files from remote URLs).

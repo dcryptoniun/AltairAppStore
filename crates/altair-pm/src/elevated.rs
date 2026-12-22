@@ -47,6 +47,23 @@ pub struct ElevatedStartupSpec {
     pub enabled: bool,
 }
 
+/// Typed elevated leftover cleanup action executed natively inside `altair-elevator.exe`
+/// (zero shell strings; re-validated against immutable denylist inside the elevator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ElevatedCleanupOp {
+    RemovePath {
+        path: PathBuf,
+    },
+    DeleteRegistryKey {
+        key_path: String,
+    },
+    DeleteRegistryValue {
+        key_path: String,
+        value_name: String,
+    },
+}
+
 /// Serialized job manifest passed to the in-house `altair-elevator.exe` helper binary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ElevatedJobManifest {
@@ -56,6 +73,12 @@ pub struct ElevatedJobManifest {
     pub specs: Vec<ElevatedCommandSpec>,
     #[serde(default)]
     pub startup_ops: Vec<ElevatedStartupSpec>,
+    #[serde(default)]
+    pub restore_point: Option<crate::uninstaller::RestorePointRequest>,
+    #[serde(default)]
+    pub restore_point_ops: Vec<crate::uninstaller::RestorePointBatchOp>,
+    #[serde(default)]
+    pub cleanup_ops: Vec<ElevatedCleanupOp>,
 }
 
 /// Validates that `program` refers to an allowlisted Windows package manager or PowerShell host.
@@ -216,6 +239,16 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         (code, captured_msi)
     };
 
+    if let Some(rp_req) = &manifest.restore_point {
+        let outcome = crate::uninstaller::create_restore_point(rp_req);
+        let status = if outcome.created { 0 } else { 1 };
+        let clean_msg = outcome.message.replace(['\r', '\n'], " ");
+        write_log(
+            &log_file,
+            &format!("@@ALTAIR_RESTORE_POINT:{status}:{clean_msg}"),
+        );
+    }
+
     for (idx, spec) in manifest.specs.iter().enumerate() {
         write_log(&log_file, &format!("@@ALTAIR_START:{idx}"));
         if let Some(note) = &spec.note {
@@ -310,7 +343,183 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             }
         }
     }
+
+    for (idx, op) in manifest.cleanup_ops.iter().enumerate() {
+        let res = execute_elevated_cleanup_op(op);
+        match res {
+            Ok(()) => write_log(&log_file, &format!("@@ALTAIR_CLEANUP_DONE:{idx}:0:")),
+            Err(err) => {
+                let single_line = err.to_string().replace(['\r', '\n'], " ");
+                write_log(
+                    &log_file,
+                    &format!("@@ALTAIR_CLEANUP_DONE:{idx}:1:{single_line}"),
+                );
+            }
+        }
+    }
+
+    for (idx, rp_op) in manifest.restore_point_ops.iter().enumerate() {
+        match rp_op {
+            crate::uninstaller::RestorePointBatchOp::List => {
+                let status = crate::uninstaller::list_restore_points();
+                let json = serde_json::to_string(&status).unwrap_or_else(|_| "{}".to_string());
+                write_log(&log_file, &format!("@@ALTAIR_RP_LIST:{idx}:{json}"));
+            }
+            crate::uninstaller::RestorePointBatchOp::Create { description } => {
+                let outcome = crate::uninstaller::create_restore_point(
+                    &crate::uninstaller::RestorePointRequest {
+                        description: description.clone(),
+                    },
+                );
+                let json = serde_json::to_string(&outcome).unwrap_or_else(|_| "{}".to_string());
+                write_log(&log_file, &format!("@@ALTAIR_RP_CREATE:{idx}:{json}"));
+            }
+            crate::uninstaller::RestorePointBatchOp::Delete { sequence_number } => {
+                match crate::uninstaller::delete_restore_point(*sequence_number) {
+                    Ok(()) => write_log(&log_file, &format!("@@ALTAIR_RP_DELETE:{idx}:0:")),
+                    Err(err) => {
+                        let single_line = err.to_string().replace(['\r', '\n'], " ");
+                        write_log(
+                            &log_file,
+                            &format!("@@ALTAIR_RP_DELETE:{idx}:1:{single_line}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
     0
+}
+
+/// Runs a single typed [`crate::uninstaller::RestorePointBatchOp`] under UAC via `altair-elevator.exe`,
+/// returning the raw result marker payload string emitted by the elevator.
+pub async fn run_elevated_restore_point_op(
+    op: crate::uninstaller::RestorePointBatchOp,
+) -> Result<String> {
+    let Some(elevator) = find_elevator_executable() else {
+        anyhow::bail!("altair-elevator.exe helper binary was not found alongside Altair.");
+    };
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!("altair_rp_{nonce}"));
+    std::fs::create_dir_all(&temp_dir)?;
+    let log_path = temp_dir.join("rp.log");
+    let manifest_path = temp_dir.join("rp_manifest.json");
+    let manifest = ElevatedJobManifest {
+        version: 1,
+        log_path: log_path.clone(),
+        specs: Vec::new(),
+        startup_ops: Vec::new(),
+        restore_point: None,
+        restore_point_ops: vec![op],
+        cleanup_ops: Vec::new(),
+    };
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+
+    let args = vec![
+        "--job".to_string(),
+        manifest_path.to_string_lossy().into_owned(),
+    ];
+    let _code = run_elevated_executable(&elevator, &args, false).await?;
+    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    for line in log_text.lines() {
+        if let Some(rest) = line
+            .strip_prefix("@@ALTAIR_RP_LIST:0:")
+            .or_else(|| line.strip_prefix("@@ALTAIR_RP_CREATE:0:"))
+            .or_else(|| line.strip_prefix("@@ALTAIR_RP_DELETE:0:"))
+        {
+            return Ok(rest.to_string());
+        }
+    }
+    anyhow::bail!("Elevated restore-point operation did not return a result marker.")
+}
+
+fn execute_elevated_cleanup_op(op: &ElevatedCleanupOp) -> Result<()> {
+    match op {
+        ElevatedCleanupOp::RemovePath { path } => {
+            if crate::uninstaller::is_protected_path(path) {
+                anyhow::bail!("Refusing protected path: {}", path.display());
+            }
+            let meta = std::fs::symlink_metadata(path)?;
+            if meta.file_type().is_symlink() {
+                anyhow::bail!("Refusing symlink: {}", path.display());
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if (meta.file_attributes() & 0x0400) != 0 {
+                    anyhow::bail!("Refusing reparse point/junction: {}", path.display());
+                }
+            }
+            if meta.is_dir() {
+                std::fs::remove_dir_all(path)?;
+            } else {
+                std::fs::remove_file(path)?;
+            }
+            Ok(())
+        }
+        ElevatedCleanupOp::DeleteRegistryKey { key_path } => {
+            if crate::uninstaller::is_protected_registry_key(key_path) {
+                anyhow::bail!("Refusing protected registry key: {key_path}");
+            }
+            delete_registry_key_elevated(key_path)
+        }
+        ElevatedCleanupOp::DeleteRegistryValue {
+            key_path,
+            value_name,
+        } => {
+            if crate::uninstaller::is_protected_registry_key(key_path) {
+                anyhow::bail!("Refusing protected registry key: {key_path}");
+            }
+            delete_registry_value_elevated(key_path, value_name)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn split_reg_hive(full_path: &str) -> Result<(winreg::HKEY, &str)> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let trimmed = full_path.trim();
+    if let Some(rest) = trimmed.strip_prefix(r"HKEY_LOCAL_MACHINE\") {
+        Ok((HKEY_LOCAL_MACHINE, rest))
+    } else if let Some(rest) = trimmed.strip_prefix(r"HKLM\") {
+        Ok((HKEY_LOCAL_MACHINE, rest))
+    } else if let Some(rest) = trimmed.strip_prefix(r"HKEY_CURRENT_USER\") {
+        Ok((HKEY_CURRENT_USER, rest))
+    } else if let Some(rest) = trimmed.strip_prefix(r"HKCU\") {
+        Ok((HKEY_CURRENT_USER, rest))
+    } else {
+        anyhow::bail!("Unsupported registry hive in {full_path}")
+    }
+}
+
+#[cfg(windows)]
+fn delete_registry_key_elevated(full_key_path: &str) -> Result<()> {
+    use winreg::RegKey;
+    let (hive, rel) = split_reg_hive(full_key_path)?;
+    RegKey::predef(hive).delete_subkey_all(rel)?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn delete_registry_key_elevated(_full_key_path: &str) -> Result<()> {
+    anyhow::bail!("Registry deletion is Windows-only")
+}
+
+#[cfg(windows)]
+fn delete_registry_value_elevated(full_key_path: &str, value_name: &str) -> Result<()> {
+    use winreg::RegKey;
+    use winreg::enums::KEY_SET_VALUE;
+    let (hive, rel) = split_reg_hive(full_key_path)?;
+    let key = RegKey::predef(hive).open_subkey_with_flags(rel, KEY_SET_VALUE)?;
+    key.delete_value(value_name)?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn delete_registry_value_elevated(_full_key_path: &str, _value_name: &str) -> Result<()> {
+    anyhow::bail!("Registry deletion is Windows-only")
 }
 
 /// Real-time execution events streamed back per task index from `run_elevated_batch`.
@@ -581,6 +790,9 @@ pub async fn run_elevated_batch(
             log_path: log_path.clone(),
             specs: specs.clone(),
             startup_ops: Vec::new(),
+            restore_point: None,
+            restore_point_ops: Vec::new(),
+            cleanup_ops: Vec::new(),
         };
         let body = match serde_json::to_string_pretty(&manifest) {
             Ok(s) => s,
@@ -859,6 +1071,9 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
         log_path: log_path.clone(),
         specs: Vec::new(),
         startup_ops: ops.clone(),
+        restore_point: None,
+        restore_point_ops: Vec::new(),
+        cleanup_ops: Vec::new(),
     };
     let Ok(body) = serde_json::to_string_pretty(&manifest) else {
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1142,6 +1357,9 @@ mod tests {
                 skip_start_menu_shortcuts: false,
             }],
             startup_ops: Vec::new(),
+            restore_point: None,
+            restore_point_ops: Vec::new(),
+            cleanup_ops: Vec::new(),
         };
         let json = serde_json::to_string(&manifest).unwrap();
         let decoded: ElevatedJobManifest = serde_json::from_str(&json).unwrap();

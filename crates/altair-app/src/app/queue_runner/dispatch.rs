@@ -137,7 +137,6 @@ impl AltairApp {
             .map(|i| i.publisher.clone())
             .or_else(|| catalog_app.as_ref().map(|c| c.publisher.clone()))
             .unwrap_or_default();
-        let inst_uninstall_cmd = inst_rec.as_ref().and_then(|i| i.uninstall_command.clone());
         let inst_install_loc = inst_rec.as_ref().and_then(|i| i.install_location.clone());
         let inst_winget_id = inst_rec
             .as_ref()
@@ -210,6 +209,17 @@ impl AltairApp {
         let skip_hash_check = effective_opts.skip_hash_check;
         let prefer_portable = effective_opts.prefer_portable;
         let effective_interactive = interactive || effective_opts.interactive;
+        let inst_uninstall_cmd = inst_rec.as_ref().and_then(|i| {
+            if effective_interactive {
+                i.uninstall_command
+                    .clone()
+                    .or_else(|| i.quiet_uninstall_command.clone())
+            } else {
+                i.quiet_uninstall_command
+                    .clone()
+                    .or_else(|| i.uninstall_command.clone())
+            }
+        });
         let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
         let custom_location = override_location.or(effective_opts.custom_location);
@@ -242,6 +252,7 @@ impl AltairApp {
         let github_stage_dir = self.state.paths.cache_dir.join("github-releases");
         let app_name_bg = app_name.clone();
         let pkg_id_ui = package_id.clone();
+        let app_slug_ui = resolved_slug.clone();
         let cancel_bg = cancel_flag.clone();
         let target_install_loc_norm = inst_install_loc.as_deref().map(|s| {
             s.trim()
@@ -646,6 +657,30 @@ impl AltairApp {
                                         }
                                         Err(e) => {
                                             let short = concise_error(e);
+                                            if kind == QueueTaskKind::Uninstall
+                                                && !effective_interactive
+                                                && app
+                                                    .state
+                                                    .settings
+                                                    .uninstall_silent_fallback_interactive
+                                                && !app.state.interactive_fallback_queue.iter().any(
+                                                    |f| {
+                                                        f.package_id
+                                                            .eq_ignore_ascii_case(&pkg_id_ui)
+                                                            && f.source == source
+                                                    },
+                                                )
+                                            {
+                                                app.state.interactive_fallback_queue.push(
+                                                    crate::state::InteractiveFallbackItem {
+                                                        app_slug: app_slug_ui.clone(),
+                                                        app_name: app_name.clone(),
+                                                        package_id: pkg_id_ui.clone(),
+                                                        source,
+                                                        reason: short.clone(),
+                                                    },
+                                                );
+                                            }
                                             let msg = format!(
                                                 "{} failed for {app_name}: {short}",
                                                 kind.label()

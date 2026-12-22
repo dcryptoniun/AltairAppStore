@@ -103,6 +103,36 @@ pub fn render_queue(
                                     }),
                             )
                         })
+                        .when(!state.interactive_fallback_queue.is_empty(), |this| {
+                            let fb_count = state.interactive_fallback_queue.len();
+                            let v_fb = view.clone();
+                            let v_fb_dis = view.clone();
+                            this.child(
+                                Button::new("queue-run-interactive-fb")
+                                    .primary()
+                                    .small()
+                                    .icon(IconName::TriangleAlert)
+                                    .label(format!("Run {fb_count} Interactively"))
+                                    .tooltip("Run failed silent uninstallers visibly using their raw UninstallString")
+                                    .on_click(move |_, window, cx| {
+                                        v_fb.update(cx, |app, cx| {
+                                            app.run_interactive_fallback_batch(window, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("queue-dismiss-interactive-fb")
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::X)
+                                    .tooltip("Dismiss interactive fallback list")
+                                    .on_click(move |_, _, cx| {
+                                        v_fb_dis.update(cx, |app, cx| {
+                                            app.dismiss_interactive_fallback(cx);
+                                        });
+                                    }),
+                            )
+                        })
                         .when(can_elevate && failed_count > 0, |this| {
                             this.child(
                                 Button::new("queue-retry-admin-all")
@@ -1308,6 +1338,30 @@ fn render_queue_task_card(
                                                 }),
                                             )
                                         })
+                                        .when(
+                                            task.status == QueueTaskStatus::Failed
+                                                && task.kind == QueueTaskKind::Uninstall,
+                                            |b| {
+                                                let v_int = view.clone();
+                                                b.child(
+                                                    Button::new(SharedString::from(format!(
+                                                        "q-interactive-{tid}"
+                                                    )))
+                                                    .outline()
+                                                    .xsmall()
+                                                    .icon(IconName::TriangleAlert)
+                                                    .label("Retry Interactive")
+                                                    .tooltip("Re-run using the original interactive UninstallString")
+                                                    .on_click(move |_, window, cx| {
+                                                        v_int.update(cx, |app, cx| {
+                                                            app.retry_task_interactive(
+                                                                tid, window, cx,
+                                                            );
+                                                        });
+                                                    }),
+                                                )
+                                            },
+                                        )
                                         .when(show_admin, |b| {
                                             b.child(
                                                 Button::new(SharedString::from(format!(

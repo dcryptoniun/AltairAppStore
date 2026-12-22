@@ -198,23 +198,60 @@ fn build_library_row_menu(
         ));
     }
 
-    // Uninstall
-    if !task_active && (src != PackageSourceKind::Unknown || app.uninstall_command.is_some()) {
+    // Uninstall / Deep Uninstall
+    if !task_active
+        && (src != PackageSourceKind::Unknown
+            || app.uninstall_command.is_some()
+            || app.quiet_uninstall_command.is_some()
+            || app.install_location.is_some())
+    {
         let id = key;
         let nm = app.name.clone();
+        let inst_deep = app.clone();
+        let inst_force = app.clone();
         let v = view.clone();
-        menu = menu.separator().item(
-            PopupMenuItem::new("Uninstall…")
-                .icon(IconName::Trash)
-                .danger()
-                .on_click(move |_, window, cx| {
-                    let id = id.clone();
-                    let nm = nm.clone();
-                    v.update(cx, |this, cx| {
-                        this.enqueue_uninstall(&nm, &id, src, window, cx);
-                    });
-                }),
-        );
+        let v_deep = view.clone();
+        let v_force = view.clone();
+        menu = menu.separator();
+        if src != PackageSourceKind::Unknown
+            || app.uninstall_command.is_some()
+            || app.quiet_uninstall_command.is_some()
+        {
+            menu = menu.item(
+                PopupMenuItem::new("Uninstall…")
+                    .icon(IconName::Trash)
+                    .danger()
+                    .on_click(move |_, window, cx| {
+                        let id = id.clone();
+                        let nm = nm.clone();
+                        v.update(cx, |this, cx| {
+                            this.enqueue_uninstall(&nm, &id, src, window, cx);
+                        });
+                    }),
+            );
+        }
+        menu = menu
+            .item(
+                PopupMenuItem::new("Deep Uninstall / Options…")
+                    .icon(IconName::TriangleAlert)
+                    .danger()
+                    .on_click(move |_, _, cx| {
+                        let target = inst_deep.clone();
+                        v_deep.update(cx, |this, cx| {
+                            this.open_uninstall_confirm_modal(vec![target], false, cx);
+                        });
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("Force Uninstall (Scan Only)…")
+                    .icon(IconName::ScanSearch)
+                    .on_click(move |_, _, cx| {
+                        let target = inst_force.clone();
+                        v_force.update(cx, |this, cx| {
+                            this.open_uninstall_confirm_modal(vec![target], true, cx);
+                        });
+                    }),
+            );
     }
 
     menu
@@ -366,13 +403,48 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                         cx.theme().warning.opacity(0.16),
                                     ))
                                 })
+                                .when(app.no_remove, |this| {
+                                    this.child(badge_pill(
+                                        "NoRemove",
+                                        cx.theme().warning,
+                                        cx.theme().warning.opacity(0.14),
+                                    ))
+                                })
                                 .when(app.is_self_updating, |this| {
                                     this.child(badge_pill(
                                         "Self-Updating",
                                         cx.theme().muted_foreground,
                                         cx.theme().secondary,
                                     ))
-                                }),
+                                })
+                                .when(
+                                    matches!(
+                                        app.installer_tech(),
+                                        altair_core::InstallerTech::Msi
+                                            | altair_core::InstallerTech::InnoSetup
+                                            | altair_core::InstallerTech::Nsis
+                                            | altair_core::InstallerTech::Msix
+                                            | altair_core::InstallerTech::Portable
+                                    ),
+                                    |this| {
+                                        this.child(badge_pill(
+                                            app.installer_tech().display_label(),
+                                            cx.theme().muted_foreground,
+                                            cx.theme().secondary.opacity(0.7),
+                                        ))
+                                    },
+                                )
+                                .when_some(
+                                    app.estimated_size_kb.filter(|&kb| kb >= 1024),
+                                    |this, kb| {
+                                        let mb = kb as f64 / 1024.0;
+                                        this.child(badge_pill(
+                                            &format!("{mb:.0} MB"),
+                                            cx.theme().muted_foreground,
+                                            cx.theme().secondary.opacity(0.55),
+                                        ))
+                                    },
+                                ),
                         )
                         .child(
                             div()

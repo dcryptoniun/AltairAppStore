@@ -4,6 +4,7 @@ mod audit_extras;
 mod favorites_hooks;
 mod navigation_settings;
 mod packs_bundles;
+mod uninstaller;
 
 impl AltairApp {
     pub fn refresh_startup_apps(&mut self, cx: &mut Context<Self>) {
