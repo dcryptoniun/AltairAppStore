@@ -137,7 +137,6 @@ impl AltairApp {
             .map(|i| i.publisher.clone())
             .or_else(|| catalog_app.as_ref().map(|c| c.publisher.clone()))
             .unwrap_or_default();
-        let inst_uninstall_cmd = inst_rec.as_ref().and_then(|i| i.uninstall_command.clone());
         let inst_install_loc = inst_rec.as_ref().and_then(|i| i.install_location.clone());
         let inst_winget_id = inst_rec
             .as_ref()
@@ -210,6 +209,17 @@ impl AltairApp {
         let skip_hash_check = effective_opts.skip_hash_check;
         let prefer_portable = effective_opts.prefer_portable;
         let effective_interactive = interactive || effective_opts.interactive;
+        let inst_uninstall_cmd = inst_rec.as_ref().and_then(|i| {
+            if effective_interactive {
+                i.uninstall_command
+                    .clone()
+                    .or_else(|| i.quiet_uninstall_command.clone())
+            } else {
+                i.quiet_uninstall_command
+                    .clone()
+                    .or_else(|| i.uninstall_command.clone())
+            }
+        });
         let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
         let custom_location = override_location.or(effective_opts.custom_location);

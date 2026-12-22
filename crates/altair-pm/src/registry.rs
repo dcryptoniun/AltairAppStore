@@ -3,18 +3,30 @@ use std::collections::HashMap;
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 
-const UNINSTALL_SUBKEYS: &[(&str, winreg::HKEY)] = &[
+const UNINSTALL_SUBKEYS: &[(&str, &str, winreg::HKEY, bool)] = &[
     (
+        "HKEY_LOCAL_MACHINE",
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
         HKEY_LOCAL_MACHINE,
+        true,
     ),
     (
+        "HKEY_LOCAL_MACHINE",
         r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
         HKEY_LOCAL_MACHINE,
+        false,
     ),
     (
+        "HKEY_CURRENT_USER",
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
         HKEY_CURRENT_USER,
+        true,
+    ),
+    (
+        "HKEY_CURRENT_USER",
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        HKEY_CURRENT_USER,
+        false,
     ),
 ];
 
@@ -71,6 +83,21 @@ pub fn dedup_registry_entries(raw: Vec<InstalledApp>) -> Vec<InstalledApp> {
                 if merged.uninstall_command.is_none() {
                     merged.uninstall_command = existing.uninstall_command.clone();
                 }
+                if merged.quiet_uninstall_command.is_none() {
+                    merged.quiet_uninstall_command = existing.quiet_uninstall_command.clone();
+                }
+                if merged.registry_key_path.is_none() {
+                    merged.registry_key_path = existing.registry_key_path.clone();
+                }
+                if merged.bundle_provider_key.is_none() {
+                    merged.bundle_provider_key = existing.bundle_provider_key.clone();
+                }
+                merged.windows_installer |= existing.windows_installer;
+                merged.no_remove |= existing.no_remove;
+                merged.is_update |= existing.is_update;
+                if merged.is_64bit.is_none() {
+                    merged.is_64bit = existing.is_64bit;
+                }
                 if merged.publisher.trim().is_empty() {
                     merged.publisher = existing.publisher.clone();
                 }
@@ -87,6 +114,21 @@ pub fn dedup_registry_entries(raw: Vec<InstalledApp>) -> Vec<InstalledApp> {
                 }
                 if existing.uninstall_command.is_none() {
                     existing.uninstall_command = candidate.uninstall_command;
+                }
+                if existing.quiet_uninstall_command.is_none() {
+                    existing.quiet_uninstall_command = candidate.quiet_uninstall_command;
+                }
+                if existing.registry_key_path.is_none() {
+                    existing.registry_key_path = candidate.registry_key_path;
+                }
+                if existing.bundle_provider_key.is_none() {
+                    existing.bundle_provider_key = candidate.bundle_provider_key;
+                }
+                existing.windows_installer |= candidate.windows_installer;
+                existing.no_remove |= candidate.no_remove;
+                existing.is_update |= candidate.is_update;
+                if existing.is_64bit.is_none() {
+                    existing.is_64bit = candidate.is_64bit;
                 }
                 if existing.publisher.trim().is_empty() {
                     existing.publisher = candidate.publisher;
@@ -112,7 +154,7 @@ pub fn dedup_registry_entries(raw: Vec<InstalledApp>) -> Vec<InstalledApp> {
 pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
     let mut apps = Vec::new();
 
-    for &(subkey_path, hive) in UNINSTALL_SUBKEYS {
+    for &(hive_name, subkey_path, hive, is_64bit) in UNINSTALL_SUBKEYS {
         let root = RegKey::predef(hive);
         let Ok(uninstall_key) = root.open_subkey_with_flags(subkey_path, KEY_READ) else {
             continue;
@@ -127,9 +169,19 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
             if system_component == 1 {
                 continue;
             }
-            if entry.get_value::<String, _>("ParentKeyName").is_ok() {
+            let parent_key_name = entry
+                .get_value::<String, _>("ParentKeyName")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if parent_key_name.is_some() {
                 continue;
             }
+            let release_type = entry
+                .get_value::<String, _>("ReleaseType")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let is_update = release_type.contains("update") || release_type.contains("hotfix");
 
             let Ok(name) = entry.get_value::<String, _>("DisplayName") else {
                 continue;
@@ -160,18 +212,30 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
-            let quiet_uninstall: Option<String> = entry
+            let quiet_uninstall_command: Option<String> = entry
                 .get_value::<String, _>("QuietUninstallString")
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
-            let uninstall_command: Option<String> = quiet_uninstall.or_else(|| {
-                entry
-                    .get_value::<String, _>("UninstallString")
-                    .ok()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-            });
+            // Keep raw `UninstallString` distinct so Silent -> Interactive fallback never loses it.
+            let uninstall_command: Option<String> = entry
+                .get_value::<String, _>("UninstallString")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let windows_installer = entry.get_value::<u32, _>("WindowsInstaller").unwrap_or(0) != 0;
+            let no_remove = entry.get_value::<u32, _>("NoRemove").unwrap_or(0) != 0;
+            let bundle_provider_key: Option<String> = entry
+                .get_value::<String, _>("BundleProviderKey")
+                .ok()
+                .and_then(|s| crate::uninstaller::fingerprint::extract_guid(&s))
+                .or_else(|| crate::uninstaller::fingerprint::extract_guid(&key_name))
+                .or_else(|| {
+                    uninstall_command
+                        .as_deref()
+                        .and_then(crate::uninstaller::fingerprint::extract_guid)
+                });
+            let registry_key_path = Some(format!(r"{hive_name}\{subkey_path}\{key_name}"));
             let estimated_size_kb: Option<u64> = entry
                 .get_value::<u32, _>("EstimatedSize")
                 .ok()
@@ -203,6 +267,13 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
                 catalog_slug: None,
                 install_location,
                 uninstall_command,
+                quiet_uninstall_command,
+                registry_key_path,
+                bundle_provider_key,
+                windows_installer,
+                no_remove,
+                is_update,
+                is_64bit: Some(is_64bit),
                 install_scope,
                 is_pinned: false,
                 is_ignored: false,
@@ -220,7 +291,7 @@ pub fn scan_registry_installed_apps() -> Vec<InstalledApp> {
 /// (`https://github.com/owner/repo`), keyed by lowercase ARP key and normalized app name.
 pub fn scan_registry_github_hints() -> std::collections::HashMap<String, String> {
     let mut hints = std::collections::HashMap::new();
-    for &(subkey_path, hive) in UNINSTALL_SUBKEYS {
+    for &(_hive_name, subkey_path, hive, _is_64bit) in UNINSTALL_SUBKEYS {
         let root = RegKey::predef(hive);
         let Ok(uninstall_key) = root.open_subkey_with_flags(subkey_path, KEY_READ) else {
             continue;
@@ -510,6 +581,13 @@ mod tests {
             catalog_slug: None,
             install_location: loc.map(str::to_string),
             uninstall_command: None,
+            quiet_uninstall_command: None,
+            registry_key_path: None,
+            bundle_provider_key: None,
+            windows_installer: false,
+            no_remove: false,
+            is_update: false,
+            is_64bit: None,
             install_scope: Some(InstallScope::User),
             is_pinned: false,
             is_ignored: false,

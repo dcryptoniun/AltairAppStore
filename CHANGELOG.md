@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **BCUninstaller-Grade Deep Uninstaller Engine Foundation (`crates/altair-core/src/models.rs`, `crates/altair-pm/src/{registry,elevated,uninstaller/*}.rs`):**
+  - Preserved raw `UninstallString` separately from `QuietUninstallString` on `InstalledApp` alongside `registry_key_path`, `bundle_provider_key`, `windows_installer`, `no_remove`, `is_update`, and `is_64bit`, and added `HKCU\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall` to ARP registry scanning so Silent → Interactive Fallback always retains the original wizard command.
+  - Added `crates/altair-pm/src/uninstaller/` covering framework fingerprinting (MSI, Inno Setup, NSIS with synchronous `_?=` temp-copy builder, WiX Burn, InstallShield, Squirrel/Velopack, Advanced Installer, SdbInst, PowerShell, Steam, Store), Authenticode lookup ordering, context-aware exit code classification (MSI `1602`/`1603`/`1605`/`1618`, NSIS `1`/`2`/`1627`, `3010`/`1641`, `5`/`740`, `1223`, `0xC000013A`), BCU-grade batch collision scheduling (shared system/MSI mutex, `OneLoudLimit`, same-publisher & path-overlap guards, sleep/shutdown inhibition), Job Object process-tree runner with hang/stall watchdog, Windows Restart Manager lock detection, native `srclient.dll` System Restore Point support, UTF-16LE `.reg` backup & Quarantine/Recycle Bin rollback with delayed reboot delete, 5-tier weighted confidence scoring (`Sift4` fuzzy match + `size_incomplete` safeguards + immutable denylist + Cross-App Ownership Graph), and deep leftover scanners (FS, empty vendor parents, VirtualStore, Prefetch, WER, uninstaller stubs/caches, Registry incl. Firewall rules, packed MSI GUID metadata, `Installer\Folders`, AppCompat, MuiCache, ROT13 UserAssist, App Paths, RADAR, EventLog, RegisteredApplications, Shortcuts/Startup, Services with kernel-driver protection, and standalone orphaned Program Files).
+  - Extended `ElevatedJobManifest` (`altair-elevator.exe`) with typed `restore_point` and `cleanup_ops` (zero shell strings, denylist/reparse re-validation inside the elevator) for single-UAC elevated cleanup.
+
 ## [0.6.3] - 2026-12-20
 
 ### Added

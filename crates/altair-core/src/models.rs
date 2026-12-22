@@ -527,6 +527,28 @@ pub struct InstalledApp {
     pub catalog_slug: Option<String>,
     pub install_location: Option<String>,
     pub uninstall_command: Option<String>,
+    /// Explicit `QuietUninstallString` stored separately from raw `uninstall_command`
+    /// so Silent -> Interactive fallback can always invoke the original wizard command.
+    #[serde(default)]
+    pub quiet_uninstall_command: Option<String>,
+    /// Full ARP Registry key path (`HKEY_LOCAL_MACHINE\...` / `HKEY_CURRENT_USER\...`).
+    #[serde(default)]
+    pub registry_key_path: Option<String>,
+    /// Normalized MSI ProductCode / `BundleProviderKey` GUID (when known).
+    #[serde(default)]
+    pub bundle_provider_key: Option<String>,
+    /// `true` when ARP Registry marks `WindowsInstaller = 1`.
+    #[serde(default)]
+    pub windows_installer: bool,
+    /// `true` when ARP Registry marks `NoRemove = 1` (protected from accidental deletion).
+    #[serde(default)]
+    pub no_remove: bool,
+    /// `true` when ARP Registry marks an update/hotfix (`ParentKeyName` or `ReleaseType`).
+    #[serde(default)]
+    pub is_update: bool,
+    /// Registry view bitness (`Some(true)` = 64-bit, `Some(false)` = WOW6432Node 32-bit).
+    #[serde(default)]
+    pub is_64bit: Option<bool>,
     #[serde(default)]
     pub install_scope: Option<crate::settings::InstallScope>,
     pub is_pinned: bool,

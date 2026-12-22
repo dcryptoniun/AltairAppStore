@@ -199,7 +199,11 @@ fn build_library_row_menu(
     }
 
     // Uninstall
-    if !task_active && (src != PackageSourceKind::Unknown || app.uninstall_command.is_some()) {
+    if !task_active
+        && (src != PackageSourceKind::Unknown
+            || app.uninstall_command.is_some()
+            || app.quiet_uninstall_command.is_some())
+    {
         let id = key;
         let nm = app.name.clone();
         let v = view.clone();

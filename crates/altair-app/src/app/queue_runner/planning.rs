@@ -286,7 +286,9 @@ impl AltairApp {
                     app.effective_package_id()
                 };
                 self.state.selected_library_ids.contains(key)
-                    && (app.source != PackageSourceKind::Unknown || app.uninstall_command.is_some())
+                    && (app.source != PackageSourceKind::Unknown
+                        || app.uninstall_command.is_some()
+                        || app.quiet_uninstall_command.is_some())
             })
             .map(|a| {
                 let pkg = if a.source == PackageSourceKind::Unknown {
