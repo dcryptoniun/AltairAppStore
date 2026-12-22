@@ -86,6 +86,7 @@ pub struct AltairApp {
     pub backup_gist_pat_input: Entity<InputState>,
     pub dev_tool_exact_input: Entity<InputState>,
     pub backup_prefix_input: Entity<InputState>,
+    pub restore_point_desc_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
@@ -287,6 +288,10 @@ impl AltairApp {
                 st.set_value(init_backup_prefix, window, cx);
             }
             st
+        });
+        let restore_point_desc_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Description (e.g., Altair — Before driver or app changes)")
         });
 
         let mut subscriptions = Vec::new();
@@ -562,6 +567,7 @@ impl AltairApp {
             backup_gist_pat_input,
             dev_tool_exact_input,
             backup_prefix_input,
+            restore_point_desc_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
@@ -1146,6 +1152,15 @@ impl Render for AltairApp {
                                                 format!("scr-startup-{anim_gen}"),
                                                 views::startup::render_startup_section(
                                                     &self.state,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
+                                            Screen::Recovery => (
+                                                format!("scr-recovery-{anim_gen}"),
+                                                views::recovery::render_recovery(
+                                                    self,
                                                     view.clone(),
                                                     cx,
                                                 )

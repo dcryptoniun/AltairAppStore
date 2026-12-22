@@ -76,6 +76,8 @@ pub struct ElevatedJobManifest {
     #[serde(default)]
     pub restore_point: Option<crate::uninstaller::RestorePointRequest>,
     #[serde(default)]
+    pub restore_point_ops: Vec<crate::uninstaller::RestorePointBatchOp>,
+    #[serde(default)]
     pub cleanup_ops: Vec<ElevatedCleanupOp>,
 }
 
@@ -355,7 +357,82 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             }
         }
     }
+
+    for (idx, rp_op) in manifest.restore_point_ops.iter().enumerate() {
+        match rp_op {
+            crate::uninstaller::RestorePointBatchOp::List => {
+                let status = crate::uninstaller::list_restore_points();
+                let json = serde_json::to_string(&status).unwrap_or_else(|_| "{}".to_string());
+                write_log(&log_file, &format!("@@ALTAIR_RP_LIST:{idx}:{json}"));
+            }
+            crate::uninstaller::RestorePointBatchOp::Create { description } => {
+                let outcome = crate::uninstaller::create_restore_point(
+                    &crate::uninstaller::RestorePointRequest {
+                        description: description.clone(),
+                    },
+                );
+                let json = serde_json::to_string(&outcome).unwrap_or_else(|_| "{}".to_string());
+                write_log(&log_file, &format!("@@ALTAIR_RP_CREATE:{idx}:{json}"));
+            }
+            crate::uninstaller::RestorePointBatchOp::Delete { sequence_number } => {
+                match crate::uninstaller::delete_restore_point(*sequence_number) {
+                    Ok(()) => write_log(&log_file, &format!("@@ALTAIR_RP_DELETE:{idx}:0:")),
+                    Err(err) => {
+                        let single_line = err.to_string().replace(['\r', '\n'], " ");
+                        write_log(
+                            &log_file,
+                            &format!("@@ALTAIR_RP_DELETE:{idx}:1:{single_line}"),
+                        );
+                    }
+                }
+            }
+        }
+    }
     0
+}
+
+/// Runs a single typed [`crate::uninstaller::RestorePointBatchOp`] under UAC via `altair-elevator.exe`,
+/// returning the raw result marker payload string emitted by the elevator.
+pub async fn run_elevated_restore_point_op(
+    op: crate::uninstaller::RestorePointBatchOp,
+) -> Result<String> {
+    let Some(elevator) = find_elevator_executable() else {
+        anyhow::bail!("altair-elevator.exe helper binary was not found alongside Altair.");
+    };
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!("altair_rp_{nonce}"));
+    std::fs::create_dir_all(&temp_dir)?;
+    let log_path = temp_dir.join("rp.log");
+    let manifest_path = temp_dir.join("rp_manifest.json");
+    let manifest = ElevatedJobManifest {
+        version: 1,
+        log_path: log_path.clone(),
+        specs: Vec::new(),
+        startup_ops: Vec::new(),
+        restore_point: None,
+        restore_point_ops: vec![op],
+        cleanup_ops: Vec::new(),
+    };
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+
+    let args = vec![
+        "--job".to_string(),
+        manifest_path.to_string_lossy().into_owned(),
+    ];
+    let _code = run_elevated_executable(&elevator, &args, false).await?;
+    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    for line in log_text.lines() {
+        if let Some(rest) = line
+            .strip_prefix("@@ALTAIR_RP_LIST:0:")
+            .or_else(|| line.strip_prefix("@@ALTAIR_RP_CREATE:0:"))
+            .or_else(|| line.strip_prefix("@@ALTAIR_RP_DELETE:0:"))
+        {
+            return Ok(rest.to_string());
+        }
+    }
+    anyhow::bail!("Elevated restore-point operation did not return a result marker.")
 }
 
 fn execute_elevated_cleanup_op(op: &ElevatedCleanupOp) -> Result<()> {
@@ -714,6 +791,7 @@ pub async fn run_elevated_batch(
             specs: specs.clone(),
             startup_ops: Vec::new(),
             restore_point: None,
+            restore_point_ops: Vec::new(),
             cleanup_ops: Vec::new(),
         };
         let body = match serde_json::to_string_pretty(&manifest) {
@@ -994,6 +1072,7 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
         specs: Vec::new(),
         startup_ops: ops.clone(),
         restore_point: None,
+        restore_point_ops: Vec::new(),
         cleanup_ops: Vec::new(),
     };
     let Ok(body) = serde_json::to_string_pretty(&manifest) else {
@@ -1279,6 +1358,7 @@ mod tests {
             }],
             startup_ops: Vec::new(),
             restore_point: None,
+            restore_point_ops: Vec::new(),
             cleanup_ops: Vec::new(),
         };
         let json = serde_json::to_string(&manifest).unwrap();

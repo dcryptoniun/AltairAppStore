@@ -436,6 +436,7 @@ impl AltairApp {
                         restore_point: create_rp.then(|| RestorePointRequest {
                             description: format!("Altair App Store — Deep Cleanup ({app_name})"),
                         }),
+                        restore_point_ops: Vec::new(),
                         cleanup_ops: elevated_ops,
                     };
                     let _ = std::fs::create_dir_all(&q_session_dir);
@@ -693,5 +694,280 @@ impl AltairApp {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Queries Windows System Restore Points directly when elevated or via a single UAC
+    /// `altair-elevator.exe` call when unelevated.
+    pub fn refresh_restore_points(&mut self, cx: &mut Context<Self>) {
+        if self.state.loading_restore_points {
+            return;
+        }
+        self.state.loading_restore_points = true;
+        let is_elevated = altair_pm::is_running_elevated();
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            let status = if is_elevated {
+                tokio::task::spawn_blocking(altair_pm::uninstaller::list_restore_points)
+                    .await
+                    .unwrap_or_else(|e| altair_pm::uninstaller::SystemRestoreStatus {
+                        error: Some(e.to_string()),
+                        ..Default::default()
+                    })
+            } else {
+                match altair_pm::elevated::run_elevated_restore_point_op(
+                    altair_pm::uninstaller::RestorePointBatchOp::List,
+                )
+                .await
+                {
+                    Ok(json) => {
+                        serde_json::from_str::<altair_pm::uninstaller::SystemRestoreStatus>(&json)
+                            .unwrap_or_else(|e| altair_pm::uninstaller::SystemRestoreStatus {
+                                error: Some(format!("Failed to parse restore point output: {e}")),
+                                ..Default::default()
+                            })
+                    }
+                    Err(err) => altair_pm::uninstaller::SystemRestoreStatus {
+                        requires_admin: true,
+                        error: Some(concise_error(&err)),
+                        ..Default::default()
+                    },
+                }
+            };
+            let _ = tx.send(status);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(status) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.loading_restore_points = false;
+                    let count = status.points.len();
+                    let err_msg = status.error.clone();
+                    app.state.restore_points_status = Some(status);
+                    if let Some(err) = err_msg {
+                        app.push_toast(Some("Restore Points"), err, Some(ToastLevel::Warning), cx);
+                    } else {
+                        app.push_toast(
+                            Some("Restore Points"),
+                            format!("Loaded {count} Windows System Restore Point(s)."),
+                            Some(ToastLevel::Success),
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Creates a manual Windows System Restore Point using the description from `restore_point_desc_input`
+    /// (prefixing `"Altair — "` if omitted so Altair-created points are cleanly badged).
+    pub fn create_named_restore_point(&mut self, cx: &mut Context<Self>) {
+        if self.state.creating_restore_point {
+            return;
+        }
+        let raw_desc = self
+            .restore_point_desc_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let description = if raw_desc.is_empty() {
+            format!(
+                "Altair App Store — Manual ({})",
+                Utc::now().format("%Y-%m-%d %H:%M")
+            )
+        } else if raw_desc.to_ascii_lowercase().starts_with("altair") {
+            raw_desc
+        } else {
+            format!("Altair — {raw_desc}")
+        };
+        let description = altair_pm::uninstaller::sanitize_restore_point_description(&description);
+        self.state.creating_restore_point = true;
+        let is_elevated = altair_pm::is_running_elevated();
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let desc_bg = description.clone();
+
+        rt.spawn(async move {
+            let outcome = if is_elevated {
+                tokio::task::spawn_blocking(move || {
+                    altair_pm::uninstaller::create_restore_point(
+                        &altair_pm::uninstaller::RestorePointRequest {
+                            description: desc_bg,
+                        },
+                    )
+                })
+                .await
+                .unwrap_or_else(|e| altair_pm::uninstaller::RestorePointOutcome {
+                    created: false,
+                    skipped_throttled: false,
+                    disabled_by_os: false,
+                    sequence_number: None,
+                    message: e.to_string(),
+                })
+            } else {
+                match altair_pm::elevated::run_elevated_restore_point_op(
+                    altair_pm::uninstaller::RestorePointBatchOp::Create {
+                        description: desc_bg,
+                    },
+                )
+                .await
+                {
+                    Ok(json) => {
+                        serde_json::from_str::<altair_pm::uninstaller::RestorePointOutcome>(&json)
+                            .unwrap_or_else(|e| altair_pm::uninstaller::RestorePointOutcome {
+                                created: false,
+                                skipped_throttled: false,
+                                disabled_by_os: false,
+                                sequence_number: None,
+                                message: format!("Failed to parse restore point result: {e}"),
+                            })
+                    }
+                    Err(err) => altair_pm::uninstaller::RestorePointOutcome {
+                        created: false,
+                        skipped_throttled: false,
+                        disabled_by_os: false,
+                        sequence_number: None,
+                        message: concise_error(&err),
+                    },
+                }
+            };
+            let _ = tx.send(outcome);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(outcome) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.creating_restore_point = false;
+                    app.log_audit(
+                        AuditCategory::System,
+                        if outcome.created {
+                            AuditLevel::Success
+                        } else {
+                            AuditLevel::Warning
+                        },
+                        "Create Restore Point",
+                        Some(&description),
+                        &outcome.message,
+                    );
+                    app.push_toast(
+                        Some("System Restore Point"),
+                        outcome.message.clone(),
+                        Some(if outcome.created {
+                            ToastLevel::Success
+                        } else {
+                            ToastLevel::Warning
+                        }),
+                        cx,
+                    );
+                    if outcome.created && altair_pm::is_running_elevated() {
+                        app.refresh_restore_points(cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Deletes a specific Windows System Restore Point by sequence number via `SRRemoveRestorePoint`.
+    pub fn delete_restore_point_seq(&mut self, sequence_number: u32, cx: &mut Context<Self>) {
+        if self.state.deleting_restore_point.is_some() {
+            return;
+        }
+        self.state.deleting_restore_point = Some(sequence_number);
+        self.state.confirm_delete_rp = None;
+        let is_elevated = altair_pm::is_running_elevated();
+        let rt = self.state.runtime.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+
+        rt.spawn(async move {
+            let res: anyhow::Result<()> = if is_elevated {
+                tokio::task::spawn_blocking(move || {
+                    altair_pm::uninstaller::delete_restore_point(sequence_number)
+                })
+                .await
+                .unwrap_or_else(|e| Err(anyhow::anyhow!(e.to_string())))
+            } else {
+                match altair_pm::elevated::run_elevated_restore_point_op(
+                    altair_pm::uninstaller::RestorePointBatchOp::Delete { sequence_number },
+                )
+                .await
+                {
+                    Ok(marker) if marker.starts_with("0:") => Ok(()),
+                    Ok(marker) => {
+                        let msg = marker.strip_prefix("1:").unwrap_or(&marker);
+                        Err(anyhow::anyhow!("{msg}"))
+                    }
+                    Err(err) => Err(err),
+                }
+            };
+            let _ = tx.send(res);
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.deleting_restore_point = None;
+                    match res {
+                        Ok(()) => {
+                            if let Some(st) = app.state.restore_points_status.as_mut() {
+                                st.points.retain(|p| p.sequence_number != sequence_number);
+                            }
+                            let msg = format!("Deleted restore point #{sequence_number}.");
+                            app.log_audit(
+                                AuditCategory::System,
+                                AuditLevel::Success,
+                                "Delete Restore Point",
+                                Some(&format!("#{sequence_number}")),
+                                &msg,
+                            );
+                            app.push_toast(
+                                Some("Restore Point Deleted"),
+                                msg,
+                                Some(ToastLevel::Success),
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            let msg = concise_error(&err);
+                            app.push_toast(Some("Delete Failed"), msg, Some(ToastLevel::Error), cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Launches Microsoft's official System Restore wizard (`rstrui.exe`).
+    pub fn open_rstrui_wizard(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = altair_pm::uninstaller::launch_system_restore_wizard() {
+            self.push_toast(
+                Some("System Restore Wizard"),
+                concise_error(&err),
+                Some(ToastLevel::Warning),
+                cx,
+            );
+        }
+    }
+
+    /// Opens Windows System Protection settings (`SystemPropertiesProtection.exe`).
+    pub fn open_system_protection(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = altair_pm::uninstaller::open_system_protection_settings() {
+            self.push_toast(
+                Some("System Protection"),
+                concise_error(&err),
+                Some(ToastLevel::Warning),
+                cx,
+            );
+        }
     }
 }

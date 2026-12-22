@@ -173,6 +173,16 @@ impl AltairApp {
                             None,
                         ))
                         .child(nav_item(
+                            self.state.t("nav-recovery"),
+                            IconName::ShieldCheck,
+                            Screen::Recovery,
+                            self.state
+                                .restore_points_status
+                                .as_ref()
+                                .map(|s| s.points.len())
+                                .filter(|&n| n > 0),
+                        ))
+                        .child(nav_item(
                             self.state.t("nav-updates"),
                             IconName::ArrowDown,
                             Screen::Updates,

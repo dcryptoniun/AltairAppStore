@@ -31,8 +31,10 @@ pub use process_closer::{
     close_processes_gracefully_then_force, find_locking_processes, inspect_app_running_and_locks,
 };
 pub use restore_point::{
-    RestorePointOutcome, RestorePointRequest, create_restore_point,
-    sanitize_restore_point_description,
+    RestorePointBatchOp, RestorePointEntry, RestorePointOutcome, RestorePointRequest,
+    SystemRestoreStatus, create_restore_point, delete_restore_point, format_wmi_datetime,
+    launch_system_restore_wizard, list_restore_points, open_system_protection_settings,
+    parse_restore_points_json, sanitize_restore_point_description,
 };
 pub use rollback::{
     QuarantineItem, QuarantineManifest, RegistryBackupEntry, RegistryBackupValue,

@@ -31,6 +31,7 @@ pub enum Screen {
     AppDetail(String),
     Library,
     Startup,
+    Recovery,
     Updates,
     Queue,
     Logs,
@@ -548,6 +549,11 @@ pub struct AltairState {
     pub scanning_program_orphans: bool,
     pub program_files_orphans: Vec<altair_pm::uninstaller::OrphanProgramDir>,
     pub program_files_orphans_open: bool,
+    pub restore_points_status: Option<altair_pm::uninstaller::SystemRestoreStatus>,
+    pub loading_restore_points: bool,
+    pub creating_restore_point: bool,
+    pub deleting_restore_point: Option<u32>,
+    pub confirm_delete_rp: Option<u32>,
 
     // Audit Logs & System Dependencies
     pub audit_logs: Vec<AuditLogEntry>,

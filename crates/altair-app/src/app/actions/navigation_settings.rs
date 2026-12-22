@@ -18,6 +18,12 @@ impl AltairApp {
         if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
             self.state.terminal_drawer_open = true;
         }
+        if matches!(next, Screen::Recovery) {
+            self.refresh_uninstall_backup_sessions(cx);
+            if altair_pm::is_running_elevated() && self.state.restore_points_status.is_none() {
+                self.refresh_restore_points(cx);
+            }
+        }
         if self.state.screen != next {
             self.state.previous_screen = self.state.screen.clone();
             self.state.screen = next;
