@@ -689,11 +689,13 @@ impl DebloatBackend for MockDebloatBackend {
         name: &str,
         value: &RegValue,
     ) -> Result<()> {
-        if let Some(fail_needle) = self.fail_writes_on.lock().unwrap().as_deref()
-            && (path.to_ascii_lowercase().contains(fail_needle)
-                || name.to_ascii_lowercase().contains(fail_needle))
-        {
-            return Err(anyhow!("Injected failure on {name}"));
+        if let Some(fail_needle) = self.fail_writes_on.lock().unwrap().as_deref() {
+            let needle = fail_needle.to_ascii_lowercase();
+            if path.to_ascii_lowercase().contains(&needle)
+                || name.to_ascii_lowercase().contains(&needle)
+            {
+                return Err(anyhow!("Injected failure on {name}"));
+            }
         }
         if matches!(value, RegValue::DeleteValue) {
             return self.delete_registry_value(hive, path, name);
