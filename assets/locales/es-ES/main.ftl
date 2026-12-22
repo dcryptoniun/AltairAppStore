@@ -381,3 +381,17 @@ empty-logs-filtered-desc = Ningún evento de registro coincide con la categoría
 empty-backup-title = Tu primera copia espera ser creada.
 empty-backup-desc = Guarda en cualquier momento una instantánea local .toml o .ubundle de tus apps y preferencias.
 empty-backup-cta = Hacer copia ahora
+# Deep Uninstaller & Quarantine
+uninst-confirm-cancel = Cancelar
+uninst-confirm-start = Iniciar desinstalación
+uninst-confirm-dry-run = Ejecutar simulación
+uninst-confirm-force = Escanear y forzar eliminación
+uninst-opt-restore-point = Crear punto de restauración de Windows
+uninst-opt-silent-fallback = Desinstalar en silencio (modo interactivo si falla)
+uninst-opt-close-running = Cerrar procesos en ejecución automáticamente
+uninst-opt-scan-leftovers = Buscar archivos residuales tras desinstalar
+uninst-opt-dry-run = Solo simular (sin eliminar archivos)
+uninst-quarantine-title = Copias de seguridad y cuarentena de desinstalación
+uninst-quarantine-restore = Restaurar
+uninst-quarantine-purge = Limpiar vencidas
+uninst-audit-program-files = Auditar Archivos de programa

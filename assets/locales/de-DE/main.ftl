@@ -381,3 +381,17 @@ empty-logs-filtered-desc = Keine protokollierten Ereignisse entsprechen dem akti
 empty-backup-title = Ihr erstes Backup wartet darauf, erstellt zu werden.
 empty-backup-desc = Speichern Sie jederzeit eine lokale .toml- oder .ubundle-Sicherung Ihrer installierten Apps und Einstellungen.
 empty-backup-cta = Jetzt sichern
+# Deep Uninstaller & Quarantine
+uninst-confirm-cancel = Abbrechen
+uninst-confirm-start = Deinstallation starten
+uninst-confirm-dry-run = Testlauf starten
+uninst-confirm-force = Scannen & erzwingen
+uninst-opt-restore-point = Windows-Wiederherstellungspunkt erstellen
+uninst-opt-silent-fallback = Still deinstallieren (bei Bedarf interaktiv fortfahren)
+uninst-opt-close-running = Laufende App-Prozesse automatisch schließen
+uninst-opt-scan-leftovers = Nach der Deinstallation nach Resten suchen
+uninst-opt-dry-run = Nur simulieren / Testlauf (keine Dateien löschen)
+uninst-quarantine-title = Deinstallations-Sicherungen & Quarantäne
+uninst-quarantine-restore = Wiederherstellen
+uninst-quarantine-purge = Abgelaufene löschen
+uninst-audit-program-files = Programme-Ordner prüfen

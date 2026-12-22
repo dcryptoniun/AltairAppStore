@@ -252,6 +252,7 @@ impl AltairApp {
         let github_stage_dir = self.state.paths.cache_dir.join("github-releases");
         let app_name_bg = app_name.clone();
         let pkg_id_ui = package_id.clone();
+        let app_slug_ui = resolved_slug.clone();
         let cancel_bg = cancel_flag.clone();
         let target_install_loc_norm = inst_install_loc.as_deref().map(|s| {
             s.trim()
@@ -656,6 +657,30 @@ impl AltairApp {
                                         }
                                         Err(e) => {
                                             let short = concise_error(e);
+                                            if kind == QueueTaskKind::Uninstall
+                                                && !effective_interactive
+                                                && app
+                                                    .state
+                                                    .settings
+                                                    .uninstall_silent_fallback_interactive
+                                                && !app.state.interactive_fallback_queue.iter().any(
+                                                    |f| {
+                                                        f.package_id
+                                                            .eq_ignore_ascii_case(&pkg_id_ui)
+                                                            && f.source == source
+                                                    },
+                                                )
+                                            {
+                                                app.state.interactive_fallback_queue.push(
+                                                    crate::state::InteractiveFallbackItem {
+                                                        app_slug: app_slug_ui.clone(),
+                                                        app_name: app_name.clone(),
+                                                        package_id: pkg_id_ui.clone(),
+                                                        source,
+                                                        reason: short.clone(),
+                                                    },
+                                                );
+                                            }
                                             let msg = format!(
                                                 "{} failed for {app_name}: {short}",
                                                 kind.label()

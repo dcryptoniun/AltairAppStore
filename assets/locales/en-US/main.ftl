@@ -386,3 +386,17 @@ empty-logs-filtered-desc = No recorded activity log events match the active cate
 empty-backup-title = Your first backup is waiting to be created.
 empty-backup-desc = Save a local .toml or .ubundle snapshot of your installed apps and preferences anytime.
 empty-backup-cta = Back up now
+# Deep Uninstaller & Quarantine
+uninst-confirm-cancel = Cancel
+uninst-confirm-start = Start Uninstall
+uninst-confirm-dry-run = Run Dry-Run Scan
+uninst-confirm-force = Scan & Force Remove
+uninst-opt-restore-point = Create Windows System Restore Point
+uninst-opt-silent-fallback = Uninstall silently (fallback to interactive if needed)
+uninst-opt-close-running = Close running app processes automatically
+uninst-opt-scan-leftovers = Scan for leftovers after uninstall
+uninst-opt-dry-run = Simulate / Dry Run only (no files deleted)
+uninst-quarantine-title = Uninstall Safety Backups & Quarantine
+uninst-quarantine-restore = Restore
+uninst-quarantine-purge = Purge Expired
+uninst-audit-program-files = Audit Program Files

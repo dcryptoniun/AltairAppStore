@@ -1273,6 +1273,211 @@ impl Render for AltairApp {
                 );
                 this.child(animate_fade("cmd-palette-anim", reduced, overlay))
             })
+            // Pre-Uninstall Confirmation Modal (Restore Point, Silent Fallback, Dry Run, Shared Runtime Warnings)
+            .when_some(self.state.uninstall_confirm_prompt.as_ref(), |this, prompt| {
+                let count = prompt.targets.len();
+                let total_mb = prompt.total_size_kb as f64 / 1024.0;
+                let title = if prompt.force_uninstall {
+                    format!("Force Uninstall ({count} app{})", if count == 1 { "" } else { "s" })
+                } else if count == 1 {
+                    format!("Uninstall {}", prompt.targets[0].name)
+                } else {
+                    format!("Deep Uninstall {count} Selected Apps")
+                };
+                let app_names = prompt
+                    .targets
+                    .iter()
+                    .take(6)
+                    .map(|t| t.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let extra_count = prompt.targets.len().saturating_sub(6);
+                let shared_warn = (!prompt.shared_runtime_names.is_empty()).then(|| {
+                    format!(
+                        "Shared system runtime warning: {} — other apps may depend on this package.",
+                        prompt.shared_runtime_names.join(", ")
+                    )
+                });
+                let noremove_warn = (!prompt.no_remove_names.is_empty()).then(|| {
+                    format!(
+                        "Protected (NoRemove=1): {} — registry entry is marked non-removable.",
+                        prompt.no_remove_names.join(", ")
+                    )
+                });
+                let v_cancel = view.clone();
+                let v_cancel_btn = view.clone();
+                let v_confirm = view.clone();
+                let v_t1 = view.clone();
+                let v_t2 = view.clone();
+                let v_t3 = view.clone();
+                let v_t4 = view.clone();
+                let v_t5 = view.clone();
+                let create_rp = prompt.create_restore_point;
+                let silent_fb = prompt.silent_with_interactive_fallback;
+                let close_proc = prompt.close_running_processes;
+                let scan_left = prompt.scan_leftovers;
+                let dry_run = prompt.dry_run;
+                let force_mode = prompt.force_uninstall;
+                let render_opt = |id: &'static str, label: &'static str, checked: bool, v: Entity<AltairApp>, f: fn(&mut crate::state::UninstallConfirmPrompt)| {
+                    h_flex()
+                        .id(id)
+                        .justify_between()
+                        .items_center()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(8.0))
+                        .bg(cx.theme().secondary.opacity(0.6))
+                        .border_1()
+                        .border_color(if checked { cx.theme().accent.opacity(0.45) } else { cx.theme().border })
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            v.update(cx, |app, cx| {
+                                if let Some(p) = app.state.uninstall_confirm_prompt.as_mut() {
+                                    f(p);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .child(div().text_xs().font_medium().text_color(cx.theme().foreground).child(label))
+                        .child(Icon::new(if checked { IconName::Check } else { IconName::Square }).small())
+                };
+
+                this.child(
+                    div()
+                        .id("uninstall-confirm-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x0000_00B8))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_6()
+                        .on_click(move |_, _, cx| {
+                            v_cancel.update(cx, |app, cx| {
+                                app.state.uninstall_confirm_prompt = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(animate_pop_in(
+                            "uninstall-confirm-anim",
+                            self.state.effective_reduced_motion(),
+                            v_flex()
+                                .id("uninstall-confirm-card")
+                                .w(px(520.0))
+                                .max_w_full()
+                                .p_5()
+                                .gap_3()
+                                .rounded(px(14.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().danger.opacity(0.5))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(Icon::new(IconName::Trash).small())
+                                                .child(div().text_base().font_bold().text_color(cx.theme().foreground).child(title)),
+                                        )
+                                        .when(total_mb > 0.1, |h| {
+                                            h.child(crate::components::badge_pill(
+                                                &format!("~{total_mb:.1} MB"),
+                                                cx.theme().muted_foreground,
+                                                cx.theme().secondary,
+                                            ))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(if extra_count > 0 {
+                                            format!("{app_names} (+{extra_count} more)")
+                                        } else {
+                                            app_names
+                                        }),
+                                )
+                                .when_some(shared_warn, |this, msg| {
+                                    this.child(
+                                        div()
+                                            .p_2p5()
+                                            .rounded(px(8.0))
+                                            .bg(cx.theme().warning.opacity(0.14))
+                                            .border_1()
+                                            .border_color(cx.theme().warning.opacity(0.5))
+                                            .text_xs()
+                                            .text_color(cx.theme().warning)
+                                            .child(msg),
+                                    )
+                                })
+                                .when_some(noremove_warn, |this, msg| {
+                                    this.child(
+                                        div()
+                                            .p_2p5()
+                                            .rounded(px(8.0))
+                                            .bg(cx.theme().danger.opacity(0.14))
+                                            .border_1()
+                                            .border_color(cx.theme().danger.opacity(0.5))
+                                            .text_xs()
+                                            .text_color(cx.theme().danger)
+                                            .child(msg),
+                                    )
+                                })
+                                .child(
+                                    v_flex()
+                                        .gap_1p5()
+                                        .child(render_opt("uc-rp", "Create Windows System Restore Point", create_rp, v_t1, |p| p.create_restore_point = !p.create_restore_point))
+                                        .when(!force_mode, |v| {
+                                            v.child(render_opt("uc-silent", "Uninstall silently (fallback to interactive if needed)", silent_fb, v_t2, |p| p.silent_with_interactive_fallback = !p.silent_with_interactive_fallback))
+                                                .child(render_opt("uc-close", "Close running app processes automatically", close_proc, v_t3, |p| p.close_running_processes = !p.close_running_processes))
+                                                .child(render_opt("uc-scan", "Scan for leftovers after uninstall", scan_left, v_t4, |p| p.scan_leftovers = !p.scan_leftovers))
+                                        })
+                                        .child(render_opt("uc-dry", "Simulate / Dry Run only (no files deleted)", dry_run, v_t5, |p| p.dry_run = !p.dry_run)),
+                                )
+                                .child(
+                                    h_flex()
+                                        .justify_end()
+                                        .gap_2()
+                                        .pt_1()
+                                        .child(
+                                            Button::new("uc-cancel")
+                                                .outline()
+                                                .small()
+                                                .label("Cancel")
+                                                .on_click(move |_, _, cx| {
+                                                    v_cancel_btn.update(cx, |app, cx| {
+                                                        app.state.uninstall_confirm_prompt = None;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("uc-confirm")
+                                                .when(!dry_run, |b| b.danger())
+                                                .when(dry_run, |b| b.primary())
+                                                .small()
+                                                .icon(if dry_run { IconName::ScanSearch } else { IconName::Trash })
+                                                .label(if dry_run {
+                                                    "Run Dry-Run Scan"
+                                                } else if force_mode {
+                                                    "Scan & Force Remove"
+                                                } else {
+                                                    "Start Uninstall"
+                                                })
+                                                .on_click(move |_, window, cx| {
+                                                    v_confirm.update(cx, |app, cx| {
+                                                        app.confirm_uninstall_modal(window, cx);
+                                                    });
+                                                }),
+                                        ),
+                                ),
+                        )),
+                )
+            })
             // Running-App Conflict Modal before manual Update/Uninstall
             .when_some(self.state.running_conflict_prompt.as_ref(), |this, prompt| {
                 let proc_list = if prompt.process_names.is_empty() {

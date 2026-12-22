@@ -381,3 +381,17 @@ empty-logs-filtered-desc = アクティブなカテゴリや検索条件に一�
 empty-backup-title = 最初のバックアップを作成できます。
 empty-backup-desc = インストール済みアプリと設定のローカル .toml / .ubundle スナップショットをいつでも保存できます。
 empty-backup-cta = 今すぐバックアップ
+# Deep Uninstaller & Quarantine
+uninst-confirm-cancel = キャンセル
+uninst-confirm-start = アンインストール開始
+uninst-confirm-dry-run = ドライランスキャンを実行
+uninst-confirm-force = スキャンして強制削除
+uninst-opt-restore-point = Windows システムの復元ポイントを作成
+uninst-opt-silent-fallback = サイレントでアンインストール（必要時に対話モードへ）
+uninst-opt-close-running = 実行中のプロセスを自動的に終了
+uninst-opt-scan-leftovers = アンインストール後に残留ファイルをスキャン
+uninst-opt-dry-run = シミュレーションのみ（ファイルは削除しません）
+uninst-quarantine-title = アンインストール安全バックアップと検疫
+uninst-quarantine-restore = 復元
+uninst-quarantine-purge = 期限切れを削除
+uninst-audit-program-files = Program Files を監査
