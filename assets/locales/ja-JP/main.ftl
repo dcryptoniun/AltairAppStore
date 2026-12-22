@@ -401,3 +401,8 @@ recovery-subtitle = Altair のアンインストール検疫バックアップ�
 recovery-open-rstrui = システムの復元を開く
 recovery-create-title = 手動で復元ポイントを作成
 recovery-create-cta = 復元ポイント作成
+
+# Windows Debloater
+nav-debloater = デブローター
+debloat-title = Windows デブローターとプライバシー
+debloat-subtitle = ライブ差分プレビューと即時ロールバックで、テレメトリ・広告・AI・プリインストールアプリを安全に整理します。

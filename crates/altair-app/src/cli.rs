@@ -54,6 +54,18 @@ pub enum CliCommand {
         format: ExportFormat,
         out_path: Option<PathBuf>,
     },
+    Debloat {
+        action: DebloatCliAction,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebloatCliAction {
+    Status { json: bool },
+    Presets,
+    Plan { preset_id: String, json: bool },
+    Undo { snapshot_id: Option<String> },
+    Export { out_path: PathBuf },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +176,73 @@ where
             }
             Ok(Some(CliCommand::Export { format, out_path }))
         }
+        "debloat" => {
+            let Some(sub) = raw.get(1) else {
+                return Err(
+                    "Missing subcommand for `debloat` (expected: status, presets, plan, undo, export)"
+                        .into(),
+                );
+            };
+            match sub.to_ascii_lowercase().as_str() {
+                "status" => {
+                    let json = raw.get(2).is_some_and(|a| a == "--json");
+                    Ok(Some(CliCommand::Debloat {
+                        action: DebloatCliAction::Status { json },
+                    }))
+                }
+                "presets" => Ok(Some(CliCommand::Debloat {
+                    action: DebloatCliAction::Presets,
+                })),
+                "plan" => {
+                    let mut preset_id = "safe-recommended".to_string();
+                    let mut json = false;
+                    let mut idx = 2;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--preset" => {
+                                preset_id = raw
+                                    .get(idx + 1)
+                                    .ok_or("--preset requires a preset ID")?
+                                    .clone();
+                                idx += 2;
+                            }
+                            "--json" => {
+                                json = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `debloat plan`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Debloat {
+                        action: DebloatCliAction::Plan { preset_id, json },
+                    }))
+                }
+                "undo" => {
+                    let snapshot_id = match raw.get(2).map(String::as_str) {
+                        None | Some("--latest") => None,
+                        Some(id) => Some(id.to_string()),
+                    };
+                    Ok(Some(CliCommand::Debloat {
+                        action: DebloatCliAction::Undo { snapshot_id },
+                    }))
+                }
+                "export" => {
+                    let path = raw
+                        .get(2)
+                        .ok_or("`debloat export` requires an output .toml path")?;
+                    Ok(Some(CliCommand::Debloat {
+                        action: DebloatCliAction::Export {
+                            out_path: PathBuf::from(path),
+                        },
+                    }))
+                }
+                other => Err(format!("Unknown `debloat` subcommand: {other}")),
+            }
+        }
         _ => Ok(None),
     }
 }
@@ -194,6 +273,11 @@ fn print_help() {
            update [--all | --id <package_id>]       Run pending updates headlessly\n\
            export [--format toml|winget-json|ps1] [--out <file>]\n\
                                                     Export installed applications\n\
+           debloat status [--json]                  Show cleanliness score, OS build & bloat count\n\
+           debloat presets                          List curated Windows debloat presets\n\
+           debloat plan [--preset <id>] [--json]    Dry-run diff preview (zero writes)\n\
+           debloat undo [--latest | <snapshot_id>]  Roll back a saved debloat snapshot\n\
+           debloat export <file.toml>               Export applied tweaks as portable profile\n\
            help, --help                             Show this help output\n\
          \n\
          EXIT CODES:\n\
@@ -723,11 +807,200 @@ where
                 }
                 0
             }
+            CliCommand::Debloat { action } => run_debloat_cli(action, &paths, &settings).await,
         }
     });
 
     flush_stdio();
     Some(code)
+}
+
+async fn run_debloat_cli(
+    action: DebloatCliAction,
+    paths: &AppPaths,
+    settings: &AltairSettings,
+) -> i32 {
+    use altair_core::{
+        DebloatProfile, load_embedded_bloat_rules, load_embedded_presets, load_embedded_tweaks,
+    };
+    use altair_pm::debloat::{
+        WindowsDebloatBackend, build_execution_plan, list_snapshots, load_snapshot,
+        rollback_snapshot_with_backend, scan_debloat_state, stage_preset,
+    };
+
+    let tweaks = match load_embedded_tweaks() {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("Failed to load debloat tweaks: {err}");
+            return 1;
+        }
+    };
+    let rules = load_embedded_bloat_rules().unwrap_or_default();
+    let presets = load_embedded_presets().unwrap_or_default();
+    let backend = WindowsDebloatBackend::new(settings.prefer_pwsh7);
+
+    match action {
+        DebloatCliAction::Presets => {
+            for p in &presets {
+                println!(
+                    "{:<18} [{}]  {} ({} tweaks, {} promo apps)",
+                    p.id,
+                    p.risk_ceiling.label(),
+                    p.name,
+                    p.tweak_ids.len(),
+                    p.bloat_app_patterns.len()
+                );
+            }
+            0
+        }
+        DebloatCliAction::Status { json } => {
+            let scan = scan_debloat_state(&tweaks, &rules, &backend);
+            if json {
+                let payload = serde_json::json!({
+                    "os": scan.env.os_summary(),
+                    "os_build": scan.env.os_build,
+                    "mdm_or_domain_managed": scan.env.is_mdm_or_domain_managed,
+                    "system_restore_enabled": scan.env.system_restore_enabled,
+                    "cleanliness_score": scan.summary.cleanliness_score,
+                    "applied_tweaks": scan.summary.applied_tweaks,
+                    "total_tweaks": scan.summary.total_tweaks,
+                    "bloat_candidates_installed": scan.summary.bloat_candidates_installed,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).unwrap_or_default()
+                );
+            } else {
+                println!("OS: {}", scan.env.os_summary());
+                println!("Cleanliness Score: {}/100", scan.summary.cleanliness_score);
+                println!(
+                    "Tweaks Applied: {}/{}",
+                    scan.summary.applied_tweaks, scan.summary.total_tweaks
+                );
+                println!(
+                    "Bloat Candidates: {}",
+                    scan.summary.bloat_candidates_installed
+                );
+                println!(
+                    "System Restore Enabled: {}",
+                    scan.env.system_restore_enabled
+                );
+                if scan.env.is_mdm_or_domain_managed {
+                    println!("Notice: Domain/MDM detected — policy-managed tweaks are locked.");
+                }
+            }
+            0
+        }
+        DebloatCliAction::Plan { preset_id, json } => {
+            let Some(preset) = presets.iter().find(|p| p.id == preset_id) else {
+                eprintln!(
+                    "Unknown preset '{preset_id}'. Run `altair debloat presets` to list IDs."
+                );
+                return 2;
+            };
+            let scan = scan_debloat_state(&tweaks, &rules, &backend);
+            let (staged_tweaks, staged_apps) = stage_preset(preset, &scan);
+            let plan = build_execution_plan(
+                &preset.name,
+                &tweaks,
+                &staged_tweaks,
+                &scan.appx_apps,
+                &staged_apps,
+                false,
+                &backend,
+            );
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&plan.diffs).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "Plan '{}': {} user op(s), {} admin op(s)",
+                    plan.label,
+                    plan.user_ops.len(),
+                    plan.admin_ops.len()
+                );
+                for d in &plan.diffs {
+                    println!(
+                        "  [{}]{} {}  ({}: {} -> {})",
+                        d.risk.label(),
+                        if d.requires_admin { " [Admin]" } else { "" },
+                        d.label,
+                        d.target,
+                        d.before,
+                        d.after
+                    );
+                }
+            }
+            0
+        }
+        DebloatCliAction::Undo { snapshot_id } => {
+            let snaps_root = paths.debloat_snapshots_dir();
+            let target_id = match snapshot_id {
+                Some(id) => id,
+                None => match list_snapshots(&snaps_root).into_iter().next() {
+                    Some(latest) => latest.id,
+                    None => {
+                        eprintln!("No debloat snapshots found.");
+                        return 1;
+                    }
+                },
+            };
+            let snap = match load_snapshot(&snaps_root, &target_id) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("Could not load snapshot '{target_id}': {err}");
+                    return 1;
+                }
+            };
+            let rb = rollback_snapshot_with_backend(&snap, &backend);
+            println!(
+                "Rolled back snapshot '{}': {} reverted, {} failed.",
+                snap.id,
+                rb.reverted,
+                rb.failed.len()
+            );
+            for (lbl, err) in &rb.failed {
+                eprintln!("  FAILED {lbl}: {err}");
+            }
+            if rb.failed.is_empty() { 0 } else { 4 }
+        }
+        DebloatCliAction::Export { out_path } => {
+            let scan = scan_debloat_state(&tweaks, &rules, &backend);
+            let enabled_ids: Vec<String> = scan
+                .tweaks
+                .iter()
+                .filter(|t| t.state.is_applied())
+                .map(|t| t.def.id.clone())
+                .collect();
+            let profile = DebloatProfile {
+                schema_version: 1,
+                name: "Altair CLI Export".into(),
+                created_at_utc: chrono::Utc::now().to_rfc3339(),
+                enabled_tweak_ids: enabled_ids,
+                removed_app_patterns: Vec::new(),
+                notes: None,
+            };
+            match profile
+                .to_toml()
+                .and_then(|s| std::fs::write(&out_path, s).map_err(altair_core::AltairError::Io))
+            {
+                Ok(()) => {
+                    println!(
+                        "Exported {} applied tweak(s) to {}.",
+                        profile.enabled_tweak_ids.len(),
+                        out_path.display()
+                    );
+                    0
+                }
+                Err(err) => {
+                    eprintln!("Export failed: {err}");
+                    1
+                }
+            }
+        }
+    }
 }
 
 fn filter_actionable_updates(
@@ -1285,5 +1558,46 @@ mod tests {
         );
         assert!(parse_cli_target_spec("npm:bad;cmd").is_err());
         assert!(parse_cli_target_spec("unknown:pkg").is_err());
+    }
+
+    #[test]
+    fn parses_debloat_subcommands() {
+        assert_eq!(
+            parse_cli_args(["altair", "debloat", "status", "--json"]).unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Status { json: true }
+            })
+        );
+        assert_eq!(
+            parse_cli_args(["altair", "debloat", "presets"]).unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Presets
+            })
+        );
+        assert_eq!(
+            parse_cli_args(["altair", "debloat", "plan", "--preset", "privacy-no-ai"]).unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Plan {
+                    preset_id: "privacy-no-ai".into(),
+                    json: false
+                }
+            })
+        );
+        assert_eq!(
+            parse_cli_args(["altair", "debloat", "undo", "--latest"]).unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Undo { snapshot_id: None }
+            })
+        );
+        assert_eq!(
+            parse_cli_args(["altair", "debloat", "export", "profile.toml"]).unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Export {
+                    out_path: PathBuf::from("profile.toml")
+                }
+            })
+        );
+        assert!(parse_cli_args(["altair", "debloat"]).is_err());
+        assert!(parse_cli_args(["altair", "debloat", "unknown"]).is_err());
     }
 }

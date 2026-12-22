@@ -3,6 +3,7 @@
 pub mod choco;
 pub mod cleanup;
 pub mod cli_path;
+pub mod debloat;
 pub mod deps;
 pub mod duplicates;
 pub mod elevated;
@@ -44,8 +45,9 @@ pub use deps::{
 };
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{
-    ElevatedBatchEvent, ElevatedCleanupOp, ElevatedCommandSpec, ElevatedStartupOp,
-    ElevatedStartupSpec, run_elevated_batch, run_elevated_executable, run_elevated_startup_ops,
+    ElevatedBatchEvent, ElevatedCleanupOp, ElevatedCommandSpec, ElevatedDebloatOp,
+    ElevatedStartupOp, ElevatedStartupSpec, run_elevated_batch, run_elevated_debloat_ops,
+    run_elevated_executable, run_elevated_startup_ops,
 };
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use github::{

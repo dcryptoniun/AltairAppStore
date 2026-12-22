@@ -1157,6 +1157,15 @@ impl Render for AltairApp {
                                                 )
                                                 .into_any_element(),
                                             ),
+                                            Screen::Debloater => (
+                                                format!("scr-debloater-{anim_gen}"),
+                                                views::debloater::render_debloater(
+                                                    self,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
                                             Screen::Recovery => (
                                                 format!("scr-recovery-{anim_gen}"),
                                                 views::recovery::render_recovery(

@@ -401,3 +401,8 @@ recovery-subtitle = Erstellen, prüfen und verwalten Sie Windows-Systemwiederher
 recovery-open-rstrui = Systemwiederherstellung öffnen
 recovery-create-title = Manuellen Wiederherstellungspunkt erstellen
 recovery-create-cta = Punkt erstellen
+
+# Windows Debloater
+nav-debloater = Debloater
+debloat-title = Windows-Debloater & Datenschutz
+debloat-subtitle = Reduzieren Sie Telemetrie, Werbung, KI-Ballast und Promo-Apps sicher mit Live-Diff-Vorschau und Rollback.

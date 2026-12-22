@@ -252,6 +252,10 @@ impl AltairState {
             creating_restore_point: false,
             deleting_restore_point: None,
             confirm_delete_rp: None,
+            debloat: DebloatUiState {
+                create_restore_point: settings.debloat_create_restore_point,
+                ..Default::default()
+            },
             audit_logs,
             next_audit_id,
             audit_filter: AuditLogFilter::All,

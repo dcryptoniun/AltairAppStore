@@ -1,0 +1,475 @@
+# Altair App Store — 3-Way Classified AppX / MSIX Bloatware Rules
+# Classifications (inspired by Bloatynosy Origin + Win11Debloat):
+#   - bloat-candidate : obvious preinstalled ads/trialware/promo apps
+#   - optional-choice : useful inbox apps (NEVER auto-selected in presets)
+#   - gaming-xbox     : Xbox/Game Pass apps (NEVER auto-selected; warned for gamers)
+#   - protected-system: critical OS/Store/runtime packages (ALWAYS locked & greyed out)
+
+schema_version = 1
+
+# ─────────────────────────────────────────────────────────────────────────────
+# BLOATWARE CANDIDATES (Safe to remove; reinstallable via Store / WinGet)
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[apps]]
+package_pattern = "Clipchamp.Clipchamp"
+display_name = "Microsoft Clipchamp"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Cloud video editor bundled with Windows 11."
+reinstall_winget_id = "Clipchamp.Clipchamp"
+reinstall_msstore_id = "9P1J8S7CCWWT"
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.BingNews"
+display_name = "Microsoft News"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "MSN News reader app and background tile updater."
+reinstall_msstore_id = "9WZDNCRFHVFW"
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.BingWeather"
+display_name = "MSN Weather"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Preinstalled MSN Weather client."
+reinstall_msstore_id = "9WZDNCRFJ3Q2"
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.BingSearch"
+display_name = "Microsoft Bing Search"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Bing web search provider add-on package."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.MicrosoftSolitaireCollection"
+display_name = "Microsoft Solitaire Collection"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Ad-supported preinstalled card games bundle."
+reinstall_msstore_id = "9WZDNCRFHWD2"
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.Getstarted"
+display_name = "Microsoft Tips"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Windows Tips and onboarding promo app."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.MicrosoftOfficeHub"
+display_name = "Microsoft 365 (Office Hub)"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Web wrapper promoting Microsoft 365 subscriptions."
+reinstall_msstore_id = "9WZDNCRD29V9"
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.WindowsFeedbackHub"
+display_name = "Feedback Hub"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Diagnostic feedback submission app."
+reinstall_msstore_id = "9NBLGGH4R32N"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.MixedReality.Portal"
+display_name = "Mixed Reality Portal"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Deprecated Windows Mixed Reality VR portal."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.549981C3F5F10"
+display_name = "Cortana (Legacy)"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Retired legacy Cortana assistant package."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.People"
+display_name = "Microsoft People"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Legacy contacts hub."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.PowerAutomateDesktop"
+display_name = "Power Automate Desktop"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Enterprise RPA automation tool preinstalled on Windows 11."
+reinstall_winget_id = "Microsoft.PowerAutomateDesktop"
+reinstall_msstore_id = "9NFTCH6J7FHV"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.Todos"
+display_name = "Microsoft To Do"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Microsoft cloud task list app."
+reinstall_msstore_id = "9NBLGGH5R558"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.WindowsMaps"
+display_name = "Windows Maps"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Deprecated offline maps app."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Microsoft.ZuneVideo"
+display_name = "Movies & TV"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Legacy Microsoft Store video player."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.GetHelp"
+display_name = "Get Help"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Microsoft support troubleshooter wrapper."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.Copilot"
+display_name = "Microsoft Copilot"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "moderate"
+summary = "Standalone Copilot Store app (can be reinstalled anytime)."
+reinstall_msstore_id = "9NHT9RB2F4HD"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "MicrosoftCorporationII.QuickAssist"
+display_name = "Quick Assist"
+publisher = "Microsoft"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Remote support viewer (remove if you never share screens via Quick Assist)."
+reinstall_msstore_id = "9P7BP5VNWKX5"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "SpotifyAB.SpotifyMusic"
+display_name = "Spotify (Store Promo)"
+publisher = "Spotify"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Preinstalled Spotify promotional stub."
+reinstall_winget_id = "Spotify.Spotify"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "BytedancePte.Ltd.TikTok"
+display_name = "TikTok (Store Promo)"
+publisher = "ByteDance"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Sponsored TikTok web wrapper."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Disney.37853FC22B2CE"
+display_name = "Disney+ (Store Promo)"
+publisher = "Disney"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Sponsored Disney+ stub."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "king.com."
+display_name = "King Games (Candy Crush)"
+publisher = "King"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Preinstalled sponsored casual game."
+default_checked_in_preset = true
+
+[[apps]]
+package_pattern = "Facebook."
+display_name = "Meta / Facebook Promo App"
+publisher = "Meta"
+classification = "bloat-candidate"
+risk = "safe"
+summary = "Sponsored social web wrapper."
+default_checked_in_preset = false
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OPTIONAL USER CHOICES (NEVER auto-selected by any preset)
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[apps]]
+package_pattern = "Microsoft.YourPhone"
+display_name = "Phone Link"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "moderate"
+summary = "Connects Android/iOS notifications, messages, and calls to your PC."
+reinstall_msstore_id = "9NMPJ99VJBWV"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.WindowsCamera"
+display_name = "Windows Camera"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Built-in webcam capture app."
+reinstall_msstore_id = "9WZDNCRFJBBG"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.WindowsSoundRecorder"
+display_name = "Sound Recorder"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Built-in microphone audio recorder."
+reinstall_msstore_id = "9WZDNCRFHWKN"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.WindowsAlarms"
+display_name = "Windows Clock"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Alarms, timers, stopwatch, and Focus Sessions."
+reinstall_msstore_id = "9WZDNCRFJ3PR"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.MicrosoftStickyNotes"
+display_name = "Sticky Notes"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Quick desktop sticky notes synced with Outlook."
+reinstall_msstore_id = "9NBLGGH4QGHW"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.ZuneMusic"
+display_name = "Media Player"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Built-in Windows 11 audio/video player."
+reinstall_msstore_id = "9WZDNCRFJ3PT"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.OutlookForWindows"
+display_name = "Outlook (New)"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "moderate"
+summary = "Web-based replacement for Windows Mail & Calendar."
+reinstall_winget_id = "Microsoft.Outlook"
+reinstall_msstore_id = "9NRX63209R7B"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "MSTeams"
+display_name = "Microsoft Teams"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Teams personal/work chat app."
+reinstall_winget_id = "Microsoft.Teams"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.Paint"
+display_name = "Paint"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Built-in image editor."
+reinstall_msstore_id = "9PCFS5B6T72H"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.Windows.Photos"
+display_name = "Microsoft Photos"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Default Windows image viewer and gallery."
+reinstall_msstore_id = "9WZDNCRFJBH4"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.ScreenSketch"
+display_name = "Snipping Tool"
+publisher = "Microsoft"
+classification = "optional-choice"
+risk = "safe"
+summary = "Built-in Win+Shift+S screenshot & recording tool."
+reinstall_msstore_id = "9MZ95KL8MR0L"
+default_checked_in_preset = false
+
+# ─────────────────────────────────────────────────────────────────────────────
+# GAMING / XBOX (NEVER auto-selected; warns before removing)
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[apps]]
+package_pattern = "Microsoft.GamingApp"
+display_name = "Xbox App"
+publisher = "Microsoft"
+classification = "gaming-xbox"
+risk = "moderate"
+summary = "Needed for PC Game Pass and managing Xbox PC game libraries."
+reinstall_winget_id = "Microsoft.Xbox"
+reinstall_msstore_id = "9MV0B5HZVK9Z"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.XboxGamingOverlay"
+display_name = "Xbox Game Bar"
+publisher = "Microsoft"
+classification = "gaming-xbox"
+risk = "moderate"
+summary = "Win+G overlay; used by some multi-CCD CPUs and Game Pass invites."
+reinstall_msstore_id = "9NZKPSTSNW4P"
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.XboxIdentityProvider"
+display_name = "Xbox Identity Provider"
+publisher = "Microsoft"
+classification = "gaming-xbox"
+risk = "advanced"
+summary = "Required for signing into Xbox Live, Minecraft, and Microsoft Store games."
+default_checked_in_preset = false
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PROTECTED SYSTEM COMPONENTS (ALWAYS locked & unremovable)
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[apps]]
+package_pattern = "Microsoft.WindowsStore"
+display_name = "Microsoft Store"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Core Store client required for app installs and updates."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.DesktopAppInstaller"
+display_name = "App Installer (WinGet)"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Core WinGet package manager required by Altair App Store."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.SecHealthUI"
+display_name = "Windows Security"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Microsoft Defender security interface — never removable."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "windows.immersivecontrolpanel"
+display_name = "Windows Settings"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Core operating system Settings application."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.Windows.ShellExperienceHost"
+display_name = "Windows Shell Experience Host"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Core desktop taskbar/notification shell component."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.Windows.StartMenuExperienceHost"
+display_name = "Start Menu Experience Host"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Core Windows Start Menu host."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.VCLibs."
+display_name = "Visual C++ AppX Runtime"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Shared runtime required by modern Windows apps."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.UI.Xaml."
+display_name = "WinUI XAML Framework"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Shared UI framework required by Store and system apps."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.WindowsAppRuntime."
+display_name = "Windows App Runtime"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Shared framework required by WinAppSDK applications."
+default_checked_in_preset = false
+
+[[apps]]
+package_pattern = "Microsoft.NET.Native."
+display_name = ".NET Native Runtime"
+publisher = "Microsoft"
+classification = "protected-system"
+risk = "advanced"
+summary = "Shared .NET runtime required by Store apps."
+default_checked_in_preset = false

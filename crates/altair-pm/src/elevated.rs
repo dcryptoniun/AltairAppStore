@@ -64,6 +64,41 @@ pub enum ElevatedCleanupOp {
     },
 }
 
+/// Typed elevated debloat mutation executed natively inside `altair-elevator.exe`
+/// (zero shell strings; re-validated against immutable denylists inside the elevator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ElevatedDebloatOp {
+    SetRegistryValue {
+        hive: altair_core::RegHive,
+        path: String,
+        name: String,
+        value: altair_core::RegValue,
+    },
+    DeleteRegistryValue {
+        hive: altair_core::RegHive,
+        path: String,
+        name: String,
+    },
+    SetServiceStart {
+        name: String,
+        mode: altair_core::ServiceStartMode,
+    },
+    SetScheduledTaskEnabled {
+        task_path: String,
+        enabled: bool,
+    },
+    SetOptionalFeatureEnabled {
+        feature_name: String,
+        enabled: bool,
+    },
+    RemoveAppxPackage {
+        full_name: String,
+        family_name: String,
+        all_users: bool,
+    },
+}
+
 /// Serialized job manifest passed to the in-house `altair-elevator.exe` helper binary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ElevatedJobManifest {
@@ -79,6 +114,8 @@ pub struct ElevatedJobManifest {
     pub restore_point_ops: Vec<crate::uninstaller::RestorePointBatchOp>,
     #[serde(default)]
     pub cleanup_ops: Vec<ElevatedCleanupOp>,
+    #[serde(default)]
+    pub debloat_ops: Vec<ElevatedDebloatOp>,
 }
 
 /// Validates that `program` refers to an allowlisted Windows package manager or PowerShell host.
@@ -388,7 +425,211 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             }
         }
     }
+
+    for (idx, dop) in manifest.debloat_ops.iter().enumerate() {
+        match execute_elevated_debloat_op(dop) {
+            Ok(()) => write_log(&log_file, &format!("@@ALTAIR_DEBLOAT_DONE:{idx}:0:")),
+            Err(err) => {
+                let single_line = err.to_string().replace(['\r', '\n'], " ");
+                write_log(
+                    &log_file,
+                    &format!("@@ALTAIR_DEBLOAT_DONE:{idx}:1:{single_line}"),
+                );
+            }
+        }
+    }
     0
+}
+
+fn execute_elevated_debloat_op(op: &ElevatedDebloatOp) -> Result<()> {
+    match op {
+        ElevatedDebloatOp::SetRegistryValue {
+            hive,
+            path,
+            name,
+            value,
+        } => {
+            if crate::debloat::is_protected_registry_target(*hive, path, name) {
+                anyhow::bail!(
+                    "Refusing protected or non-allowlisted registry target: {}\\{path} ({name})",
+                    hive.display_prefix()
+                );
+            }
+            #[cfg(windows)]
+            {
+                crate::debloat::backend::write_registry_native(*hive, path, name, value)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = value;
+                anyhow::bail!("Registry writes are Windows-only")
+            }
+        }
+        ElevatedDebloatOp::DeleteRegistryValue { hive, path, name } => {
+            if crate::debloat::is_protected_registry_target(*hive, path, name) {
+                anyhow::bail!(
+                    "Refusing protected or non-allowlisted registry target: {}\\{path} ({name})",
+                    hive.display_prefix()
+                );
+            }
+            #[cfg(windows)]
+            {
+                crate::debloat::backend::delete_registry_value_native(*hive, path, name)
+            }
+            #[cfg(not(windows))]
+            {
+                anyhow::bail!("Registry deletion is Windows-only")
+            }
+        }
+        ElevatedDebloatOp::SetServiceStart { name, mode } => {
+            crate::debloat::validate_service_name(name)?;
+            #[cfg(windows)]
+            {
+                crate::debloat::backend::set_service_start_native(name, *mode)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = mode;
+                anyhow::bail!("Service updates are Windows-only")
+            }
+        }
+        ElevatedDebloatOp::SetScheduledTaskEnabled { task_path, enabled } => {
+            crate::debloat::validate_scheduled_task_path(task_path)?;
+            #[cfg(windows)]
+            {
+                crate::debloat::backend::set_scheduled_task_enabled_native(task_path, *enabled)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = enabled;
+                anyhow::bail!("Scheduled task updates are Windows-only")
+            }
+        }
+        ElevatedDebloatOp::SetOptionalFeatureEnabled {
+            feature_name,
+            enabled,
+        } => {
+            crate::debloat::validate_optional_feature_name(feature_name)?;
+            #[cfg(windows)]
+            {
+                crate::debloat::backend::set_optional_feature_enabled_native(feature_name, *enabled)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = enabled;
+                anyhow::bail!("Optional feature updates are Windows-only")
+            }
+        }
+        ElevatedDebloatOp::RemoveAppxPackage {
+            full_name,
+            family_name,
+            all_users,
+        } => {
+            crate::debloat::validate_appx_package_name(full_name)?;
+            if !family_name.is_empty() {
+                crate::debloat::validate_appx_package_name(family_name)?;
+            }
+            #[cfg(windows)]
+            {
+                crate::debloat::backend::remove_appx_native(full_name, family_name, *all_users)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = all_users;
+                anyhow::bail!("AppX removal is Windows-only")
+            }
+        }
+    }
+}
+
+/// Runs a batch of typed [`ElevatedDebloatOp`] items (plus optional pre-flight System Restore Point)
+/// under a single UAC prompt via `altair-elevator.exe`.
+pub async fn run_elevated_debloat_ops(
+    ops: Vec<ElevatedDebloatOp>,
+    restore_point: Option<crate::uninstaller::RestorePointRequest>,
+) -> (Option<String>, Vec<(usize, Result<()>)>) {
+    if ops.is_empty() && restore_point.is_none() {
+        return (None, Vec::new());
+    }
+    let Some(elevator) = find_elevator_executable() else {
+        let errs = (0..ops.len())
+            .map(|i| {
+                (
+                    i,
+                    Err(anyhow!(
+                        "altair-elevator.exe helper binary was not found alongside Altair."
+                    )),
+                )
+            })
+            .collect();
+        return (None, errs);
+    };
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let temp_dir = std::env::temp_dir().join(format!("altair_debloat_{nonce}"));
+    if let Err(err) = std::fs::create_dir_all(&temp_dir) {
+        let errs = (0..ops.len())
+            .map(|i| (i, Err(anyhow!("Could not prepare temp dir: {err}"))))
+            .collect();
+        return (None, errs);
+    }
+    let log_path = temp_dir.join("debloat.log");
+    let manifest_path = temp_dir.join("debloat_manifest.json");
+    let manifest = ElevatedJobManifest {
+        version: 1,
+        log_path: log_path.clone(),
+        specs: Vec::new(),
+        startup_ops: Vec::new(),
+        restore_point,
+        restore_point_ops: Vec::new(),
+        cleanup_ops: Vec::new(),
+        debloat_ops: ops.clone(),
+    };
+    if let Err(err) = serde_json::to_string_pretty(&manifest)
+        .map_err(anyhow::Error::from)
+        .and_then(|s| std::fs::write(&manifest_path, s).map_err(anyhow::Error::from))
+    {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let errs = (0..ops.len())
+            .map(|i| (i, Err(anyhow!("Failed to write job manifest: {err}"))))
+            .collect();
+        return (None, errs);
+    }
+
+    let args = vec![
+        "--job".to_string(),
+        manifest_path.to_string_lossy().into_owned(),
+    ];
+    let uac_res = run_elevated_executable(&elevator, &args, false).await;
+    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    if let Err(err) = uac_res {
+        let errs = (0..ops.len()).map(|i| (i, Err(anyhow!("{err}")))).collect();
+        return (None, errs);
+    }
+
+    let mut rp_msg = None;
+    let mut results = Vec::new();
+    for line in log_text.lines() {
+        if let Some(rest) = line.strip_prefix("@@ALTAIR_RESTORE_POINT:")
+            && let Some((_, msg)) = rest.split_once(':')
+        {
+            rp_msg = Some(msg.to_string());
+        } else if let Some(rest) = line.strip_prefix("@@ALTAIR_DEBLOAT_DONE:") {
+            let mut parts = rest.splitn(3, ':');
+            if let (Some(idx_s), Some(code_s), Some(msg)) =
+                (parts.next(), parts.next(), parts.next())
+                && let (Ok(idx), Ok(code)) = (idx_s.parse::<usize>(), code_s.parse::<i32>())
+            {
+                if code == 0 {
+                    results.push((idx, Ok(())));
+                } else {
+                    results.push((idx, Err(anyhow!("{msg}"))));
+                }
+            }
+        }
+    }
+    (rp_msg, results)
 }
 
 /// Runs a single typed [`crate::uninstaller::RestorePointBatchOp`] under UAC via `altair-elevator.exe`,
@@ -412,6 +653,7 @@ pub async fn run_elevated_restore_point_op(
         restore_point: None,
         restore_point_ops: vec![op],
         cleanup_ops: Vec::new(),
+        debloat_ops: Vec::new(),
     };
     std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
 
@@ -793,6 +1035,7 @@ pub async fn run_elevated_batch(
             restore_point: None,
             restore_point_ops: Vec::new(),
             cleanup_ops: Vec::new(),
+            debloat_ops: Vec::new(),
         };
         let body = match serde_json::to_string_pretty(&manifest) {
             Ok(s) => s,
@@ -1074,6 +1317,7 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
         restore_point: None,
         restore_point_ops: Vec::new(),
         cleanup_ops: Vec::new(),
+        debloat_ops: Vec::new(),
     };
     let Ok(body) = serde_json::to_string_pretty(&manifest) else {
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1360,6 +1604,7 @@ mod tests {
             restore_point: None,
             restore_point_ops: Vec::new(),
             cleanup_ops: Vec::new(),
+            debloat_ops: Vec::new(),
         };
         let json = serde_json::to_string(&manifest).unwrap();
         let decoded: ElevatedJobManifest = serde_json::from_str(&json).unwrap();

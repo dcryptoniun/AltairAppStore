@@ -401,3 +401,8 @@ recovery-subtitle = Créez, consultez et gérez les points de restauration Windo
 recovery-open-rstrui = Ouvrir la restauration
 recovery-create-title = Créer un point de restauration manuel
 recovery-create-cta = Créer le point
+
+# Windows Debloater
+nav-debloater = Débloater
+debloat-title = Débloater Windows & confidentialité
+debloat-subtitle = Réduisez la télémétrie, les publicités, l'IA et les apps promo en toute sécurité avec aperçu et restauration.
