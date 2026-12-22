@@ -26,7 +26,9 @@ pub(super) fn render_tweaks_tab(
                 "Click Scan System above to read current Windows tweak states.",
             )
             .tone(EmptyStateTone::Neutral)
-            .variant(EmptyStateVariant::Panel),
+            .variant(EmptyStateVariant::Compact)
+            .reduced_motion(app_root.state.effective_reduced_motion())
+            .render(cx),
         );
     };
 

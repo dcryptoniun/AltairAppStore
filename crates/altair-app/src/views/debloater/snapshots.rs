@@ -66,7 +66,9 @@ pub(super) fn render_snapshots(app_root: &AltairApp, view: Entity<AltairApp>, cx
                     "As soon as you apply any preset or tweak, Altair saves a full rollback point right here.",
                 )
                 .tone(EmptyStateTone::Neutral)
-                .variant(EmptyStateVariant::Panel),
+                .variant(EmptyStateVariant::Compact)
+                .reduced_motion(app_root.state.effective_reduced_motion())
+                .render(cx),
             );
     }
 

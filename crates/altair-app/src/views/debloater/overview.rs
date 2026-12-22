@@ -21,7 +21,8 @@ pub(super) fn render_overview(app_root: &AltairApp, view: Entity<AltairApp>, cx:
                 "Altair performs a read-only check of privacy, AI, ads, services, and preinstalled apps before suggesting any changes.",
             )
             .tone(EmptyStateTone::Primary)
-            .variant(EmptyStateVariant::Panel)
+            .variant(EmptyStateVariant::Compact)
+            .reduced_motion(app_root.state.effective_reduced_motion())
             .action(
                 Button::new("deb-empty-scan-btn")
                     .primary()
@@ -31,7 +32,8 @@ pub(super) fn render_overview(app_root: &AltairApp, view: Entity<AltairApp>, cx:
                     .on_click(move |_, _, cx| {
                         v_scan.update(cx, |app, cx| app.refresh_debloat_scan(cx));
                     }),
-            ),
+            )
+            .render(cx),
         );
     };
 

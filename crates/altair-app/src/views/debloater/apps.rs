@@ -21,7 +21,9 @@ pub(super) fn render_apps(app_root: &AltairApp, view: Entity<AltairApp>, cx: &Ap
                 "Click Scan System above to inspect installed Microsoft Store & inbox AppX packages.",
             )
             .tone(EmptyStateTone::Neutral)
-            .variant(EmptyStateVariant::Panel),
+            .variant(EmptyStateVariant::Compact)
+            .reduced_motion(app_root.state.effective_reduced_motion())
+            .render(cx),
         );
     };
 
@@ -117,7 +119,9 @@ pub(super) fn render_apps(app_root: &AltairApp, view: Entity<AltairApp>, cx: &Ap
                     },
                 )
                 .tone(EmptyStateTone::Success)
-                .variant(EmptyStateVariant::Panel),
+                .variant(EmptyStateVariant::Compact)
+            .reduced_motion(app_root.state.effective_reduced_motion())
+            .render(cx),
             );
     }
 
