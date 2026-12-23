@@ -447,8 +447,8 @@ impl AltairApp {
                                 .await;
                         }
                     }
-                    if let Some(script) = post_hook.as_deref() {
-                        if let Err(err) = altair_pm::run_install_hook_with_context(
+                    if let Some(script) = post_hook.as_deref()
+                        && let Err(err) = altair_pm::run_install_hook_with_context(
                             script,
                             &app_name_bg,
                             &package_id,
@@ -460,13 +460,12 @@ impl AltairApp {
                             &prog_tx,
                         )
                         .await
-                        {
-                            let _ = prog_tx
-                                .send(ProgressEvent::LogLine(format!(
-                                    "[hook:post] Package operation succeeded, but post-hook failed: {err}"
-                                )))
-                                .await;
-                        }
+                    {
+                        let _ = prog_tx
+                            .send(ProgressEvent::LogLine(format!(
+                                "[hook:post] Package operation succeeded, but post-hook failed: {err}"
+                            )))
+                            .await;
                     }
                     Ok(())
                 };
