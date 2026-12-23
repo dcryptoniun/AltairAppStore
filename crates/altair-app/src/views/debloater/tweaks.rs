@@ -61,6 +61,7 @@ pub(super) fn render_tweaks_tab(
             })
         }));
 
+    let q = deb.search_query.trim().to_ascii_lowercase();
     let items: Vec<_> = scan
         .tweaks
         .iter()
@@ -71,7 +72,32 @@ pub(super) fn render_tweaks_tab(
             DebloatRiskFilter::Moderate => t.def.risk == RiskLevel::Moderate,
             DebloatRiskFilter::Advanced => t.def.risk == RiskLevel::Advanced,
         })
+        .filter(|t| {
+            q.is_empty()
+                || t.def.title.to_ascii_lowercase().contains(&q)
+                || t.def.summary.to_ascii_lowercase().contains(&q)
+                || t.def.id.to_ascii_lowercase().contains(&q)
+                || t.def
+                    .actions
+                    .iter()
+                    .any(|a| a.display_target().to_ascii_lowercase().contains(&q))
+        })
         .collect();
+
+    if items.is_empty() {
+        return v_flex().w_full().gap_3().child(toolbar).child(
+            EmptyState::new(
+                "deb-tw-none",
+                IconName::Search,
+                "No matching tweaks",
+                "Try clearing your search query or selecting a broader risk filter.",
+            )
+            .tone(EmptyStateTone::Neutral)
+            .variant(EmptyStateVariant::Compact)
+            .reduced_motion(app_root.state.effective_reduced_motion())
+            .render(cx),
+        );
+    }
 
     let list = v_flex()
         .w_full()

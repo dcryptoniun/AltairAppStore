@@ -4,11 +4,12 @@ use altair_core::{
     load_embedded_tweaks,
 };
 use altair_pm::debloat::{
-    DebloatApplyReport, DebloatBackend, RegistrySnapshotEntry, RemovedAppxSnapshotEntry,
-    ServiceSnapshotEntry, TaskSnapshotEntry, WindowsDebloatBackend, build_execution_plan,
-    delete_snapshot, detect_profile_drift, list_snapshots, load_snapshot, make_snapshot_id,
-    planned_op_to_elevated, prune_old_snapshots, restart_windows_explorer,
-    rollback_snapshot_with_backend, save_snapshot, scan_debloat_state, stage_preset,
+    DebloatApplyReport, DebloatBackend, OptionalFeatureSnapshotEntry, RegistrySnapshotEntry,
+    RemovedAppxSnapshotEntry, ServiceSnapshotEntry, TaskSnapshotEntry, WindowsDebloatBackend,
+    build_execution_plan, delete_snapshot, detect_profile_drift, list_snapshots, load_snapshot,
+    make_snapshot_id, parse_restore_point_sequence, planned_op_to_elevated, prune_old_snapshots,
+    restart_windows_explorer, rollback_snapshot_with_backend, save_snapshot, scan_debloat_state,
+    stage_preset, update_snapshot_restore_point_seq, verify_single_op,
 };
 
 impl AltairApp {
@@ -253,6 +254,7 @@ impl AltairApp {
                             app.state.debloat.staged_appx_full_names.clear();
                             app.state.debloat.active_preset_label = None;
                             app.state.debloat.last_report = Some(report.clone());
+                            app.state.debloat.show_result_modal = true;
                             app.log_audit(
                                 AuditCategory::System,
                                 if fail_count == 0 {
@@ -365,6 +367,12 @@ impl AltairApp {
                     elev_ops.push(altair_pm::ElevatedDebloatOp::SetScheduledTaskEnabled {
                         task_path: task.task_path.clone(),
                         enabled: task.before,
+                    });
+                }
+                for feat in &snap.optional_feature_entries {
+                    elev_ops.push(altair_pm::ElevatedDebloatOp::SetOptionalFeatureEnabled {
+                        feature_name: feat.feature_name.clone(),
+                        enabled: feat.before,
                     });
                 }
                 if !elev_ops.is_empty() {
@@ -507,6 +515,95 @@ impl AltairApp {
         }
         cx.notify();
     }
+
+    /// Loads `<backup_dir>/altair-debloat-profile.toml`, validates tweak IDs, stages them, and opens Diff Preview.
+    pub fn import_debloat_profile(&mut self, cx: &mut Context<Self>) {
+        let backup_dir =
+            altair_core::resolve_backup_dir(&self.state.settings, &self.state.paths.data_dir);
+        let profile_path = backup_dir.join("altair-debloat-profile.toml");
+        let raw = match std::fs::read_to_string(&profile_path) {
+            Ok(s) => s,
+            Err(err) => {
+                self.push_toast(
+                    Some("Debloater"),
+                    format!(
+                        "Could not read {} ({err}). Export a profile first.",
+                        profile_path.display()
+                    ),
+                    Some(ToastLevel::Warning),
+                    cx,
+                );
+                return;
+            }
+        };
+        let profile = match DebloatProfile::from_toml(&raw) {
+            Ok(p) => p,
+            Err(err) => {
+                self.push_toast(
+                    Some("Debloater"),
+                    format!("Invalid profile TOML: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+                return;
+            }
+        };
+        let tweaks = load_embedded_tweaks().unwrap_or_default();
+        let valid_ids: std::collections::HashSet<&str> =
+            tweaks.iter().map(|t| t.id.as_str()).collect();
+        let mut staged = 0usize;
+        for tid in &profile.enabled_tweak_ids {
+            if valid_ids.contains(tid.as_str()) {
+                self.state.debloat.staged_tweaks.insert(tid.clone(), true);
+                staged += 1;
+            }
+        }
+        if staged == 0 {
+            self.push_toast(
+                Some("Debloater"),
+                "Profile contained zero matching tweaks for this Altair build.",
+                Some(ToastLevel::Warning),
+                cx,
+            );
+            return;
+        }
+        self.state.debloat.active_preset_label = Some(format!("Imported: {}", profile.name));
+        self.open_debloat_preview(cx);
+    }
+
+    /// Reinstalls a previously removed AppX/Store app through Altair's Browse / App Detail flow.
+    pub fn reinstall_debloat_app(
+        &mut self,
+        display_name: String,
+        winget_id: Option<String>,
+        msstore_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(wg) = winget_id.as_deref()
+            && let Some(app) = self.state.curated_apps.iter().find(|a| {
+                a.sources
+                    .winget
+                    .as_deref()
+                    .is_some_and(|w| w.eq_ignore_ascii_case(wg))
+            })
+        {
+            let slug = app.slug.clone();
+            self.open_app_detail(&slug, cx);
+            return;
+        }
+        let query = winget_id
+            .or(msstore_id)
+            .unwrap_or_else(|| display_name.clone());
+        self.state.search_text = query.clone();
+        self.state.refresh_browse_results();
+        self.navigate(Screen::Browse, cx);
+        self.push_toast(
+            Some("Reinstall"),
+            format!("Searching Altair Store for '{display_name}' ({query})…"),
+            Some(ToastLevel::Info),
+            cx,
+        );
+    }
 }
 
 async fn execute_live_debloat_plan(
@@ -525,6 +622,7 @@ async fn execute_live_debloat_plan(
         registry_entries: Vec::new(),
         service_entries: Vec::new(),
         task_entries: Vec::new(),
+        optional_feature_entries: Vec::new(),
         removed_apps: Vec::new(),
     };
 
@@ -564,6 +662,18 @@ async fn execute_live_debloat_plan(
                 before: *before,
                 after: *after,
             }),
+            altair_pm::debloat::PlannedOp::SetOptionalFeature {
+                feature_name,
+                before,
+                after,
+                ..
+            } => snapshot
+                .optional_feature_entries
+                .push(OptionalFeatureSnapshotEntry {
+                    feature_name: feature_name.clone(),
+                    before: *before,
+                    after: *after,
+                }),
             altair_pm::debloat::PlannedOp::RemoveAppx {
                 display_name,
                 package_name,
@@ -580,7 +690,6 @@ async fn execute_live_debloat_plan(
                 reinstall_msstore_id: reinstall_msstore_id.clone(),
                 all_users: *all_users,
             }),
-            altair_pm::debloat::PlannedOp::SetOptionalFeature { .. } => {}
         }
     }
 
@@ -627,6 +736,9 @@ async fn execute_live_debloat_plan(
                 .push(("User-scope op".into(), err.to_string()));
         } else {
             report.succeeded += 1;
+            if let Some(mismatch) = verify_single_op(op, &backend) {
+                report.verification_mismatches.push(mismatch);
+            }
         }
     }
 
@@ -685,25 +797,45 @@ async fn execute_live_debloat_plan(
                     report.failed.push(("System op".into(), err.to_string()));
                 } else {
                     report.succeeded += 1;
+                    if let Some(mismatch) = verify_single_op(op, &backend) {
+                        report.verification_mismatches.push(mismatch);
+                    }
                 }
             }
         } else {
-            let elev_ops: Vec<altair_pm::ElevatedDebloatOp> = plan
-                .admin_ops
-                .iter()
-                .filter_map(planned_op_to_elevated)
-                .collect();
+            let mut elev_ops = Vec::with_capacity(plan.admin_ops.len());
+            let mut elev_plan_indices = Vec::with_capacity(plan.admin_ops.len());
+            for (plan_idx, op) in plan.admin_ops.iter().enumerate() {
+                if let Some(eop) = planned_op_to_elevated(op) {
+                    elev_ops.push(eop);
+                    elev_plan_indices.push(plan_idx);
+                }
+            }
             let (rp_msg, outcomes) = altair_pm::run_elevated_debloat_ops(elev_ops, rp_req).await;
             report.restore_point_message = rp_msg;
             for (idx, r) in outcomes {
                 match r {
-                    Ok(()) => report.succeeded += 1,
+                    Ok(()) => {
+                        report.succeeded += 1;
+                        if let Some(&plan_idx) = elev_plan_indices.get(idx)
+                            && let Some(op) = plan.admin_ops.get(plan_idx)
+                            && let Some(mismatch) = verify_single_op(op, &backend)
+                        {
+                            report.verification_mismatches.push(mismatch);
+                        }
+                    }
                     Err(err) => report
                         .failed
                         .push((format!("System op #{idx}"), err.to_string())),
                 }
             }
         }
+    }
+
+    if let Some(ref msg) = report.restore_point_message
+        && let Some(seq) = parse_restore_point_sequence(msg)
+    {
+        let _ = update_snapshot_restore_point_seq(&snaps_root, &snapshot.id, seq);
     }
 
     let _ = prune_old_snapshots(&snaps_root, 30);

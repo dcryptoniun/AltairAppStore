@@ -10,6 +10,7 @@ use crate::state::DebloaterTab;
 use altair_core::RiskLevel;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
@@ -39,6 +40,7 @@ pub fn render_debloater(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App)
     let drift_count = deb.drift_items.len();
 
     let v_refresh = view.clone();
+    let v_import = view.clone();
     let v_export = view.clone();
     let v_restart = view.clone();
     let v_dismiss_exp = view.clone();
@@ -100,6 +102,17 @@ pub fn render_debloater(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App)
                     h_flex()
                         .gap_2()
                         .flex_wrap()
+                        .child(
+                            Button::new("deb-import")
+                                .outline()
+                                .small()
+                                .icon(IconName::Upload)
+                                .label("Import Profile")
+                                .tooltip("Load altair-debloat-profile.toml from your backup folder into Diff Preview")
+                                .on_click(move |_, _, cx| {
+                                    v_import.update(cx, |app, cx| app.import_debloat_profile(cx));
+                                }),
+                        )
                         .child(
                             Button::new("deb-export")
                                 .outline()
@@ -268,6 +281,19 @@ pub fn render_debloater(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App)
                 })
         }));
 
+    let show_search = matches!(
+        deb.active_tab,
+        DebloaterTab::Apps | DebloaterTab::PrivacyAi | DebloaterTab::SystemUi
+    );
+    let search_bar = show_search.then(|| {
+        div().w_full().max_w(px(420.0)).child(
+            Input::new(&app_root.debloat_search_input)
+                .small()
+                .cleanable(true)
+                .prefix(Icon::new(IconName::Search).small()),
+        )
+    });
+
     let body = match deb.active_tab {
         DebloaterTab::Overview => overview::render_overview(app_root, view.clone(), cx),
         DebloaterTab::Apps => apps::render_apps(app_root, view.clone(), cx),
@@ -373,6 +399,7 @@ pub fn render_debloater(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App)
             .w_full()
             .gap_4()
             .child(tab_bar)
+            .when_some(search_bar, |this, bar| this.child(bar))
             .child(body)
             .when_some(pending_bar, |this, bar| this.child(bar)),
         cx,
@@ -382,6 +409,12 @@ pub fn render_debloater(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App)
         page = page
             .relative()
             .child(modals::render_preview_modal(plan, deb, view, cx));
+    } else if deb.show_result_modal
+        && let Some(report) = deb.last_report.as_ref()
+    {
+        page = page
+            .relative()
+            .child(modals::render_result_modal(report, view, cx));
     }
     page
 }

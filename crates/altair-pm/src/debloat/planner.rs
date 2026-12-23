@@ -7,8 +7,8 @@ use crate::debloat::safety::{
     check_tweak_compatibility, validate_appx_package_name, validate_tweak_for_execution,
 };
 use crate::debloat::snapshot::{
-    DebloatSnapshot, RegistrySnapshotEntry, RemovedAppxSnapshotEntry, ServiceSnapshotEntry,
-    TaskSnapshotEntry, make_snapshot_id, prune_old_snapshots, save_snapshot,
+    DebloatSnapshot, OptionalFeatureSnapshotEntry, RegistrySnapshotEntry, RemovedAppxSnapshotEntry,
+    ServiceSnapshotEntry, TaskSnapshotEntry, make_snapshot_id, prune_old_snapshots, save_snapshot,
 };
 use altair_core::{
     AppClassification, BloatAppRule, DebloatPreset, DebloatTweakDef, HardwareWarningTag, RegHive,
@@ -864,6 +864,7 @@ pub fn execute_plan_with_backend(
         registry_entries: Vec::new(),
         service_entries: Vec::new(),
         task_entries: Vec::new(),
+        optional_feature_entries: Vec::new(),
         removed_apps: Vec::new(),
     };
 
@@ -927,7 +928,20 @@ pub fn execute_plan_with_backend(
                     all_users: *all_users,
                 });
             }
-            PlannedOp::SetOptionalFeature { .. } => {}
+            PlannedOp::SetOptionalFeature {
+                feature_name,
+                before,
+                after,
+                ..
+            } => {
+                snapshot
+                    .optional_feature_entries
+                    .push(OptionalFeatureSnapshotEntry {
+                        feature_name: feature_name.clone(),
+                        before: *before,
+                        after: *after,
+                    });
+            }
         }
     }
 
@@ -1001,7 +1015,7 @@ fn apply_single_op(op: &PlannedOp, backend: &dyn DebloatBackend) -> (String, Res
     }
 }
 
-fn verify_single_op(op: &PlannedOp, backend: &dyn DebloatBackend) -> Option<String> {
+pub fn verify_single_op(op: &PlannedOp, backend: &dyn DebloatBackend) -> Option<String> {
     match op {
         PlannedOp::WriteRegistry {
             hive,
@@ -1044,7 +1058,21 @@ fn verify_single_op(op: &PlannedOp, backend: &dyn DebloatBackend) -> Option<Stri
             }
             None
         }
-        _ => None,
+        PlannedOp::SetOptionalFeature {
+            feature_name,
+            after,
+            ..
+        } => {
+            let actual = backend
+                .read_optional_feature_enabled(feature_name)
+                .ok()
+                .flatten();
+            if actual != Some(*after) {
+                return Some(format!("Feature {feature_name}: verification mismatch"));
+            }
+            None
+        }
+        PlannedOp::RemoveAppx { .. } => None,
     }
 }
 

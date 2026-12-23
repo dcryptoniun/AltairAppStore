@@ -61,11 +61,32 @@ pub enum CliCommand {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DebloatCliAction {
-    Status { json: bool },
+    Status {
+        json: bool,
+    },
     Presets,
-    Plan { preset_id: String, json: bool },
-    Undo { snapshot_id: Option<String> },
-    Export { out_path: PathBuf },
+    Plan {
+        preset_id: Option<String>,
+        profile_path: Option<PathBuf>,
+        json: bool,
+    },
+    Apply {
+        preset_id: Option<String>,
+        profile_path: Option<PathBuf>,
+        create_restore_point: bool,
+        yes: bool,
+    },
+    Import {
+        path: PathBuf,
+        apply: bool,
+        yes: bool,
+    },
+    Undo {
+        snapshot_id: Option<String>,
+    },
+    Export {
+        out_path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +200,7 @@ where
         "debloat" => {
             let Some(sub) = raw.get(1) else {
                 return Err(
-                    "Missing subcommand for `debloat` (expected: status, presets, plan, undo, export)"
+                    "Missing subcommand for `debloat` (expected: status, presets, plan, apply, import, undo, export)"
                         .into(),
                 );
             };
@@ -194,16 +215,25 @@ where
                     action: DebloatCliAction::Presets,
                 })),
                 "plan" => {
-                    let mut preset_id = "safe-recommended".to_string();
+                    let mut preset_id = None;
+                    let mut profile_path = None;
                     let mut json = false;
                     let mut idx = 2;
                     while idx < raw.len() {
                         match raw[idx].as_str() {
                             "--preset" => {
-                                preset_id = raw
-                                    .get(idx + 1)
-                                    .ok_or("--preset requires a preset ID")?
-                                    .clone();
+                                preset_id = Some(
+                                    raw.get(idx + 1)
+                                        .ok_or("--preset requires a preset ID")?
+                                        .clone(),
+                                );
+                                idx += 2;
+                            }
+                            "--profile" => {
+                                profile_path = Some(PathBuf::from(
+                                    raw.get(idx + 1)
+                                        .ok_or("--profile requires a .toml file path")?,
+                                ));
                                 idx += 2;
                             }
                             "--json" => {
@@ -217,8 +247,110 @@ where
                             }
                         }
                     }
+                    if preset_id.is_some() && profile_path.is_some() {
+                        return Err("Pass either --preset or --profile, not both.".into());
+                    }
+                    if preset_id.is_none() && profile_path.is_none() {
+                        preset_id = Some("safe-recommended".to_string());
+                    }
                     Ok(Some(CliCommand::Debloat {
-                        action: DebloatCliAction::Plan { preset_id, json },
+                        action: DebloatCliAction::Plan {
+                            preset_id,
+                            profile_path,
+                            json,
+                        },
+                    }))
+                }
+                "apply" => {
+                    let mut preset_id = None;
+                    let mut profile_path = None;
+                    let mut create_restore_point = true;
+                    let mut yes = false;
+                    let mut idx = 2;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--preset" => {
+                                preset_id = Some(
+                                    raw.get(idx + 1)
+                                        .ok_or("--preset requires a preset ID")?
+                                        .clone(),
+                                );
+                                idx += 2;
+                            }
+                            "--profile" => {
+                                profile_path = Some(PathBuf::from(
+                                    raw.get(idx + 1)
+                                        .ok_or("--profile requires a .toml file path")?,
+                                ));
+                                idx += 2;
+                            }
+                            "--no-restore-point" => {
+                                create_restore_point = false;
+                                idx += 1;
+                            }
+                            "--yes" | "-y" => {
+                                yes = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `debloat apply`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    if preset_id.is_some() && profile_path.is_some() {
+                        return Err("Pass either --preset or --profile, not both.".into());
+                    }
+                    if preset_id.is_none() && profile_path.is_none() {
+                        return Err(
+                            "`debloat apply` requires --preset <id> or --profile <file.toml>."
+                                .into(),
+                        );
+                    }
+                    Ok(Some(CliCommand::Debloat {
+                        action: DebloatCliAction::Apply {
+                            preset_id,
+                            profile_path,
+                            create_restore_point,
+                            yes,
+                        },
+                    }))
+                }
+                "import" => {
+                    let path = raw
+                        .get(2)
+                        .ok_or("`debloat import` requires a profile .toml file path")?;
+                    let mut apply = false;
+                    let mut yes = false;
+                    let mut idx = 3;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--apply" => {
+                                apply = true;
+                                idx += 1;
+                            }
+                            "--dry-run" => {
+                                apply = false;
+                                idx += 1;
+                            }
+                            "--yes" | "-y" => {
+                                yes = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `debloat import`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Debloat {
+                        action: DebloatCliAction::Import {
+                            path: PathBuf::from(path),
+                            apply,
+                            yes,
+                        },
                     }))
                 }
                 "undo" => {
@@ -275,7 +407,12 @@ fn print_help() {
                                                     Export installed applications\n\
            debloat status [--json]                  Show cleanliness score, OS build & bloat count\n\
            debloat presets                          List curated Windows debloat presets\n\
-           debloat plan [--preset <id>] [--json]    Dry-run diff preview (zero writes)\n\
+           debloat plan [--preset <id> | --profile <file>] [--json]\n\
+                                                    Dry-run diff preview (zero writes)\n\
+           debloat apply (--preset <id> | --profile <file>) [--no-restore-point] [--yes]\n\
+                                                    Snapshot, apply, and verify debloat changes\n\
+           debloat import <file.toml> [--dry-run | --apply] [--yes]\n\
+                                                    Validate/preview (or apply) a saved profile\n\
            debloat undo [--latest | <snapshot_id>]  Roll back a saved debloat snapshot\n\
            debloat export <file.toml>               Export applied tweaks as portable profile\n\
            help, --help                             Show this help output\n\
@@ -815,17 +952,402 @@ where
     Some(code)
 }
 
+fn build_cli_debloat_plan(
+    preset_id: Option<&str>,
+    profile_path: Option<&std::path::Path>,
+    tweaks: &[altair_core::DebloatTweakDef],
+    rules: &[altair_core::BloatAppRule],
+    presets: &[altair_core::DebloatPreset],
+    backend: &altair_pm::debloat::WindowsDebloatBackend,
+) -> std::result::Result<altair_pm::debloat::DebloatExecutionPlan, (i32, String)> {
+    use altair_core::{AppClassification, DebloatProfile};
+    use altair_pm::debloat::{build_execution_plan, scan_debloat_state, stage_preset};
+    use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+    let scan = scan_debloat_state(tweaks, rules, backend);
+
+    if let Some(pid) = preset_id {
+        let Some(preset) = presets.iter().find(|p| p.id == pid) else {
+            return Err((
+                2,
+                format!("Unknown preset '{pid}'. Run `altair debloat presets` to list IDs."),
+            ));
+        };
+        let (staged_tweaks, staged_apps) = stage_preset(preset, &scan);
+        return Ok(build_execution_plan(
+            &preset.name,
+            tweaks,
+            &staged_tweaks,
+            &scan.appx_apps,
+            &staged_apps,
+            false,
+            backend,
+        ));
+    }
+
+    let Some(path) = profile_path else {
+        return Err((2, "Either --preset or --profile must be provided.".into()));
+    };
+    let raw = std::fs::read_to_string(path).map_err(|err| {
+        (
+            1,
+            format!("Could not read profile {}: {err}", path.display()),
+        )
+    })?;
+    let profile = DebloatProfile::from_toml(&raw)
+        .map_err(|err| (2, format!("Invalid profile TOML {}: {err}", path.display())))?;
+
+    let valid_ids: HashSet<&str> = tweaks.iter().map(|t| t.id.as_str()).collect();
+    let mut staged_tweaks = BTreeMap::new();
+    let mut unknown = 0usize;
+    for tid in &profile.enabled_tweak_ids {
+        if valid_ids.contains(tid.as_str()) {
+            staged_tweaks.insert(tid.clone(), true);
+        } else {
+            unknown += 1;
+            eprintln!("[altair warn] Ignoring unknown tweak ID in profile: {tid}");
+        }
+    }
+    let mut staged_apps = BTreeSet::new();
+    for app in &scan.appx_apps {
+        if app.is_protected || app.classification != AppClassification::BloatCandidate {
+            continue;
+        }
+        let matched = profile.removed_app_patterns.iter().any(|pat| {
+            let p = pat.to_ascii_lowercase();
+            let n = app.package.name.to_ascii_lowercase();
+            if p.ends_with('.') {
+                n.starts_with(&p)
+            } else {
+                n == p
+            }
+        });
+        if matched {
+            staged_apps.insert(app.package.package_full_name.clone());
+        }
+    }
+    if unknown > 0 && staged_tweaks.is_empty() && staged_apps.is_empty() {
+        return Err((
+            2,
+            "Profile contained no valid tweaks or bloat app patterns for this Altair build.".into(),
+        ));
+    }
+    Ok(build_execution_plan(
+        &format!("Profile: {}", profile.name),
+        tweaks,
+        &staged_tweaks,
+        &scan.appx_apps,
+        &staged_apps,
+        false,
+        backend,
+    ))
+}
+
+fn print_cli_debloat_plan(plan: &altair_pm::debloat::DebloatExecutionPlan) {
+    println!(
+        "Plan '{}': {} user op(s), {} admin op(s)",
+        plan.label,
+        plan.user_ops.len(),
+        plan.admin_ops.len()
+    );
+    if !plan.warnings.is_empty() {
+        let labels: Vec<&str> = plan.warnings.iter().map(|w| w.label()).collect();
+        println!("Warnings: {}", labels.join(", "));
+    }
+    for d in &plan.diffs {
+        println!(
+            "  [{}]{} {}  ({}: {} -> {})",
+            d.risk.label(),
+            if d.requires_admin { " [Admin]" } else { "" },
+            d.label,
+            d.target,
+            d.before,
+            d.after
+        );
+    }
+    for (target, reason) in &plan.skipped {
+        println!("  [Skipped] {target}: {reason}");
+    }
+    if plan.reboot_recommended {
+        println!("Notice: Windows restart is recommended after applying these changes.");
+    }
+}
+
+async fn execute_cli_debloat_plan(
+    plan: &altair_pm::debloat::DebloatExecutionPlan,
+    snaps_root: &std::path::Path,
+    create_restore_point: bool,
+    prefer_pwsh7: bool,
+) -> i32 {
+    use altair_pm::debloat::{
+        DebloatBackend, DebloatSnapshot, OptionalFeatureSnapshotEntry, PlannedOp,
+        RegistrySnapshotEntry, RemovedAppxSnapshotEntry, ServiceSnapshotEntry, TaskSnapshotEntry,
+        WindowsDebloatBackend, make_snapshot_id, parse_restore_point_sequence,
+        planned_op_to_elevated, prune_old_snapshots, save_snapshot,
+        update_snapshot_restore_point_seq, verify_single_op,
+    };
+
+    let mut snapshot = DebloatSnapshot {
+        id: make_snapshot_id(&plan.label),
+        label: plan.label.clone(),
+        created_at: chrono::Utc::now(),
+        restore_point_seq: None,
+        reg_backup_path: None,
+        registry_entries: Vec::new(),
+        service_entries: Vec::new(),
+        task_entries: Vec::new(),
+        optional_feature_entries: Vec::new(),
+        removed_apps: Vec::new(),
+    };
+    for op in plan.user_ops.iter().chain(plan.admin_ops.iter()) {
+        match op {
+            PlannedOp::WriteRegistry {
+                hive,
+                path,
+                name,
+                before,
+                after,
+                ..
+            } => snapshot.registry_entries.push(RegistrySnapshotEntry {
+                hive: *hive,
+                path: path.clone(),
+                name: name.clone(),
+                before: before.clone(),
+                after: after.clone(),
+            }),
+            PlannedOp::SetService {
+                name,
+                before,
+                after,
+                ..
+            } => snapshot.service_entries.push(ServiceSnapshotEntry {
+                name: name.clone(),
+                before: *before,
+                after: *after,
+            }),
+            PlannedOp::SetTask {
+                task_path,
+                before,
+                after,
+                ..
+            } => snapshot.task_entries.push(TaskSnapshotEntry {
+                task_path: task_path.clone(),
+                before: *before,
+                after: *after,
+            }),
+            PlannedOp::SetOptionalFeature {
+                feature_name,
+                before,
+                after,
+                ..
+            } => snapshot
+                .optional_feature_entries
+                .push(OptionalFeatureSnapshotEntry {
+                    feature_name: feature_name.clone(),
+                    before: *before,
+                    after: *after,
+                }),
+            PlannedOp::RemoveAppx {
+                display_name,
+                package_name,
+                package_full_name,
+                reinstall_winget_id,
+                reinstall_msstore_id,
+                all_users,
+                ..
+            } => snapshot.removed_apps.push(RemovedAppxSnapshotEntry {
+                display_name: display_name.clone(),
+                package_name: package_name.clone(),
+                package_full_name: package_full_name.clone(),
+                reinstall_winget_id: reinstall_winget_id.clone(),
+                reinstall_msstore_id: reinstall_msstore_id.clone(),
+                all_users: *all_users,
+            }),
+        }
+    }
+
+    if let Err(err) = save_snapshot(snaps_root, &mut snapshot) {
+        eprintln!("Aborting: failed to save fail-closed snapshot before apply: {err}");
+        return 1;
+    }
+
+    let backend = WindowsDebloatBackend::new(prefer_pwsh7);
+    let mut succeeded = 0usize;
+    let mut failed: Vec<(String, String)> = Vec::new();
+    let mut mismatches: Vec<String> = Vec::new();
+    let mut rp_message: Option<String> = None;
+
+    for op in &plan.user_ops {
+        let res = match op {
+            PlannedOp::WriteRegistry {
+                hive,
+                path,
+                name,
+                after,
+                ..
+            } => {
+                if matches!(after, altair_core::RegValue::DeleteValue) {
+                    backend.delete_registry_value(*hive, path, name)
+                } else {
+                    backend.write_registry(*hive, path, name, after)
+                }
+            }
+            PlannedOp::RemoveAppx {
+                package_full_name,
+                package_family_name,
+                all_users,
+                ..
+            } => backend.remove_appx_package(package_full_name, package_family_name, *all_users),
+            _ => Ok(()),
+        };
+        match res {
+            Ok(()) => {
+                succeeded += 1;
+                if let Some(m) = verify_single_op(op, &backend) {
+                    mismatches.push(m);
+                }
+            }
+            Err(err) => failed.push(("User-scope op".into(), err.to_string())),
+        }
+    }
+
+    if !plan.admin_ops.is_empty() {
+        let rp_req = create_restore_point.then(|| altair_pm::uninstaller::RestorePointRequest {
+            description: format!("Altair Debloater CLI — {}", plan.label),
+        });
+        if altair_pm::is_running_elevated() {
+            if let Some(req) = rp_req {
+                let outcome = tokio::task::spawn_blocking(move || {
+                    altair_pm::uninstaller::create_restore_point(&req)
+                })
+                .await
+                .ok();
+                rp_message = outcome.map(|o| o.message);
+            }
+            for op in &plan.admin_ops {
+                let res = match op {
+                    PlannedOp::WriteRegistry {
+                        hive,
+                        path,
+                        name,
+                        after,
+                        ..
+                    } => {
+                        if matches!(after, altair_core::RegValue::DeleteValue) {
+                            backend.delete_registry_value(*hive, path, name)
+                        } else {
+                            backend.write_registry(*hive, path, name, after)
+                        }
+                    }
+                    PlannedOp::SetService { name, after, .. } => {
+                        backend.set_service_start(name, *after)
+                    }
+                    PlannedOp::SetTask {
+                        task_path, after, ..
+                    } => backend.set_scheduled_task_enabled(task_path, *after),
+                    PlannedOp::SetOptionalFeature {
+                        feature_name,
+                        after,
+                        ..
+                    } => backend.set_optional_feature_enabled(feature_name, *after),
+                    PlannedOp::RemoveAppx {
+                        package_full_name,
+                        package_family_name,
+                        all_users,
+                        ..
+                    } => backend.remove_appx_package(
+                        package_full_name,
+                        package_family_name,
+                        *all_users,
+                    ),
+                };
+                match res {
+                    Ok(()) => {
+                        succeeded += 1;
+                        if let Some(m) = verify_single_op(op, &backend) {
+                            mismatches.push(m);
+                        }
+                    }
+                    Err(err) => failed.push(("System op".into(), err.to_string())),
+                }
+            }
+        } else {
+            let mut elev_ops = Vec::with_capacity(plan.admin_ops.len());
+            let mut elev_plan_indices = Vec::with_capacity(plan.admin_ops.len());
+            for (plan_idx, op) in plan.admin_ops.iter().enumerate() {
+                if let Some(eop) = planned_op_to_elevated(op) {
+                    elev_ops.push(eop);
+                    elev_plan_indices.push(plan_idx);
+                }
+            }
+            let (rp_msg, outcomes) = altair_pm::run_elevated_debloat_ops(elev_ops, rp_req).await;
+            rp_message = rp_msg;
+            for (idx, r) in outcomes {
+                match r {
+                    Ok(()) => {
+                        succeeded += 1;
+                        if let Some(&plan_idx) = elev_plan_indices.get(idx)
+                            && let Some(op) = plan.admin_ops.get(plan_idx)
+                            && let Some(m) = verify_single_op(op, &backend)
+                        {
+                            mismatches.push(m);
+                        }
+                    }
+                    Err(err) => failed.push((format!("System op #{idx}"), err.to_string())),
+                }
+            }
+        }
+    }
+
+    if let Some(ref msg) = rp_message {
+        println!("Restore Point: {msg}");
+        if let Some(seq) = parse_restore_point_sequence(msg) {
+            let _ = update_snapshot_restore_point_seq(snaps_root, &snapshot.id, seq);
+        }
+    }
+    let _ = prune_old_snapshots(snaps_root, 30);
+
+    println!(
+        "Applied '{}': {succeeded} succeeded, {} failed, {} verification mismatch(es).",
+        plan.label,
+        failed.len(),
+        mismatches.len()
+    );
+    println!("Snapshot ID: {}", snapshot.id);
+    if let Some(reg_path) = &snapshot.reg_backup_path {
+        println!(".reg Backup: {}", reg_path.display());
+    }
+    for (lbl, err) in &failed {
+        eprintln!("  FAILED {lbl}: {err}");
+    }
+    for m in &mismatches {
+        eprintln!("  VERIFY MISMATCH: {m}");
+    }
+    if plan.restart_explorer {
+        println!("Tip: Restart Windows Explorer to immediately reflect taskbar/Start changes.");
+    }
+    if plan.reboot_recommended {
+        println!("Tip: Reboot Windows to complete system-level changes.");
+    }
+    if failed.is_empty() && mismatches.is_empty() {
+        0
+    } else {
+        4
+    }
+}
+
 async fn run_debloat_cli(
     action: DebloatCliAction,
     paths: &AppPaths,
     settings: &AltairSettings,
 ) -> i32 {
     use altair_core::{
-        DebloatProfile, load_embedded_bloat_rules, load_embedded_presets, load_embedded_tweaks,
+        DebloatProfile, RegHive, RegValue, load_embedded_bloat_rules, load_embedded_presets,
+        load_embedded_tweaks,
     };
     use altair_pm::debloat::{
-        WindowsDebloatBackend, build_execution_plan, list_snapshots, load_snapshot,
-        rollback_snapshot_with_backend, scan_debloat_state, stage_preset,
+        DebloatBackend, WindowsDebloatBackend, list_snapshots, load_snapshot,
+        rollback_snapshot_with_backend, scan_debloat_state,
     };
 
     let tweaks = match load_embedded_tweaks() {
@@ -891,49 +1413,107 @@ async fn run_debloat_cli(
             }
             0
         }
-        DebloatCliAction::Plan { preset_id, json } => {
-            let Some(preset) = presets.iter().find(|p| p.id == preset_id) else {
-                eprintln!(
-                    "Unknown preset '{preset_id}'. Run `altair debloat presets` to list IDs."
-                );
-                return 2;
-            };
-            let scan = scan_debloat_state(&tweaks, &rules, &backend);
-            let (staged_tweaks, staged_apps) = stage_preset(preset, &scan);
-            let plan = build_execution_plan(
-                &preset.name,
+        DebloatCliAction::Plan {
+            preset_id,
+            profile_path,
+            json,
+        } => {
+            let plan = match build_cli_debloat_plan(
+                preset_id.as_deref(),
+                profile_path.as_deref(),
                 &tweaks,
-                &staged_tweaks,
-                &scan.appx_apps,
-                &staged_apps,
-                false,
+                &rules,
+                &presets,
                 &backend,
-            );
+            ) {
+                Ok(p) => p,
+                Err((code, msg)) => {
+                    eprintln!("{msg}");
+                    return code;
+                }
+            };
             if json {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&plan.diffs).unwrap_or_default()
                 );
             } else {
-                println!(
-                    "Plan '{}': {} user op(s), {} admin op(s)",
-                    plan.label,
-                    plan.user_ops.len(),
-                    plan.admin_ops.len()
-                );
-                for d in &plan.diffs {
-                    println!(
-                        "  [{}]{} {}  ({}: {} -> {})",
-                        d.risk.label(),
-                        if d.requires_admin { " [Admin]" } else { "" },
-                        d.label,
-                        d.target,
-                        d.before,
-                        d.after
-                    );
-                }
+                print_cli_debloat_plan(&plan);
             }
             0
+        }
+        DebloatCliAction::Apply {
+            preset_id,
+            profile_path,
+            create_restore_point,
+            yes,
+        } => {
+            let plan = match build_cli_debloat_plan(
+                preset_id.as_deref(),
+                profile_path.as_deref(),
+                &tweaks,
+                &rules,
+                &presets,
+                &backend,
+            ) {
+                Ok(p) => p,
+                Err((code, msg)) => {
+                    eprintln!("{msg}");
+                    return code;
+                }
+            };
+            print_cli_debloat_plan(&plan);
+            if plan.is_empty() {
+                println!("Nothing to apply — system already matches target state.");
+                return 0;
+            }
+            if plan.requires_advanced_confirm && !yes {
+                eprintln!(
+                    "Refusing to apply Advanced / All-Users changes without --yes confirmation."
+                );
+                return 2;
+            }
+            let snaps_root = paths.debloat_snapshots_dir();
+            execute_cli_debloat_plan(
+                &plan,
+                &snaps_root,
+                create_restore_point,
+                settings.prefer_pwsh7,
+            )
+            .await
+        }
+        DebloatCliAction::Import { path, apply, yes } => {
+            let plan = match build_cli_debloat_plan(
+                None,
+                Some(&path),
+                &tweaks,
+                &rules,
+                &presets,
+                &backend,
+            ) {
+                Ok(p) => p,
+                Err((code, msg)) => {
+                    eprintln!("{msg}");
+                    return code;
+                }
+            };
+            print_cli_debloat_plan(&plan);
+            if !apply {
+                println!("Dry-run complete. Re-run with `--apply` to execute these changes.");
+                return 0;
+            }
+            if plan.is_empty() {
+                println!("Nothing to apply — system already matches imported profile.");
+                return 0;
+            }
+            if plan.requires_advanced_confirm && !yes {
+                eprintln!(
+                    "Refusing to apply Advanced / All-Users changes without --yes confirmation."
+                );
+                return 2;
+            }
+            let snaps_root = paths.debloat_snapshots_dir();
+            execute_cli_debloat_plan(&plan, &snaps_root, true, settings.prefer_pwsh7).await
         }
         DebloatCliAction::Undo { snapshot_id } => {
             let snaps_root = paths.debloat_snapshots_dir();
@@ -954,17 +1534,122 @@ async fn run_debloat_cli(
                     return 1;
                 }
             };
-            let rb = rollback_snapshot_with_backend(&snap, &backend);
+            let (reverted, failed_items): (usize, Vec<(String, String)>) =
+                if altair_pm::is_running_elevated() {
+                    let rb = rollback_snapshot_with_backend(&snap, &backend);
+                    (rb.reverted, rb.failed)
+                } else {
+                    let mut rev = 0usize;
+                    let mut errs = Vec::new();
+                    let mut elev_ops = Vec::new();
+                    for entry in &snap.registry_entries {
+                        match entry.hive {
+                            RegHive::Hkcu => {
+                                let res = match &entry.before {
+                                    None | Some(RegValue::DeleteValue) => backend
+                                        .delete_registry_value(
+                                            entry.hive,
+                                            &entry.path,
+                                            &entry.name,
+                                        ),
+                                    Some(prev) => backend.write_registry(
+                                        entry.hive,
+                                        &entry.path,
+                                        &entry.name,
+                                        prev,
+                                    ),
+                                };
+                                match res {
+                                    Ok(()) => rev += 1,
+                                    Err(err) => errs.push((
+                                        format!(
+                                            "{}\\{} ({})",
+                                            entry.hive.display_prefix(),
+                                            entry.path,
+                                            entry.name
+                                        ),
+                                        err.to_string(),
+                                    )),
+                                }
+                            }
+                            RegHive::Hklm => {
+                                elev_ops.push(match &entry.before {
+                                    None | Some(RegValue::DeleteValue) => {
+                                        altair_pm::ElevatedDebloatOp::DeleteRegistryValue {
+                                            hive: entry.hive,
+                                            path: entry.path.clone(),
+                                            name: entry.name.clone(),
+                                        }
+                                    }
+                                    Some(prev) => altair_pm::ElevatedDebloatOp::SetRegistryValue {
+                                        hive: entry.hive,
+                                        path: entry.path.clone(),
+                                        name: entry.name.clone(),
+                                        value: prev.clone(),
+                                    },
+                                });
+                            }
+                        }
+                    }
+                    for svc in &snap.service_entries {
+                        elev_ops.push(altair_pm::ElevatedDebloatOp::SetServiceStart {
+                            name: svc.name.clone(),
+                            mode: svc.before,
+                        });
+                    }
+                    for task in &snap.task_entries {
+                        elev_ops.push(altair_pm::ElevatedDebloatOp::SetScheduledTaskEnabled {
+                            task_path: task.task_path.clone(),
+                            enabled: task.before,
+                        });
+                    }
+                    for feat in &snap.optional_feature_entries {
+                        elev_ops.push(altair_pm::ElevatedDebloatOp::SetOptionalFeatureEnabled {
+                            feature_name: feat.feature_name.clone(),
+                            enabled: feat.before,
+                        });
+                    }
+                    if !elev_ops.is_empty() {
+                        let (_, elev_res) =
+                            altair_pm::run_elevated_debloat_ops(elev_ops, None).await;
+                        for (idx, r) in elev_res {
+                            match r {
+                                Ok(()) => rev += 1,
+                                Err(err) => {
+                                    errs.push((format!("System rollback #{idx}"), err.to_string()))
+                                }
+                            }
+                        }
+                    }
+                    (rev, errs)
+                };
             println!(
-                "Rolled back snapshot '{}': {} reverted, {} failed.",
+                "Rolled back snapshot '{}': {reverted} reverted, {} failed.",
                 snap.id,
-                rb.reverted,
-                rb.failed.len()
+                failed_items.len()
             );
-            for (lbl, err) in &rb.failed {
+            for (lbl, err) in &failed_items {
                 eprintln!("  FAILED {lbl}: {err}");
             }
-            if rb.failed.is_empty() { 0 } else { 4 }
+            if !snap.removed_apps.is_empty() {
+                println!(
+                    "Removed app(s) recorded in this snapshot (reinstall via Altair GUI or WinGet):"
+                );
+                for app in &snap.removed_apps {
+                    let hint = app
+                        .reinstall_winget_id
+                        .as_deref()
+                        .map(|w| format!("winget install --id {w} --exact"))
+                        .or_else(|| {
+                            app.reinstall_msstore_id
+                                .as_deref()
+                                .map(|m| format!("Microsoft Store ID: {m}"))
+                        })
+                        .unwrap_or_else(|| app.package_name.clone());
+                    println!("  - {} ({hint})", app.display_name);
+                }
+            }
+            if failed_items.is_empty() { 0 } else { 4 }
         }
         DebloatCliAction::Export { out_path } => {
             let scan = scan_debloat_state(&tweaks, &rules, &backend);
@@ -1578,8 +2263,75 @@ mod tests {
             parse_cli_args(["altair", "debloat", "plan", "--preset", "privacy-no-ai"]).unwrap(),
             Some(CliCommand::Debloat {
                 action: DebloatCliAction::Plan {
-                    preset_id: "privacy-no-ai".into(),
-                    json: false
+                    preset_id: Some("privacy-no-ai".into()),
+                    profile_path: None,
+                    json: false,
+                }
+            })
+        );
+        assert_eq!(
+            parse_cli_args([
+                "altair",
+                "debloat",
+                "plan",
+                "--profile",
+                "custom.toml",
+                "--json"
+            ])
+            .unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Plan {
+                    preset_id: None,
+                    profile_path: Some(PathBuf::from("custom.toml")),
+                    json: true,
+                }
+            })
+        );
+        assert_eq!(
+            parse_cli_args([
+                "altair",
+                "debloat",
+                "apply",
+                "--preset",
+                "safe-recommended",
+                "--no-restore-point",
+                "--yes"
+            ])
+            .unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Apply {
+                    preset_id: Some("safe-recommended".into()),
+                    profile_path: None,
+                    create_restore_point: false,
+                    yes: true,
+                }
+            })
+        );
+        assert_eq!(
+            parse_cli_args(["altair", "debloat", "import", "profile.toml"]).unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Import {
+                    path: PathBuf::from("profile.toml"),
+                    apply: false,
+                    yes: false,
+                }
+            })
+        );
+        assert_eq!(
+            parse_cli_args([
+                "altair",
+                "debloat",
+                "import",
+                "profile.toml",
+                "--apply",
+                "-y"
+            ])
+            .unwrap(),
+            Some(CliCommand::Debloat {
+                action: DebloatCliAction::Import {
+                    path: PathBuf::from("profile.toml"),
+                    apply: true,
+                    yes: true,
                 }
             })
         );
@@ -1597,6 +2349,20 @@ mod tests {
                 }
             })
         );
+        assert!(
+            parse_cli_args([
+                "altair",
+                "debloat",
+                "plan",
+                "--preset",
+                "safe-recommended",
+                "--profile",
+                "a.toml"
+            ])
+            .is_err()
+        );
+        assert!(parse_cli_args(["altair", "debloat", "apply"]).is_err());
+        assert!(parse_cli_args(["altair", "debloat", "import"]).is_err());
         assert!(parse_cli_args(["altair", "debloat"]).is_err());
         assert!(parse_cli_args(["altair", "debloat", "unknown"]).is_err());
     }

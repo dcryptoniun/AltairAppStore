@@ -932,11 +932,13 @@ pub struct DebloatUiState {
     pub remove_all_users: bool,
     pub risk_filter: DebloatRiskFilter,
     pub app_filter: DebloatAppFilter,
+    pub search_query: String,
     pub expanded_tweak_ids: std::collections::HashSet<String>,
     pub preview_plan: Option<altair_pm::debloat::DebloatExecutionPlan>,
     pub advanced_ack: bool,
     pub create_restore_point: bool,
     pub last_report: Option<altair_pm::debloat::DebloatApplyReport>,
+    pub show_result_modal: bool,
     pub explorer_restart_needed: bool,
     pub active_preset_label: Option<String>,
 }

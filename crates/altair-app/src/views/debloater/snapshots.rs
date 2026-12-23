@@ -132,7 +132,45 @@ pub(super) fn render_snapshots(app_root: &AltairApp, view: Entity<AltairApp>, cx
                                     snap.created_at.format("%Y-%m-%d %H:%M UTC"),
                                     snap.id
                                 )),
-                        ),
+                        )
+                        .when(!snap.removed_apps.is_empty(), |this| {
+                            this.child(h_flex().gap_1p5().flex_wrap().pt_1().children(
+                                snap.removed_apps.iter().enumerate().map(|(idx, removed)| {
+                                    let can_reinstall = removed.reinstall_winget_id.is_some()
+                                        || removed.reinstall_msstore_id.is_some();
+                                    if can_reinstall {
+                                        let v_re = view.clone();
+                                        let dn = removed.display_name.clone();
+                                        let wg = removed.reinstall_winget_id.clone();
+                                        let ms = removed.reinstall_msstore_id.clone();
+                                        Button::new(SharedString::from(format!(
+                                            "deb-sreinst-{}-{idx}",
+                                            snap.id
+                                        )))
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RotateCcw)
+                                        .label(format!("Reinstall {}", removed.display_name))
+                                        .on_click(move |_, _, cx| {
+                                            let d = dn.clone();
+                                            let w = wg.clone();
+                                            let m = ms.clone();
+                                            v_re.update(cx, |app, cx| {
+                                                app.reinstall_debloat_app(d, w, m, cx);
+                                            });
+                                        })
+                                        .into_any_element()
+                                    } else {
+                                        badge_pill(
+                                            &format!("Removed: {}", removed.display_name),
+                                            cx.theme().muted_foreground,
+                                            cx.theme().secondary,
+                                        )
+                                        .into_any_element()
+                                    }
+                                }),
+                            ))
+                        }),
                 )
                 .child(
                     h_flex()

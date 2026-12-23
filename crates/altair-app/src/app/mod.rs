@@ -82,6 +82,7 @@ pub struct AltairApp {
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
     pub settings_search_input: Entity<InputState>,
+    pub debloat_search_input: Entity<InputState>,
     pub github_pat_input: Entity<InputState>,
     pub backup_gist_pat_input: Entity<InputState>,
     pub dev_tool_exact_input: Entity<InputState>,
@@ -263,6 +264,10 @@ impl AltairApp {
         let settings_search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search settings, providers, or options...")
         });
+        let debloat_search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search tweaks, apps, registry keys, or services...")
+        });
         let github_pat_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
@@ -311,6 +316,16 @@ impl AltairApp {
             |this, state_entity, event, _, cx| {
                 if let InputEvent::Change = event {
                     this.state.settings_search_query = state_entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &debloat_search_input,
+            window,
+            |this, state_entity, event, _, cx| {
+                if let InputEvent::Change = event {
+                    this.state.debloat.search_query = state_entity.read(cx).value().to_string();
                     cx.notify();
                 }
             },
@@ -563,6 +578,7 @@ impl AltairApp {
             catalog_url_input,
             audit_search_input,
             settings_search_input,
+            debloat_search_input,
             github_pat_input,
             backup_gist_pat_input,
             dev_tool_exact_input,

@@ -47,6 +47,14 @@ pub struct RemovedAppxSnapshotEntry {
     pub all_users: bool,
 }
 
+/// Captured before/after record for a Windows optional feature (e.g., Recall).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OptionalFeatureSnapshotEntry {
+    pub feature_name: String,
+    pub before: bool,
+    pub after: bool,
+}
+
 /// Complete persistent rollback manifest stored in `%LOCALAPPDATA%\Altair\Debloat\snapshots\<id>\manifest.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DebloatSnapshot {
@@ -64,6 +72,8 @@ pub struct DebloatSnapshot {
     #[serde(default)]
     pub task_entries: Vec<TaskSnapshotEntry>,
     #[serde(default)]
+    pub optional_feature_entries: Vec<OptionalFeatureSnapshotEntry>,
+    #[serde(default)]
     pub removed_apps: Vec<RemovedAppxSnapshotEntry>,
 }
 
@@ -72,6 +82,7 @@ impl DebloatSnapshot {
         self.registry_entries.len()
             + self.service_entries.len()
             + self.task_entries.len()
+            + self.optional_feature_entries.len()
             + self.removed_apps.len()
     }
 }
@@ -84,6 +95,7 @@ pub struct DebloatSnapshotSummary {
     pub created_at: DateTime<Utc>,
     pub change_count: usize,
     pub removed_app_count: usize,
+    pub removed_apps: Vec<RemovedAppxSnapshotEntry>,
     pub restore_point_seq: Option<i64>,
     pub reg_backup_path: Option<PathBuf>,
     pub snapshot_dir: PathBuf,
@@ -211,6 +223,7 @@ pub fn list_snapshots(snapshots_root: &Path) -> Vec<DebloatSnapshotSummary> {
             created_at: snap.created_at,
             change_count: snap.total_changes(),
             removed_app_count: snap.removed_apps.len(),
+            removed_apps: snap.removed_apps.clone(),
             restore_point_seq: snap.restore_point_seq,
             reg_backup_path: snap.reg_backup_path.clone(),
             snapshot_dir: dir,
@@ -299,5 +312,46 @@ pub fn rollback_snapshot_with_backend(
         }
     }
 
+    for feat in &snapshot.optional_feature_entries {
+        match backend.set_optional_feature_enabled(&feat.feature_name, feat.before) {
+            Ok(()) => report.reverted += 1,
+            Err(err) => report
+                .failed
+                .push((format!("Feature: {}", feat.feature_name), err.to_string())),
+        }
+    }
+
     report
+}
+
+/// Extracts a numeric System Restore Point sequence number from messages like
+/// `"Created Windows System Restore Point #42."`.
+pub fn parse_restore_point_sequence(message: &str) -> Option<i64> {
+    let after_hash = message.split('#').nth(1)?;
+    let digits: String = after_hash
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<i64>().ok()
+    }
+}
+
+/// Updates `restore_point_seq` inside a previously saved snapshot `manifest.json`.
+pub fn update_snapshot_restore_point_seq(
+    snapshots_root: &Path,
+    snapshot_id: &str,
+    seq: i64,
+) -> Result<()> {
+    let manifest_path = snapshots_root.join(snapshot_id).join("manifest.json");
+    let raw = std::fs::read_to_string(&manifest_path)
+        .with_context(|| format!("Snapshot manifest unavailable: {}", manifest_path.display()))?;
+    let mut snap: DebloatSnapshot = serde_json::from_str(&raw)?;
+    snap.restore_point_seq = Some(seq);
+    let json = serde_json::to_string_pretty(&snap)?;
+    std::fs::write(&manifest_path, json)
+        .with_context(|| format!("Failed to update {}", manifest_path.display()))?;
+    Ok(())
 }

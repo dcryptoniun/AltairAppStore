@@ -22,6 +22,7 @@ pub use planner::{
     DriftItem, EvaluatedAppxApp, EvaluatedTweak, PlannedOp, build_execution_plan,
     classify_appx_packages, compute_health_summary, detect_profile_drift, evaluate_all_tweaks,
     execute_plan_with_backend, planned_op_to_elevated, scan_debloat_state, stage_preset,
+    verify_single_op,
 };
 pub use safety::{
     check_tweak_compatibility, is_protected_appx, is_protected_registry_target,
@@ -30,10 +31,11 @@ pub use safety::{
     validate_tweak_action, validate_tweak_for_execution,
 };
 pub use snapshot::{
-    DebloatSnapshot, DebloatSnapshotSummary, RegistrySnapshotEntry, RemovedAppxSnapshotEntry,
-    RollbackReport, ServiceSnapshotEntry, TaskSnapshotEntry, delete_snapshot,
-    format_debloat_reg_rollback_utf16le, list_snapshots, load_snapshot, make_snapshot_id,
-    prune_old_snapshots, rollback_snapshot_with_backend, save_snapshot,
+    DebloatSnapshot, DebloatSnapshotSummary, OptionalFeatureSnapshotEntry, RegistrySnapshotEntry,
+    RemovedAppxSnapshotEntry, RollbackReport, ServiceSnapshotEntry, TaskSnapshotEntry,
+    delete_snapshot, format_debloat_reg_rollback_utf16le, list_snapshots, load_snapshot,
+    make_snapshot_id, parse_restore_point_sequence, prune_old_snapshots,
+    rollback_snapshot_with_backend, save_snapshot, update_snapshot_restore_point_seq,
 };
 
 #[cfg(test)]
@@ -374,5 +376,62 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].name, "Clipchamp.Clipchamp");
         assert!(parse_appx_packages_json("").is_empty());
+    }
+
+    #[test]
+    fn optional_feature_snapshot_and_rp_seq_roundtrip() {
+        let dir = test_temp_dir("opt_feature");
+        let tweaks = load_embedded_tweaks().unwrap();
+        let backend = MockDebloatBackend::with_env(SystemEnvironment {
+            os_build: 26200,
+            ..Default::default()
+        });
+        backend
+            .features
+            .lock()
+            .unwrap()
+            .insert("recall".into(), true);
+
+        let mut staged = BTreeMap::new();
+        staged.insert("ai-remove-recall-optional-feature".into(), true);
+        let plan = build_execution_plan(
+            "Recall Disable",
+            &tweaks,
+            &staged,
+            &[],
+            &BTreeSet::new(),
+            false,
+            &backend,
+        );
+        assert!(plan.requires_advanced_confirm);
+        assert!(plan.reboot_recommended);
+
+        let report = execute_plan_with_backend(&plan, &dir, &backend).unwrap();
+        assert_eq!(report.succeeded, 1);
+        assert!(report.verification_mismatches.is_empty());
+        assert_eq!(
+            backend.read_optional_feature_enabled("Recall").unwrap(),
+            Some(false)
+        );
+
+        let sid = report.snapshot_id.unwrap();
+        assert_eq!(
+            parse_restore_point_sequence("Created Windows System Restore Point #42."),
+            Some(42)
+        );
+        assert_eq!(parse_restore_point_sequence("Skipped restore point"), None);
+        update_snapshot_restore_point_seq(&dir, &sid, 42).unwrap();
+
+        let snap = load_snapshot(&dir, &sid).unwrap();
+        assert_eq!(snap.restore_point_seq, Some(42));
+        assert_eq!(snap.optional_feature_entries.len(), 1);
+        let rb = rollback_snapshot_with_backend(&snap, &backend);
+        assert!(rb.failed.is_empty());
+        assert_eq!(
+            backend.read_optional_feature_enabled("Recall").unwrap(),
+            Some(true)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
