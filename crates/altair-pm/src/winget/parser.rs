@@ -608,10 +608,17 @@ pub fn read_msi_failure_detail(log_path: &str) -> Option<String> {
     let canon = std::fs::canonicalize(p).ok()?;
     let norm =
         crate::uninstaller::safety::protected_paths::normalize_path_str(&canon.to_string_lossy());
+    let temp_dir_canon =
+        std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
     let temp_norm = crate::uninstaller::safety::protected_paths::normalize_path_str(
-        &std::env::temp_dir().to_string_lossy(),
+        &temp_dir_canon.to_string_lossy(),
     );
-    let in_temp = !temp_norm.is_empty() && norm.starts_with(&temp_norm);
+    let temp_prefix = if temp_norm.ends_with('\\') {
+        temp_norm
+    } else {
+        format!("{temp_norm}\\")
+    };
+    let in_temp = !temp_prefix.eq("\\") && norm.starts_with(&temp_prefix);
     let in_winget_diag = norm.contains(r"\microsoft.desktopappinstaller_")
         && norm.contains(r"\localstate\diagoutputdir\");
     if !in_temp && !in_winget_diag {

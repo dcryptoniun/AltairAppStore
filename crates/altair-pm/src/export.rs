@@ -98,14 +98,6 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     let mut uv_ids: Vec<&str> = Vec::new();
     let mut dotnet_ids: Vec<&str> = Vec::new();
 
-    let ps_single_quote = |raw: &str| -> String {
-        raw.replace('\'', "''")
-            .replace('\u{2018}', "\u{2018}\u{2018}")
-            .replace('\u{2019}', "\u{2019}\u{2019}")
-            .replace('\u{201A}', "\u{201A}\u{201A}")
-            .replace('\u{201B}', "\u{201B}\u{201B}")
-    };
-
     for app in apps {
         match app.source {
             PackageSourceKind::Winget => {
@@ -299,6 +291,14 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     out
 }
 
+fn ps_single_quote(raw: &str) -> String {
+    raw.replace('\'', "''")
+        .replace('\u{2018}', "\u{2018}\u{2018}")
+        .replace('\u{2019}', "\u{2019}\u{2019}")
+        .replace('\u{201A}', "\u{201A}\u{201A}")
+        .replace('\u{201B}', "\u{201B}\u{201B}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,11 +353,18 @@ mod tests {
 
     #[test]
     fn sanitizes_comment_title_and_escapes_single_quotes() {
-        let apps = vec![sample_app("Foo'Bar", PackageSourceKind::Winget)];
+        let apps = vec![
+            sample_app("Foo'Bar", PackageSourceKind::Winget),
+            sample_app("Mozilla.Firefox", PackageSourceKind::Winget),
+        ];
         let ps1 = export_powershell_bootstrap("Evil\nWrite-Host 'pwn'\r\n", &apps);
         let first_comment = ps1.lines().nth(1).unwrap();
         assert!(!first_comment.contains('\r'));
         assert!(first_comment.starts_with("# Altair App Store Provisioning Script"));
-        assert!(ps1.contains("'Foo''Bar'"));
+        assert!(!ps1.contains("Foo'Bar"));
+        assert!(!ps1.contains("Foo''Bar"));
+        assert!(ps1.contains("'Mozilla.Firefox'"));
+        assert_eq!(ps_single_quote("Foo'Bar"), "Foo''Bar");
+        assert_eq!(ps_single_quote("a\u{2019}b"), "a\u{2019}\u{2019}b");
     }
 }
