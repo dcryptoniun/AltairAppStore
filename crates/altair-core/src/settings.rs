@@ -454,6 +454,10 @@ impl AppPaths {
     pub fn uninstall_backups_dir(&self) -> PathBuf {
         self.data_dir.join("Backups").join("Uninstall")
     }
+
+    pub fn debloat_snapshots_dir(&self) -> PathBuf {
+        self.data_dir.join("Debloat").join("snapshots")
+    }
 }
 
 /// Configurable global keyboard shortcuts persisted in `settings.toml`.
@@ -687,6 +691,14 @@ pub struct AltairSettings {
     #[serde(default = "default_quarantine_retention_days")]
     pub uninstall_quarantine_retention_days: u32,
     #[serde(default = "default_true")]
+    pub debloat_create_restore_point: bool,
+    #[serde(default)]
+    pub debloat_active_profile_name: Option<String>,
+    #[serde(default)]
+    pub debloat_last_applied_tweak_ids: Vec<String>,
+    #[serde(default)]
+    pub debloat_hide_protected_apps: bool,
+    #[serde(default = "default_true")]
     pub auto_elevate_admin_packages: bool,
     #[serde(default = "default_true")]
     pub prefer_pwsh7: bool,
@@ -873,6 +885,10 @@ impl Default for AltairSettings {
             uninstall_silent_fallback_interactive: true,
             uninstall_close_running_auto: true,
             uninstall_quarantine_retention_days: default_quarantine_retention_days(),
+            debloat_create_restore_point: true,
+            debloat_active_profile_name: None,
+            debloat_last_applied_tweak_ids: Vec::new(),
+            debloat_hide_protected_apps: false,
             auto_elevate_admin_packages: true,
             prefer_pwsh7: true,
             enable_install_hooks: false,

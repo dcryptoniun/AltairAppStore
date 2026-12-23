@@ -1,0 +1,1281 @@
+# Altair App Store — Declarative Windows 10/11 Debloat & Privacy Tweaks
+# Schema: version 1 (validated strictly by `altair_core::debloat::validate_debloat_catalog`).
+# Every tweak defines explicit `apply` and `undo` actions so every change is 100% reversible.
+# Risk levels:
+#   - safe     : reversible UI/ad/telemetry policy; zero risk to Updates, Store, Defender, or Gaming
+#   - moderate : trades convenience or cloud features (Bing search, Copilot UI, Game DVR, Widgets)
+#   - advanced : disables optional services/tasks/features; never included in Safe preset
+
+schema_version = 1
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PRIVACY & TELEMETRY
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "privacy-advertising-id"
+title = "Disable Advertising ID"
+summary = "Prevents Windows and Store apps from using an advertising identifier to serve personalized ads."
+what_may_break = "None. Apps still work normally; only cross-app ad tracking is disabled."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "user"
+docs_url = "https://learn.microsoft.com/en-us/windows/privacy/configure-windows-diagnostic-data-in-your-organization"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo"
+name = "Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-tailored-experiences"
+title = "Disable Tailored Experiences"
+summary = "Stops Microsoft from using diagnostic data to offer personalized tips, ads, and recommendations."
+what_may_break = "None."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Privacy"
+name = "TailoredExperiencesWithDiagnosticDataEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-telemetry-level"
+title = "Minimize Diagnostic Telemetry"
+summary = "Sets Windows diagnostic data collection to the lowest allowed policy level (Security/Basic)."
+what_may_break = "Windows Insider Preview builds require Optional diagnostics to receive preview flights."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "machine"
+warnings = ["enterprise-policy"]
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"
+name = "AllowTelemetry"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"
+name = "DoNotShowFeedbackNotifications"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-feedback-frequency"
+title = "Disable Feedback Prompts"
+summary = "Stops Windows from asking for feedback ratings and diagnostics surveys."
+what_may_break = "None."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Siuf\\Rules"
+name = "NumberOfSIUFInPeriod"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-activity-history"
+title = "Disable Activity History & Cloud Sync"
+summary = "Prevents Windows from collecting Timeline/app launch history and syncing it to Microsoft."
+what_may_break = "Cross-device Resume/Activity History in Windows settings will stop updating."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "machine"
+warnings = ["cloud-sync"]
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\System"
+name = "EnableActivityFeed"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\System"
+name = "PublishUserActivities"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\System"
+name = "UploadUserActivities"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-inking-typing-telemetry"
+title = "Disable Typing & Inking Telemetry"
+summary = "Turns off implicit data collection for handwriting and keyboard typing personalization."
+what_may_break = "Touch keyboard auto-prediction personalization may be less tailored."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Input\\TIPC"
+name = "Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Personalization\\Settings"
+name = "AcceptedPrivacyPolicy"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-online-speech-recognition"
+title = "Disable Online Speech Recognition"
+summary = "Prevents voice data from being sent to Microsoft cloud speech services."
+what_may_break = "Cloud voice dictation (Win+H) requires online speech recognition."
+category = "privacy-telemetry"
+risk = "moderate"
+scope = "user"
+warnings = ["cloud-sync"]
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy"
+name = "HasAccepted"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-error-reporting"
+title = "Disable Windows Error Reporting Upload"
+summary = "Stops automatic upload of crash dumps and application error reports to Microsoft."
+what_may_break = "Automated crash troubleshooting recommendations in Problem Reports are disabled."
+category = "privacy-telemetry"
+risk = "moderate"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting"
+name = "Disabled"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-app-launch-tracking"
+title = "Disable Start App Launch Tracking"
+summary = "Stops Windows from tracking which programs you launch to populate personalized Start recommendations."
+what_may_break = "Start Menu 'Most used' list stops updating automatically."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "Start_TrackProgs"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-device-auto-app-download"
+title = "Disable Auto-Install of Sponsored Store Apps"
+summary = "Stops Windows Content Delivery Manager from silently installing promoted apps."
+what_may_break = "None. You can still install any app manually from Microsoft Store or Altair."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SilentInstalledAppsEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "OemPreInstalledAppsEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "PreInstalledAppsEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-cloud-consumer-features"
+title = "Disable Cloud Consumer Features Policy"
+summary = "Applies the official Windows CloudContent policy to block consumer promotions and auto-installed apps."
+what_may_break = "None on Home/Pro; managed devices may already enforce this via MDM."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "machine"
+warnings = ["enterprise-policy"]
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent"
+name = "DisableWindowsConsumerFeatures"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent"
+name = "DisableSoftLanding"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-device-metadata-network"
+title = "Disable Device Metadata Network Pulls"
+summary = "Stops Windows from contacting Microsoft servers for device metadata icons during setup."
+what_may_break = "Some peripherals may show generic device icons in Devices and Printers."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Device Metadata"
+name = "PreventDeviceMetadataFromNetwork"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-handwriting-reporting"
+title = "Disable Handwriting Error Reporting"
+summary = "Stops Windows from reporting handwriting recognition errors to Microsoft."
+what_may_break = "None."
+category = "privacy-telemetry"
+risk = "safe"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\HandwritingErrorReports"
+name = "PreventHandwritingErrorReports"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "privacy-location-scripting"
+title = "Disable Scripted Location Access"
+summary = "Blocks desktop scripts and legacy apps from silently querying system location APIs."
+what_may_break = "Weather/Maps apps that rely on automatic location may ask you to set a city manually."
+category = "privacy-telemetry"
+risk = "moderate"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors"
+name = "DisableLocationScripting"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# WINDOWS AI & COPILOT
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "ai-disable-copilot-user"
+title = "Disable Windows Copilot (User Policy)"
+summary = "Turns off Windows Copilot integration and hides the Copilot button on the taskbar."
+what_may_break = "You will not be able to launch OS-integrated Copilot while this policy is enabled."
+category = "windows-ai"
+risk = "moderate"
+scope = "user"
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot"
+name = "TurnOffWindowsCopilot"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "ShowCopilotButton"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ai-disable-copilot-machine"
+title = "Disable Windows Copilot (System Policy)"
+summary = "Enforces TurnOffWindowsCopilot system-wide for all user accounts."
+what_may_break = "Copilot hotkey and taskbar entry are disabled for every local user."
+category = "windows-ai"
+risk = "moderate"
+scope = "machine"
+warnings = ["enterprise-policy"]
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot"
+name = "TurnOffWindowsCopilot"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ai-disable-recall"
+title = "Disable Windows Recall & AI Snapshots"
+summary = "Sets official WindowsAI policies to disable Recall snapshot capture and AI data analysis."
+what_may_break = "Windows Recall timeline search on Copilot+ PCs will be unavailable."
+category = "windows-ai"
+risk = "moderate"
+scope = "machine"
+win11_only = true
+min_build = 26100
+docs_url = "https://learn.microsoft.com/en-us/windows/client-management/manage-recall"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI"
+name = "DisableAIDataAnalysis"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI"
+name = "AllowRecallEnablement"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ai-disable-click-to-do"
+title = "Disable Click to Do AI Overlay"
+summary = "Disables Windows 11's Click to Do screen-analysis AI overlay via official WindowsAI policy."
+what_may_break = "Win+Click / Click to Do overlay actions will not appear."
+category = "windows-ai"
+risk = "moderate"
+scope = "machine"
+win11_only = true
+min_build = 26100
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI"
+name = "DisableClickToDo"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ai-disable-notepad-ai"
+title = "Disable Windows Notepad AI Features"
+summary = "Turns off Copilot/Rewrite AI features inside the built-in Windows Notepad app."
+what_may_break = "AI text rewrite in Notepad is hidden; regular text editing is unaffected."
+category = "windows-ai"
+risk = "safe"
+scope = "machine"
+win11_only = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\WindowsNotepad"
+name = "DisableAIFeatures"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ai-disable-paint-ai"
+title = "Disable Paint AI (Cocreator / Image Creator)"
+summary = "Turns off cloud generative AI buttons inside Windows Paint."
+what_may_break = "Only Cocreator and generative fill features in Paint are disabled."
+category = "windows-ai"
+risk = "safe"
+scope = "machine"
+win11_only = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint"
+name = "DisableCocreator"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint"
+name = "DisableImageCreator"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ai-disable-settings-copilot-home"
+title = "Disable Settings AI Search / Copilot Suggestions"
+summary = "Turns off Windows AI Settings agent prompts and recommendations in Settings."
+what_may_break = "Standard Settings search continues to work normally."
+category = "windows-ai"
+risk = "safe"
+scope = "machine"
+win11_only = true
+min_build = 26100
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI"
+name = "DisableSettingsAgent"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ai-remove-recall-optional-feature"
+title = "Disable Recall Optional Feature"
+summary = "Disables the optional Windows Recall payload via Windows Optional Features (reversible)."
+what_may_break = "Re-enabling later may require a reboot and Windows Feature download."
+category = "windows-ai"
+risk = "advanced"
+scope = "machine"
+win11_only = true
+min_build = 26100
+reboot_recommended = true
+
+[[tweaks.actions]]
+kind = "optional-feature"
+feature_name = "Recall"
+apply_enabled = false
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ADS & SUGGESTIONS
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "ads-start-suggestions"
+title = "Disable Start Menu Ads & Promoted Apps"
+summary = "Hides sponsored app tiles, tips, and account promotion banners inside the Start Menu."
+what_may_break = "None."
+category = "ads-suggestions"
+risk = "safe"
+scope = "user"
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SystemPaneSuggestionsEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SubscribedContent-338388Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "Start_IrisRecommendations"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "Start_AccountNotifications"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ads-settings-suggestions"
+title = "Disable Settings App Ads & Suggestions"
+summary = "Hides promotional banners and suggested content cards inside the Windows Settings app."
+what_may_break = "None."
+category = "ads-suggestions"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SubscribedContent-338393Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SubscribedContent-353694Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SubscribedContent-353696Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ads-explorer-sync-providers"
+title = "Disable File Explorer Ads & OneDrive Banners"
+summary = "Stops OneDrive and Microsoft 365 promotional banners from appearing inside File Explorer."
+what_may_break = "None. OneDrive sync continues working if installed."
+category = "ads-suggestions"
+risk = "safe"
+scope = "user"
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "ShowSyncProviderNotifications"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ads-lockscreen-tips"
+title = "Disable Lock Screen Tips & Fun Facts"
+summary = "Removes trivia, tips, and promotional links from Windows Spotlight / lock screen."
+what_may_break = "None."
+category = "ads-suggestions"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "RotatingLockScreenOverlayEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SubscribedContent-338387Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ads-welcome-experience"
+title = "Disable Welcome Experience & Setup Nags"
+summary = "Stops 'Let's finish setting up your device' prompts and post-update welcome overlays."
+what_may_break = "None."
+category = "ads-suggestions"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SubscribedContent-310093Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement"
+name = "ScoobeSystemSettingEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ads-windows-tips"
+title = "Disable Windows Tips & Suggestions Notifications"
+summary = "Turns off toast notifications suggesting Windows features and tricks."
+what_may_break = "None."
+category = "ads-suggestions"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager"
+name = "SoftLandingEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# START MENU & TASKBAR
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "ui-disable-bing-search"
+title = "Disable Bing Web Search in Start Menu"
+summary = "Keeps Start Menu search fast and local by disabling Bing web results and search highlights."
+what_may_break = "Web answers, currency conversion, and trending topics will no longer appear in Start."
+category = "start-taskbar"
+risk = "moderate"
+scope = "user"
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Policies\\Microsoft\\Windows\\Explorer"
+name = "DisableSearchBoxSuggestions"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Search"
+name = "BingSearchEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ui-hide-search-highlights"
+title = "Hide Taskbar Search Highlights Icons"
+summary = "Removes daily doodles and promotional icons from the Windows search box."
+what_may_break = "None."
+category = "start-taskbar"
+risk = "safe"
+scope = "user"
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings"
+name = "IsDynamicSearchBoxEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ui-taskbar-align-left"
+title = "Align Taskbar Icons Left (Windows 11)"
+summary = "Places Start and taskbar buttons at the classic bottom-left corner."
+what_may_break = "Purely visual preference."
+category = "start-taskbar"
+risk = "safe"
+scope = "user"
+win11_only = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "TaskbarAl"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ui-hide-widgets"
+title = "Hide Taskbar Widgets / News Button"
+summary = "Hides the MSN News & Weather Widgets icon and reduces background WebView2 memory usage."
+what_may_break = "Widgets board (Win+W) will be disabled while hidden."
+category = "start-taskbar"
+risk = "moderate"
+scope = "machine"
+win11_only = true
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Dsh"
+name = "AllowNewsAndInterests"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ui-hide-taskbar-chat"
+title = "Hide Taskbar Chat / Meet Now Icon"
+summary = "Removes the pinned Teams Chat button from the Windows 11 taskbar."
+what_may_break = "None. You can still launch Teams from the Start Menu."
+category = "start-taskbar"
+risk = "safe"
+scope = "user"
+win11_only = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "TaskbarMn"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ui-hide-task-view"
+title = "Hide Task View Button"
+summary = "Hides the virtual desktop Task View button to declutter the taskbar."
+what_may_break = "Use Win+Tab anytime to access Task View."
+category = "start-taskbar"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "ShowTaskViewButton"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ui-taskbar-end-task"
+title = "Enable 'End Task' on Taskbar Right-Click"
+summary = "Adds a convenient 'End task' button to taskbar window menus in Windows 11."
+what_may_break = "None. Useful alternative to opening Task Manager."
+category = "start-taskbar"
+risk = "safe"
+scope = "user"
+win11_only = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings"
+name = "TaskbarEndTask"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "ui-classic-context-menu"
+title = "Restore Classic Context Menu (Windows 11)"
+summary = "Brings back the full Windows 10 right-click menu without clicking 'Show more options'."
+what_may_break = "Purely visual preference; restart Explorer to take effect."
+category = "start-taskbar"
+risk = "safe"
+scope = "user"
+win11_only = true
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a50f-50c9a3964536}\\InprocServer32"
+name = ""
+apply = { type = "sz", value = "" }
+undo = { type = "restore-previous" }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FILE EXPLORER
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "explorer-show-extensions"
+title = "Always Show File Extensions"
+summary = "Displays full file extensions (e.g., .exe, .pdf, .zip) to improve clarity and spot disguised files."
+what_may_break = "None."
+category = "file-explorer"
+risk = "safe"
+scope = "user"
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "HideFileExt"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "explorer-show-hidden-files"
+title = "Show Hidden Files & Folders"
+summary = "Makes hidden configuration files and AppData folders visible in File Explorer."
+what_may_break = "Purely visual; be careful not to delete hidden OS files."
+category = "file-explorer"
+risk = "safe"
+scope = "user"
+restart_explorer = true
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "Hidden"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "explorer-launch-this-pc"
+title = "Open File Explorer to 'This PC'"
+summary = "Opens new File Explorer windows directly to drives instead of the cloud-heavy Home view."
+what_may_break = "None."
+category = "file-explorer"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "LaunchTo"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "explorer-disable-snap-assist"
+title = "Disable Snap Assist Flyout Suggestions"
+summary = "Stops Explorer from suggesting windows to fill remaining screen space after snapping."
+what_may_break = "Window snapping still works; only the post-snap picker is turned off."
+category = "file-explorer"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+name = "SnapAssist"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# GAMING & PERFORMANCE
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "gaming-disable-gamedvr"
+title = "Disable Background Game DVR Recording"
+summary = "Turns off background screen recording buffer to reduce GPU/CPU overhead while preserving Xbox sign-in."
+what_may_break = "Background 'Record what happened' clip capture is disabled."
+category = "gaming-performance"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "System\\GameConfigStore"
+name = "GameDVR_Enabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR"
+name = "AppCaptureEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "gaming-enable-game-mode"
+title = "Enable Windows Game Mode"
+summary = "Prioritizes active games and pauses background update restarts while playing."
+what_may_break = "None."
+category = "gaming-performance"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\GameBar"
+name = "AutoGameModeEnabled"
+apply = { type = "dword", value = 1 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "perf-disable-startup-delay"
+title = "Disable Startup App Launch Delay"
+summary = "Removes Windows' artificial 10-second login delay before launching your startup apps."
+what_may_break = "Desktop may feel briefly busier immediately at sign-in if you have many startup apps."
+category = "gaming-performance"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize"
+name = "StartupDelayInMSec"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "perf-disable-delivery-optimization-p2p"
+title = "Disable Windows Update P2P Uploads"
+summary = "Stops Windows Delivery Optimization from uploading cached updates to other PCs over LAN/Internet."
+what_may_break = "Updates still download normally and directly from Microsoft servers."
+category = "gaming-performance"
+risk = "safe"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
+name = "DODownloadMode"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "perf-disable-menu-show-delay"
+title = "Snappier Classic Menus (Reduce Hover Delay)"
+summary = "Lowers MenuShowDelay from 400ms to 100ms for more responsive cascading menus."
+what_may_break = "None."
+category = "gaming-performance"
+risk = "safe"
+scope = "user"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hkcu"
+path = "Control Panel\\Desktop"
+name = "MenuShowDelay"
+apply = { type = "sz", value = "100" }
+undo = { type = "restore-previous" }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# EDGE & BROWSER
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "edge-disable-copilot-sidebar"
+title = "Disable Microsoft Edge Copilot & Sidebar"
+summary = "Turns off Edge Hubs Sidebar and Copilot button via official Edge policy."
+what_may_break = "Edge sidebar extensions/tools will be hidden."
+category = "edge-browser"
+risk = "safe"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Edge"
+name = "HubsSidebarEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "edge-disable-shopping-ads"
+title = "Disable Edge Shopping, Rewards & New-Tab Ads"
+summary = "Turns off Edge Shopping Assistant, Rewards, and MSN sponsored feeds on new tabs."
+what_may_break = "Automatic coupon popups in Edge shopping checkout are disabled."
+category = "edge-browser"
+risk = "safe"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Edge"
+name = "EdgeShoppingAssistantEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Edge"
+name = "ShowMicrosoftRewards"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Edge"
+name = "NewTabPageContentEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks]]
+id = "edge-disable-startup-boost"
+title = "Disable Edge Startup Boost & Background Mode"
+summary = "Prevents Microsoft Edge from preloading and staying resident in RAM after closing all windows."
+what_may_break = "Edge cold launch may take ~0.3s longer."
+category = "edge-browser"
+risk = "safe"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Edge"
+name = "StartupBoostEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+[[tweaks.actions]]
+kind = "registry"
+hive = "hklm"
+path = "SOFTWARE\\Policies\\Microsoft\\Edge"
+name = "BackgroundModeEnabled"
+apply = { type = "dword", value = 0 }
+undo = { type = "restore-previous" }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OPTIONAL SYSTEM SERVICES (ADVANCED)
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "svc-disable-diagtrack"
+title = "Disable Connected User Experiences (DiagTrack)"
+summary = "Stops the core Windows diagnostic telemetry service from running in the background."
+what_may_break = "Windows Insider Preview enrollment and some Microsoft support diagnostics require DiagTrack."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+warnings = ["enterprise-policy"]
+
+[[tweaks.actions]]
+kind = "service"
+name = "DiagTrack"
+apply_start = "disabled"
+undo_start = "automatic"
+
+[[tweaks]]
+id = "svc-disable-dmwappushservice"
+title = "Disable WAP Push Telemetry Routing"
+summary = "Disables dmwappushservice used for telemetry/MDM message routing."
+what_may_break = "Do not disable on enterprise MDM-managed devices."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+warnings = ["enterprise-policy"]
+
+[[tweaks.actions]]
+kind = "service"
+name = "dmwappushservice"
+apply_start = "disabled"
+undo_start = "manual"
+
+[[tweaks]]
+id = "svc-disable-mapsbroker"
+title = "Disable Downloaded Maps Manager"
+summary = "Stops background offline map update polling (MapsBroker)."
+what_may_break = "Automatic updates for downloaded Windows Maps offline data stop."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "service"
+name = "MapsBroker"
+apply_start = "disabled"
+undo_start = "automatic"
+
+[[tweaks]]
+id = "svc-disable-retaildemo"
+title = "Disable Retail Demo Service"
+summary = "Ensures the store-display Retail Demo service remains stopped."
+what_may_break = "None on personal or work PCs."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "service"
+name = "RetailDemo"
+apply_start = "disabled"
+undo_start = "manual"
+
+[[tweaks]]
+id = "svc-disable-fax"
+title = "Disable Legacy Fax Service"
+summary = "Disables the built-in Windows Fax service on PCs without a fax modem."
+what_may_break = "Legacy dial-up faxing will not function."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "service"
+name = "Fax"
+apply_start = "disabled"
+undo_start = "manual"
+
+[[tweaks]]
+id = "svc-disable-sysmain"
+title = "Disable SysMain (Superfetch)"
+summary = "Stops memory pre-caching background disk activity on SSD-equipped systems."
+what_may_break = "Can slightly slow cold app launches on spinning HDDs or low-RAM laptops."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+warnings = ["laptop-battery"]
+
+[[tweaks.actions]]
+kind = "service"
+name = "SysMain"
+apply_start = "disabled"
+undo_start = "automatic"
+
+[[tweaks]]
+id = "svc-disable-wsearch"
+title = "Disable Windows Search Indexing (WSearch)"
+summary = "Stops continuous background file indexing to reduce disk I/O."
+what_may_break = "File Explorer, Start, and Outlook searches will become significantly slower."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+warnings = ["windows-search"]
+
+[[tweaks.actions]]
+kind = "service"
+name = "WSearch"
+apply_start = "disabled"
+undo_start = "automatic"
+
+[[tweaks]]
+id = "svc-disable-xbox-services"
+title = "Disable Xbox Live Background Services"
+summary = "Sets XblAuthManager, XblGameSave, and XboxNetApiSvc to Disabled (only if you never play Xbox/Game Pass games)."
+what_may_break = "Breaks Xbox app, PC Game Pass, Minecraft sign-in, and Microsoft Store games using Xbox Live."
+category = "system-services"
+risk = "advanced"
+scope = "machine"
+warnings = ["xbox-gaming"]
+
+[[tweaks.actions]]
+kind = "service"
+name = "XblAuthManager"
+apply_start = "disabled"
+undo_start = "manual"
+
+[[tweaks.actions]]
+kind = "service"
+name = "XblGameSave"
+apply_start = "disabled"
+undo_start = "manual"
+
+[[tweaks.actions]]
+kind = "service"
+name = "XboxNetApiSvc"
+apply_start = "disabled"
+undo_start = "manual"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TELEMETRY SCHEDULED TASKS (ADVANCED)
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[tweaks]]
+id = "task-disable-compat-appraiser"
+title = "Disable Compatibility Appraiser Telemetry Task"
+summary = "Disables the scheduled task that scans installed programs and reports compatibility telemetry."
+what_may_break = "Feature update readiness checks may rely on this task before offering upgrades."
+category = "scheduled-tasks"
+risk = "advanced"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "scheduled-task"
+task_path = "\\Microsoft\\Windows\\Application Experience\\Microsoft Compatibility Appraiser"
+apply_enabled = false
+undo_enabled = true
+
+[[tweaks.actions]]
+kind = "scheduled-task"
+task_path = "\\Microsoft\\Windows\\Application Experience\\ProgramDataUpdater"
+apply_enabled = false
+undo_enabled = true
+
+[[tweaks]]
+id = "task-disable-ceip"
+title = "Disable Customer Experience Improvement Tasks"
+summary = "Disables Windows CEIP telemetry uploader scheduled tasks."
+what_may_break = "None on typical home PCs."
+category = "scheduled-tasks"
+risk = "advanced"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "scheduled-task"
+task_path = "\\Microsoft\\Windows\\Customer Experience Improvement Program\\Consolidator"
+apply_enabled = false
+undo_enabled = true
+
+[[tweaks.actions]]
+kind = "scheduled-task"
+task_path = "\\Microsoft\\Windows\\Customer Experience Improvement Program\\UsbCeip"
+apply_enabled = false
+undo_enabled = true
+
+[[tweaks]]
+id = "task-disable-feedback-dm"
+title = "Disable Feedback DM Client Task"
+summary = "Stops the scheduled task that prompts and uploads Feedback Hub diagnostics."
+what_may_break = "None."
+category = "scheduled-tasks"
+risk = "advanced"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "scheduled-task"
+task_path = "\\Microsoft\\Windows\\Feedback\\Siuf\\DmClient"
+apply_enabled = false
+undo_enabled = true
+
+[[tweaks.actions]]
+kind = "scheduled-task"
+task_path = "\\Microsoft\\Windows\\Feedback\\Siuf\\DmClientOnScenarioDownload"
+apply_enabled = false
+undo_enabled = true
+
+[[tweaks]]
+id = "task-disable-autochk-proxy"
+title = "Disable AutoChk Telemetry Proxy Task"
+summary = "Stops AutoChk from uploading disk-check telemetry reports."
+what_may_break = "None. Disk checking itself is unaffected."
+category = "scheduled-tasks"
+risk = "advanced"
+scope = "machine"
+
+[[tweaks.actions]]
+kind = "scheduled-task"
+task_path = "\\Microsoft\\Windows\\Autochk\\Proxy"
+apply_enabled = false
+undo_enabled = true

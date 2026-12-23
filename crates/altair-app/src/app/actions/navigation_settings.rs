@@ -18,6 +18,9 @@ impl AltairApp {
         if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
             self.state.terminal_drawer_open = true;
         }
+        if matches!(next, Screen::Debloater) && self.state.debloat.scan.is_none() {
+            self.refresh_debloat_scan(cx);
+        }
         if matches!(next, Screen::Recovery) {
             self.refresh_uninstall_backup_sessions(cx);
             if altair_pm::is_running_elevated() && self.state.restore_points_status.is_none() {

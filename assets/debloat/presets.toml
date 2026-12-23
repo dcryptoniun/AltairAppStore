@@ -1,0 +1,157 @@
+# Altair App Store — Curated Debloat Presets
+schema_version = 1
+
+[[presets]]
+id = "safe-recommended"
+name = "Recommended (Zero Risk)"
+description = "Safe-tier tweaks only: disables ads, suggestions, tailored experiences, advertising ID, P2P uploads, Edge clutter, and shows file extensions. Zero services disabled, zero apps removed."
+risk_ceiling = "safe"
+tweak_ids = [
+    "privacy-advertising-id",
+    "privacy-tailored-experiences",
+    "privacy-telemetry-level",
+    "privacy-feedback-frequency",
+    "privacy-activity-history",
+    "privacy-inking-typing-telemetry",
+    "privacy-app-launch-tracking",
+    "privacy-device-auto-app-download",
+    "privacy-cloud-consumer-features",
+    "privacy-device-metadata-network",
+    "privacy-handwriting-reporting",
+    "ai-disable-notepad-ai",
+    "ai-disable-paint-ai",
+    "ai-disable-settings-copilot-home",
+    "ads-start-suggestions",
+    "ads-settings-suggestions",
+    "ads-explorer-sync-providers",
+    "ads-lockscreen-tips",
+    "ads-welcome-experience",
+    "ads-windows-tips",
+    "ui-hide-search-highlights",
+    "ui-hide-taskbar-chat",
+    "ui-taskbar-end-task",
+    "explorer-show-extensions",
+    "explorer-launch-this-pc",
+    "perf-disable-delivery-optimization-p2p",
+    "edge-disable-copilot-sidebar",
+    "edge-disable-shopping-ads",
+    "edge-disable-startup-boost",
+]
+bloat_app_patterns = []
+
+[[presets]]
+id = "privacy-no-ai"
+name = "Privacy & No-AI"
+description = "All Recommended tweaks plus Copilot, Recall & Click to Do policies, Bing Start search off, Widgets off, and obvious sponsored promo apps staged for review."
+risk_ceiling = "moderate"
+tweak_ids = [
+    "privacy-advertising-id",
+    "privacy-tailored-experiences",
+    "privacy-telemetry-level",
+    "privacy-feedback-frequency",
+    "privacy-activity-history",
+    "privacy-inking-typing-telemetry",
+    "privacy-online-speech-recognition",
+    "privacy-error-reporting",
+    "privacy-app-launch-tracking",
+    "privacy-device-auto-app-download",
+    "privacy-cloud-consumer-features",
+    "privacy-device-metadata-network",
+    "privacy-handwriting-reporting",
+    "ai-disable-copilot-user",
+    "ai-disable-copilot-machine",
+    "ai-disable-recall",
+    "ai-disable-click-to-do",
+    "ai-disable-notepad-ai",
+    "ai-disable-paint-ai",
+    "ai-disable-settings-copilot-home",
+    "ads-start-suggestions",
+    "ads-settings-suggestions",
+    "ads-explorer-sync-providers",
+    "ads-lockscreen-tips",
+    "ads-welcome-experience",
+    "ads-windows-tips",
+    "ui-disable-bing-search",
+    "ui-hide-search-highlights",
+    "ui-hide-widgets",
+    "ui-hide-taskbar-chat",
+    "ui-taskbar-end-task",
+    "explorer-show-extensions",
+    "explorer-launch-this-pc",
+    "perf-disable-delivery-optimization-p2p",
+    "edge-disable-copilot-sidebar",
+    "edge-disable-shopping-ads",
+    "edge-disable-startup-boost",
+]
+bloat_app_patterns = [
+    "Clipchamp.Clipchamp",
+    "Microsoft.BingNews",
+    "Microsoft.BingWeather",
+    "Microsoft.BingSearch",
+    "Microsoft.MicrosoftSolitaireCollection",
+    "Microsoft.Getstarted",
+    "Microsoft.MicrosoftOfficeHub",
+    "Microsoft.MixedReality.Portal",
+    "Microsoft.549981C3F5F10",
+    "Microsoft.People",
+    "Microsoft.WindowsMaps",
+    "BytedancePte.Ltd.TikTok",
+    "Disney.37853FC22B2CE",
+    "king.com.",
+]
+
+[[presets]]
+id = "minimal-gaming"
+name = "Clean Gaming PC"
+description = "Cuts background clutter, ads, AI, P2P uploads, Game DVR recording, and startup delay while strictly preserving Xbox sign-in, Game Bar, Store, and Game Pass."
+risk_ceiling = "moderate"
+tweak_ids = [
+    "privacy-advertising-id",
+    "privacy-tailored-experiences",
+    "privacy-telemetry-level",
+    "privacy-feedback-frequency",
+    "privacy-device-auto-app-download",
+    "privacy-cloud-consumer-features",
+    "ai-disable-copilot-user",
+    "ai-disable-recall",
+    "ai-disable-click-to-do",
+    "ads-start-suggestions",
+    "ads-settings-suggestions",
+    "ads-explorer-sync-providers",
+    "ads-lockscreen-tips",
+    "ads-welcome-experience",
+    "ads-windows-tips",
+    "ui-disable-bing-search",
+    "ui-hide-search-highlights",
+    "ui-hide-widgets",
+    "ui-hide-taskbar-chat",
+    "ui-taskbar-end-task",
+    "explorer-show-extensions",
+    "gaming-disable-gamedvr",
+    "gaming-enable-game-mode",
+    "perf-disable-startup-delay",
+    "perf-disable-delivery-optimization-p2p",
+    "edge-disable-copilot-sidebar",
+    "edge-disable-shopping-ads",
+    "edge-disable-startup-boost",
+]
+bloat_app_patterns = [
+    "Clipchamp.Clipchamp",
+    "Microsoft.BingNews",
+    "Microsoft.MicrosoftSolitaireCollection",
+    "Microsoft.Getstarted",
+    "Microsoft.MicrosoftOfficeHub",
+    "Microsoft.MixedReality.Portal",
+    "Microsoft.549981C3F5F10",
+    "BytedancePte.Ltd.TikTok",
+    "Disney.37853FC22B2CE",
+    "king.com.",
+]
+
+[[presets]]
+id = "windows-defaults"
+name = "Restore Windows Defaults"
+description = "Stages revert actions for all Altair-managed tweaks back to Microsoft's clean default values."
+risk_ceiling = "safe"
+tweak_ids = []
+bloat_app_patterns = []

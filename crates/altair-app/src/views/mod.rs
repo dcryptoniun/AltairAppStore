@@ -1,6 +1,7 @@
 pub mod about;
 pub mod browse;
 pub mod changelog;
+pub mod debloater;
 pub mod detail;
 pub mod discover;
 pub mod library;

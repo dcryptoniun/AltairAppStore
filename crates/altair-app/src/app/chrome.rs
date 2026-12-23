@@ -173,6 +173,13 @@ impl AltairApp {
                             None,
                         ))
                         .child(nav_item(
+                            self.state.t("nav-debloater"),
+                            IconName::Sparkles,
+                            Screen::Debloater,
+                            (!self.state.debloat.drift_items.is_empty())
+                                .then_some(self.state.debloat.drift_items.len()),
+                        ))
+                        .child(nav_item(
                             self.state.t("nav-recovery"),
                             IconName::ShieldCheck,
                             Screen::Recovery,

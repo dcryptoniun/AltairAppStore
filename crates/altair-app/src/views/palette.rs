@@ -119,6 +119,22 @@ pub fn render_command_palette(
                                                 }),
                                         )
                                         .child(
+                                            Button::new("pal-debloater")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::Sparkles)
+                                                .label("Debloater")
+                                                .on_click({
+                                                    let v_deb = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_deb.update(cx, |app, cx| {
+                                                            app.state.command_palette_open = false;
+                                                            app.navigate(Screen::Debloater, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
                                             Button::new("pal-recovery")
                                                 .outline()
                                                 .xsmall()

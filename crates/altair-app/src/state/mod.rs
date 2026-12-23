@@ -26,6 +26,7 @@ impl AltairState {
     pub(crate) fn bootstrap_with_paths(paths: AppPaths) -> anyhow::Result<Self> {
         let outcome = AltairSettings::load_with_recovery(&paths.config_path());
         let settings = outcome.settings;
+        let debloat_create_restore_point = settings.debloat_create_restore_point;
         let settings_recovery_warning = outcome.recovery_warning;
         let mut db = CatalogDb::open(&paths.catalog_db_path())?;
         db.seed_bundled_if_needed()?;
@@ -252,6 +253,10 @@ impl AltairState {
             creating_restore_point: false,
             deleting_restore_point: None,
             confirm_delete_rp: None,
+            debloat: DebloatUiState {
+                create_restore_point: debloat_create_restore_point,
+                ..Default::default()
+            },
             audit_logs,
             next_audit_id,
             audit_filter: AuditLogFilter::All,

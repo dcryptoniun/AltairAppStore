@@ -401,3 +401,8 @@ recovery-subtitle = 创建、查看并安全管理 Windows 系统还原点及 Al
 recovery-open-rstrui = 打开系统还原
 recovery-create-title = 创建手动还原点
 recovery-create-cta = 创建还原点
+
+# Windows Debloater
+nav-debloater = 精简优化
+debloat-title = Windows 精简与隐私优化
+debloat-subtitle = 通过实时差异预览与一键回滚，安全精简遥测、广告、AI 组件和预装推广应用。

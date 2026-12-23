@@ -401,3 +401,8 @@ recovery-subtitle = Altair अनइंस्टॉल क्वारंटी�
 recovery-open-rstrui = सिस्टम रिस्टोर खोलें
 recovery-create-title = मैनुअल रिस्टोर पॉइंट बनाएँ
 recovery-create-cta = रिस्टोर पॉइंट बनाएँ
+
+# Windows Debloater
+nav-debloater = डिब्लोटर
+debloat-title = Windows डिब्लोटर और गोपनीयता
+debloat-subtitle = लाइव डिफ प्रीव्यू और तुरंत रोलबैक के साथ टेलीमेट्री, विज्ञापन, AI और प्री-इंस्टॉल ऐप्स सुरक्षित रूप से हटाएँ।

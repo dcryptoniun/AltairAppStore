@@ -1,6 +1,7 @@
 use super::*;
 
 mod audit_extras;
+mod debloater;
 mod favorites_hooks;
 mod navigation_settings;
 mod packs_bundles;

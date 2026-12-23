@@ -3,6 +3,7 @@
 pub mod audit;
 pub mod backup;
 pub mod bundle;
+pub mod debloat;
 pub mod error;
 pub mod i18n;
 pub mod identity;
@@ -23,6 +24,12 @@ pub use backup::{
 pub use bundle::{
     AltairBundle, BackupPreferencesSnapshot, BundleAppEntry, BundleMeta, delete_custom_pack,
     load_custom_packs, sanitize_pack_slug, save_custom_pack,
+};
+pub use debloat::{
+    AppClassification, BloatAppRule, DebloatPreset, DebloatProfile, DebloatTweakDef,
+    HardwareWarningTag, RegHive, RegUndoSpec, RegValue, RiskLevel, ServiceStartMode, TweakAction,
+    TweakCategory, TweakScope, TweakState, load_embedded_bloat_rules, load_embedded_presets,
+    load_embedded_tweaks, validate_debloat_catalog,
 };
 pub use error::{AltairError, Result};
 pub use i18n::{

@@ -406,3 +406,8 @@ recovery-subtitle = Create, inspect, and safely manage Windows System Restore Po
 recovery-open-rstrui = Open System Restore
 recovery-create-title = Create Manual Restore Point
 recovery-create-cta = Create Restore Point
+
+# Windows Debloater
+nav-debloater = Debloater
+debloat-title = Windows Debloater & Privacy
+debloat-subtitle = Safely reduce telemetry, ads, AI clutter, and promo apps with live diff previews and instant rollback.

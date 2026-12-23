@@ -31,6 +31,7 @@ pub enum Screen {
     AppDetail(String),
     Library,
     Startup,
+    Debloater,
     Recovery,
     Updates,
     Queue,
@@ -554,6 +555,7 @@ pub struct AltairState {
     pub creating_restore_point: bool,
     pub deleting_restore_point: Option<u32>,
     pub confirm_delete_rp: Option<u32>,
+    pub debloat: DebloatUiState,
 
     // Audit Logs & System Dependencies
     pub audit_logs: Vec<AuditLogEntry>,
@@ -859,4 +861,90 @@ pub fn load_cached_screenshots(
         }
     }
     map
+}
+
+/// Focused tabs inside the Windows Debloater & Privacy Optimizer screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DebloaterTab {
+    #[default]
+    Overview,
+    Apps,
+    PrivacyAi,
+    SystemUi,
+    Snapshots,
+}
+
+impl DebloaterTab {
+    pub const fn all() -> [Self; 5] {
+        [
+            Self::Overview,
+            Self::Apps,
+            Self::PrivacyAi,
+            Self::SystemUi,
+            Self::Snapshots,
+        ]
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview & Presets",
+            Self::Apps => "Bloatware Apps",
+            Self::PrivacyAi => "Privacy & AI",
+            Self::SystemUi => "System & UI",
+            Self::Snapshots => "Snapshots & Rollback",
+        }
+    }
+}
+
+/// Risk-tier filter for tweak tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DebloatRiskFilter {
+    #[default]
+    All,
+    Safe,
+    Moderate,
+    Advanced,
+}
+
+/// 3-way app classification filter for the Bloatware Apps tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DebloatAppFilter {
+    #[default]
+    BloatOnly,
+    Optional,
+    GamingXbox,
+    Protected,
+    All,
+}
+
+/// Transient UI and staging state for Altair's Windows Debloater.
+#[derive(Debug, Clone, Default)]
+pub struct DebloatUiState {
+    pub active_tab: DebloaterTab,
+    pub scanning: bool,
+    pub applying: bool,
+    pub rolling_back_id: Option<String>,
+    pub scan: Option<altair_pm::debloat::DebloatScanResult>,
+    pub snapshots: Vec<altair_pm::debloat::DebloatSnapshotSummary>,
+    pub drift_items: Vec<altair_pm::debloat::DriftItem>,
+    pub staged_tweaks: std::collections::BTreeMap<String, bool>,
+    pub staged_appx_full_names: std::collections::BTreeSet<String>,
+    pub remove_all_users: bool,
+    pub risk_filter: DebloatRiskFilter,
+    pub app_filter: DebloatAppFilter,
+    pub search_query: String,
+    pub expanded_tweak_ids: std::collections::HashSet<String>,
+    pub preview_plan: Option<altair_pm::debloat::DebloatExecutionPlan>,
+    pub advanced_ack: bool,
+    pub create_restore_point: bool,
+    pub last_report: Option<altair_pm::debloat::DebloatApplyReport>,
+    pub show_result_modal: bool,
+    pub explorer_restart_needed: bool,
+    pub active_preset_label: Option<String>,
+}
+
+impl DebloatUiState {
+    pub fn staged_count(&self) -> usize {
+        self.staged_tweaks.len() + self.staged_appx_full_names.len()
+    }
 }

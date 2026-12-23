@@ -401,3 +401,8 @@ recovery-subtitle = Crea, revisa y gestiona puntos de restauración de Windows j
 recovery-open-rstrui = Abrir Restaurar sistema
 recovery-create-title = Crear punto de restauración manual
 recovery-create-cta = Crear punto
+
+# Windows Debloater
+nav-debloater = Optimizador
+debloat-title = Debloater y privacidad de Windows
+debloat-subtitle = Reduce telemetría, anuncios, IA y apps promocionales de forma segura con vista previa y reversión instantánea.
