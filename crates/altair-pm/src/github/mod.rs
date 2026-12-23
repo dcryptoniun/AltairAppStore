@@ -1216,7 +1216,9 @@ pub fn extract_github_portable_zip(zip_path: &Path, extract_dir: &Path) -> Resul
         {
             return Err(anyhow!(
                 "Portable archive contains forbidden symlink entry: {}",
-                entry.name()
+                entry
+                    .name()
+                    .unwrap_or(std::borrow::Cow::Borrowed("<invalid>"))
             ));
         }
         let Some(enclosed) = entry.enclosed_name() else {

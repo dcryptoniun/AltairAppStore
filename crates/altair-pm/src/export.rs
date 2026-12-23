@@ -110,7 +110,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         match app.source {
             PackageSourceKind::Winget => {
                 let id = app.winget_id.as_deref().unwrap_or(&app.id).trim();
-                if crate::validate_package_identifier(id).is_ok() {
+                if crate::validate_package_identifier(id, "WinGet package ID").is_ok() {
                     winget_ids.push(id);
                 }
             }
@@ -122,7 +122,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             }
             PackageSourceKind::Chocolatey => {
                 let id = app.id.trim();
-                if crate::validate_package_identifier(id).is_ok() {
+                if crate::validate_package_identifier(id, "Chocolatey package ID").is_ok() {
                     choco_ids.push(id);
                 }
             }
@@ -153,7 +153,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             _ => {
                 if let Some(wg) = &app.winget_id {
                     let id = wg.trim();
-                    if crate::validate_package_identifier(id).is_ok() {
+                    if crate::validate_package_identifier(id, "WinGet package ID").is_ok() {
                         winget_ids.push(id);
                     }
                 }

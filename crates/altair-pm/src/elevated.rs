@@ -1,4 +1,4 @@
-use crate::process::{CREATE_NO_WINDOW, ChildJobGuard};
+use crate::process::CREATE_NO_WINDOW;
 use crate::provider::{ProgressEvent, ProviderError};
 use crate::winget::{
     classify_winget_status, extract_installer_log_path, extract_mb_ratio, extract_percentage,
