@@ -8,6 +8,7 @@
 ## Navigation & Shell
 nav-section-store = Store
 nav-section-manage = Manage
+nav-section-system = System
 nav-section-app = App
 nav-discover = Discover
 nav-browse = Browse

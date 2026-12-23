@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::app_squircle_icon_with_cache;
 use crate::state::{AltairState, Screen};
+use altair_core::CardDensity;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
@@ -153,6 +154,60 @@ pub fn render_command_palette(
                                                 }),
                                         )
                                         .child(
+                                            Button::new("pal-ignore")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::EyeOff)
+                                                .label("Ignore List")
+                                                .on_click({
+                                                    let v_ign = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_ign.update(cx, |app, cx| {
+                                                            app.state.command_palette_open = false;
+                                                            app.open_ignore_list_in_library(cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("pal-density")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::ListFilter)
+                                                .label(match state.settings.card_density {
+                                                    CardDensity::Compact => "Density: Compact",
+                                                    CardDensity::Comfortable => {
+                                                        "Density: Comfortable"
+                                                    }
+                                                    CardDensity::Spacious => "Density: Spacious",
+                                                })
+                                                .on_click({
+                                                    let v_den = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_den.update(cx, |app, cx| {
+                                                            app.state.settings.card_density =
+                                                                match app
+                                                                    .state
+                                                                    .settings
+                                                                    .card_density
+                                                                {
+                                                                    CardDensity::Compact => {
+                                                                        CardDensity::Comfortable
+                                                                    }
+                                                                    CardDensity::Comfortable => {
+                                                                        CardDensity::Spacious
+                                                                    }
+                                                                    CardDensity::Spacious => {
+                                                                        CardDensity::Compact
+                                                                    }
+                                                                };
+                                                            app.state.save_settings();
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
                                             Button::new("pal-set")
                                                 .outline()
                                                 .xsmall()
@@ -237,7 +292,9 @@ pub fn render_command_palette(
                                         .border_color(cx.theme().border)
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Press Enter to open top match • Esc to close"),
+                                        .child(
+                                            "Enter: open top match • Alt+Left: back • Esc: close",
+                                        ),
                                 ),
                         ),
                 ),

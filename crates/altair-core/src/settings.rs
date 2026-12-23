@@ -460,6 +460,10 @@ impl AppPaths {
     }
 }
 
+fn default_navigate_back() -> String {
+    "alt+left".to_string()
+}
+
 /// Configurable global keyboard shortcuts persisted in `settings.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -468,6 +472,8 @@ pub struct KeyboardShortcuts {
     pub toggle_sidebar: String,
     pub refresh: String,
     pub focus_search: String,
+    #[serde(default = "default_navigate_back")]
+    pub navigate_back: String,
 }
 
 impl Default for KeyboardShortcuts {
@@ -477,6 +483,7 @@ impl Default for KeyboardShortcuts {
             toggle_sidebar: "ctrl+b".to_string(),
             refresh: "ctrl+r".to_string(),
             focus_search: "ctrl+f".to_string(),
+            navigate_back: default_navigate_back(),
         }
     }
 }

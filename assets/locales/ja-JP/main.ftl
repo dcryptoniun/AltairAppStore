@@ -3,6 +3,7 @@
 ## Navigation & Shell
 nav-section-store = ストア
 nav-section-manage = 管理
+nav-section-system = システム
 nav-section-app = アプリ
 nav-discover = 見つける
 nav-browse = 一覧から探す

@@ -565,6 +565,103 @@ pub fn render_app_detail(
                                                         });
                                                     }),
                                             )
+                                            .when_some(
+                                                active_source.zip(preferred_pkg_id.clone()).and_then(
+                                                    |(src, id)| match src {
+                                                        PackageSourceKind::Winget
+                                                            if altair_pm::validate_package_identifier(
+                                                                &id,
+                                                                "package ID",
+                                                            )
+                                                            .is_ok() =>
+                                                        {
+                                                            Some(format!(
+                                                                "winget install --id {id} --exact"
+                                                            ))
+                                                        }
+                                                        PackageSourceKind::Scoop
+                                                            if altair_pm::validate_scoop_target(&id)
+                                                                .is_ok() =>
+                                                        {
+                                                            Some(format!("scoop install {id}"))
+                                                        }
+                                                        PackageSourceKind::Chocolatey
+                                                            if altair_pm::validate_package_identifier(
+                                                                &id,
+                                                                "package ID",
+                                                            )
+                                                            .is_ok() =>
+                                                        {
+                                                            Some(format!("choco install {id} -y"))
+                                                        }
+                                                        _ => None,
+                                                    },
+                                                ),
+                                                |this, cmd_str| {
+                                                    let v_cmd = view.clone();
+                                                    this.child(
+                                                        Button::new("detail-copy-install-cmd")
+                                                            .outline()
+                                                            .small()
+                                                            .icon(IconName::Terminal)
+                                                            .label("Copy CLI")
+                                                            .tooltip(format!("Copy `{cmd_str}`"))
+                                                            .on_click(move |_, _, cx| {
+                                                                cx.write_to_clipboard(
+                                                                    ClipboardItem::new_string(
+                                                                        cmd_str.clone(),
+                                                                    ),
+                                                                );
+                                                                let shown = cmd_str.clone();
+                                                                v_cmd.update(cx, |app, cx| {
+                                                                    app.push_toast(
+                                                                        None,
+                                                                        format!("Copied: {shown}"),
+                                                                        Some(ToastLevel::Success),
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                    )
+                                                },
+                                            )
+                                            .when(
+                                                !app.slug.is_empty()
+                                                    && !app.slug.contains(':')
+                                                    && !app.slug.contains('/'),
+                                                |this| {
+                                                    let share_url = format!(
+                                                        "https://altair.gerstudio.com/apps/{}?launch=1",
+                                                        app.slug
+                                                    );
+                                                    let v_share = view.clone();
+                                                    this.child(
+                                                        Button::new("detail-copy-share-link")
+                                                            .outline()
+                                                            .small()
+                                                            .icon(IconName::Link2)
+                                                            .label("Share Link")
+                                                            .tooltip(
+                                                                "Copy shareable Altair web/deeplink URL",
+                                                            )
+                                                            .on_click(move |_, _, cx| {
+                                                                cx.write_to_clipboard(
+                                                                    ClipboardItem::new_string(
+                                                                        share_url.clone(),
+                                                                    ),
+                                                                );
+                                                                v_share.update(cx, |app, cx| {
+                                                                    app.push_toast(
+                                                                        None,
+                                                                        "Copied share link to clipboard",
+                                                                        Some(ToastLevel::Success),
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                    )
+                                                },
+                                            )
                                             .when_some(installed.zip(installed_key.clone()), |this, (inst, pkg_key)| {
                                                 let v_pin = view.clone();
                                                 let v_ign = view.clone();

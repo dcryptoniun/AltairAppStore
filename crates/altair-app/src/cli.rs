@@ -57,6 +57,14 @@ pub enum CliCommand {
     Debloat {
         action: DebloatCliAction,
     },
+    List {
+        updates_only: bool,
+        source: Option<String>,
+        json: bool,
+    },
+    Favorites {
+        export_path: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +204,55 @@ where
                 }
             }
             Ok(Some(CliCommand::Export { format, out_path }))
+        }
+        "list" => {
+            let mut updates_only = false;
+            let mut source = None;
+            let mut json = false;
+            let mut idx = 1;
+            while idx < raw.len() {
+                match raw[idx].as_str() {
+                    "--updates" => {
+                        updates_only = true;
+                        idx += 1;
+                    }
+                    "--source" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--source requires a provider name")?;
+                        source = Some(val.to_ascii_lowercase());
+                        idx += 2;
+                    }
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
+                    other => return Err(format!("Unknown argument for `list`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::List {
+                updates_only,
+                source,
+                json,
+            }))
+        }
+        "favorites" => {
+            let mut export_path = None;
+            let mut idx = 1;
+            while idx < raw.len() {
+                match raw[idx].as_str() {
+                    "list" => idx += 1,
+                    "--export" | "export" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--export requires a destination .toml file path")?;
+                        export_path = Some(PathBuf::from(val));
+                        idx += 2;
+                    }
+                    other => return Err(format!("Unknown argument for `favorites`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::Favorites { export_path }))
         }
         "debloat" => {
             let Some(sub) = raw.get(1) else {
@@ -401,6 +458,8 @@ fn print_help() {
          COMMANDS:\n\
            ui, launch                               Launch or foreground the Altair GUI window\n\
            check                                    Check for pending updates across enabled providers\n\
+           list [--updates] [--source <p>] [--json] List installed apps or pending updates\n\
+           favorites [--export <file.toml>]         List or export unified favorites bundle\n\
            sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets\n\
            update [--all | --id <package_id>]       Run pending updates headlessly\n\
            export [--format toml|winget-json|ps1] [--out <file>]\n\
@@ -628,6 +687,142 @@ where
                     exit_code_for_error(&err)
                 }
             },
+            CliCommand::List {
+                updates_only,
+                source,
+                json,
+            } => {
+                if updates_only {
+                    match query_all_enabled_updates(&settings).await {
+                        Ok(updates) => {
+                            let filtered: Vec<_> = filter_actionable_updates(&settings, updates)
+                                .into_iter()
+                                .filter(|u| {
+                                    source.as_deref().is_none_or(|s| {
+                                        u.source.display_name().eq_ignore_ascii_case(s)
+                                            || format!("{:?}", u.source).eq_ignore_ascii_case(s)
+                                    })
+                                })
+                                .collect();
+                            if json {
+                                let rows: Vec<serde_json::Value> = filtered
+                                    .iter()
+                                    .map(|u| {
+                                        serde_json::json!({
+                                            "source": u.source.display_name(),
+                                            "name": u.name,
+                                            "id": u.package_id,
+                                            "current_version": u.current_version,
+                                            "available_version": u.available_version,
+                                        })
+                                    })
+                                    .collect();
+                                match serde_json::to_string_pretty(&rows) {
+                                    Ok(text) => println!("{text}"),
+                                    Err(err) => {
+                                        eprintln!("JSON serialization failed: {err}");
+                                        return 1;
+                                    }
+                                }
+                            } else if filtered.is_empty() {
+                                println!("No matching pending updates.");
+                            } else {
+                                for u in filtered {
+                                    println!(
+                                        "[{}] {} ({}): {} -> {}",
+                                        u.source.display_name(),
+                                        u.name,
+                                        u.package_id,
+                                        u.current_version,
+                                        u.available_version
+                                    );
+                                }
+                            }
+                            0
+                        }
+                        Err(err) => {
+                            eprintln!("Update check failed: {}", concise_error(&err));
+                            exit_code_for_error(&err)
+                        }
+                    }
+                } else {
+                    let apps = tokio::task::spawn_blocking(scan_registry_installed_apps)
+                        .await
+                        .unwrap_or_default();
+                    let filtered: Vec<_> = apps
+                        .into_iter()
+                        .filter(|a| {
+                            source.as_deref().is_none_or(|s| {
+                                a.source.display_name().eq_ignore_ascii_case(s)
+                                    || format!("{:?}", a.source).eq_ignore_ascii_case(s)
+                            })
+                        })
+                        .collect();
+                    if json {
+                        let rows: Vec<serde_json::Value> = filtered
+                            .iter()
+                            .map(|a| {
+                                serde_json::json!({
+                                    "source": a.source.display_name(),
+                                    "name": a.name,
+                                    "id": a.effective_package_id(),
+                                    "version": a.installed_version,
+                                })
+                            })
+                            .collect();
+                        match serde_json::to_string_pretty(&rows) {
+                            Ok(text) => println!("{text}"),
+                            Err(err) => {
+                                eprintln!("JSON serialization failed: {err}");
+                                return 1;
+                            }
+                        }
+                    } else if filtered.is_empty() {
+                        println!("No matching installed applications found.");
+                    } else {
+                        for a in filtered {
+                            println!(
+                                "[{}] {} ({}) v{}",
+                                a.source.display_name(),
+                                a.name,
+                                a.effective_package_id(),
+                                a.installed_version
+                            );
+                        }
+                    }
+                    0
+                }
+            }
+            CliCommand::Favorites { export_path } => {
+                if let Some(path) = export_path {
+                    let bundle = altair_core::AltairBundle::from_favorites(
+                        "Altair Favorites",
+                        &settings.favorite_apps,
+                    );
+                    if let Err(err) = bundle.save_to_file(&path) {
+                        eprintln!("Failed to export favorites: {err}");
+                        return 1;
+                    }
+                    println!(
+                        "Exported {} favorite(s) to {}",
+                        settings.favorite_apps.len(),
+                        path.display()
+                    );
+                } else if settings.favorite_apps.is_empty() {
+                    println!("No favorite apps saved yet.");
+                } else {
+                    println!("{} favorite app(s):", settings.favorite_apps.len());
+                    for fav in &settings.favorite_apps {
+                        let src = fav
+                            .preferred_source
+                            .map(|s| s.display_name())
+                            .unwrap_or("Auto");
+                        let pkg = fav.package_id.as_deref().unwrap_or(&fav.canonical_key);
+                        println!("  - [{src}] {} ({pkg})", fav.display_name);
+                    }
+                }
+                0
+            }
             CliCommand::Update { package_id, all } => {
                 let targets: Vec<(PackageSourceKind, String)> = if let Some(id) = package_id {
                     let (explicit_source, clean) = match parse_cli_target_spec(&id) {
@@ -2175,6 +2370,30 @@ mod tests {
                 all: false
             })
         );
+        assert_eq!(
+            parse_cli_args([
+                "altair.exe",
+                "list",
+                "--updates",
+                "--source",
+                "winget",
+                "--json"
+            ])
+            .unwrap(),
+            Some(CliCommand::List {
+                updates_only: true,
+                source: Some("winget".into()),
+                json: true
+            })
+        );
+        assert_eq!(
+            parse_cli_args(["altair.exe", "favorites", "--export", "favs.toml"]).unwrap(),
+            Some(CliCommand::Favorites {
+                export_path: Some(PathBuf::from("favs.toml"))
+            })
+        );
+        assert!(parse_cli_args(["altair.exe", "list", "--bogus"]).is_err());
+        assert!(parse_cli_args(["altair.exe", "favorites", "--export"]).is_err());
         assert!(parse_cli_args(["altair.exe", "update", "--unknown"]).is_err());
         assert!(parse_cli_args(["altair.exe", "export", "--format", "xml"]).is_err());
     }

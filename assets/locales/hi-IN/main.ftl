@@ -3,6 +3,7 @@
 ## Navigation & Shell
 nav-section-store = स्टोर
 nav-section-manage = प्रबंधन
+nav-section-system = सिस्टम
 nav-section-app = ऐप
 nav-discover = एक्सप्लोर करें
 nav-browse = ब्राउज़ करें

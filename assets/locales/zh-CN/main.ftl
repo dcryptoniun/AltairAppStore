@@ -3,6 +3,7 @@
 ## Navigation & Shell
 nav-section-store = 商店
 nav-section-manage = 管理
+nav-section-system = 系统
 nav-section-app = 应用
 nav-discover = 发现
 nav-browse = 浏览全部

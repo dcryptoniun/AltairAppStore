@@ -3,7 +3,7 @@ use crate::components::{
     badge_pill, installed_app_icon_with_cache, overflow_menu_button, selectable_hover_row,
 };
 use crate::state::AltairState;
-use altair_core::{InstallScope, InstalledApp, PackageSourceKind};
+use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -191,9 +191,14 @@ pub(super) fn render_update_rows(
             let avail_disp_ctx = avail_v.clone();
             let view_menu_ctx = view.clone();
 
+            let row_py = match state.settings.card_density {
+                CardDensity::Compact => px(6.0),
+                CardDensity::Comfortable => px(12.0),
+                CardDensity::Spacious => px(16.0),
+            };
             selectable_hover_row(SharedString::from(format!("upd-row-{pkg_id}")), is_selected, cx)
                 .px_4()
-                .py_3()
+                .py(row_py)
                 .rounded(px(10.0))
                 .child(
                     v_flex()

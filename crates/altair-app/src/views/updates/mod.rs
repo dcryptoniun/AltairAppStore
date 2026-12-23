@@ -1299,6 +1299,7 @@ pub fn render_updates(
         e.update_state == ProviderHealthState::ScanFailed
             || e.inventory_state == ProviderHealthState::ScanFailed
     });
+    let has_handoff_banner = queue_handoff_banner.is_some();
     let update_list = if updates.is_empty() {
         if !all_updates.is_empty() {
             let v_reset = view.clone();
@@ -1325,6 +1326,9 @@ pub fn render_updates(
                     }),
             )
             .render(cx)
+        } else if queued_updates_count > 0 && has_handoff_banner {
+            // Single unified handoff panel is already rendered above; avoid duplicate Queue CTA.
+            div().into_any_element()
         } else if queued_updates_count > 0 {
             let v_open_q = view.clone();
             EmptyState::new(

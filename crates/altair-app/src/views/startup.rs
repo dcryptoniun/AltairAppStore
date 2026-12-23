@@ -4,6 +4,7 @@ use crate::components::{
     selectable_hover_row, sticky_page,
 };
 use crate::state::{AltairState, StartupFilter, StartupSortMode};
+use altair_core::CardDensity;
 use altair_pm::StartupAppEntry;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -508,9 +509,14 @@ pub fn render_startup_section(
                     (None, None) => String::new(),
                 };
 
+                let row_py = match state.settings.card_density {
+                    CardDensity::Compact => px(6.0),
+                    CardDensity::Comfortable => px(12.0),
+                    CardDensity::Spacious => px(16.0),
+                };
                 selectable_hover_row(SharedString::from(format!("st-row-{idx}")), is_selected, cx)
                     .px_4()
-                    .py_3()
+                    .py(row_py)
                     .rounded(px(10.0))
                     .child(
                         h_flex()

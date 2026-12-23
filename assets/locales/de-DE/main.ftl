@@ -3,6 +3,7 @@
 ## Navigation & Shell
 nav-section-store = Store
 nav-section-manage = Verwalten
+nav-section-system = System
 nav-section-app = Anwendung
 nav-discover = Entdecken
 nav-browse = Stöbern

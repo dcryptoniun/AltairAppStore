@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 ### Added
+- **Minor CLI Upgrades (`altair-app/src/cli.rs`):** Added `altair list [--updates] [--source <provider>] [--json]` for scriptable installed-app/update listing and `altair favorites [--export <file.toml>]` for viewing or exporting unified favorites bundles (reusing `AltairBundle::from_favorites`).
+- **Command Palette & App Detail Quick Actions (`views/palette.rs`, `views/detail/mod.rs`, `altair-core/src/settings.rs`):** Added **Ignore List** and **Cycle Density** (`Compact` / `Comfortable` / `Spacious`) actions to `Ctrl+K`, **Copy CLI** (`winget`/`scoop`/`choco`) and **Share Link** buttons on **App Detail**, and backward-compatible customizable `navigate_back` (`Alt+Left`) shortcut support.
+- **UI/UX Refinements & Issue #57 Follow-Up (`app/chrome.rs`, `views/{updates,startup,queue}/*`, `assets/locales/*`):** Split the 6-item **Manage** sidebar group into **Manage** (*Library*, *Updates*, *Queue*) and **System** (*Startup*, *Debloater*, *Recovery*) with localized `nav-section-system` across all 8 locales (363/363 keys), and extended `CardDensity` row spacing consistently to **Updates**, **Activity Queue**, and **Startup** views.
+- **Upgraded `gpui-kit` to `1.0.0`** (plus `tokio 1.55.0`, `tracing 0.1.45`, `tracing-subscriber 0.3.24`).
 - **Fail-Safe Windows Debloater & Privacy Optimizer (`assets/debloat/*.toml`, `crates/altair-core/src/debloat.rs`, `crates/altair-pm/src/{debloat/*,elevated}.rs`, `crates/altair-app/src/{views/debloater/*,app/actions/debloater.rs,cli.rs,views/palette.rs}`):**
   - Added a declarative, embedded, CI-validated TOML rule library (`tweaks.toml`, `bloat_apps.toml`, `presets.toml`) covering Privacy & Telemetry, Windows AI & Copilot (Copilot, Recall, Click to Do, Notepad/Paint/Edge AI), Ads & Suggestions, Start/Taskbar/Explorer clutter, Gaming & Performance, optional non-critical services, and telemetry scheduled tasks.
   - Added 3-tier risk classification (`Safe`, `Moderate`, `Advanced`), 3-way AppX classification (`Bloatware Candidate`, `Optional Choice`, `Gaming / Xbox`, `Protected System` locked & never auto-selected), OS build gating (Win10 vs Win11 24H2/25H2+), MDM/domain policy lock detection, hardware warning tags, post-Windows-Update drift detection, and 4 curated presets (`safe-recommended`, `privacy-no-ai`, `minimal-gaming`, `windows-defaults`).
@@ -32,7 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Masked `backup_gist_pat_input`, skipped execution-sensitive fields (`install hooks`, `tool_custom_paths`, `proxy_url`, `catalog_manifest_url`) on external `settings.toml` import with warning, added SSRF redirect-hop validation + IPv4-mapped IPv6 blocking + `cx.open_url` scheme allowlist, hardened `import_gist_bundle` and `catalog_media.rs` slug/repo checks, bounded `read_msi_failure_detail` to 2 MiB under `%TEMP%`/`DiagOutputDir`, prevented `.reg` newline/header injection, added `snapshot_id` traversal validation + rollback target re-validation, and enforced `is_protected` / `SystemTask` guards on startup toggles.
   - Hardened `altair-catalog` sync (`window_log_max(25)`, `PRAGMA trusted_schema = OFF`, non-empty `apps` check, `-journal` removal, monotonic version downgrade guard, `spawn_blocking`, stale `.bak` cleanup fix), `vt_scan.py` (API key via stdin `curl -K -`, HTTPS `upload_url` check), `release_helper.py` (CSPRNG `GITHUB_OUTPUT` heredoc delimiter), and `release.yml` (`SCAN_TAG` env var).
 
+### Changed
+- **Modularized `views/library/mod.rs` & `views/queue.rs`:** Split monolithic `library/mod.rs` into `deep_cleanup.rs`, `orphans.rs`, and `duplicates.rs`, and split `queue.rs` into `queue/{mod,terminal,cards}.rs` (behavior-preserving).
+
 ### Fixed
+- **Single Unified Queue Handoff CTA on Updates (Issue #57):** Eliminated the duplicate **Open Activity Queue** button when the last pending update moves into Activity Queue while preserving **Show all updates** for filtered views.
 - Fixed swapped `app_name` / `package_id` arguments in `install_missing_favorites` (`favorites_hooks.rs`).
 - Fixed `cli.rs` passing `eff.interactive` as `uninstall_previous` to `WingetProvider::upgrade_with_options` and partial-failure exit code calculation.
 - Filtered `retry_all_failed_as_admin` and Queue **Retry as Admin** button to `WinGet`/`Chocolatey` tasks only; prevented `retry_provider_scan` from leaving `retrying_provider` stuck on stale generation or dropped channel.
@@ -506,7 +516,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.0...v0.6.1

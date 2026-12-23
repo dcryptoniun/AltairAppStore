@@ -167,6 +167,23 @@ impl AltairApp {
                             (dup_count > 0).then_some(dup_count),
                         ))
                         .child(nav_item(
+                            self.state.t("nav-updates"),
+                            IconName::ArrowDown,
+                            Screen::Updates,
+                            Some(update_count),
+                        ))
+                        .child(nav_item(
+                            self.state.t("nav-queue"),
+                            IconName::Inbox,
+                            Screen::Queue,
+                            Some(active_queue),
+                        )),
+                ),
+            )
+            .child(
+                SidebarGroup::new(self.state.t("nav-section-system")).child(
+                    AltairSidebarMenu::new()
+                        .child(nav_item(
                             self.state.t("nav-startup"),
                             IconName::Rocket,
                             Screen::Startup,
@@ -188,18 +205,6 @@ impl AltairApp {
                                 .as_ref()
                                 .map(|s| s.points.len())
                                 .filter(|&n| n > 0),
-                        ))
-                        .child(nav_item(
-                            self.state.t("nav-updates"),
-                            IconName::ArrowDown,
-                            Screen::Updates,
-                            Some(update_count),
-                        ))
-                        .child(nav_item(
-                            self.state.t("nav-queue"),
-                            IconName::Inbox,
-                            Screen::Queue,
-                            Some(active_queue),
                         )),
                 ),
             )

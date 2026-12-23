@@ -806,6 +806,17 @@ impl Render for AltairApp {
                     key,
                 ) {
                     this.search_input.focus_handle(cx).focus(window, cx);
+                } else if KeyboardShortcuts::matches_unreserved(
+                    &shortcuts.navigate_back,
+                    ctrl,
+                    shift,
+                    alt,
+                    platform,
+                    function,
+                    key,
+                ) && matches!(this.state.screen, Screen::AppDetail(_))
+                {
+                    this.go_back(cx);
                 } else if ctrl && !shift && !alt && !platform && !function {
                     match key {
                         "1" => this.navigate(Screen::Discover, cx),
