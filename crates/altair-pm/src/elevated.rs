@@ -118,7 +118,9 @@ pub struct ElevatedJobManifest {
     pub debloat_ops: Vec<ElevatedDebloatOp>,
 }
 
-/// Validates that `program` refers to an allowlisted Windows package manager or PowerShell host.
+/// Validates that `program` refers to an allowlisted, absolute `.exe` path for `winget.exe`
+/// or `choco.exe` inside a trusted Windows system/package directory (never `scoop`, never
+/// arbitrary `pwsh`/`powershell`, never unqualified bare names vulnerable to `PATH` hijack).
 pub fn validate_elevated_program(program: &str) -> Result<()> {
     let trimmed = program.trim();
     if trimmed.is_empty()
@@ -128,20 +130,95 @@ pub fn validate_elevated_program(program: &str) -> Result<()> {
     {
         anyhow::bail!("Invalid elevated program path");
     }
-    let stem = Path::new(trimmed)
+    if crate::uninstaller::safety::protected_paths::contains_parent_traversal(trimmed) {
+        anyhow::bail!("Elevated program path must not contain '..'");
+    }
+    let path = Path::new(trimmed);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "exe" {
+        anyhow::bail!("Elevated program must have a .exe extension: '{trimmed}'");
+    }
+    let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .map(|s| s.to_ascii_lowercase())
         .unwrap_or_default();
-    if matches!(
-        stem.as_str(),
-        "winget" | "choco" | "scoop" | "pwsh" | "powershell"
-    ) {
+    let norm = crate::uninstaller::safety::protected_paths::normalize_path_str(trimmed);
+    let is_abs_win = norm.len() >= 3
+        && norm.as_bytes()[0].is_ascii_alphabetic()
+        && norm.as_bytes()[1] == b':'
+        && norm.as_bytes()[2] == b'\\';
+    if !is_abs_win {
+        anyhow::bail!("Elevated program must be an absolute path: '{trimmed}'");
+    }
+    let allowed = match stem.as_str() {
+        "choco" => {
+            norm.contains(r"\programdata\chocolatey\")
+                || norm.contains(r"\program files\chocolatey\")
+        }
+        "winget" => {
+            norm.contains(r"\program files\windowsapps\microsoft.desktopappinstaller_")
+                || norm.contains(r"\microsoft\windowsapps\winget.exe")
+        }
+        _ => false,
+    };
+    if allowed {
         Ok(())
     } else {
         anyhow::bail!("Program '{trimmed}' is not permitted for elevated execution")
     }
 }
+
+fn validate_elevated_args(program: &str, args: &[String]) -> Result<()> {
+    let stem = Path::new(program.trim())
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let Some(first) = args.first().map(|s| s.to_ascii_lowercase()) else {
+        anyhow::bail!("Elevated command requires a subcommand");
+    };
+    let ok = match stem.as_str() {
+        "winget" => matches!(
+            first.as_str(),
+            "install" | "upgrade" | "uninstall" | "source"
+        ),
+        "choco" => matches!(first.as_str(), "install" | "upgrade" | "uninstall"),
+        _ => false,
+    };
+    if !ok {
+        anyhow::bail!("Subcommand '{first}' is not permitted for elevated '{stem}'");
+    }
+    if args.iter().any(|a| a.contains('\0')) {
+        anyhow::bail!("Elevated command argument contains NUL byte");
+    }
+    Ok(())
+}
+
+fn is_symlink_or_reparse(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if (meta.file_attributes() & 0x0400) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Prefix used on all child stdout/stderr lines written to `output.log` so child output
+/// can never spoof `@@ALTAIR_*` control markers.
+pub(crate) const ELEVATED_DATA_PREFIX: &str = "| ";
 
 fn stream_elevated_pipe<R: std::io::Read>(
     reader: R,
@@ -186,7 +263,7 @@ fn stream_elevated_pipe<R: std::io::Read>(
                     *m = Some(p.to_string());
                 }
                 if let Ok(mut guard) = log.lock() {
-                    let _ = writeln!(guard, "{clean}");
+                    let _ = writeln!(guard, "{ELEVATED_DATA_PREFIX}{clean}");
                     let _ = guard.flush();
                 }
             }
@@ -203,6 +280,15 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
     use std::process::{Command, Stdio};
     use std::sync::{Arc, Mutex};
 
+    if is_symlink_or_reparse(manifest_path) {
+        return 2;
+    }
+    let Some(manifest_dir) = manifest_path.parent() else {
+        return 2;
+    };
+    if is_symlink_or_reparse(manifest_dir) {
+        return 2;
+    }
     let raw = match std::fs::read_to_string(manifest_path) {
         Ok(s) => s,
         Err(_) => return 2,
@@ -211,6 +297,11 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         Ok(m) if m.version == 1 => m,
         _ => return 2,
     };
+    // Ensure log_path resides directly inside the manifest directory and is not a symlink/reparse point.
+    if manifest.log_path.parent() != Some(manifest_dir) || is_symlink_or_reparse(&manifest.log_path)
+    {
+        return 3;
+    }
     let log_file = match std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -226,8 +317,16 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             let _ = guard.flush();
         }
     };
+    let mut any_failed = false;
 
     let run_one = |program: &str, args: &[String]| -> (i32, Option<String>) {
+        if let Err(err) = validate_elevated_args(program, args) {
+            write_log(
+                &log_file,
+                &format!("{ELEVATED_DATA_PREFIX}[admin] Rejected args: {err}"),
+            );
+            return (1, None);
+        }
         let mut cmd = Command::new(program);
         cmd.args(args)
             .stdin(Stdio::null())
@@ -241,7 +340,10 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
-                write_log(&log_file, &format!("Failed to start {program}: {err}"));
+                write_log(
+                    &log_file,
+                    &format!("{ELEVATED_DATA_PREFIX}Failed to start {program}: {err}"),
+                );
                 return (1, None);
             }
         };
@@ -289,13 +391,20 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
     for (idx, spec) in manifest.specs.iter().enumerate() {
         write_log(&log_file, &format!("@@ALTAIR_START:{idx}"));
         if let Some(note) = &spec.note {
-            write_log(&log_file, note);
+            write_log(&log_file, &format!("{ELEVATED_DATA_PREFIX}{note}"));
         }
-        write_log(&log_file, &format!("> {}", spec.display_cmd));
+        write_log(
+            &log_file,
+            &format!("{ELEVATED_DATA_PREFIX}> {}", spec.display_cmd),
+        );
 
         if let Err(err) = validate_elevated_program(&spec.program) {
-            write_log(&log_file, &format!("[admin] Rejected command: {err}"));
+            write_log(
+                &log_file,
+                &format!("{ELEVATED_DATA_PREFIX}[admin] Rejected command: {err}"),
+            );
             write_log(&log_file, &format!("@@ALTAIR_DONE:{idx}:1"));
+            any_failed = true;
             continue;
         }
 
@@ -317,7 +426,9 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             if msi_machine_needed || scope_fallback_needed {
                 write_log(
                     &log_file,
-                    "[admin] Retrying with fallback WinGet scope/arguments...",
+                    &format!(
+                        "{ELEVATED_DATA_PREFIX}[admin] Retrying with fallback WinGet scope/arguments..."
+                    ),
                 );
                 (code, _) = run_one(&spec.program, fb_args);
             }
@@ -327,7 +438,11 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         {
             write_log(
                 &log_file,
-                &format!("> {} {}", spec.program, follow_args.join(" ")),
+                &format!(
+                    "{ELEVATED_DATA_PREFIX}> {} {}",
+                    spec.program,
+                    follow_args.join(" ")
+                ),
             );
             (code, _) = run_one(&spec.program, follow_args);
         }
@@ -343,14 +458,35 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             for path in removed {
                 write_log(
                     &log_file,
-                    &format!("[shortcut-guard] Suppressed shortcut: {}", path.display()),
+                    &format!(
+                        "{ELEVATED_DATA_PREFIX}[shortcut-guard] Suppressed shortcut: {}",
+                        path.display()
+                    ),
                 );
             }
+        }
+        if code != 0 {
+            any_failed = true;
         }
         write_log(&log_file, &format!("@@ALTAIR_DONE:{idx}:{code}"));
     }
 
     for (idx, sop) in manifest.startup_ops.iter().enumerate() {
+        let is_protected = sop.location == crate::StartupLocation::SystemTask
+            || sop
+                .location_detail
+                .to_ascii_lowercase()
+                .starts_with(r"\microsoft\windows\");
+        if is_protected {
+            write_log(
+                &log_file,
+                &format!(
+                    "@@ALTAIR_STARTUP_DONE:{idx}:1:Refusing to modify protected Windows startup entry."
+                ),
+            );
+            any_failed = true;
+            continue;
+        }
         let entry = crate::StartupAppEntry {
             id: format!("{}::{}", sop.location.display_label(), sop.name),
             name: sop.name.clone(),
@@ -372,6 +508,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         match res {
             Ok(()) => write_log(&log_file, &format!("@@ALTAIR_STARTUP_DONE:{idx}:0:")),
             Err(err) => {
+                any_failed = true;
                 let single_line = err.to_string().replace(['\r', '\n'], " ");
                 write_log(
                     &log_file,
@@ -386,6 +523,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         match res {
             Ok(()) => write_log(&log_file, &format!("@@ALTAIR_CLEANUP_DONE:{idx}:0:")),
             Err(err) => {
+                any_failed = true;
                 let single_line = err.to_string().replace(['\r', '\n'], " ");
                 write_log(
                     &log_file,
@@ -408,6 +546,9 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                         description: description.clone(),
                     },
                 );
+                if !outcome.created {
+                    any_failed = true;
+                }
                 let json = serde_json::to_string(&outcome).unwrap_or_else(|_| "{}".to_string());
                 write_log(&log_file, &format!("@@ALTAIR_RP_CREATE:{idx}:{json}"));
             }
@@ -415,6 +556,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                 match crate::uninstaller::delete_restore_point(*sequence_number) {
                     Ok(()) => write_log(&log_file, &format!("@@ALTAIR_RP_DELETE:{idx}:0:")),
                     Err(err) => {
+                        any_failed = true;
                         let single_line = err.to_string().replace(['\r', '\n'], " ");
                         write_log(
                             &log_file,
@@ -430,6 +572,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         match execute_elevated_debloat_op(dop) {
             Ok(()) => write_log(&log_file, &format!("@@ALTAIR_DEBLOAT_DONE:{idx}:0:")),
             Err(err) => {
+                any_failed = true;
                 let single_line = err.to_string().replace(['\r', '\n'], " ");
                 write_log(
                     &log_file,
@@ -438,7 +581,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             }
         }
     }
-    0
+    if any_failed { 1 } else { 0 }
 }
 
 fn execute_elevated_debloat_op(op: &ElevatedDebloatOp) -> Result<()> {
@@ -542,6 +685,29 @@ fn execute_elevated_debloat_op(op: &ElevatedDebloatOp) -> Result<()> {
     }
 }
 
+/// Creates a brand-new, exclusively owned temporary directory for an elevated job using
+/// PID + timestamp nanos + monotonic atomic counter so pre-created dirs in `%TEMP%` are rejected.
+fn create_elevated_job_dir(prefix: &str) -> Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let pid = std::process::id();
+    let root = std::env::temp_dir();
+    for _ in 0..8 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = root.join(format!("{prefix}-{pid}-{nanos}-{seq}"));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    anyhow::bail!("Could not create unique temporary directory for elevated job")
+}
+
 /// Runs a batch of typed [`ElevatedDebloatOp`] items (plus optional pre-flight System Restore Point)
 /// under a single UAC prompt via `altair-elevator.exe`.
 pub async fn run_elevated_debloat_ops(
@@ -564,14 +730,15 @@ pub async fn run_elevated_debloat_ops(
             .collect();
         return (None, errs);
     };
-    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-    let temp_dir = std::env::temp_dir().join(format!("altair_debloat_{nonce}"));
-    if let Err(err) = std::fs::create_dir_all(&temp_dir) {
-        let errs = (0..ops.len())
-            .map(|i| (i, Err(anyhow!("Could not prepare temp dir: {err}"))))
-            .collect();
-        return (None, errs);
-    }
+    let temp_dir = match create_elevated_job_dir("altair_debloat") {
+        Ok(d) => d,
+        Err(err) => {
+            let errs = (0..ops.len())
+                .map(|i| (i, Err(anyhow!("Could not prepare temp dir: {err}"))))
+                .collect();
+            return (None, errs);
+        }
+    };
     let log_path = temp_dir.join("debloat.log");
     let manifest_path = temp_dir.join("debloat_manifest.json");
     let manifest = ElevatedJobManifest {
@@ -586,7 +753,15 @@ pub async fn run_elevated_debloat_ops(
     };
     if let Err(err) = serde_json::to_string_pretty(&manifest)
         .map_err(anyhow::Error::from)
-        .and_then(|s| std::fs::write(&manifest_path, s).map_err(anyhow::Error::from))
+        .and_then(|s| {
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&manifest_path)?;
+            f.write_all(s.as_bytes())?;
+            Ok(())
+        })
     {
         let _ = std::fs::remove_dir_all(&temp_dir);
         let errs = (0..ops.len())
@@ -640,9 +815,7 @@ pub async fn run_elevated_restore_point_op(
     let Some(elevator) = find_elevator_executable() else {
         anyhow::bail!("altair-elevator.exe helper binary was not found alongside Altair.");
     };
-    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-    let temp_dir = std::env::temp_dir().join(format!("altair_rp_{nonce}"));
-    std::fs::create_dir_all(&temp_dir)?;
+    let temp_dir = create_elevated_job_dir("altair_rp")?;
     let log_path = temp_dir.join("rp.log");
     let manifest_path = temp_dir.join("rp_manifest.json");
     let manifest = ElevatedJobManifest {
@@ -655,7 +828,14 @@ pub async fn run_elevated_restore_point_op(
         cleanup_ops: Vec::new(),
         debloat_ops: Vec::new(),
     };
-    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest)?)?;
+    {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&manifest_path)?;
+        f.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
+    }
 
     let args = vec![
         "--job".to_string(),
@@ -669,8 +849,23 @@ pub async fn run_elevated_restore_point_op(
         if let Some(rest) = line
             .strip_prefix("@@ALTAIR_RP_LIST:0:")
             .or_else(|| line.strip_prefix("@@ALTAIR_RP_CREATE:0:"))
-            .or_else(|| line.strip_prefix("@@ALTAIR_RP_DELETE:0:"))
         {
+            return Ok(rest.to_string());
+        }
+        if let Some(rest) = line.strip_prefix("@@ALTAIR_RP_DELETE:0:") {
+            if let Some((code_s, msg)) = rest.split_once(':')
+                && code_s.trim() != "0"
+            {
+                let clean = msg.trim();
+                anyhow::bail!(
+                    "{}",
+                    if clean.is_empty() {
+                        "Elevated restore-point deletion failed."
+                    } else {
+                        clean
+                    }
+                );
+            }
             return Ok(rest.to_string());
         }
     }
@@ -694,10 +889,14 @@ fn execute_elevated_cleanup_op(op: &ElevatedCleanupOp) -> Result<()> {
                     anyhow::bail!("Refusing reparse point/junction: {}", path.display());
                 }
             }
+            let canon = std::fs::canonicalize(path)?;
+            if crate::uninstaller::is_protected_path(&canon) {
+                anyhow::bail!("Refusing protected canonical path: {}", canon.display());
+            }
             if meta.is_dir() {
-                std::fs::remove_dir_all(path)?;
+                std::fs::remove_dir_all(&canon)?;
             } else {
-                std::fs::remove_file(path)?;
+                std::fs::remove_file(&canon)?;
             }
             Ok(())
         }
@@ -780,6 +979,10 @@ pub(crate) enum ElevatedMarker {
 
 pub(crate) fn escape_ps_single(raw: &str) -> String {
     raw.replace('\'', "''")
+        .replace('\u{2018}', "\u{2018}\u{2018}")
+        .replace('\u{2019}', "\u{2019}\u{2019}")
+        .replace('\u{201A}', "\u{201A}\u{201A}")
+        .replace('\u{201B}', "\u{201B}\u{201B}")
 }
 
 pub(crate) fn parse_elevated_marker(line: &str) -> Option<ElevatedMarker> {
@@ -960,7 +1163,10 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let params = format!("--job \"{}\"", manifest_path.to_string_lossy());
+    let params = format!(
+        "--job {}",
+        quote_win32_arg(&manifest_path.to_string_lossy())
+    );
     let params_wide: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
 
     let mut sei = SHELLEXECUTEINFOW {
@@ -988,149 +1194,110 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
 #[cfg(windows)]
 pub async fn run_elevated_batch(
     specs: Vec<ElevatedCommandSpec>,
-    prefer_pwsh7: bool,
+    _prefer_pwsh7: bool,
     tx: mpsc::UnboundedSender<ElevatedBatchEvent>,
 ) {
-    use std::io::{BufRead, BufReader, Seek, SeekFrom};
-    use std::process::Stdio;
-    use tokio::process::Command;
+    use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 
     if specs.is_empty() {
         return;
     }
 
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let temp_dir = std::env::temp_dir().join(format!("altair-elev-{}-{stamp}", std::process::id()));
-    if let Err(err) = std::fs::create_dir_all(&temp_dir) {
+    let Some(elevator_exe) = find_elevator_executable() else {
         for index in 0..specs.len() {
             let _ = tx.send(ElevatedBatchEvent::Finished {
                 index,
-                result: Err(anyhow!("Could not prepare admin runner directory: {err}")),
+                result: Err(anyhow!(
+                    "altair-elevator.exe helper binary was not found alongside Altair. Refusing unverified temp script fallback."
+                )),
             });
         }
         return;
-    }
+    };
+
+    let temp_dir = match create_elevated_job_dir("altair-elev") {
+        Ok(d) => d,
+        Err(err) => {
+            for index in 0..specs.len() {
+                let _ = tx.send(ElevatedBatchEvent::Finished {
+                    index,
+                    result: Err(anyhow!("Could not prepare admin runner directory: {err}")),
+                });
+            }
+            return;
+        }
+    };
 
     let log_path = temp_dir.join("output.log");
-    let _ = std::fs::File::create(&log_path);
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&log_path);
 
-    enum RunnerHandle {
-        Native(OwnedWinHandle),
-        Fallback {
-            child: Box<tokio::process::Child>,
-            _job: Option<ChildJobGuard>,
-        },
+    let manifest_path = temp_dir.join("job.json");
+    let manifest = ElevatedJobManifest {
+        version: 1,
+        log_path: log_path.clone(),
+        specs: specs.clone(),
+        startup_ops: Vec::new(),
+        restore_point: None,
+        restore_point_ops: Vec::new(),
+        cleanup_ops: Vec::new(),
+        debloat_ops: Vec::new(),
+    };
+    let body = match serde_json::to_string_pretty(&manifest) {
+        Ok(s) => s,
+        Err(err) => {
+            for index in 0..specs.len() {
+                let _ = tx.send(ElevatedBatchEvent::Finished {
+                    index,
+                    result: Err(anyhow!("Could not serialize admin job manifest: {err}")),
+                });
+            }
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return;
+        }
+    };
+    if let Err(err) = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&manifest_path)
+        .and_then(|mut f| f.write_all(body.as_bytes()))
+    {
+        for index in 0..specs.len() {
+            let _ = tx.send(ElevatedBatchEvent::Finished {
+                index,
+                result: Err(anyhow!("Could not write admin job manifest: {err}")),
+            });
+        }
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return;
     }
-
-    let mut runner = if let Some(elevator_exe) = find_elevator_executable() {
-        let manifest_path = temp_dir.join("job.json");
-        let manifest = ElevatedJobManifest {
-            version: 1,
-            log_path: log_path.clone(),
-            specs: specs.clone(),
-            startup_ops: Vec::new(),
-            restore_point: None,
-            restore_point_ops: Vec::new(),
-            cleanup_ops: Vec::new(),
-            debloat_ops: Vec::new(),
-        };
-        let body = match serde_json::to_string_pretty(&manifest) {
-            Ok(s) => s,
-            Err(err) => {
-                for index in 0..specs.len() {
-                    let _ = tx.send(ElevatedBatchEvent::Finished {
-                        index,
-                        result: Err(anyhow!("Could not serialize admin job manifest: {err}")),
-                    });
-                }
-                let _ = std::fs::remove_dir_all(&temp_dir);
-                return;
-            }
-        };
-        if let Err(err) = std::fs::write(&manifest_path, body) {
+    let handle = match tokio::task::spawn_blocking(move || {
+        spawn_native_elevator_uac(&elevator_exe, &manifest_path)
+    })
+    .await
+    {
+        Ok(Ok(handle)) => handle,
+        Ok(Err(err)) => {
             for index in 0..specs.len() {
                 let _ = tx.send(ElevatedBatchEvent::Finished {
                     index,
-                    result: Err(anyhow!("Could not write admin job manifest: {err}")),
+                    result: Err(ProviderError::Cancelled(err.to_string()).into()),
                 });
             }
             let _ = std::fs::remove_dir_all(&temp_dir);
             return;
         }
-        match tokio::task::spawn_blocking(move || {
-            spawn_native_elevator_uac(&elevator_exe, &manifest_path)
-        })
-        .await
-        {
-            Ok(Ok(handle)) => RunnerHandle::Native(handle),
-            Ok(Err(_)) | Err(_) => {
-                for index in 0..specs.len() {
-                    let _ = tx.send(ElevatedBatchEvent::Finished {
-                        index,
-                        result: Err(ProviderError::Cancelled(
-                            "Administrator elevation (UAC) was cancelled.".into(),
-                        )
-                        .into()),
-                    });
-                }
-                let _ = std::fs::remove_dir_all(&temp_dir);
-                return;
-            }
-        }
-    } else {
-        let script_path = temp_dir.join("run.ps1");
-        let script_body = build_elevated_script(&specs, &log_path);
-        if let Err(err) = std::fs::write(&script_path, script_body) {
+        Err(err) => {
             for index in 0..specs.len() {
                 let _ = tx.send(ElevatedBatchEvent::Finished {
                     index,
-                    result: Err(anyhow!("Could not write admin runner script: {err}")),
+                    result: Err(anyhow!("Elevated runner task failed: {err}")),
                 });
             }
             let _ = std::fs::remove_dir_all(&temp_dir);
             return;
-        }
-
-        let script_esc = escape_ps_single(&script_path.to_string_lossy());
-        let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
-        let ps_esc = escape_ps_single(&ps_exe);
-        let launcher_cmd = format!(
-            "$p = Start-Process -FilePath '{ps_esc}' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','{script_esc}' -Verb RunAs -Wait -PassThru; if ($p) {{ exit $p.ExitCode }} else {{ exit 1 }}"
-        );
-
-        let mut cmd = Command::new(&ps_exe);
-        cmd.args([
-            "-NoProfile",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &launcher_cmd,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW);
-
-        let child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(err) => {
-                for index in 0..specs.len() {
-                    let _ = tx.send(ElevatedBatchEvent::Finished {
-                        index,
-                        result: Err(anyhow!("Failed to launch UAC elevation prompt: {err}")),
-                    });
-                }
-                let _ = std::fs::remove_dir_all(&temp_dir);
-                return;
-            }
-        };
-        let job = ChildJobGuard::attach(&child);
-        RunnerHandle::Fallback {
-            child: Box::new(child),
-            _job: job,
         }
     };
 
@@ -1152,24 +1319,35 @@ pub async fn run_elevated_batch(
             return;
         }
         let mut reader = BufReader::new(file);
-        let mut line = String::new();
-        while let Ok(read) = reader.read_line(&mut line) {
+        let mut raw_line = Vec::new();
+        while let Ok(read) = reader.read_until(b'\n', &mut raw_line) {
             if read == 0 {
                 break;
             }
             *offset += read as u64;
-            for segment in line.split('\r') {
-                let clean = segment.trim();
+            let decoded = String::from_utf8_lossy(&raw_line);
+            for segment in decoded.split('\r') {
+                let raw_clean = segment.trim_end_matches('\n');
+                if raw_clean.trim().is_empty() {
+                    continue;
+                }
+                // Lines starting with ELEVATED_DATA_PREFIX are strictly child stdout/stderr data
+                // and can never spoof @@ALTAIR_* control markers.
+                let is_data_line = raw_clean.starts_with(ELEVATED_DATA_PREFIX);
+                let clean = raw_clean
+                    .strip_prefix(ELEVATED_DATA_PREFIX)
+                    .unwrap_or(raw_clean)
+                    .trim();
                 if clean.is_empty() || is_spinner_noise(clean) {
                     continue;
                 }
-                if let Some(marker) = parse_elevated_marker(clean) {
+                if !is_data_line && let Some(marker) = parse_elevated_marker(clean) {
                     match marker {
                         ElevatedMarker::Start(idx) if idx < specs.len() => {
                             *active_idx = Some(idx);
                             let _ = tx.send(ElevatedBatchEvent::Started(idx));
                         }
-                        ElevatedMarker::Done(idx, code) if idx < specs.len() => {
+                        ElevatedMarker::Done(idx, code) if idx < specs.len() && !completed[idx] => {
                             completed[idx] = true;
                             let result = if code == 0 {
                                 let _ = tx.send(ElevatedBatchEvent::Output(
@@ -1225,7 +1403,7 @@ pub async fn run_elevated_batch(
                     ));
                 }
             }
-            line.clear();
+            raw_line.clear();
         }
     };
 
@@ -1237,15 +1415,7 @@ pub async fn run_elevated_batch(
             &mut hints,
             &mut msi_logs,
         );
-        let done_status = match &mut runner {
-            RunnerHandle::Native(handle) => handle.try_wait_exit(),
-            RunnerHandle::Fallback { child, .. } => match child.try_wait() {
-                Ok(Some(status)) => Some(status.success()),
-                Ok(None) => None,
-                Err(_) => Some(false),
-            },
-        };
-        if let Some(ok) = done_status {
+        if let Some(ok) = handle.try_wait_exit() {
             break ok;
         }
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
@@ -1263,8 +1433,7 @@ pub async fn run_elevated_batch(
             let err = if exit_ok {
                 anyhow!("Elevated runner exited before completing task.")
             } else {
-                ProviderError::Cancelled("Administrator elevation (UAC) was cancelled.".into())
-                    .into()
+                anyhow!("Elevated runner exited with an error before completing task.")
             };
             let _ = tx.send(ElevatedBatchEvent::Finished {
                 index: idx,
@@ -1279,6 +1448,8 @@ pub async fn run_elevated_batch(
 /// Executes native Machine-scope startup toggles/deletions under a single UAC prompt via `altair-elevator.exe`.
 #[cfg(windows)]
 pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usize, Result<()>)> {
+    use std::io::Write as _;
+
     if ops.is_empty() {
         return Vec::new();
     }
@@ -1294,19 +1465,14 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
             })
             .collect();
     };
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let temp_dir = std::env::temp_dir().join(format!(
-        "altair-startup-elev-{}-{stamp}",
-        std::process::id()
-    ));
-    if let Err(err) = std::fs::create_dir_all(&temp_dir) {
-        return (0..ops.len())
-            .map(|i| (i, Err(anyhow!("Could not prepare admin directory: {err}"))))
-            .collect();
-    }
+    let temp_dir = match create_elevated_job_dir("altair-startup-elev") {
+        Ok(d) => d,
+        Err(err) => {
+            return (0..ops.len())
+                .map(|i| (i, Err(anyhow!("Could not prepare admin directory: {err}"))))
+                .collect();
+        }
+    };
     let log_path = temp_dir.join("output.log");
     let manifest_path = temp_dir.join("job.json");
     let manifest = ElevatedJobManifest {
@@ -1330,7 +1496,12 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
             })
             .collect();
     };
-    if let Err(err) = std::fs::write(&manifest_path, body) {
+    if let Err(err) = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&manifest_path)
+        .and_then(|mut f| f.write_all(body.as_bytes()))
+    {
         let _ = std::fs::remove_dir_all(&temp_dir);
         return (0..ops.len())
             .map(|i| {
@@ -1580,12 +1751,43 @@ mod tests {
 
     #[test]
     fn validates_elevated_program_allowlist_and_manifest_roundtrip() {
-        assert!(validate_elevated_program("winget").is_ok());
         assert!(validate_elevated_program(r"C:\ProgramData\chocolatey\bin\choco.exe").is_ok());
-        assert!(validate_elevated_program("pwsh.exe").is_ok());
+        assert!(validate_elevated_program(
+            r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.24.0_x64__8wekyb3d8bbwe\winget.exe"
+        )
+        .is_ok());
+        assert!(
+            validate_elevated_program(
+                r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\winget.exe"
+            )
+            .is_ok()
+        );
+        // Reject bare unqualified names, scoop, PowerShell hosts, scripts, and arbitrary paths.
+        assert!(validate_elevated_program("winget").is_err());
+        assert!(validate_elevated_program("choco.exe").is_err());
+        assert!(validate_elevated_program(r"C:\Users\Alice\scoop\shims\scoop.exe").is_err());
+        assert!(validate_elevated_program("pwsh.exe").is_err());
+        assert!(validate_elevated_program("powershell.exe").is_err());
+        assert!(validate_elevated_program(r"C:\ProgramData\chocolatey\bin\choco.bat").is_err());
+        assert!(validate_elevated_program(r"C:\Temp\winget.exe").is_err());
         assert!(validate_elevated_program("cmd.exe").is_err());
         assert!(validate_elevated_program("winget & calc.exe").is_err());
         assert!(validate_elevated_program("").is_err());
+        assert_eq!(escape_ps_single("a\u{2019}b"), "a\u{2019}\u{2019}b");
+        assert!(
+            validate_elevated_args(
+                r"C:\ProgramData\chocolatey\bin\choco.exe",
+                &["upgrade".into(), "git".into()]
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_elevated_args(
+                r"C:\ProgramData\chocolatey\bin\choco.exe",
+                &["source".into(), "add".into()]
+            )
+            .is_err()
+        );
 
         let manifest = ElevatedJobManifest {
             version: 1,

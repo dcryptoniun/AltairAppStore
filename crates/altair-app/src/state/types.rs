@@ -687,11 +687,22 @@ impl QueueConcurrencyGate {
     }
 }
 
-/// Builds a shared `reqwest::Client`, honoring optional user HTTP(S)/SOCKS proxy configuration.
+/// Builds a shared `reqwest::Client`, honoring optional user HTTP(S)/SOCKS proxy configuration
+/// and blocking HTTP redirects to loopback, link-local, or private IP targets (SSRF protection).
 pub fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many redirects");
+        }
+        if crate::media::validate_remote_fetch_url(attempt.url().as_str(), false).is_none() {
+            return attempt.error("redirect blocked by URL safety policy");
+        }
+        attempt.follow()
+    });
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
+        .redirect(redirect_policy)
         .user_agent(concat!("Altair-App-Store/", env!("CARGO_PKG_VERSION")));
     if let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty())
         && let Ok(proxy) = reqwest::Proxy::all(raw)

@@ -98,23 +98,31 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     let mut uv_ids: Vec<&str> = Vec::new();
     let mut dotnet_ids: Vec<&str> = Vec::new();
 
+    let ps_single_quote = |raw: &str| -> String {
+        raw.replace('\'', "''")
+            .replace('\u{2018}', "\u{2018}\u{2018}")
+            .replace('\u{2019}', "\u{2019}\u{2019}")
+            .replace('\u{201A}', "\u{201A}\u{201A}")
+            .replace('\u{201B}', "\u{201B}\u{201B}")
+    };
+
     for app in apps {
         match app.source {
             PackageSourceKind::Winget => {
                 let id = app.winget_id.as_deref().unwrap_or(&app.id).trim();
-                if !id.is_empty() {
+                if crate::validate_package_identifier(id).is_ok() {
                     winget_ids.push(id);
                 }
             }
             PackageSourceKind::Scoop => {
                 let id = app.id.trim();
-                if !id.is_empty() {
+                if crate::validate_scoop_target(id).is_ok() {
                     scoop_ids.push(id);
                 }
             }
             PackageSourceKind::Chocolatey => {
                 let id = app.id.trim();
-                if !id.is_empty() {
+                if crate::validate_package_identifier(id).is_ok() {
                     choco_ids.push(id);
                 }
             }
@@ -145,7 +153,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             _ => {
                 if let Some(wg) = &app.winget_id {
                     let id = wg.trim();
-                    if !id.is_empty() {
+                    if crate::validate_package_identifier(id).is_ok() {
                         winget_ids.push(id);
                     }
                 }
@@ -181,7 +189,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         out.push_str("Write-Host 'Installing WinGet packages...' -ForegroundColor Cyan\n");
         out.push_str("$wingetIds = @(\n");
         for id in winget_ids {
-            out.push_str(&format!("    '{}'\n", id.replace('\'', "''")));
+            out.push_str(&format!("    '{}'\n", ps_single_quote(id)));
         }
         out.push_str(")\n");
         out.push_str("foreach ($id in $wingetIds) {\n");
@@ -200,7 +208,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         out.push_str("    Write-Host 'Installing Scoop packages...' -ForegroundColor Cyan\n");
         let joined = scoop_ids
             .iter()
-            .map(|id| format!("'{}'", id.replace('\'', "''")))
+            .map(|id| format!("'{}'", ps_single_quote(id)))
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
@@ -216,7 +224,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         out.push_str("    Write-Host 'Installing Chocolatey packages...' -ForegroundColor Cyan\n");
         let joined = choco_ids
             .iter()
-            .map(|id| format!("'{}'", id.replace('\'', "''")))
+            .map(|id| format!("'{}'", ps_single_quote(id)))
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
@@ -266,7 +274,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             ));
             let joined = ids
                 .iter()
-                .map(|id| format!("'{}'", id.replace('\'', "''")))
+                .map(|id| format!("'{}'", ps_single_quote(id)))
                 .collect::<Vec<_>>()
                 .join(", ");
             out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));

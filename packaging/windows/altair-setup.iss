@@ -2,11 +2,11 @@
 ; Built automatically by .github/workflows/release.yml or packaging/windows/build-installer.ps1
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.6.3"
 #endif
 
 #ifndef NumericVersion
-  #define NumericVersion "0.1.0"
+  #define NumericVersion "0.6.3"
 #endif
 
 #ifndef SourceExe
@@ -68,7 +68,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "addtopath"; Description: "Add Altair CLI (altair) to Windows PATH"; GroupDescription: "Command Line:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Launch Altair automatically when signing in to Windows"; GroupDescription: "Startup:"
+Name: "autostart"; Description: "Launch Altair automatically when signing in to Windows"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "altair.exe"; Flags: ignoreversion

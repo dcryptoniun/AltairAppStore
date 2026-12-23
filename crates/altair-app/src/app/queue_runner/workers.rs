@@ -504,9 +504,11 @@ async fn try_github_fallback_source(
     reason: &str,
 ) -> Option<anyhow::Result<()>> {
     let (alt_src, alt_id) = ctx.fallback_source?;
-    if !matches!(ctx.kind, QueueTaskKind::Install | QueueTaskKind::Adopt)
-        && !reason.contains("Download")
-    {
+    let low = reason.to_ascii_lowercase();
+    if low.contains("cancel") || low.contains("1223") || low.contains("declined") {
+        return None;
+    }
+    if !matches!(ctx.kind, QueueTaskKind::Install | QueueTaskKind::Adopt) {
         return None;
     }
     // Avoid overwriting/duplicating when the failed GitHub installer already registered an ARP entry.
@@ -965,8 +967,10 @@ async fn run_github_downloaded_installer(
                         .to_string(),
                 ))
                 .await;
-            let mut cmd = tokio::process::Command::new("powershell.exe");
+            let ps_exe = altair_pm::resolve_powershell_exe(false);
+            let mut cmd = tokio::process::Command::new(&ps_exe);
             cmd.env("ALTAIR_APPX_PATH", path);
+            cmd.kill_on_drop(true);
             cmd.args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -999,7 +1003,12 @@ async fn run_github_downloaded_installer(
                 args.push("ALLUSERS=1".to_string());
             }
             if let Some(loc) = custom_location {
-                args.push(format!("INSTALLDIR={loc}"));
+                let clean_loc = loc.trim().trim_matches('"');
+                if clean_loc.contains(' ') {
+                    args.push(format!("INSTALLDIR=\"{clean_loc}\""));
+                } else {
+                    args.push(format!("INSTALLDIR={clean_loc}"));
+                }
             }
             if let Some(extra) = custom_args {
                 args.extend(altair_pm::split_cli_args_safe(extra));

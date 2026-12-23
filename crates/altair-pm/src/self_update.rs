@@ -501,14 +501,19 @@ pub fn install_downloaded_update_and_relaunch(
             let staged_companion = exe_dir.join(format!("{companion}.new"));
             let old_companion = exe_dir.join(format!("{companion}.old"));
             let _ = fs::remove_file(&old_companion);
-            if extract_named_exe_from_zip(downloaded_path, companion, &staged_companion)
-                .unwrap_or(false)
-                && fs::rename(&staged_companion, &target_path).is_err()
-                && target_path.exists()
-                && fs::rename(&target_path, &old_companion).is_ok()
-                && fs::rename(&staged_companion, &target_path).is_err()
+            let found =
+                extract_named_exe_from_zip(downloaded_path, companion, &staged_companion)
+                    .with_context(|| format!("Failed extracting companion binary {companion}"))?;
+            if found && fs::rename(&staged_companion, &target_path).is_err() && target_path.exists()
             {
-                let _ = fs::rename(&old_companion, &target_path);
+                fs::rename(&target_path, &old_companion)
+                    .with_context(|| format!("Could not move old companion binary {companion}"))?;
+                if let Err(err) = fs::rename(&staged_companion, &target_path) {
+                    let _ = fs::rename(&old_companion, &target_path);
+                    return Err(err).with_context(|| {
+                        format!("Could not install updated companion binary {companion}")
+                    });
+                }
             }
         }
 
@@ -528,35 +533,26 @@ pub fn install_downloaded_update_and_relaunch(
     }
 
     if !name_lower.ends_with("-setup.exe") && is_portable {
-        let staged_old = exe_dir.join("altair.old.exe");
-        if staged_old.exists() {
-            let _ = fs::remove_file(&staged_old);
-        }
-        fs::rename(&current_exe, &staged_old)?;
-        if let Err(err) = fs::copy(downloaded_path, &current_exe) {
-            let _ = fs::rename(&staged_old, &current_exe);
-            return Err(err.into());
-        }
-        Command::new(&current_exe)
-            .args(["--open-window", "--relaunch"])
-            .spawn()?;
-        return Ok(());
+        anyhow::bail!(
+            "Refusing portable self-update from unexpected non-zip asset: {}",
+            downloaded_path.display()
+        );
     }
 
     let pid = std::process::id();
-    let setup_escaped = downloaded_path.to_string_lossy().replace('\'', "''");
-    let exe_escaped = current_exe.to_string_lossy().replace('\'', "''");
     let needs_elevation = dir_requires_elevation(exe_dir);
     let verb_clause = if needs_elevation { " -Verb RunAs" } else { "" };
     let script = format!(
         "Wait-Process -Id {pid} -Timeout 20 -ErrorAction SilentlyContinue; \
-         $p = Start-Process -FilePath '{setup_escaped}' -ArgumentList '/SP-','/SILENT','/CLOSEAPPLICATIONS'{verb_clause} -PassThru; \
+         $p = Start-Process -FilePath $env:ALTAIR_UPDATE_SETUP -ArgumentList '/SP-','/SILENT','/CLOSEAPPLICATIONS'{verb_clause} -PassThru; \
          if ($p) {{ $p.WaitForExit() }}; \
-         if (Test-Path '{exe_escaped}') {{ Start-Process -FilePath '{exe_escaped}' -ArgumentList '--open-window' }}"
+         if (Test-Path -LiteralPath $env:ALTAIR_UPDATE_EXE) {{ Start-Process -FilePath $env:ALTAIR_UPDATE_EXE -ArgumentList '--open-window' }}"
     );
 
     let ps_exe = crate::powershell::resolve_powershell_exe(true);
     Command::new(ps_exe)
+        .env("ALTAIR_UPDATE_SETUP", downloaded_path)
+        .env("ALTAIR_UPDATE_EXE", &current_exe)
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
@@ -566,7 +562,15 @@ pub fn install_downloaded_update_and_relaunch(
 
 #[cfg(windows)]
 fn dir_requires_elevation(dir: &Path) -> bool {
-    let probe = dir.join(".altair_write_probe");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(
+        ".altair_write_probe_{}_{}",
+        std::process::id(),
+        nonce
+    ));
     match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -592,37 +596,44 @@ pub fn install_downloaded_update_and_relaunch(
 #[cfg(windows)]
 pub fn launch_scoop_altair_update_and_relaunch(prefer_pwsh7: bool) -> Result<()> {
     use crate::scoop::{ScoopCommand, ScoopProvider};
+    use std::io::Write as _;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let current_exe = std::env::current_exe().context("Could not resolve current altair.exe")?;
     let pid = std::process::id();
-    let exe_escaped = current_exe.to_string_lossy().replace('\'', "''");
     let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
 
-    let update_stmt = match ScoopProvider::resolve_command(prefer_pwsh7) {
-        ScoopCommand::PowerShellScript { script, .. } => {
-            let s = script.to_string_lossy().replace('\'', "''");
-            format!("& '{s}' update altair | Out-Null")
-        }
-        ScoopCommand::ShimCmd(cmd_path) => {
-            let s = cmd_path.to_string_lossy().replace('\'', "''");
-            format!("& '{s}' update altair | Out-Null")
-        }
+    let scoop_target = match ScoopProvider::resolve_command(prefer_pwsh7) {
+        ScoopCommand::PowerShellScript { script, .. } => script,
+        ScoopCommand::ShimCmd(cmd_path) => cmd_path,
     };
 
-    let helper_path = std::env::temp_dir().join(format!("altair-scoop-update-{pid}.ps1"));
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let helper_path = std::env::temp_dir().join(format!("altair-scoop-update-{pid}-{nonce}.ps1"));
     let script_body = format!(
         "Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue\r\n\
          Start-Sleep -Milliseconds 300\r\n\
-         {update_stmt}\r\n\
-         if (Test-Path '{exe_escaped}') {{ Start-Process -FilePath '{exe_escaped}' -ArgumentList '--open-window','--relaunch' }}\r\n\
+         & $env:ALTAIR_SCOOP_TARGET update altair | Out-Null\r\n\
+         if (Test-Path -LiteralPath $env:ALTAIR_UPDATE_EXE) {{ Start-Process -FilePath $env:ALTAIR_UPDATE_EXE -ArgumentList '--open-window','--relaunch' }}\r\n\
          Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n"
     );
-    fs::write(&helper_path, script_body).context("Failed to write detached Scoop update script")?;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&helper_path)
+        .context("Failed to create detached Scoop update script")?;
+    f.write_all(script_body.as_bytes())
+        .context("Failed to write detached Scoop update script")?;
+    drop(f);
 
     Command::new(&ps_exe)
+        .env("ALTAIR_SCOOP_TARGET", &scoop_target)
+        .env("ALTAIR_UPDATE_EXE", &current_exe)
         .args([
             "-NoProfile",
             "-WindowStyle",
@@ -652,8 +663,11 @@ pub fn cleanup_self_update_leftovers(self_update_dir: &Path) {
             "altair.old.exe",
             "altair.new.exe",
             "altair.com.old",
+            "altair.com.new",
             "altair-cli.exe.old",
+            "altair-cli.exe.new",
             "altair-elevator.exe.old",
+            "altair-elevator.exe.new",
         ] {
             let candidate = dir.join(leftover);
             if candidate.exists() {

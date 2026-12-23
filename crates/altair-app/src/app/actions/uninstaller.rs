@@ -425,6 +425,7 @@ impl AltairApp {
                     let _ = save_quarantine_manifest(&q_session_dir, &manifest);
                 }
 
+                let mut elevated_manifest_path: Option<PathBuf> = None;
                 let mut elevated_count = 0usize;
                 if !elevated_ops.is_empty() {
                     elevated_count = elevated_ops.len();
@@ -443,20 +444,52 @@ impl AltairApp {
                     let _ = std::fs::create_dir_all(&q_session_dir);
                     let m_path = q_session_dir.join("cleanup_manifest.json");
                     if let Ok(json) = serde_json::to_string_pretty(&manifest)
-                        && std::fs::write(&m_path, json).is_ok()
-                        && let Some(elevator) = altair_pm::elevated::find_elevator_executable()
+                        && std::fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(&m_path)
+                            .and_then(|mut f| {
+                                use std::io::Write as _;
+                                f.write_all(json.as_bytes())
+                            })
+                            .is_ok()
                     {
-                        let args = vec!["--job".to_string(), m_path.to_string_lossy().into_owned()];
-                        let _ = tokio::runtime::Handle::current()
-                            .block_on(altair_pm::run_elevated_executable(&elevator, &args, false));
+                        elevated_manifest_path = Some(m_path);
+                    } else {
+                        errors.push("Failed to write elevated cleanup manifest.".to_string());
+                        elevated_count = 0;
                     }
                 }
 
-                (removed, elevated_count, errors)
+                (removed, elevated_count, errors, elevated_manifest_path)
             })
             .await
             .unwrap_or_default();
-            let _ = tx.send(outcome);
+            let (removed, mut elevated_count, mut errors, elevated_manifest_path) = outcome;
+            if let Some(m_path) = elevated_manifest_path {
+                if let Some(elevator) = altair_pm::elevated::find_elevator_executable() {
+                    let args = vec!["--job".to_string(), m_path.to_string_lossy().into_owned()];
+                    match altair_pm::run_elevated_executable(&elevator, &args, false).await {
+                        Ok(0) => {}
+                        Ok(code) => {
+                            errors.push(format!(
+                                "Elevated cleanup finished with warnings/errors (exit {code})."
+                            ));
+                        }
+                        Err(err) => {
+                            elevated_count = 0;
+                            errors.push(format!("Elevated cleanup cancelled or failed: {err}"));
+                        }
+                    }
+                } else {
+                    elevated_count = 0;
+                    errors.push(
+                        "altair-elevator.exe was not found; elevated cleanup items were skipped."
+                            .to_string(),
+                    );
+                }
+            }
+            let _ = tx.send((removed, elevated_count, errors));
         });
 
         let app_label = preview.app_name;

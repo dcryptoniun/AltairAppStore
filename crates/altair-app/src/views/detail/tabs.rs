@@ -382,7 +382,13 @@ pub(super) fn render_detail_tab_body(
                                         .label("View on GitHub")
                                         .on_click({
                                             let url = rel.html_url.clone();
-                                            move |_, _, cx| cx.open_url(&url)
+                                            move |_, _, cx| {
+                                                if let Some(safe) =
+                                                    crate::media::validate_external_open_url(&url)
+                                                {
+                                                    cx.open_url(&safe);
+                                                }
+                                            }
                                         }),
                                 ),
                         )

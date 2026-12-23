@@ -143,11 +143,14 @@ fn parse_comparable_version(raw: &str) -> Option<ParsedVersion> {
         let minor = parts.get(1).copied().unwrap_or(0);
         let patch = parts.get(2).copied().unwrap_or(0);
         let sv_str = match pre {
-            Some(p) if !p.is_empty() => format!("{major}.{minor}.{patch}-{p}"),
+            Some(ref p) if !p.is_empty() => format!("{major}.{minor}.{patch}-{p}"),
             _ => format!("{major}.{minor}.{patch}"),
         };
         if let Ok(sv) = semver::Version::parse(&sv_str) {
             return Some(ParsedVersion::Semver(sv));
+        }
+        if pre.is_some_and(|p| !p.is_empty()) {
+            return None;
         }
         return Some(ParsedVersion::Semver(semver::Version::new(
             major, minor, patch,

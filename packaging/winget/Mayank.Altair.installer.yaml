@@ -29,7 +29,7 @@ Installers:
     InstallerType: zip
     NestedInstallerType: portable
     NestedInstallerFiles:
-      - RelativeFilePath: altair.exe
+      - RelativeFilePath: altair.com
         PortableCommandAlias: altair
     InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.6.3/altair-v0.6.3-windows-x64-portable.zip
     InstallerSha256: 5346F065E4DC4A512F33ADAD31F1CFD958AF77783F82E07DB0BF882004CC8704

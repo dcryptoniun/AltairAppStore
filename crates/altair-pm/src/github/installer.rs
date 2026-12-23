@@ -509,7 +509,7 @@ pub fn extract_sha256_from_release_body(body: &str, asset_name: &str) -> Option<
     let asset_lower = asset_name.to_ascii_lowercase();
     for line in body.lines() {
         let lower = line.to_ascii_lowercase();
-        if !lower.contains(&asset_lower) && !lower.contains("sha256") {
+        if !lower.contains(&asset_lower) {
             continue;
         }
         for tok in line.split(|c: char| !c.is_ascii_hexdigit()) {
@@ -540,14 +540,22 @@ pub async fn resolve_release_asset_sha256(
                 format!("GitHub checksum asset ({})", sum_asset.name),
             ));
         }
-        // Handle single-line `<64-hex>` per-file `.sha256` files with no filename suffix
-        for tok in text.split_whitespace() {
-            if tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Some((
-                    tok.to_ascii_lowercase(),
-                    format!("GitHub checksum asset ({})", sum_asset.name),
-                ));
-            }
+        // Only accept bare `<64-hex>` fallback for per-file `<asset>.sha256` / `<asset>.sha256sum`
+        // assets (or single-token files), never grab an unrelated hash from a multi-file SHA256SUMS.txt.
+        let sum_lower = sum_asset.name.to_ascii_lowercase();
+        let asset_lower = asset.name.to_ascii_lowercase();
+        let tokens: Vec<&str> = text.split_whitespace().collect();
+        let is_per_file = sum_lower == format!("{asset_lower}.sha256")
+            || sum_lower == format!("{asset_lower}.sha256sum");
+        if (is_per_file || tokens.len() == 1)
+            && let Some(tok) = tokens.first()
+            && tok.len() == 64
+            && tok.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some((
+                tok.to_ascii_lowercase(),
+                format!("GitHub checksum asset ({})", sum_asset.name),
+            ));
         }
     }
     if let Some(body) = release.body.as_deref()

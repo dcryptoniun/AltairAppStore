@@ -315,9 +315,59 @@ fn normalize_alnum(raw: &str) -> String {
         .collect()
 }
 
+/// Immutable denylist of critical Windows OS, shell, runtime, and Altair processes
+/// that must NEVER be terminated by automated process-closing logic.
+pub fn is_protected_process_stem(stem: &str) -> bool {
+    let low = stem
+        .trim()
+        .to_ascii_lowercase()
+        .strip_suffix(".exe")
+        .unwrap_or(&stem.trim().to_ascii_lowercase())
+        .to_string();
+    matches!(
+        low.as_str(),
+        "system"
+            | "smss"
+            | "csrss"
+            | "wininit"
+            | "services"
+            | "lsass"
+            | "lsm"
+            | "svchost"
+            | "winlogon"
+            | "explorer"
+            | "dwm"
+            | "fontdrvhost"
+            | "sihost"
+            | "taskhostw"
+            | "ctfmon"
+            | "taskmgr"
+            | "conhost"
+            | "openconsole"
+            | "windowsterminal"
+            | "runtimebroker"
+            | "searchhost"
+            | "searchapp"
+            | "startmenuexperiencehost"
+            | "shellexperiencehost"
+            | "securityhealthservice"
+            | "msmpeng"
+            | "nissrv"
+            | "spoolsv"
+            | "audiodg"
+            | "cmd"
+            | "powershell"
+            | "pwsh"
+            | "altair"
+            | "altair-cli"
+            | "altair-elevator"
+    )
+}
+
 fn is_generic_helper_exe_stem(stem: &str) -> bool {
     let lower = stem.to_ascii_lowercase();
-    lower.starts_with("unins")
+    is_protected_process_stem(&lower)
+        || lower.starts_with("unins")
         || matches!(
             lower.as_str(),
             "uninstall"
@@ -336,19 +386,26 @@ fn is_generic_helper_exe_stem(stem: &str) -> bool {
                 | "maintenancetool"
                 | "nw_elf"
                 | "notification_helper"
+                | "java"
+                | "javaw"
+                | "python"
+                | "pythonw"
+                | "node"
+                | "ruby"
+                | "perl"
         )
 }
 
 fn push_raw_candidate(out: &mut Vec<String>, raw: &str) {
     let lower = raw.trim().to_ascii_lowercase();
-    if lower.len() >= 3 && !out.contains(&lower) {
+    if lower.len() >= 3 && !is_protected_process_stem(&lower) && !out.contains(&lower) {
         out.push(lower);
     }
 }
 
 fn push_norm_candidate(out: &mut Vec<String>, raw: &str) {
     let clean = normalize_alnum(raw);
-    if clean.len() >= 3 && !out.contains(&clean) {
+    if clean.len() >= 3 && !is_protected_process_stem(&clean) && !out.contains(&clean) {
         out.push(clean);
     }
 }
@@ -356,28 +413,9 @@ fn push_norm_candidate(out: &mut Vec<String>, raw: &str) {
 fn app_process_candidates(app: &InstalledApp) -> Vec<String> {
     let mut out = Vec::new();
 
+    // Only match the full normalized app name (never split individual words like "Explorer"
+    // out of "Storage Explorer", which previously risked killing `explorer.exe`).
     push_norm_candidate(&mut out, &app.name);
-    for token in app.name.split(|c: char| !c.is_ascii_alphanumeric()) {
-        if token.len() >= 4
-            && !matches!(
-                token.to_ascii_lowercase().as_str(),
-                "microsoft"
-                    | "windows"
-                    | "desktop"
-                    | "studio"
-                    | "player"
-                    | "editor"
-                    | "browser"
-                    | "portable"
-                    | "client"
-                    | "viewer"
-                    | "edition"
-                    | "user"
-            )
-        {
-            push_norm_candidate(&mut out, token);
-        }
-    }
 
     if let Some(wg) = &app.winget_id {
         if let Some((_, suffix)) = wg.split_once('.') {
@@ -400,7 +438,6 @@ fn app_process_candidates(app: &InstalledApp) -> Vec<String> {
                 push_raw_candidate(&mut out, "7zg");
             }
             "obsproject.obsstudio" => push_raw_candidate(&mut out, "obs64"),
-            "microsoft.windowsterminal" => push_raw_candidate(&mut out, "windowsterminal"),
             "discord.discord" => push_raw_candidate(&mut out, "discord"),
             "telegram.telegramdesktop" => push_raw_candidate(&mut out, "telegram"),
             "spotify.spotify" => push_raw_candidate(&mut out, "spotify"),
@@ -464,7 +501,47 @@ fn app_process_candidates(app: &InstalledApp) -> Vec<String> {
     out
 }
 
-/// Attempts a graceful close (`taskkill /IM <exe> /T`) for each process stem,
+#[cfg(windows)]
+fn system_taskkill_exe() -> std::path::PathBuf {
+    if let Ok(root) = std::env::var("SystemRoot") {
+        let p = std::path::PathBuf::from(root)
+            .join("System32")
+            .join("taskkill.exe");
+        if p.is_file() {
+            return p;
+        }
+    }
+    std::path::PathBuf::from(r"C:\Windows\System32\taskkill.exe")
+}
+
+/// Validates and normalizes process image stems safe to pass to `taskkill /IM`.
+/// Rejects wildcards (`*`, `?`), separators, control chars, and protected system/Altair processes.
+pub fn validate_killable_process_stem(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '\\' | '/' | '"' | '*' | '?' | '&' | '|' | ';' | '<' | '>' | '%' | '^'
+                )
+        })
+    {
+        return None;
+    }
+    let stem = trimmed
+        .strip_suffix(".exe")
+        .or_else(|| trimmed.strip_suffix(".EXE"))
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    if stem.is_empty() || is_protected_process_stem(&stem) {
+        return None;
+    }
+    Some(stem)
+}
+
+/// Attempts a graceful close (`taskkill /IM <exe> /T`) for each validated, non-protected process stem,
 /// waits briefly for clean exit, then force-kills (`taskkill /IM <exe> /F /T`)
 /// any stems that remain active and waits for file handles to release.
 #[cfg(windows)]
@@ -474,19 +551,9 @@ pub fn close_processes_gracefully_then_force(process_stems: &[String]) -> CloseP
 
     let mut targets: Vec<String> = Vec::new();
     for raw in process_stems {
-        let trimmed = raw.trim();
-        if trimmed.is_empty()
-            || trimmed.len() > 128
-            || trimmed.contains(['\\', '/', '\0', '"', '\r', '\n'])
+        if let Some(stem) = validate_killable_process_stem(raw)
+            && !targets.contains(&stem)
         {
-            continue;
-        }
-        let stem = trimmed
-            .strip_suffix(".exe")
-            .or_else(|| trimmed.strip_suffix(".EXE"))
-            .unwrap_or(trimmed)
-            .to_ascii_lowercase();
-        if !stem.is_empty() && !targets.contains(&stem) {
             targets.push(stem);
         }
     }
@@ -494,10 +561,11 @@ pub fn close_processes_gracefully_then_force(process_stems: &[String]) -> CloseP
     if targets.is_empty() {
         return CloseProcessOutcome::default();
     }
+    let taskkill = system_taskkill_exe();
 
     for stem in &targets {
         let exe = format!("{stem}.exe");
-        let _ = std::process::Command::new("taskkill")
+        let _ = std::process::Command::new(&taskkill)
             .args(["/IM", &exe, "/T"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -522,7 +590,7 @@ pub fn close_processes_gracefully_then_force(process_stems: &[String]) -> CloseP
     let mut force_killed = Vec::new();
     for stem in &remaining {
         let exe = format!("{stem}.exe");
-        let _ = std::process::Command::new("taskkill")
+        let _ = std::process::Command::new(&taskkill)
             .args(["/IM", &exe, "/F", "/T"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();

@@ -1294,8 +1294,13 @@ fn render_queue_task_card(
                                                 })
                                         })
                                         .flatten();
-                                        let show_admin =
-                                            can_elevate && task.status == QueueTaskStatus::Failed;
+                                        let show_admin = can_elevate
+                                            && task.status == QueueTaskStatus::Failed
+                                            && matches!(
+                                                task.source,
+                                                PackageSourceKind::Winget
+                                                    | PackageSourceKind::Chocolatey
+                                            );
                                         let is_tech_mismatch = altair_pm::is_clean_upgrade_error(
                                             task.error.as_deref(),
                                             &task.package_id,

@@ -283,10 +283,7 @@ pub fn render_logs(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> i
                     .format("%Y-%m-%d %H:%M:%S")
                     .to_string();
 
-                hover_card_div(
-                    SharedString::from(format!("log-row-{ts_local}-{}", entry.action)),
-                    cx,
-                )
+                hover_card_div(SharedString::from(format!("log-row-{}", entry.id)), cx)
                 .px_4()
                 .py_2p5()
                 .rounded(px(10.0))

@@ -86,8 +86,8 @@ impl AltairApp {
             }
             self.enqueue_package_op(
                 fav.catalog_slug,
-                pkg_id,
                 fav.display_name,
+                pkg_id,
                 source,
                 QueueTaskKind::Install,
                 false,

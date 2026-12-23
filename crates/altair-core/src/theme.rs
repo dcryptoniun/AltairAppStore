@@ -71,6 +71,9 @@ impl AltairThemeDef {
 /// Parses `#RRGGBB` or `#RRGGBBAA` hex color strings into `(r, g, b, a)` components.
 pub fn parse_hex_rgba(hex: &str) -> Result<(u8, u8, u8, u8)> {
     let stripped = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+    if !stripped.is_ascii() {
+        return Err(AltairError::InvalidColor(hex.to_string()));
+    }
     match stripped.len() {
         6 => {
             let r = u8::from_str_radix(&stripped[0..2], 16)

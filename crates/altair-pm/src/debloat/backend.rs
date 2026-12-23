@@ -161,6 +161,12 @@ pub(crate) fn write_registry_native(
     use winreg::RegKey;
     use winreg::enums::REG_EXPAND_SZ;
 
+    if crate::debloat::safety::is_protected_registry_target(hive, path, name) {
+        anyhow::bail!(
+            "Refusing protected or non-allowlisted registry write: {}\\{path} ({name})",
+            hive.display_prefix()
+        );
+    }
     if matches!(value, RegValue::DeleteValue) {
         return delete_registry_value_native(hive, path, name);
     }
@@ -191,6 +197,12 @@ pub(crate) fn delete_registry_value_native(hive: RegHive, path: &str, name: &str
     use winreg::RegKey;
     use winreg::enums::KEY_SET_VALUE;
 
+    if crate::debloat::safety::is_protected_registry_target(hive, path, name) {
+        anyhow::bail!(
+            "Refusing protected or non-allowlisted registry deletion: {}\\{path} ({name})",
+            hive.display_prefix()
+        );
+    }
     let root = RegKey::predef(hive_root(hive));
     let Ok(key) = root.open_subkey_with_flags(path, KEY_SET_VALUE) else {
         return Ok(());

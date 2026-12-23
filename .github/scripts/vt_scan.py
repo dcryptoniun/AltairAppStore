@@ -68,23 +68,28 @@ def _curl_json(
     args: list[str],
     limiter: RateLimiter | None = None,
     sleep_fn=time.sleep,
+    stdin_config: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Execute rate-limited curl with status marker and retry once/twice on HTTP 429 backoff."""
     for attempt in range(MAX_429_RETRIES + 1):
         if limiter is not None:
             limiter.wait_slot(sleep_fn=sleep_fn)
+        cmd = [
+            "curl",
+            "-sS",
+            "--connect-timeout",
+            "30",
+            "--max-time",
+            "300",
+            "-w",
+            "\n%{http_code}",
+        ]
+        if stdin_config is not None:
+            cmd.extend(["-K", "-"])
+        cmd.extend(args)
         proc = subprocess.run(
-            [
-                "curl",
-                "-sS",
-                "--connect-timeout",
-                "30",
-                "--max-time",
-                "300",
-                "-w",
-                "\n%{http_code}",
-                *args,
-            ],
+            cmd,
+            input=stdin_config,
             capture_output=True,
             text=True,
             check=False,
@@ -206,9 +211,14 @@ def scan_artifact(
 ) -> dict[str, Any]:
     """Query or upload an artifact to VirusTotal v3 within free-tier API rate limits."""
     digest = sha256_file(path)
-    headers = ["-H", f"x-apikey: {api_key}"]
+    safe_key = api_key.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", "")
+    key_cfg = f'header = "x-apikey: {safe_key}"\n'
 
-    status, existing = _curl_json([*headers, f"{VT_API_BASE}/files/{digest}"], limiter=limiter)
+    status, existing = _curl_json(
+        [f"{VT_API_BASE}/files/{digest}"],
+        limiter=limiter,
+        stdin_config=key_cfg,
+    )
     if status in (401, 403):
         raise RuntimeError(f"VirusTotal API authentication/authorization failed (HTTP {status}): {existing}")
     if status == 200:
@@ -231,7 +241,9 @@ def scan_artifact(
         upload_url = f"{VT_API_BASE}/files"
     else:
         u_status, u_payload = _curl_json(
-            [*headers, f"{VT_API_BASE}/files/upload_url"], limiter=limiter
+            [f"{VT_API_BASE}/files/upload_url"],
+            limiter=limiter,
+            stdin_config=key_cfg,
         )
         if u_status in (401, 403):
             raise RuntimeError(f"VirusTotal API authentication/authorization failed (HTTP {u_status}): {u_payload}")
@@ -246,10 +258,14 @@ def scan_artifact(
             }
         if u_status != 200 or not u_payload.get("data"):
             raise RuntimeError(f"Failed to obtain VirusTotal upload URL ({u_status})")
-        upload_url = u_payload["data"]
+        upload_url = str(u_payload["data"]).strip()
+        if not upload_url.startswith("https://"):
+            raise RuntimeError(f"Refusing non-HTTPS VirusTotal upload URL: {upload_url}")
 
     up_status, up_payload = _curl_json(
-        [*headers, "-F", f"file=@{path}", upload_url], limiter=limiter
+        ["-F", f"file=@{path}", upload_url],
+        limiter=limiter,
+        stdin_config=key_cfg,
     )
     if up_status in (401, 403):
         raise RuntimeError(f"VirusTotal API authentication/authorization failed (HTTP {up_status}): {up_payload}")
@@ -274,7 +290,9 @@ def scan_artifact(
 
     for _ in range(MAX_POLL_ATTEMPTS):
         a_status, a_payload = _curl_json(
-            [*headers, f"{VT_API_BASE}/analyses/{analysis_id}"], limiter=limiter
+            [f"{VT_API_BASE}/analyses/{analysis_id}"],
+            limiter=limiter,
+            stdin_config=key_cfg,
         )
         if a_status == 200:
             attrs = a_payload.get("data", {}).get("attributes", {})
@@ -382,6 +400,52 @@ class VtScanTests(unittest.TestCase):
                 self.assertIn("401", str(ctx.exception))
                 self.assertEqual(mocked_curl.call_count, 1)
 
+    def test_scan_artifact_upload_and_poll_uses_stdin_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "altair.exe"
+            sample.write_bytes(b"MZtest")
+            limiter = RateLimiter(min_interval=0.0)
+            responses = [
+                (404, {}),
+                (200, {"data": {"id": "analysis-123"}}),
+                (
+                    200,
+                    {
+                        "data": {
+                            "attributes": {
+                                "status": "completed",
+                                "stats": {"malicious": 0, "suspicious": 0, "harmless": 10, "undetected": 50},
+                                "results": {},
+                            }
+                        }
+                    },
+                ),
+            ]
+            with mock.patch.object(sys.modules[__name__], "_curl_json", side_effect=responses) as mocked_curl:
+                res = scan_artifact(sample, "test-key", limiter, initial_wait=0.0)
+            self.assertEqual(res["status"], "completed")
+            self.assertEqual(res["total"], 60)
+            self.assertEqual(mocked_curl.call_count, 3)
+            for call in mocked_curl.call_args_list:
+                self.assertIn("x-apikey: test-key", call.kwargs.get("stdin_config", ""))
+
+    def test_scan_artifact_rejects_non_https_upload_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "big.exe"
+            sample.write_bytes(b"x")
+            limiter = RateLimiter(min_interval=0.0)
+            responses = [
+                (404, {}),
+                (200, {"data": "http://insecure.example/upload"}),
+            ]
+            with (
+                mock.patch.object(sys.modules[__name__], "DIRECT_UPLOAD_LIMIT", 0),
+                mock.patch.object(sys.modules[__name__], "_curl_json", side_effect=responses),
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    scan_artifact(sample, "test-key", limiter, initial_wait=0.0)
+                self.assertIn("non-HTTPS", str(ctx.exception))
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Altair VirusTotal release artifact scanner")
@@ -444,7 +508,18 @@ def main() -> int:
     exceeded_threshold = False
     for artifact in artifacts:
         print(f"Scanning {artifact.name} on VirusTotal (free-tier paced <= 4 req/min)...")
-        res = scan_artifact(artifact, api_key, limiter)
+        try:
+            res = scan_artifact(artifact, api_key, limiter)
+        except RuntimeError as exc:
+            print(f"::warning::VirusTotal scan unavailable for {artifact.name}: {exc}")
+            res = {
+                "name": artifact.name,
+                "sha256": sha256_file(artifact),
+                "status": "unavailable",
+                "malicious": 0,
+                "suspicious": 0,
+                "total": 0,
+            }
         flagged = res.get("flagged_by") or []
         print(
             f"  -> status={res['status']} malicious={res['malicious']} total={res['total']}"

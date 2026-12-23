@@ -174,7 +174,9 @@ pub fn extract_guid(raw: &str) -> Option<String> {
         if b != b'{' || start + 38 > bytes.len() {
             continue;
         }
-        let slice = &raw[start..start + 38];
+        let Some(slice) = raw.get(start..start + 38) else {
+            continue;
+        };
         if !slice.ends_with('}') {
             continue;
         }

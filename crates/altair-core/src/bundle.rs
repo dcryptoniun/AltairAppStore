@@ -1,4 +1,4 @@
-use crate::error::Result;
+use crate::error::{AltairError, Result};
 use crate::models::{CatalogApp, InstalledApp, PackageSourceKind};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -510,20 +510,42 @@ impl AltairBundle {
         Ok(bundle)
     }
 
-    /// Writes the bundle to disk atomically via temp file + rename.
+    /// Writes the bundle to disk atomically via unique temp file, `sync_all`, and atomic replace.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
+        use std::io::Write as _;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         let toml = self.to_toml()?;
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, toml)?;
-        fs::rename(&tmp, path)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = path.with_extension(format!("toml.tmp.{}.{nonce}", std::process::id()));
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(toml.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        if let Err(err) = crate::audit::atomic_replace_file(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
         Ok(())
     }
 
-    /// Reads a `.toml`, `.ubundle`, or `.json` bundle from disk.
+    /// Reads a `.toml`, `.ubundle`, or `.json` bundle from disk (capped at 10 MiB).
     pub fn load_from_file(path: &Path) -> Result<Self> {
+        const MAX_BUNDLE_BYTES: u64 = 10 * 1024 * 1024;
+        let meta = fs::symlink_metadata(path)?;
+        if meta.len() > MAX_BUNDLE_BYTES {
+            return Err(AltairError::Config(format!(
+                "Bundle file exceeds 10 MiB safety limit ({} bytes)",
+                meta.len()
+            )));
+        }
         let raw = fs::read_to_string(path)?;
         let stem = path.file_stem().and_then(|s| s.to_str());
         let ext = path

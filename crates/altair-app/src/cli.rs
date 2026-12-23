@@ -709,7 +709,7 @@ where
                         PackageSourceKind::Vcpkg => VcpkgProvider::new().upgrade(&id, tx).await,
                         _ => {
                             WingetProvider
-                                .upgrade_with_options(&id, eff.scope, false, eff.interactive, tx)
+                                .upgrade_with_options(&id, eff.scope, false, false, tx)
                                 .await
                         }
                     };
@@ -733,7 +733,7 @@ where
                 }
                 if failed == 0 {
                     0
-                } else if succeeded > 0 || total_targets > 1 && failed < total_targets {
+                } else if succeeded > 0 {
                     4
                 } else {
                     last_err_code

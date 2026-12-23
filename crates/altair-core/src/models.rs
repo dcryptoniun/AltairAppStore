@@ -11,7 +11,7 @@ pub enum BadgeKind {
     Verified,
     NoTelemetry,
     SelfUpdating,
-    #[serde(alias = "no-admin")]
+    #[serde(rename = "no-admin", alias = "no-admin-required")]
     NoAdminRequired,
 }
 

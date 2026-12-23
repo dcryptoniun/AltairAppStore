@@ -291,7 +291,13 @@ pub(super) fn render_tweaks_tab(
                                         .xsmall()
                                         .icon(IconName::ExternalLink)
                                         .label("Microsoft Documentation")
-                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                        .on_click(move |_, _, cx| {
+                                            if let Some(safe) =
+                                                crate::media::validate_external_open_url(&url)
+                                            {
+                                                cx.open_url(&safe);
+                                            }
+                                        }),
                                 )
                             }),
                     )

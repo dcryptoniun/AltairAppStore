@@ -37,7 +37,7 @@ pub fn find_theme<'a>(themes: &'a [AltairThemeDef], name: &str) -> &'a AltairThe
     themes
         .iter()
         .find(|t| t.name.eq_ignore_ascii_case(name))
-        .unwrap_or(&themes[0])
+        .unwrap_or_else(|| themes.first().expect("At least one theme must be loaded"))
 }
 
 /// Applies an `AltairThemeDef`, backdrop, custom/DWM accent, UI scale, and notification placement

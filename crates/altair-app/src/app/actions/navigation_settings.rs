@@ -1100,6 +1100,29 @@ impl AltairApp {
                             || prev.enable_pip != parsed.enable_pip
                             || prev.enable_vcpkg != parsed.enable_vcpkg
                             || prev.check_edge_updates != parsed.check_edge_updates;
+                        let mut parsed = parsed;
+                        let mut skipped_sensitive = Vec::new();
+                        if parsed.enable_install_hooks != prev.enable_install_hooks
+                            || parsed.pre_install_hook != prev.pre_install_hook
+                            || parsed.post_install_hook != prev.post_install_hook
+                        {
+                            parsed.enable_install_hooks = prev.enable_install_hooks;
+                            parsed.pre_install_hook = prev.pre_install_hook.clone();
+                            parsed.post_install_hook = prev.post_install_hook.clone();
+                            skipped_sensitive.push("install hooks");
+                        }
+                        if parsed.tool_custom_paths != prev.tool_custom_paths {
+                            parsed.tool_custom_paths = prev.tool_custom_paths.clone();
+                            skipped_sensitive.push("custom tool paths");
+                        }
+                        if parsed.proxy_url != prev.proxy_url {
+                            parsed.proxy_url = prev.proxy_url.clone();
+                            skipped_sensitive.push("proxy URL");
+                        }
+                        if parsed.catalog_manifest_url != prev.catalog_manifest_url {
+                            parsed.catalog_manifest_url = prev.catalog_manifest_url.clone();
+                            skipped_sensitive.push("catalog feed URL");
+                        }
                         app.state.settings = parsed;
                         app.state.sidebar_collapsed = app.state.settings.sidebar_collapsed;
                         app.state.settings_recovery_warning = None;
@@ -1118,19 +1141,41 @@ impl AltairApp {
                             .and_then(|n| n.to_str())
                             .map(|n| format!(" (previous settings backed up to {n})"))
                             .unwrap_or_default();
-                        let msg = format!("Imported app settings from {fname}{backup_note}");
+                        let security_note = if skipped_sensitive.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                " Skipped sensitive fields for safety: {}. Review and reconfigure them manually if intended.",
+                                skipped_sensitive.join(", ")
+                            )
+                        };
+                        let msg = format!(
+                            "Imported app settings from {fname}{backup_note}.{security_note}"
+                        );
                         app.log_audit(
                             AuditCategory::Settings,
-                            AuditLevel::Success,
+                            if skipped_sensitive.is_empty() {
+                                AuditLevel::Success
+                            } else {
+                                AuditLevel::Warning
+                            },
                             "App Settings Imported",
                             Some(&fname),
                             &msg,
                         );
                         app.set_status_banner(msg.clone(), cx);
                         app.push_toast(
-                            Some("Settings Imported"),
+                            Some(if skipped_sensitive.is_empty() {
+                                "Settings Imported"
+                            } else {
+                                "Settings Imported (Sensitive Fields Skipped)"
+                            }),
                             msg,
-                            Some(ToastLevel::Success),
+                            Some(if skipped_sensitive.is_empty() {
+                                ToastLevel::Success
+                            } else {
+                                ToastLevel::Warning
+                            }),
                             cx,
                         );
                         if sources_changed {

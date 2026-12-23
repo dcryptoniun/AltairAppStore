@@ -58,6 +58,13 @@ pub fn format_reg_export_utf16le(entries: &[RegistryBackupEntry]) -> Vec<u8> {
     let mut text = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
     for entry in entries {
         let key = entry.full_key_path.trim().replace('/', "\\");
+        if key.is_empty()
+            || key
+                .chars()
+                .any(|c| matches!(c, '\r' | '\n' | '[' | ']' | '\0') || c.is_control())
+        {
+            continue;
+        }
         let normalized_header = if let Some(rest) = key.strip_prefix("HKLM\\") {
             format!(r"HKEY_LOCAL_MACHINE\{rest}")
         } else if let Some(rest) = key.strip_prefix("HKCU\\") {
@@ -71,6 +78,12 @@ pub fn format_reg_export_utf16le(entries: &[RegistryBackupEntry]) -> Vec<u8> {
         text.push_str(&normalized_header);
         text.push_str("]\r\n");
         for (name, value) in &entry.values {
+            if name
+                .chars()
+                .any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_control())
+            {
+                continue;
+            }
             if name.is_empty() {
                 text.push('@');
             } else {
@@ -81,9 +94,24 @@ pub fn format_reg_export_utf16le(entries: &[RegistryBackupEntry]) -> Vec<u8> {
             text.push('=');
             match value {
                 RegistryBackupValue::Sz(s) => {
-                    text.push('"');
-                    text.push_str(&escape_reg_string(s));
-                    text.push('"');
+                    if s.chars()
+                        .any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_control())
+                    {
+                        let mut bytes = Vec::new();
+                        for u in s.encode_utf16().chain(std::iter::once(0)) {
+                            bytes.extend_from_slice(&u.to_le_bytes());
+                        }
+                        let hex_list = bytes
+                            .iter()
+                            .map(|b| format!("{b:02x}"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        text.push_str(&format!("hex(1):{hex_list}"));
+                    } else {
+                        text.push('"');
+                        text.push_str(&escape_reg_string(s));
+                        text.push('"');
+                    }
                 }
                 RegistryBackupValue::Dword(v) => {
                     text.push_str(&format!("dword:{v:08x}"));
@@ -284,7 +312,24 @@ pub fn save_quarantine_manifest(
 pub fn restore_quarantine_session(manifest: &QuarantineManifest) -> Result<usize> {
     let mut restored = 0usize;
     for item in &manifest.items {
-        if !item.quarantined_path.exists() || item.original_path.exists() {
+        let Ok(src_meta) = std::fs::symlink_metadata(&item.quarantined_path) else {
+            continue;
+        };
+        if src_meta.file_type().is_symlink() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            if (src_meta.file_attributes() & 0x0400) != 0 {
+                continue;
+            }
+        }
+        if crate::uninstaller::is_protected_path(&item.original_path) {
+            continue;
+        }
+        // Use symlink_metadata so dangling symlinks at destination are NOT overwritten.
+        if std::fs::symlink_metadata(&item.original_path).is_ok() {
             continue;
         }
         if let Some(parent) = item.original_path.parent() {
@@ -346,6 +391,19 @@ pub fn purge_expired_quarantine(
     let mut purged = 0usize;
     for entry in entries.flatten() {
         let dir = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            if (meta.file_attributes() & 0x0400) != 0 {
+                continue;
+            }
+        }
         let manifest_path = dir.join("manifest.json");
         let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
             continue;

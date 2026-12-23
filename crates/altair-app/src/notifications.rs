@@ -176,7 +176,11 @@ fn percent_decode_uri_component(input: &str) -> Option<String> {
 /// Validates untrusted browser `altair://` package/slug identifiers strictly.
 fn validate_deeplink_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 160 || trimmed.contains("..") {
+    if trimmed.is_empty()
+        || trimmed.len() > 160
+        || trimmed.contains("..")
+        || trimmed.starts_with('-')
+    {
         return None;
     }
     let slash_count = trimmed.chars().filter(|&c| c == '/').count();

@@ -38,7 +38,8 @@ pub fn validate_remote_fetch_url(raw: &str, allow_http_public: bool) -> Option<S
         return None;
     }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let forbidden = match ip {
+        let canonical = ip.to_canonical();
+        let forbidden = match canonical {
             std::net::IpAddr::V4(v4) => {
                 v4.is_private()
                     || v4.is_loopback()
@@ -58,6 +59,17 @@ pub fn validate_remote_fetch_url(raw: &str, allow_http_public: bool) -> Option<S
         }
     }
     Some(url.to_string())
+}
+
+/// Validates an external URL before passing it to `cx.open_url` (allows only `https://` and `http://`).
+pub fn validate_external_open_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let url = reqwest::Url::parse(trimmed).ok()?;
+    if matches!(url.scheme(), "https" | "http") {
+        Some(url.to_string())
+    } else {
+        None
+    }
 }
 
 /// Maximum accepted image dimension (pixels per axis) for untrusted icon/screenshot caches.
@@ -209,13 +221,18 @@ pub fn extract_screenshot_urls(base_url: Option<&str>, text: &str) -> Vec<String
         base_url
             .and_then(|b| reqwest::Url::parse(b).ok())
             .and_then(|b| b.join(trimmed).ok())
+            .filter(|u| matches!(u.scheme(), "http" | "https"))
             .map(|u| u.to_string())
     };
 
     // Check OpenGraph / Twitter meta images in HTML pages
     for marker in ["og:image", "twitter:image"] {
         if let Some(pos) = text.find(marker) {
-            let slice = &text[pos..text.len().min(pos + 320)];
+            let mut end = text.len().min(pos + 320);
+            while end < text.len() && !text.is_char_boundary(end) {
+                end += 1;
+            }
+            let slice = &text[pos..end];
             if let Some(c_pos) = slice.find("content=") {
                 let after = &slice[c_pos + 8..];
                 let quote = after.chars().next().unwrap_or('"');
@@ -436,8 +453,17 @@ pub fn extract_html_description(html: &str) -> Option<String> {
         "property='og:description'",
     ] {
         if let Some(pos) = lower.find(marker) {
-            let start = pos.saturating_sub(120);
-            let end = html.len().min(pos + 400);
+            let mut start = pos.saturating_sub(120);
+            while start > 0 && (!html.is_char_boundary(start) || !lower.is_char_boundary(start)) {
+                start -= 1;
+            }
+            let mut end = html.len().min(lower.len()).min(pos + 400);
+            while end < html.len()
+                && end < lower.len()
+                && (!html.is_char_boundary(end) || !lower.is_char_boundary(end))
+            {
+                end += 1;
+            }
             let slice = &html[start..end];
             let slice_lower = &lower[start..end];
             if let Some(c_pos) = slice_lower.find("content=") {

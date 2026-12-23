@@ -155,15 +155,51 @@ pub fn pending_uri_file_path() -> std::path::PathBuf {
 
 /// Persists a validated `altair://` URI atomically for single-use pickup by the running instance.
 pub fn write_pending_uri_file(uri: &str) -> bool {
+    use std::io::Write as _;
+    let trimmed = uri.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 {
+        return false;
+    }
     let path = pending_uri_file_path();
-    std::fs::write(&path, uri.trim()).is_ok()
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("tmp.{}.{nonce}", std::process::id()));
+    let ok = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(trimmed.as_bytes())?;
+            f.sync_all()
+        })
+        .is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    if altair_core::atomic_replace_file(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return false;
+    }
+    true
 }
 
-/// Reads and immediately removes any pending `altair://` handoff URI.
+/// Reads and immediately removes any pending `altair://` handoff URI (bounded, symlink-safe).
 pub fn take_pending_uri_file() -> Option<String> {
+    use std::io::Read as _;
     let path = pending_uri_file_path();
-    let content = std::fs::read_to_string(&path).ok()?;
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return None;
+    }
+    let mut file = std::fs::File::open(&path).ok()?;
+    let mut buf = Vec::with_capacity(513);
+    file.take(1024).read_to_end(&mut buf).ok()?;
+    drop(file);
     let _ = std::fs::remove_file(&path);
+    let content = String::from_utf8(buf).ok()?;
     let trimmed = content.trim();
     if trimmed.is_empty() || trimmed.len() > 512 {
         None

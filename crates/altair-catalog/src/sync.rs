@@ -94,18 +94,38 @@ fn unique_sibling_path(dest: &Path, suffix: &str) -> PathBuf {
 
 fn remove_sqlite_sidecars(dest_sqlite: &Path) {
     let base = dest_sqlite.to_string_lossy();
-    for suffix in ["-wal", "-shm"] {
+    for suffix in ["-wal", "-shm", "-journal"] {
         let p = PathBuf::from(format!("{base}{suffix}"));
         if p.exists() {
             let _ = std::fs::remove_file(&p);
         }
     }
-    for ext in ["sqlite-wal", "sqlite-shm"] {
+    for ext in ["sqlite-wal", "sqlite-shm", "sqlite-journal"] {
         let p = dest_sqlite.with_extension(ext);
         if p.exists() {
             let _ = std::fs::remove_file(&p);
         }
     }
+}
+
+fn is_stale_backup_name(fname: &str, base_name: &str) -> bool {
+    let dot_prefix = format!(".{base_name}.");
+    let legacy_prefix = format!("{base_name}.bak");
+    (fname.starts_with(&dot_prefix) && fname.ends_with(".bak")) || fname.starts_with(&legacy_prefix)
+}
+
+fn parse_feed_version_tuple(raw: &str) -> Option<(u32, u32, u32, u64)> {
+    let trimmed = raw.trim().trim_start_matches('v');
+    let (date_part, build_part) = trimmed.split_once('-')?;
+    let mut segs = date_part.split('.');
+    let y = segs.next()?.parse::<u32>().ok()?;
+    let m = segs.next()?.parse::<u32>().ok()?;
+    let d = segs.next()?.parse::<u32>().ok()?;
+    if segs.next().is_some() {
+        return None;
+    }
+    let build = build_part.parse::<u64>().ok()?;
+    Some((y, m, d, build))
 }
 
 struct TempCleanupGuard(Option<PathBuf>);
@@ -154,8 +174,11 @@ fn decompress_and_stage_sqlite(
     let tmp_path = unique_sibling_path(dest_sqlite, "tmp");
     let mut tmp_guard = TempCleanupGuard(Some(tmp_path.clone()));
 
-    let decoder = zstd::stream::read::Decoder::new(std::io::Cursor::new(compressed_bytes))
+    let mut decoder = zstd::stream::read::Decoder::new(std::io::Cursor::new(compressed_bytes))
         .context("Failed to initialize zstd catalog stream")?;
+    decoder
+        .window_log_max(25)
+        .context("Failed to configure zstd decompression memory limit")?;
     let mut limited = decoder.take((MAX_DECOMPRESSED_BYTES + 1) as u64);
     let mut out_file =
         std::fs::File::create(&tmp_path).context("Failed to create staged catalog file")?;
@@ -202,6 +225,7 @@ fn validate_staged_sqlite(sqlite_path: &Path) -> Result<()> {
 
     let conn = Connection::open_with_flags(sqlite_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .context("Failed to open staged catalog read-only")?;
+    let _ = conn.execute_batch("PRAGMA trusted_schema = OFF;");
 
     let integrity: String = conn
         .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
@@ -219,12 +243,20 @@ fn validate_staged_sqlite(sqlite_path: &Path) -> Result<()> {
             |r| r.get(0),
         )
         .context("Failed to inspect catalog schema tables")?;
-    drop(conn);
-    remove_sqlite_sidecars(sqlite_path);
     if table_count < 4 {
+        drop(conn);
+        remove_sqlite_sidecars(sqlite_path);
         return Err(anyhow!(
             "Staged catalog is missing required Altair schema tables"
         ));
+    }
+    let app_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM apps;", [], |r| r.get(0))
+        .context("Failed to count rows in staged catalog apps table")?;
+    drop(conn);
+    remove_sqlite_sidecars(sqlite_path);
+    if app_count <= 0 {
+        return Err(anyhow!("Staged catalog contains zero apps"));
     }
     Ok(())
 }
@@ -283,15 +315,13 @@ pub fn verify_and_install_zst(
     if let (Some(parent), Some(base_name)) = (
         dest_sqlite.parent(),
         dest_sqlite.file_name().and_then(|n| n.to_str()),
-    ) {
-        let prefix = format!("{base_name}.bak");
-        if let Ok(entries) = std::fs::read_dir(parent) {
-            for entry in entries.flatten() {
-                if let Some(fname) = entry.file_name().to_str()
-                    && fname.starts_with(&prefix)
-                {
-                    let _ = std::fs::remove_file(entry.path());
-                }
+    ) && let Ok(entries) = std::fs::read_dir(parent)
+    {
+        for entry in entries.flatten() {
+            if let Some(fname) = entry.file_name().to_str()
+                && is_stale_backup_name(fname, base_name)
+            {
+                let _ = std::fs::remove_file(entry.path());
             }
         }
     }
@@ -327,8 +357,20 @@ async fn fetch_manifest_and_archive(
             "Remote catalog manifest missing valid SHA-256 checksum"
         ));
     }
-    if current_version == Some(manifest.version.as_str()) {
-        return Ok(Err(SyncOutcome::UpToDate(manifest.version)));
+    if let Some(cur) = current_version {
+        if cur == manifest.version.as_str() {
+            return Ok(Err(SyncOutcome::UpToDate(manifest.version)));
+        }
+        if let (Some(cur_v), Some(new_v)) = (
+            parse_feed_version_tuple(cur),
+            parse_feed_version_tuple(&manifest.version),
+        ) && new_v < cur_v
+        {
+            return Err(anyhow!(
+                "Refusing catalog downgrade from {cur} to older feed version {}",
+                manifest.version
+            ));
+        }
     }
 
     let archive_url = validate_sync_url(&manifest.catalog_url)?;
@@ -379,8 +421,13 @@ pub async fn sync_catalog_into_db(
             Err(outcome) => return Ok(outcome),
         };
 
-    let (tmp_path, installed_bytes) =
-        decompress_and_stage_sqlite(&bytes, &manifest.sha256, dest_sqlite)?;
+    let expected_sha = manifest.sha256.clone();
+    let dest_clone = dest_sqlite.to_path_buf();
+    let (tmp_path, installed_bytes) = tokio::task::spawn_blocking(move || {
+        decompress_and_stage_sqlite(&bytes, &expected_sha, &dest_clone)
+    })
+    .await
+    .map_err(|e| anyhow!("Catalog decompression worker failed: {e}"))??;
     let _tmp_guard = TempCleanupGuard(Some(tmp_path.clone()));
 
     let mut guard = db
@@ -417,15 +464,13 @@ pub async fn sync_catalog_into_db(
     if let (Some(parent), Some(base_name)) = (
         dest_sqlite.parent(),
         dest_sqlite.file_name().and_then(|n| n.to_str()),
-    ) {
-        let prefix = format!("{base_name}.bak");
-        if let Ok(entries) = std::fs::read_dir(parent) {
-            for entry in entries.flatten() {
-                if let Some(fname) = entry.file_name().to_str()
-                    && fname.starts_with(&prefix)
-                {
-                    let _ = std::fs::remove_file(entry.path());
-                }
+    ) && let Ok(entries) = std::fs::read_dir(parent)
+    {
+        for entry in entries.flatten() {
+            if let Some(fname) = entry.file_name().to_str()
+                && is_stale_backup_name(fname, base_name)
+            {
+                let _ = std::fs::remove_file(entry.path());
             }
         }
     }

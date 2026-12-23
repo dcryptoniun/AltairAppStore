@@ -426,28 +426,40 @@ impl CatalogDb {
         }
 
         if let Some(expr) = &fts_expr {
-            let like_raw = format!("%{}%", trimmed.to_ascii_lowercase().replace(['%', '_'], ""));
-            let like_compact = format!(
-                "%{}%",
-                trimmed
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric())
-                    .flat_map(|c| c.to_lowercase())
-                    .collect::<String>()
-            );
-            conditions.push(
-                "(a.slug IN (SELECT slug FROM apps_fts WHERE apps_fts MATCH ?) \
-                 OR lower(a.name) LIKE ? \
-                 OR replace(replace(lower(a.name), ' ', ''), '-', '') LIKE ? \
-                 OR lower(COALESCE(a.winget_id, '')) LIKE ? \
-                 OR lower(a.tags_json) LIKE ?)"
-                    .to_string(),
-            );
+            let escape_like = |s: &str| {
+                s.replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            };
+            let raw_needle = trimmed.to_lowercase();
+            let compact_needle: String = trimmed
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+
+            let mut or_clauses =
+                vec!["a.slug IN (SELECT slug FROM apps_fts WHERE apps_fts MATCH ?)".to_string()];
             bind_values.push(Value::Text(expr.clone()));
-            bind_values.push(Value::Text(like_raw.clone()));
-            bind_values.push(Value::Text(like_compact.clone()));
-            bind_values.push(Value::Text(like_raw));
-            bind_values.push(Value::Text(like_compact));
+
+            if !raw_needle.is_empty() {
+                let like_raw = format!("%{}%", escape_like(&raw_needle));
+                or_clauses.push("lower(a.name) LIKE ? ESCAPE '\\'".to_string());
+                bind_values.push(Value::Text(like_raw.clone()));
+                or_clauses.push("lower(COALESCE(a.winget_id, '')) LIKE ? ESCAPE '\\'".to_string());
+                bind_values.push(Value::Text(like_raw));
+            }
+            if !compact_needle.is_empty() {
+                let like_compact = format!("%{}%", escape_like(&compact_needle));
+                or_clauses.push(
+                    "replace(replace(lower(a.name), ' ', ''), '-', '') LIKE ? ESCAPE '\\'"
+                        .to_string(),
+                );
+                bind_values.push(Value::Text(like_compact.clone()));
+                or_clauses.push("lower(a.tags_json) LIKE ? ESCAPE '\\'".to_string());
+                bind_values.push(Value::Text(like_compact));
+            }
+            conditions.push(format!("({})", or_clauses.join(" OR ")));
         }
 
         if let Some(cat) = q

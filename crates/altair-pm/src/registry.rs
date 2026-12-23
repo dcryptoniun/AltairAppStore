@@ -420,10 +420,12 @@ pub fn build_quiet_arp_uninstall_command(
 
     if exe_lower == "msiexec" || exe_lower == "msiexec.exe" {
         for arg in &mut args {
-            if let Some(rest) = arg.strip_prefix("/I").or_else(|| arg.strip_prefix("/i")) {
-                *arg = format!("/X{rest}");
-            } else if arg.eq_ignore_ascii_case("/I") {
+            if arg.eq_ignore_ascii_case("/I") {
                 *arg = "/X".to_string();
+            } else if let Some(rest) = arg.strip_prefix("/I").or_else(|| arg.strip_prefix("/i"))
+                && rest.starts_with('{')
+            {
+                *arg = format!("/X{rest}");
             }
         }
         let has_quiet = args.iter().any(|a| {

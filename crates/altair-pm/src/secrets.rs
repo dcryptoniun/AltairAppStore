@@ -44,7 +44,7 @@ fn save_validated_token(target: &str, username: &str, token: &str) -> Result<()>
     if trimmed.is_empty() {
         return Err(anyhow::anyhow!("GitHub token cannot be empty"));
     }
-    if trimmed.chars().any(char::is_control) {
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(anyhow::anyhow!("GitHub token contains invalid characters"));
     }
     save_secret_for_target(target, username, trimmed)

@@ -158,7 +158,7 @@ impl AltairApp {
                             if let Ok(db) = db_reload.lock() {
                                 let tax = db.load_taxonomy().unwrap_or_default();
                                 if let Ok(apps) = db.query(&altair_core::CatalogQuery {
-                                    limit: 500,
+                                    limit: 5000,
                                     ..Default::default()
                                 }) {
                                     app.state.curated_apps = apps;
@@ -470,7 +470,14 @@ impl AltairApp {
                                 && w <= crate::media::MAX_REMOTE_IMAGE_DIM
                                 && h <= crate::media::MAX_REMOTE_IMAGE_DIM
                         });
-                    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && dims_ok {
+                    if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+                        && dims_ok
+                        && !slug.is_empty()
+                        && slug != "."
+                        && slug != ".."
+                        && !slug.contains(['/', '\\', '\0'])
+                        && !slug.contains("..")
+                    {
                         let dest = icons_dir.join(format!("{slug}.png"));
                         if std::fs::write(&dest, &bytes).is_ok() {
                             let _ = tx.send((slug, dest));
@@ -580,7 +587,8 @@ impl AltairApp {
             let mut readme_summary: Option<String> = None;
             let mut fallback_desc: Option<String> = None;
 
-            if let Some(repo) = github_repo.as_deref()
+            if let Some(repo_raw) = github_repo.as_deref()
+                && let Some(repo) = altair_core::AltairSettings::parse_github_repo_slug(repo_raw)
                 && (need_readme || (allow_shot_write && urls.is_empty()))
             {
                 let api_url = format!("https://api.github.com/repos/{repo}/readme");
@@ -623,10 +631,15 @@ impl AltairApp {
                 }
             }
 
+            let safe_slug = !slug.is_empty()
+                && slug != "."
+                && slug != ".."
+                && !slug.contains(['/', '\\', '\0'])
+                && !slug.contains("..");
             let mut saved = Vec::new();
-            if allow_shot_write {
+            if allow_shot_write && safe_slug {
                 let app_dir = shots_root.join(&slug);
-                if force_refresh {
+                if force_refresh && !app_dir.is_symlink() {
                     let _ = std::fs::remove_dir_all(&app_dir);
                 }
                 for url in urls.into_iter().take(6) {

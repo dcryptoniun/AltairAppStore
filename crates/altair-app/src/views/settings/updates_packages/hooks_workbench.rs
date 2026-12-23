@@ -248,7 +248,7 @@ pub(super) fn render_hooks_workbench_section(
                                                 .text_xs()
                                                 .font_semibold()
                                                 .text_color(cx.theme().foreground)
-                                                .child("Pre-Operation Hook"),
+                                                .child("Pre-Operation Hook (executes PowerShell with your user privileges)"),
                                         )
                                         .child(
                                             Button::new("hk-test-pre")
