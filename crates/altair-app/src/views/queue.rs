@@ -6,7 +6,7 @@ use crate::components::{
 };
 use crate::state::{AltairState, QueueFilter, Screen};
 use crate::toasts::ToastLevel;
-use altair_core::{QueueTask, QueueTaskKind, QueueTaskStatus};
+use altair_core::{PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::InteractiveElementExt as _;
@@ -1294,8 +1294,13 @@ fn render_queue_task_card(
                                                 })
                                         })
                                         .flatten();
-                                        let show_admin =
-                                            can_elevate && task.status == QueueTaskStatus::Failed;
+                                        let show_admin = can_elevate
+                                            && task.status == QueueTaskStatus::Failed
+                                            && matches!(
+                                                task.source,
+                                                PackageSourceKind::Winget
+                                                    | PackageSourceKind::Chocolatey
+                                            );
                                         let is_tech_mismatch = altair_pm::is_clean_upgrade_error(
                                             task.error.as_deref(),
                                             &task.package_id,

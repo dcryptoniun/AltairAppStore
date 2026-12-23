@@ -137,7 +137,9 @@ pub fn render_app_detail(
                             .label("Homepage")
                             .tooltip("Open official publisher website in browser")
                             .on_click(move |_, _, cx| {
-                                cx.open_url(&url);
+                                if let Some(safe) = crate::media::validate_external_open_url(&url) {
+                                    cx.open_url(&safe);
+                                }
                             }),
                     )
                 }),

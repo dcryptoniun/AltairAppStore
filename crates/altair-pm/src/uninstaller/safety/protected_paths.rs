@@ -150,26 +150,78 @@ pub const PROTECTED_REG_KEY_NAMES: &[&str] = &[
 ];
 
 /// Normalizes a Windows/POSIX path string for case-insensitive containment checks.
+/// Collapses consecutive backslashes, resolves `.` and `..` lexically, and strips
+/// verbatim prefixes (`\\?\`, `\\?\UNC\`, `\\.\`) case-insensitively.
 pub fn normalize_path_str(raw: &str) -> String {
-    let mut s = raw.trim().trim_matches('"').replace('/', "\\");
-    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+    let mut s = raw
+        .trim()
+        .trim_matches('"')
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    if let Some(unc) = s.strip_prefix(r"\\?\unc\") {
         s = format!(r"\\{unc}");
     } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
         s = stripped.to_string();
+    } else if let Some(stripped) = s.strip_prefix(r"\\.\") {
+        s = stripped.to_string();
     }
-    while s.ends_with('\\') && s.len() > 3 {
-        s.pop();
+
+    // Preserve UNC prefix (`\\`) or drive prefix (`c:`) while collapsing `\\`, `.`, `..`.
+    let is_unc = s.starts_with(r"\\");
+    let body = if is_unc { &s[2..] } else { s.as_str() };
+    let b = body.as_bytes();
+    let (prefix, rest) = if !is_unc && b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        (&body[..2], &body[2..])
+    } else {
+        ("", body)
+    };
+
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('\\') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            parts.pop();
+            continue;
+        }
+        parts.push(seg);
     }
-    s.to_ascii_lowercase()
+
+    if is_unc {
+        if parts.is_empty() {
+            r"\\".to_string()
+        } else {
+            format!(r"\\{}", parts.join("\\"))
+        }
+    } else if !prefix.is_empty() {
+        if parts.is_empty() {
+            format!(r"{prefix}\")
+        } else {
+            format!(r"{prefix}\{}", parts.join("\\"))
+        }
+    } else {
+        parts.join("\\")
+    }
 }
 
-/// Normalizes a registry path prefix (`HKLM\` → `hkey_local_machine\`, `HKCU\` → `hkey_current_user\`).
+/// Returns `true` if `raw` contains a literal parent-directory traversal (`..`) segment.
+pub fn contains_parent_traversal(raw: &str) -> bool {
+    raw.replace('/', "\\").split('\\').any(|seg| seg == "..")
+}
+
+/// Normalizes a registry path prefix (`HKLM\` → `hkey_local_machine\`, `HKCU\` → `hkey_current_user\`, etc.)
+/// while collapsing consecutive backslashes.
 pub fn normalize_registry_path(raw: &str) -> String {
-    let cleaned = raw
-        .trim()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_ascii_lowercase();
+    let replaced = raw.trim().replace('/', "\\").to_ascii_lowercase();
+    if replaced.chars().any(char::is_control) {
+        return String::new();
+    }
+    let parts: Vec<&str> = replaced.split('\\').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    let cleaned = parts.join("\\");
     if let Some(rest) = cleaned.strip_prefix("hklm\\") {
         format!(r"hkey_local_machine\{rest}")
     } else if let Some(rest) = cleaned.strip_prefix("hkcu\\") {
@@ -178,6 +230,8 @@ pub fn normalize_registry_path(raw: &str) -> String {
         format!(r"hkey_classes_root\{rest}")
     } else if let Some(rest) = cleaned.strip_prefix("hku\\") {
         format!(r"hkey_users\{rest}")
+    } else if let Some(rest) = cleaned.strip_prefix("hkcc\\") {
+        format!(r"hkey_current_config\{rest}")
     } else {
         cleaned
     }
@@ -196,7 +250,11 @@ pub fn is_generic_token(token: &str) -> bool {
 /// Returns `true` if `path` is a drive root, Windows OS/system/runtime path, user Known Folder root,
 /// protected basename, or Altair App Store's own directory.
 pub fn is_protected_path(path: &Path) -> bool {
-    let norm = normalize_path_str(&path.to_string_lossy());
+    let raw = path.to_string_lossy();
+    if raw.trim().is_empty() || raw.contains('\0') || contains_parent_traversal(&raw) {
+        return true;
+    }
+    let norm = normalize_path_str(&raw);
     if norm.is_empty() {
         return true;
     }
@@ -221,6 +279,11 @@ pub fn is_protected_path(path: &Path) -> bool {
             | "windows\\system32"
             | "windows\\syswow64"
             | "windows\\winsxs"
+            | "windows\\boot"
+            | "windows\\fonts"
+            | "windows\\inf"
+            | "windows\\installer"
+            | "windows\\servicing"
             | "windows\\system32\\drivers"
             | "windows\\system32\\driverstore"
             | "program files"
@@ -230,7 +293,11 @@ pub fn is_protected_path(path: &Path) -> bool {
             | "program files\\windowsapps"
             | "program files\\microsoft.net"
             | "programdata"
+            | "programdata\\microsoft"
             | "programdata\\package cache"
+            | "recovery"
+            | "$recycle.bin"
+            | "system volume information"
             | "users"
     ) {
         return true;
@@ -241,10 +308,19 @@ pub fn is_protected_path(path: &Path) -> bool {
         "windows\\system32\\",
         "windows\\syswow64\\",
         "windows\\winsxs\\",
+        "windows\\boot\\",
+        "windows\\fonts\\",
+        "windows\\inf\\",
+        "windows\\installer\\",
+        "windows\\servicing\\",
         "program files\\windowsapps\\",
         "program files\\microsoft.net\\",
         "program files\\common files\\microsoft shared\\",
         "program files (x86)\\common files\\microsoft shared\\",
+        "programdata\\microsoft\\",
+        "recovery\\",
+        "$recycle.bin\\",
+        "system volume information\\",
     ] {
         if without_drive.starts_with(prefix) {
             return true;
@@ -285,10 +361,12 @@ pub fn is_protected_path(path: &Path) -> bool {
         }
     }
 
-    // Protect Altair App Store's own install/config/data/backup/quarantine directories.
+    // Protect Altair App Store's own install/config/data/backup/quarantine directories (roots and descendants).
     if without_drive.contains("\\altair app store")
         || without_drive.contains("\\com.dc.altair")
+        || without_drive.ends_with("\\altair\\backups")
         || without_drive.contains("\\altair\\backups\\")
+        || without_drive.ends_with("\\altair\\quarantine")
         || without_drive.contains("\\altair\\quarantine\\")
     {
         return true;
@@ -302,6 +380,9 @@ pub fn is_protected_path(path: &Path) -> bool {
 /// Returns `true` if deleting `reg_path` would touch a critical Windows root, protected key,
 /// or Altair App Store's own registry settings.
 pub fn is_protected_registry_key(reg_path: &str) -> bool {
+    if reg_path.contains('\0') || contains_parent_traversal(reg_path) {
+        return true;
+    }
     let norm = normalize_registry_path(reg_path);
     if norm.is_empty() {
         return true;
@@ -309,16 +390,76 @@ pub fn is_protected_registry_key(reg_path: &str) -> bool {
     if PROTECTED_REGISTRY_ROOTS.contains(&norm.as_str()) {
         return true;
     }
-    // Never delete Windows core subtrees directly under HKLM\SOFTWARE\Microsoft\Windows or Policies.
-    if norm.starts_with(r"hkey_local_machine\software\microsoft\windows\")
-        && !norm.contains(r"\uninstall\")
-        && !norm.contains(r"\app paths\")
-        && !norm.contains(r"\compatibility assistant\")
-        && !norm.contains(r"\appcompatflags\")
+    // Block entire sensitive OS hives/subtrees.
+    for blocked in [
+        r"hkey_local_machine\sam",
+        r"hkey_local_machine\security",
+        r"hkey_local_machine\bcd00000000",
+        r"hkey_local_machine\hardware",
+        r"hkey_current_config",
+        r"hkey_local_machine\system\currentcontrolset\control",
+        r"hkey_local_machine\software\microsoft\windows nt",
+        r"hkey_local_machine\software\microsoft\windows defender",
+        r"hkey_local_machine\software\wow6432node\microsoft\windows nt",
+        r"hkey_local_machine\software\wow6432node\microsoft\windows defender",
+        r"hkey_local_machine\software\classes\exefile",
+    ] {
+        if norm == blocked || norm.starts_with(&format!(r"{blocked}\")) {
+            return true;
+        }
+    }
+    // Protect Windows Defender / core OS services under Services\.
+    if let Some(svc_rest) =
+        norm.strip_prefix(r"hkey_local_machine\system\currentcontrolset\services\")
     {
-        return true;
+        let svc = svc_rest.split('\\').next().unwrap_or_default();
+        if matches!(
+            svc,
+            "windefend"
+                | "wdfilter"
+                | "wdboot"
+                | "wdnisdrv"
+                | "wdnissvc"
+                | "sense"
+                | "securityhealthservice"
+                | "mpssvc"
+                | "bfe"
+                | "wuauserv"
+                | "bits"
+                | "cryptsvc"
+                | "trustedinstaller"
+                | "rpcss"
+                | "dcomlaunch"
+                | "lsm"
+                | "samss"
+                | "eventlog"
+                | "winlogon"
+                | "dhcp"
+                | "dnscache"
+                | "nsi"
+                | "schedule"
+        ) {
+            return true;
+        }
+    }
+    // Never delete Windows core subtrees directly under HKLM/HKCU/WOW6432Node Windows or Policies.
+    for win_prefix in [
+        r"hkey_local_machine\software\microsoft\windows\",
+        r"hkey_local_machine\software\wow6432node\microsoft\windows\",
+        r"hkey_current_user\software\microsoft\windows\",
+        r"hkey_current_user\software\wow6432node\microsoft\windows\",
+    ] {
+        if norm.starts_with(win_prefix)
+            && !norm.contains(r"\uninstall\")
+            && !norm.contains(r"\app paths\")
+            && !norm.contains(r"\compatibility assistant\")
+            && !norm.contains(r"\appcompatflags\")
+        {
+            return true;
+        }
     }
     if norm.starts_with(r"hkey_local_machine\software\policies\")
+        || norm.starts_with(r"hkey_local_machine\software\wow6432node\policies\")
         || norm.starts_with(r"hkey_current_user\software\policies\")
     {
         return true;
@@ -379,16 +520,27 @@ mod tests {
         for blocked in [
             r"C:\",
             r"C:\Windows",
+            r"C:\\Windows\\System32\\drivers",
+            r"C:\Program Files\Acme\..\..\Windows\System32\drivers\etc",
+            r"\\?\unc\server\share\..\..\Windows",
+            r"C:\Windows\Boot\EFI",
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Installer\foo.msi",
             r"C:\Windows\System32\drivers",
             r"C:\Program Files",
             r"C:\Program Files (x86)\Common Files",
             r"C:\Program Files\WindowsApps\Foo",
             r"C:\Program Files\Microsoft.NET",
+            r"C:\ProgramData\Microsoft\Windows Defender",
             r"C:\ProgramData\Package Cache",
+            r"C:\Recovery",
+            r"C:\$Recycle.Bin\S-1-5-21",
             r"C:\Users\Alice",
             r"C:\Users\Alice\Documents",
             r"C:\Users\Alice\AppData\Local",
             r"C:\Users\Alice\AppData\Roaming\Microsoft",
+            r"C:\Users\Alice\AppData\Local\Altair\Backups",
+            r"C:\Users\Alice\AppData\Local\Altair\Quarantine",
             r"C:\Users\Alice\AppData\Local\Altair\Backups\session1",
             r"C:\Users\Alice\AppData\Local\com.dc.altair",
         ] {
@@ -414,8 +566,27 @@ mod tests {
             r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
         ));
         assert!(is_protected_registry_key(
-            r"HKLM\SYSTEM\CurrentControlSet\Services"
+            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"
         ));
+        assert!(is_protected_registry_key(
+            r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+        ));
+        assert!(is_protected_registry_key(
+            r"HKLM\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection"
+        ));
+        assert!(is_protected_registry_key(
+            r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+        ));
+        assert!(is_protected_registry_key(
+            r"HKLM\SYSTEM\CurrentControlSet\Services\WinDefend"
+        ));
+        assert!(is_protected_registry_key(
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Lsa"
+        ));
+        assert!(is_protected_registry_key(
+            r"HKLM\SOFTWARE\Classes\exefile\shell\open\command"
+        ));
+        assert!(is_protected_registry_key(r"HKLM\\SAM\\Domains"));
         assert!(is_protected_registry_key(r"HKCU\SOFTWARE\Classes\CLSID"));
         assert!(is_protected_registry_key(
             r"HKLM\SOFTWARE\Policies\Microsoft"
@@ -427,6 +598,9 @@ mod tests {
         ));
         assert!(!is_protected_registry_key(
             r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AcmeEditor"
+        ));
+        assert!(!is_protected_registry_key(
+            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\AcmeEditor"
         ));
     }
 

@@ -332,8 +332,12 @@ pub(super) fn build_elevated_command_spec(
     skip_start_menu_shortcuts: bool,
 ) -> ElevatedCommandSpec {
     let effective_scope = detected_scope.unwrap_or(settings_scope);
-    let choco_exe = altair_pm::resolve_choco_program();
-    let winget_exe = altair_pm::resolve_winget_program();
+    let choco_exe = altair_pm::resolve_elevated_choco_program()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(altair_pm::resolve_choco_program);
+    let winget_exe = altair_pm::resolve_elevated_winget_program()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(altair_pm::resolve_winget_program);
     let req = InstallRequest {
         package_id: task.package_id.clone(),
         source: task.source,

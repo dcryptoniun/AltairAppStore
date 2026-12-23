@@ -28,6 +28,7 @@ jobs:
   governance-and-checks:
     name: PR Governance, Changelog & Version Guard
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -36,6 +37,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Run release helper & security script unit tests
         run: |
@@ -90,12 +92,15 @@ jobs:
     name: Windows Build, Clippy & Tests
     if: github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled')
     runs-on: windows-latest
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Verify release helper & note extraction on Windows
         run: |
@@ -112,7 +117,10 @@ jobs:
         id: toolchain
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $channel = python -c "import tomllib; from pathlib import Path; p = Path('rust-toolchain.toml'); print(tomllib.loads(p.read_text(encoding='utf-8')).get('toolchain', {}).get('channel', '1.100.1') if p.exists() else '1.100.1')"
+          $channel = (python -c "import tomllib; from pathlib import Path; p = Path('rust-toolchain.toml'); print(tomllib.loads(p.read_text(encoding='utf-8')).get('toolchain', {}).get('channel', '1.100.1') if p.exists() else '1.100.1')").Trim()
+          if ($channel -notmatch '^[0-9A-Za-z._-]+$') {
+            throw "Invalid Rust toolchain channel: $channel"
+          }
           "channel=$channel" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Install pinned Rust toolchain
@@ -148,9 +156,12 @@ jobs:
     name: RustSec Cargo Audit
     if: github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install cargo-audit
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2

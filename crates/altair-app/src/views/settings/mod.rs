@@ -105,6 +105,7 @@ pub fn render_settings(
                 .child(
                     div()
                         .w(px(300.0))
+                        .max_w_full()
                         .child(
                             Input::new(&app_root.settings_search_input)
                                 .small()

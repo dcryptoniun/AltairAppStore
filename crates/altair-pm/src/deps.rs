@@ -1036,33 +1036,89 @@ async fn run_scoop_quiet(args: &[&str]) -> Result<String> {
 }
 
 async fn install_winget_msixbundle(http: &reqwest::Client) -> Result<String> {
-    let resp = http
+    use std::io::Write as _;
+
+    const MAX_MSIX_BYTES: u64 = 250 * 1024 * 1024;
+    let mut resp = http
         .get("https://aka.ms/getwinget")
         .send()
         .await
         .context("Download Microsoft App Installer (aka.ms/getwinget)")?
         .error_for_status()
         .context("Microsoft App Installer download returned error status")?;
-    let bytes = resp.bytes().await?;
-    let tmp = std::env::temp_dir().join("Altair_AppInstaller.msixbundle");
-    tokio::fs::write(&tmp, &bytes).await?;
+    let final_host = resp
+        .url()
+        .host_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let trusted_host = resp.url().scheme() == "https"
+        && (final_host == "github.com"
+            || final_host.ends_with(".githubusercontent.com")
+            || final_host.ends_with(".microsoft.com")
+            || final_host.ends_with(".windowsupdate.com")
+            || final_host == "aka.ms");
+    if !trusted_host {
+        anyhow::bail!(
+            "Refusing App Installer download from untrusted final URL: {}",
+            resp.url()
+        );
+    }
 
-    let escaped = tmp.to_string_lossy().replace('\'', "''");
-    let script = format!("Add-AppxPackage -Path '{escaped}' -ForceApplicationShutdown");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "Altair_AppInstaller_{}_{nonce}.msixbundle",
+        std::process::id()
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .context("Could not create temporary file for App Installer download")?;
+    let mut total = 0u64;
+    while let Some(chunk) = resp.chunk().await? {
+        total = total.saturating_add(chunk.len() as u64);
+        if total > MAX_MSIX_BYTES {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            anyhow::bail!("Microsoft App Installer download exceeded 250 MiB limit");
+        }
+        file.write_all(&chunk)?;
+    }
+    file.flush()?;
+    drop(file);
+
     let ps_exe = crate::powershell::resolve_powershell_exe(true);
-    let res = run_quiet_command(
-        &ps_exe,
-        &[
+    let mut cmd = tokio::process::Command::new(&ps_exe);
+    cmd.env("ALTAIR_MSIX_PATH", &tmp)
+        .args([
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            &script,
-        ],
-    )
-    .await;
+            "Add-AppxPackage -Path $env:ALTAIR_MSIX_PATH -ForceApplicationShutdown",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().await;
     let _ = tokio::fs::remove_file(&tmp).await;
-    res.map(|_| "Installed/Updated Microsoft App Installer (WinGet).".to_string())
+    match out {
+        Ok(o) if o.status.success() => {
+            Ok("Installed/Updated Microsoft App Installer (WinGet).".to_string())
+        }
+        Ok(o) => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            Err(anyhow!("Add-AppxPackage failed: {}", err.trim()))
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Installs or updates a system package manager dependency (`WinGet`, `Scoop`, `Chocolatey`, `Git`).
@@ -1121,66 +1177,69 @@ pub async fn install_or_update_package_manager(
             ))
         }
         PackageManagerKind::Chocolatey => {
-            let ps_exe = crate::powershell::resolve_powershell_exe(true);
-            let ps_script = if is_update {
-                "choco upgrade chocolatey -y".to_string()
-            } else {
-                "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))".to_string()
-            };
-            if is_running_elevated() {
-                run_quiet_command(
-                    &ps_exe,
-                    &[
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-Command",
-                        &ps_script,
+            if is_update
+                && let Some(choco_exe) = crate::tool_paths::resolve_elevated_choco_program()
+            {
+                let choco_str = choco_exe.to_string_lossy().into_owned();
+                if is_running_elevated() {
+                    run_quiet_command(&choco_str, &["upgrade", "chocolatey", "-y"]).await?;
+                    return Ok("Updated Chocolatey successfully.".to_string());
+                }
+                let spec = ElevatedCommandSpec {
+                    display_cmd: "choco upgrade chocolatey -y".to_string(),
+                    program: choco_str,
+                    args: vec![
+                        "upgrade".to_string(),
+                        "chocolatey".to_string(),
+                        "-y".to_string(),
                     ],
-                )
-                .await?;
-                return Ok(if is_update {
-                    "Updated Chocolatey successfully.".to_string()
-                } else {
-                    "Installed Chocolatey successfully.".to_string()
-                });
+                    machine_fallback_args: None,
+                    follow_up_args: None,
+                    note: None,
+                    skip_desktop_shortcut: false,
+                    skip_start_menu_shortcuts: false,
+                };
+                let (tx, mut rx) = mpsc::unbounded_channel();
+                run_elevated_batch(vec![spec], true, tx).await;
+                while let Some(ev) = rx.recv().await {
+                    if let ElevatedBatchEvent::Finished { result, .. } = ev {
+                        result?;
+                        return Ok("Updated Chocolatey with Administrator privileges.".to_string());
+                    }
+                }
+                return Err(anyhow!(
+                    "Elevated Chocolatey update did not report completion"
+                ));
             }
 
-            let spec = ElevatedCommandSpec {
-                display_cmd: if is_update {
-                    "choco upgrade chocolatey -y".to_string()
-                } else {
-                    "Install Chocolatey (community.chocolatey.org/install.ps1)".to_string()
-                },
-                program: ps_exe,
-                args: vec![
-                    "-NoProfile".to_string(),
-                    "-ExecutionPolicy".to_string(),
-                    "Bypass".to_string(),
-                    "-Command".to_string(),
-                    ps_script,
-                ],
-                machine_fallback_args: None,
-                follow_up_args: None,
-                note: None,
-                skip_desktop_shortcut: false,
-                skip_start_menu_shortcuts: false,
-            };
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            run_elevated_batch(vec![spec], true, tx).await;
-            while let Some(ev) = rx.recv().await {
-                if let ElevatedBatchEvent::Finished { result, .. } = ev {
-                    result?;
-                    return Ok(if is_update {
-                        "Updated Chocolatey with Administrator privileges.".to_string()
-                    } else {
-                        "Installed Chocolatey with Administrator privileges.".to_string()
-                    });
-                }
+            let ps_exe = crate::powershell::resolve_powershell_exe(true);
+            let ps_script = "Set-ExecutionPolicy Bypass -Scope Process -Force; [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))".to_string();
+            let ps_args = [
+                "-NoProfile".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-Command".to_string(),
+                ps_script,
+            ];
+            if is_running_elevated() {
+                let arg_refs: Vec<&str> = ps_args.iter().map(String::as_str).collect();
+                run_quiet_command(&ps_exe, &arg_refs).await?;
+                return Ok("Installed Chocolatey successfully.".to_string());
             }
-            Err(anyhow!(
-                "Elevated Chocolatey setup did not report completion"
-            ))
+
+            let code = crate::elevated::run_elevated_executable(
+                std::path::Path::new(&ps_exe),
+                &ps_args,
+                false,
+            )
+            .await?;
+            if code == 0 {
+                Ok("Installed Chocolatey with Administrator privileges.".to_string())
+            } else {
+                Err(anyhow!(
+                    "Elevated Chocolatey installer exited with code {code}"
+                ))
+            }
         }
         PackageManagerKind::Git => {
             let verb = if is_update { "upgrade" } else { "install" };

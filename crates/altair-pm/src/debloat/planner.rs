@@ -643,9 +643,8 @@ pub fn build_execution_plan(
                         apply.clone()
                     } else {
                         match undo {
-                            RegUndoSpec::RestorePrevious | RegUndoSpec::DeleteValue => {
-                                RegValue::DeleteValue
-                            }
+                            RegUndoSpec::RestorePrevious => continue,
+                            RegUndoSpec::DeleteValue => RegValue::DeleteValue,
                             RegUndoSpec::Value(v) => v.clone(),
                         }
                     };

@@ -34,6 +34,7 @@ pub fn render_command_palette(
         .on_click(move |_, _, cx| {
             v_backdrop.update(cx, |app, cx| {
                 app.state.command_palette_open = false;
+                app.palette_query.clear();
                 cx.notify();
             });
         })
@@ -41,6 +42,7 @@ pub fn render_command_palette(
             div()
                 .id("cmd-palette-card")
                 .w(px(620.0))
+                .max_w_full()
                 .rounded(px(14.0))
                 .bg(cx.theme().popover)
                 .border_1()

@@ -40,7 +40,11 @@ try {
         throw "Release Elevator binary not found at $ElevatorExePath"
     }
 
-    $DistAbs = Join-Path $RepoRoot $OutputDir
+    $DistAbs = if ([System.IO.Path]::IsPathRooted($OutputDir)) {
+        $OutputDir
+    } else {
+        Join-Path $RepoRoot $OutputDir
+    }
     $StageDir = Join-Path $DistAbs "altair-portable-win64"
     New-Item -ItemType Directory -Force -Path $DistAbs | Out-Null
     if (Test-Path $StageDir) {
@@ -71,7 +75,7 @@ try {
         } else {
             ""
         }
-        $isInno7 = $uninsVer.StartsWith("7.") -or $hasX64Stub -or ($dir -match 'Inno Setup 7')
+        $isInno7 = $uninsVer.StartsWith("7.") -or $hasX64Stub
         $label = if ($uninsVer) {
             "v$uninsVer"
         } elseif ($isInno7) {

@@ -105,12 +105,101 @@ fn escape_reg_str(s: &str) -> String {
     s.replace('\\', r"\\").replace('"', r#"\""#)
 }
 
+fn push_reg_sz_safe(text: &mut String, s: &str) {
+    if s.chars()
+        .any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_control())
+    {
+        let mut bytes = Vec::new();
+        for u in s.encode_utf16().chain(std::iter::once(0)) {
+            bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        let hex_list = bytes
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        text.push_str(&format!("hex(1):{hex_list}"));
+    } else {
+        text.push('"');
+        text.push_str(&escape_reg_str(s));
+        text.push('"');
+    }
+}
+
+fn is_safe_reg_key_header(key_path: &str) -> bool {
+    !key_path.is_empty()
+        && !key_path
+            .chars()
+            .any(|c| matches!(c, '\r' | '\n' | '[' | ']' | '\0') || c.is_control())
+}
+
+fn validate_snapshot_id(snapshot_id: &str) -> Result<&str> {
+    let id = snapshot_id.trim();
+    if id.is_empty()
+        || id.len() > 128
+        || id == "."
+        || id == ".."
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        anyhow::bail!("Invalid debloat snapshot ID: {snapshot_id}");
+    }
+    Ok(id)
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("tmp.{}.{nonce}", std::process::id()));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    if let Err(err) = altair_core::atomic_replace_file(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+fn is_reparse_or_symlink(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if (meta.file_attributes() & 0x0400) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Formats a standalone UTF-16LE BOM `.reg` rollback file covering BOTH modified values
 /// and originally-absent values (`"ValueName"=-`), so users can double-click to recover outside Altair.
 pub fn format_debloat_reg_rollback_utf16le(entries: &[RegistrySnapshotEntry]) -> Vec<u8> {
     let mut text = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
     for entry in entries {
         let key_path = entry.path.trim().replace('/', "\\");
+        if !is_safe_reg_key_header(&key_path)
+            || entry
+                .name
+                .chars()
+                .any(|c| matches!(c, '\r' | '\n' | '\0') || c.is_control())
+        {
+            continue;
+        }
         text.push('[');
         text.push_str(entry.hive.full_prefix());
         text.push('\\');
@@ -139,9 +228,7 @@ pub fn format_debloat_reg_rollback_utf16le(entries: &[RegistrySnapshotEntry]) ->
                 text.push_str(&format!("hex(b):{hex_list}"));
             }
             Some(RegValue::Sz(s)) => {
-                text.push('"');
-                text.push_str(&escape_reg_str(s));
-                text.push('"');
+                push_reg_sz_safe(&mut text, s);
             }
             Some(RegValue::ExpandSz(s)) => {
                 let mut bytes = Vec::new();
@@ -169,21 +256,22 @@ pub fn format_debloat_reg_rollback_utf16le(entries: &[RegistrySnapshotEntry]) ->
 
 /// Persists a [`DebloatSnapshot`] and its emergency UTF-16LE `.reg` rollback file atomically.
 pub fn save_snapshot(snapshots_root: &Path, snapshot: &mut DebloatSnapshot) -> Result<PathBuf> {
-    let dir = snapshots_root.join(&snapshot.id);
+    let id = validate_snapshot_id(&snapshot.id)?;
+    let dir = snapshots_root.join(id);
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("Failed to create snapshot dir {}", dir.display()))?;
 
     if !snapshot.registry_entries.is_empty() {
         let reg_path = dir.join("registry_rollback.reg");
         let bytes = format_debloat_reg_rollback_utf16le(&snapshot.registry_entries);
-        std::fs::write(&reg_path, bytes)
+        atomic_write_bytes(&reg_path, &bytes)
             .with_context(|| format!("Failed to write {}", reg_path.display()))?;
         snapshot.reg_backup_path = Some(reg_path);
     }
 
     let manifest_path = dir.join("manifest.json");
     let json = serde_json::to_string_pretty(snapshot)?;
-    std::fs::write(&manifest_path, json)
+    atomic_write_bytes(&manifest_path, json.as_bytes())
         .with_context(|| format!("Failed to write {}", manifest_path.display()))?;
     Ok(dir)
 }
@@ -196,7 +284,8 @@ pub fn make_snapshot_id(label: &str) -> String {
 
 /// Loads a full snapshot by ID from `snapshots_root`.
 pub fn load_snapshot(snapshots_root: &Path, snapshot_id: &str) -> Result<DebloatSnapshot> {
-    let path = snapshots_root.join(snapshot_id).join("manifest.json");
+    let id = validate_snapshot_id(snapshot_id)?;
+    let path = snapshots_root.join(id).join("manifest.json");
     let raw = std::fs::read_to_string(&path)
         .with_context(|| format!("Snapshot manifest unavailable: {}", path.display()))?;
     Ok(serde_json::from_str(&raw)?)
@@ -235,9 +324,21 @@ pub fn list_snapshots(snapshots_root: &Path) -> Vec<DebloatSnapshotSummary> {
 
 /// Deletes a single snapshot folder from disk.
 pub fn delete_snapshot(snapshots_root: &Path, snapshot_id: &str) -> Result<()> {
-    let dir = snapshots_root.join(snapshot_id);
+    let id = validate_snapshot_id(snapshot_id)?;
+    let dir = snapshots_root.join(id);
+    if is_reparse_or_symlink(&dir) {
+        anyhow::bail!(
+            "Refusing to delete symlink/reparse snapshot dir: {}",
+            dir.display()
+        );
+    }
     if dir.exists() {
-        std::fs::remove_dir_all(&dir)?;
+        let canon_root = std::fs::canonicalize(snapshots_root)?;
+        let canon_dir = std::fs::canonicalize(&dir)?;
+        if !canon_dir.starts_with(&canon_root) || canon_dir == canon_root {
+            anyhow::bail!("Snapshot path escapes snapshots root: {}", dir.display());
+        }
+        std::fs::remove_dir_all(&canon_dir)?;
     }
     Ok(())
 }
@@ -247,7 +348,9 @@ pub fn prune_old_snapshots(snapshots_root: &Path, keep_max: usize) -> usize {
     let all = list_snapshots(snapshots_root);
     let mut removed = 0usize;
     for old in all.into_iter().skip(keep_max.max(1)) {
-        if std::fs::remove_dir_all(&old.snapshot_dir).is_ok() {
+        if !is_reparse_or_symlink(&old.snapshot_dir)
+            && std::fs::remove_dir_all(&old.snapshot_dir).is_ok()
+        {
             removed += 1;
         }
     }
@@ -263,6 +366,7 @@ pub struct RollbackReport {
 }
 
 /// Replays exact inverse mutations for every registry entry, service, and scheduled task in `snapshot`.
+/// Re-validates all targets against immutable safety denylists before touching system state.
 /// (Removed AppX apps are surfaced in `removed_apps_needing_reinstall` for 1-click reinstall via Altair.)
 pub fn rollback_snapshot_with_backend(
     snapshot: &DebloatSnapshot,
@@ -274,6 +378,22 @@ pub fn rollback_snapshot_with_backend(
     };
 
     for entry in &snapshot.registry_entries {
+        if crate::debloat::safety::is_protected_registry_target(
+            entry.hive,
+            &entry.path,
+            &entry.name,
+        ) {
+            report.failed.push((
+                format!(
+                    "{}\\{} ({})",
+                    entry.hive.display_prefix(),
+                    entry.path,
+                    entry.name
+                ),
+                "Refusing protected or non-allowlisted registry target during rollback".to_string(),
+            ));
+            continue;
+        }
         let res = match &entry.before {
             None | Some(RegValue::DeleteValue) => {
                 backend.delete_registry_value(entry.hive, &entry.path, &entry.name)
@@ -295,6 +415,12 @@ pub fn rollback_snapshot_with_backend(
     }
 
     for svc in &snapshot.service_entries {
+        if let Err(err) = crate::debloat::safety::validate_service_name(&svc.name) {
+            report
+                .failed
+                .push((format!("Service: {}", svc.name), err.to_string()));
+            continue;
+        }
         match backend.set_service_start(&svc.name, svc.before) {
             Ok(()) => report.reverted += 1,
             Err(err) => report
@@ -304,6 +430,12 @@ pub fn rollback_snapshot_with_backend(
     }
 
     for task in &snapshot.task_entries {
+        if let Err(err) = crate::debloat::safety::validate_scheduled_task_path(&task.task_path) {
+            report
+                .failed
+                .push((format!("Task: {}", task.task_path), err.to_string()));
+            continue;
+        }
         match backend.set_scheduled_task_enabled(&task.task_path, task.before) {
             Ok(()) => report.reverted += 1,
             Err(err) => report
@@ -313,6 +445,13 @@ pub fn rollback_snapshot_with_backend(
     }
 
     for feat in &snapshot.optional_feature_entries {
+        if let Err(err) = crate::debloat::safety::validate_optional_feature_name(&feat.feature_name)
+        {
+            report
+                .failed
+                .push((format!("Feature: {}", feat.feature_name), err.to_string()));
+            continue;
+        }
         match backend.set_optional_feature_enabled(&feat.feature_name, feat.before) {
             Ok(()) => report.reverted += 1,
             Err(err) => report
@@ -345,13 +484,14 @@ pub fn update_snapshot_restore_point_seq(
     snapshot_id: &str,
     seq: i64,
 ) -> Result<()> {
-    let manifest_path = snapshots_root.join(snapshot_id).join("manifest.json");
+    let id = validate_snapshot_id(snapshot_id)?;
+    let manifest_path = snapshots_root.join(id).join("manifest.json");
     let raw = std::fs::read_to_string(&manifest_path)
         .with_context(|| format!("Snapshot manifest unavailable: {}", manifest_path.display()))?;
     let mut snap: DebloatSnapshot = serde_json::from_str(&raw)?;
     snap.restore_point_seq = Some(seq);
     let json = serde_json::to_string_pretty(&snap)?;
-    std::fs::write(&manifest_path, json)
+    atomic_write_bytes(&manifest_path, json.as_bytes())
         .with_context(|| format!("Failed to update {}", manifest_path.display()))?;
     Ok(())
 }

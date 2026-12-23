@@ -237,6 +237,14 @@ impl Drop for ComScopeGuard {
     }
 }
 
+#[cfg(windows)]
+fn startup_folder_path(common: bool) -> Option<PathBuf> {
+    let var = if common { "ProgramData" } else { "APPDATA" };
+    std::env::var(var)
+        .ok()
+        .map(|base| PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs\Startup"))
+}
+
 /// Enumerates Windows auto-start entries across HKCU/HKLM (including WOW6432Node), Startup folders,
 /// Task Scheduler logon/boot tasks (`TASK_ENUM_HIDDEN`), and MSIX Packaged StartupTasks.
 #[cfg(windows)]
@@ -273,8 +281,7 @@ pub fn list_startup_apps() -> Vec<StartupAppEntry> {
     let hkcu_folder_approved = read_approved_map(&hkcu, APPROVED_FOLDER_PATH);
     let hklm_folder_approved = read_approved_map(&hklm, APPROVED_FOLDER_PATH);
 
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let dir = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\Startup");
+    if let Some(dir) = startup_folder_path(false) {
         collect_folder_entries(
             &dir,
             StartupLocation::UserStartupFolder,
@@ -282,8 +289,7 @@ pub fn list_startup_apps() -> Vec<StartupAppEntry> {
             &mut items,
         );
     }
-    if let Ok(progdata) = std::env::var("ProgramData") {
-        let dir = PathBuf::from(progdata).join(r"Microsoft\Windows\Start Menu\Programs\Startup");
+    if let Some(dir) = startup_folder_path(true) {
         collect_folder_entries(
             &dir,
             StartupLocation::CommonStartupFolder,
@@ -637,7 +643,7 @@ fn collect_packaged_startup_tasks(hkcu: &winreg::RegKey, out: &mut Vec<StartupAp
                 continue;
             };
             let enabled = matches!(state_dword, 2 | 4);
-            let policy_locked = matches!(state_dword, 1 | 4);
+            let policy_locked = matches!(state_dword, 3 | 4);
             let friendly_pkg = friendly_packaged_name(&pfn, &task_id);
             let rel_path = format!("{pfn}\\{task_id}");
             out.push(StartupAppEntry {
@@ -688,6 +694,12 @@ fn extract_packaged_publisher(pfn: &str) -> Option<String> {
 /// Safely enables or disables a Windows Startup item without deleting its command registration.
 #[cfg(windows)]
 pub fn set_startup_app_enabled(entry: &StartupAppEntry, enabled: bool) -> Result<()> {
+    if entry.is_protected || entry.location == StartupLocation::SystemTask {
+        anyhow::bail!(
+            "'{}' is a protected Windows system startup entry and cannot be modified.",
+            entry.name
+        );
+    }
     if entry.location.is_task() {
         return set_scheduled_task_enabled(&entry.location_detail, enabled);
     }
@@ -805,12 +817,12 @@ fn set_packaged_startup_enabled(rel_path: &str, name: &str, enabled: bool) -> Re
         .open_subkey_with_flags(&subkey, KEY_READ | KEY_SET_VALUE)
         .with_context(|| format!("Failed to open packaged startup key for '{name}'"))?;
     let current = key.get_value::<u32, _>("State").unwrap_or(0);
-    if matches!(current, 1 | 4) {
+    if matches!(current, 3 | 4) {
         anyhow::bail!(
             "'{name}' startup state is enforced by Windows policy and cannot be changed."
         );
     }
-    let next_state: u32 = if enabled { 2 } else { 0 };
+    let next_state: u32 = if enabled { 2 } else { 1 };
     key.set_value("State", &next_state)
         .with_context(|| format!("Failed to update packaged startup state for '{name}'"))?;
     Ok(())
@@ -867,14 +879,23 @@ pub fn delete_startup_app_entry(entry: &StartupAppEntry) -> Result<()> {
             if !file_path.is_file() {
                 anyhow::bail!("Startup shortcut '{}' no longer exists.", entry.command);
             }
-            let folder_canon = std::fs::canonicalize(&entry.location_detail)
+            let expected_folder =
+                startup_folder_path(entry.location == StartupLocation::CommonStartupFolder)
+                    .context("Could not resolve official Windows Startup folder")?;
+            let folder_canon = std::fs::canonicalize(&expected_folder)
                 .context("Could not resolve Startup folder")?;
             let file_canon = std::fs::canonicalize(file_path)
                 .context("Could not resolve startup shortcut path")?;
             if file_canon.parent() != Some(folder_canon.as_path()) {
                 anyhow::bail!("Refusing to delete file outside the Windows Startup folder.");
             }
-            move_file_to_recycle_bin(&file_canon)?;
+            // SHFileOperationW does not support `\\?\` verbatim prefixes.
+            let clean_str = file_canon.to_string_lossy();
+            let recycle_target = clean_str
+                .strip_prefix(r"\\?\")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| file_canon.clone());
+            move_file_to_recycle_bin(&recycle_target)?;
 
             let root = if entry.location == StartupLocation::UserStartupFolder {
                 RegKey::predef(HKEY_CURRENT_USER)

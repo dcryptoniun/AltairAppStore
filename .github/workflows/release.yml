@@ -32,6 +32,7 @@ jobs:
   detect-version-change:
     name: Check App Version Change & Maintainer Auth
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       should_release: ${{ steps.eval.outputs.should_release }}
       version: ${{ steps.eval.outputs.version }}
@@ -45,6 +46,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Evaluate version change, tag existence, and maintainer authorization
         id: eval
@@ -69,6 +71,10 @@ jobs:
           fi
 
           RUST_TOOLCHAIN=$(python3 -c "import tomllib; from pathlib import Path; p = Path('rust-toolchain.toml'); print(tomllib.loads(p.read_text(encoding='utf-8')).get('toolchain', {}).get('channel', '1.100.1') if p.exists() else '1.100.1')")
+          if [[ ! "$RUST_TOOLCHAIN" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid RUST_TOOLCHAIN channel in rust-toolchain.toml: ${RUST_TOOLCHAIN}"
+            exit 1
+          fi
 
           VERSION_CHANGED="false"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$FORCE_RELEASE" = "true" ]; then
@@ -137,6 +143,7 @@ jobs:
     needs: detect-version-change
     if: needs.detect-version-change.outputs.should_release == 'true'
     runs-on: windows-latest
+    timeout-minutes: 60
     permissions:
       contents: write
     outputs:
@@ -149,6 +156,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -353,6 +361,7 @@ jobs:
     needs: [detect-version-change, build-and-publish-release]
     if: ${{ !cancelled() && needs.detect-version-change.result == 'success' && ((needs.detect-version-change.outputs.should_release == 'true' && needs.build-and-publish-release.result == 'success') || (needs.detect-version-change.outputs.rescan_tag != '' && github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       pull-requests: write
@@ -361,6 +370,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Download built release artifacts
         if: needs.build-and-publish-release.result == 'success'
@@ -414,6 +425,9 @@ jobs:
           if ! ls /var/lib/clamav/*.c[vl]d >/dev/null 2>&1; then
             echo "::error::No ClamAV signature database files found in /var/lib/clamav."
             exit 1
+          fi
+          if find /var/lib/clamav -name '*.c[vl]d' -mtime +7 | grep -q .; then
+            echo "::warning::ClamAV signature database is older than 7 days (non-blocking warning)."
           fi
 
           # Persist updated signatures into user-writable cache directory
@@ -483,24 +497,26 @@ jobs:
             echo "WEBSITE_SYNC_TOKEN secret is not configured; skipping repository_dispatch."
             exit 0
           fi
+          PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"event_type": "altair-release", "client_payload": {"tag": os.environ["TAG"]}}))')
           curl --fail-with-body -sS -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             -H "Authorization: Bearer $WEBSITE_SYNC_TOKEN" \
             https://api.github.com/repos/dcryptoniun/altair-website/dispatches \
-            -d "{\"event_type\":\"altair-release\",\"client_payload\":{\"tag\":\"$TAG\"}}"
+            -d "$PAYLOAD"
 
       - name: Trigger Vercel website rebuild (new releases only)
         if: needs.build-and-publish-release.result == 'success'
         env:
           VERCEL_WEBSITE_DEPLOY_HOOK: ${{ secrets.VERCEL_WEBSITE_DEPLOY_HOOK }}
+          SCAN_TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
         run: |
           set -euo pipefail
           if [ -z "$VERCEL_WEBSITE_DEPLOY_HOOK" ]; then
             echo "VERCEL_WEBSITE_DEPLOY_HOOK secret is not configured; skipping."
           else
             curl --fail-with-body -sS -X POST "$VERCEL_WEBSITE_DEPLOY_HOOK" > /dev/null
-            echo "Triggered Vercel website rebuild for ${{ needs.detect-version-change.outputs.scan_tag }}"
+            echo "Triggered Vercel website rebuild for $SCAN_TAG"
           fi
 
       - name: Open WinGet & Scoop manifest sync PR (new stable releases only)
@@ -579,9 +595,10 @@ jobs:
             echo "SCOOP_BUCKET_TOKEN secret is not configured; skipping scoop-bucket dispatch."
             exit 0
           fi
+          PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"event_type": "altair-release", "client_payload": {"tag": os.environ["TAG"]}}))')
           curl --fail-with-body -sS -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             -H "Authorization: Bearer $SCOOP_BUCKET_TOKEN" \
             https://api.github.com/repos/dcryptoniun/scoop-bucket/dispatches \
-            -d "{\"event_type\":\"altair-release\",\"client_payload\":{\"tag\":\"$TAG\"}}"
+            -d "$PAYLOAD"

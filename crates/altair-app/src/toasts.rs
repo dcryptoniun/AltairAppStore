@@ -202,6 +202,7 @@ pub fn render_toast_overlay(
         .id("altair-toast-stack")
         .gap_2()
         .w(width_px)
+        .max_w_full()
         .children(ordered.into_iter().map(|item| {
             let tid = item.id;
             let hover_cb = on_hover.clone();

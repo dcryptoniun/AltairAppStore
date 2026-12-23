@@ -1128,7 +1128,7 @@ impl AltairApp {
         }
     }
 
-    /// Retries all unique failed tasks sequentially under a single UAC elevation prompt.
+    /// Retries all unique elevatable failed tasks (WinGet/Chocolatey) sequentially under a single UAC prompt.
     pub fn retry_all_failed_as_admin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let failed: Vec<QueueTask> = self.state.failed_tasks().into_iter().cloned().collect();
         if failed.is_empty() {
@@ -1140,6 +1140,34 @@ impl AltairApp {
             );
             return;
         }
-        self.enqueue_tasks_elevated(failed, window, cx);
+        let (eligible, skipped): (Vec<QueueTask>, Vec<QueueTask>) =
+            failed.into_iter().partition(|t| {
+                matches!(
+                    t.source,
+                    PackageSourceKind::Winget | PackageSourceKind::Chocolatey
+                )
+            });
+        if eligible.is_empty() {
+            self.push_toast(
+                Some("Admin Retry Not Applicable"),
+                "None of the failed tasks support elevated WinGet/Chocolatey retry (Scoop, Store, GitHub, and DevTools run without UAC).",
+                Some(ToastLevel::Info),
+                cx,
+            );
+            return;
+        }
+        if !skipped.is_empty() {
+            self.push_toast(
+                Some("Admin Retry Filtered"),
+                format!(
+                    "Queued {} WinGet/Chocolatey task(s) as Admin; skipped {} non-elevatable task(s).",
+                    eligible.len(),
+                    skipped.len()
+                ),
+                Some(ToastLevel::Info),
+                cx,
+            );
+        }
+        self.enqueue_tasks_elevated(eligible, window, cx);
     }
 }

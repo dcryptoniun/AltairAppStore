@@ -102,19 +102,19 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         match app.source {
             PackageSourceKind::Winget => {
                 let id = app.winget_id.as_deref().unwrap_or(&app.id).trim();
-                if !id.is_empty() {
+                if crate::validate_package_identifier(id, "WinGet package ID").is_ok() {
                     winget_ids.push(id);
                 }
             }
             PackageSourceKind::Scoop => {
                 let id = app.id.trim();
-                if !id.is_empty() {
+                if crate::validate_scoop_target(id).is_ok() {
                     scoop_ids.push(id);
                 }
             }
             PackageSourceKind::Chocolatey => {
                 let id = app.id.trim();
-                if !id.is_empty() {
+                if crate::validate_package_identifier(id, "Chocolatey package ID").is_ok() {
                     choco_ids.push(id);
                 }
             }
@@ -145,7 +145,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             _ => {
                 if let Some(wg) = &app.winget_id {
                     let id = wg.trim();
-                    if !id.is_empty() {
+                    if crate::validate_package_identifier(id, "WinGet package ID").is_ok() {
                         winget_ids.push(id);
                     }
                 }
@@ -181,7 +181,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         out.push_str("Write-Host 'Installing WinGet packages...' -ForegroundColor Cyan\n");
         out.push_str("$wingetIds = @(\n");
         for id in winget_ids {
-            out.push_str(&format!("    '{}'\n", id.replace('\'', "''")));
+            out.push_str(&format!("    '{}'\n", ps_single_quote(id)));
         }
         out.push_str(")\n");
         out.push_str("foreach ($id in $wingetIds) {\n");
@@ -200,7 +200,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         out.push_str("    Write-Host 'Installing Scoop packages...' -ForegroundColor Cyan\n");
         let joined = scoop_ids
             .iter()
-            .map(|id| format!("'{}'", id.replace('\'', "''")))
+            .map(|id| format!("'{}'", ps_single_quote(id)))
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
@@ -216,7 +216,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
         out.push_str("    Write-Host 'Installing Chocolatey packages...' -ForegroundColor Cyan\n");
         let joined = choco_ids
             .iter()
-            .map(|id| format!("'{}'", id.replace('\'', "''")))
+            .map(|id| format!("'{}'", ps_single_quote(id)))
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
@@ -266,7 +266,7 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
             ));
             let joined = ids
                 .iter()
-                .map(|id| format!("'{}'", id.replace('\'', "''")))
+                .map(|id| format!("'{}'", ps_single_quote(id)))
                 .collect::<Vec<_>>()
                 .join(", ");
             out.push_str(&format!("    foreach ($pkg in @({joined})) {{\n"));
@@ -289,6 +289,14 @@ pub fn export_powershell_bootstrap(title: &str, apps: &[InstalledApp]) -> String
     );
 
     out
+}
+
+fn ps_single_quote(raw: &str) -> String {
+    raw.replace('\'', "''")
+        .replace('\u{2018}', "\u{2018}\u{2018}")
+        .replace('\u{2019}', "\u{2019}\u{2019}")
+        .replace('\u{201A}', "\u{201A}\u{201A}")
+        .replace('\u{201B}', "\u{201B}\u{201B}")
 }
 
 #[cfg(test)]
@@ -345,11 +353,18 @@ mod tests {
 
     #[test]
     fn sanitizes_comment_title_and_escapes_single_quotes() {
-        let apps = vec![sample_app("Foo'Bar", PackageSourceKind::Winget)];
+        let apps = vec![
+            sample_app("Foo'Bar", PackageSourceKind::Winget),
+            sample_app("Mozilla.Firefox", PackageSourceKind::Winget),
+        ];
         let ps1 = export_powershell_bootstrap("Evil\nWrite-Host 'pwn'\r\n", &apps);
         let first_comment = ps1.lines().nth(1).unwrap();
         assert!(!first_comment.contains('\r'));
         assert!(first_comment.starts_with("# Altair App Store Provisioning Script"));
-        assert!(ps1.contains("'Foo''Bar'"));
+        assert!(!ps1.contains("Foo'Bar"));
+        assert!(!ps1.contains("Foo''Bar"));
+        assert!(ps1.contains("'Mozilla.Firefox'"));
+        assert_eq!(ps_single_quote("Foo'Bar"), "Foo''Bar");
+        assert_eq!(ps_single_quote("a\u{2019}b"), "a\u{2019}\u{2019}b");
     }
 }

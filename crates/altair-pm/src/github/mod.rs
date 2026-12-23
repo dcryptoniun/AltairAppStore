@@ -661,16 +661,35 @@ pub async fn fetch_release_by_tag_with_config(
     if wanted.is_empty() {
         return fetch_latest_release_with_config(client, &clean_repo, config).await;
     }
+    if wanted == "."
+        || wanted == ".."
+        || wanted
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#'))
+    {
+        return Err(anyhow!("Invalid release tag or version: {wanted}"));
+    }
 
-    let direct_url = format!(
-        "{}/repos/{clean_repo}/releases/tags/{wanted}",
+    let mut direct_url = reqwest::Url::parse(&format!(
+        "{}/repos/{clean_repo}/releases/tags",
         config.base()
-    );
-    let resp = apply_github_headers(client.get(&direct_url), config)
+    ))
+    .context("Invalid GitHub API base URL")?;
+    direct_url
+        .path_segments_mut()
+        .map_err(|_| anyhow!("GitHub API base URL cannot be a base"))?
+        .push(wanted);
+    let resp = apply_github_headers(client.get(direct_url), config)
         .send()
         .await
         .context("Failed to reach GitHub Releases API")?;
-    record_rate_limit_headers(resp.headers(), config.token.is_some());
+    record_rate_limit_headers(
+        resp.headers(),
+        config
+            .token
+            .as_deref()
+            .is_some_and(|t| !t.trim().is_empty()),
+    );
 
     if matches!(
         resp.status(),
@@ -1107,6 +1126,14 @@ pub async fn download_github_release_asset_with_progress(
             if total == 0 {
                 return Err(anyhow!("Downloaded GitHub release asset is empty"));
             }
+            if let Some(len) = expected_len
+                && len > 0
+                && total != len
+            {
+                return Err(anyhow!(
+                    "Downloaded asset size mismatch for {safe_name}: expected {len} bytes, got {total} bytes"
+                ));
+            }
             if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
                 let actual = hex::encode(hasher.finalize());
                 if !actual.eq_ignore_ascii_case(expected) {
@@ -1156,34 +1183,114 @@ pub async fn download_github_release_asset_with_progress(
 }
 
 /// Safely extracts a portable GitHub `.zip` archive into `extract_dir` while guarding against
-/// Zip Slip (`enclosed_name`) and enforcing a 500 MiB extracted size ceiling.
+/// Zip Slip (`enclosed_name`), symlinks/reparse points, excessive entry counts, and Zip Bombs
+/// (measuring *actual* decompressed bytes written rather than trusting ZIP header sizes).
 pub fn extract_github_portable_zip(zip_path: &Path, extract_dir: &Path) -> Result<usize> {
+    use std::io::Read as _;
+
     const MAX_PORTABLE_EXTRACT_BYTES: u64 = 500 * 1024 * 1024;
+    const MAX_PORTABLE_ENTRIES: usize = 10_000;
+
     let file = fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
+    if archive.len() > MAX_PORTABLE_ENTRIES {
+        return Err(anyhow!(
+            "Portable archive exceeds safe entry limit ({} > {MAX_PORTABLE_ENTRIES})",
+            archive.len()
+        ));
+    }
     fs::create_dir_all(extract_dir)?;
+    let canon_root = fs::canonicalize(extract_dir)?;
     let mut total_bytes = 0u64;
     let mut extracted = 0usize;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
+        let entry = archive.by_index(i)?;
         if entry.is_dir() {
             continue;
+        }
+        // Reject symlinks (both zip-rs flag and POSIX mode bits).
+        if entry.is_symlink()
+            || entry
+                .unix_mode()
+                .is_some_and(|mode| (mode & 0o170000) == 0o120000)
+        {
+            return Err(anyhow!(
+                "Portable archive contains forbidden symlink entry: {}",
+                entry
+                    .name()
+                    .unwrap_or(std::borrow::Cow::Borrowed("<invalid>"))
+            ));
         }
         let Some(enclosed) = entry.enclosed_name() else {
             continue;
         };
-        total_bytes = total_bytes.saturating_add(entry.size());
-        if total_bytes > MAX_PORTABLE_EXTRACT_BYTES {
+        let remaining = MAX_PORTABLE_EXTRACT_BYTES.saturating_sub(total_bytes);
+        if remaining == 0 {
             return Err(anyhow!(
                 "Portable archive exceeds 500 MB safe extraction cap"
             ));
         }
-        let target = extract_dir.join(enclosed);
+        let target = canon_root.join(enclosed);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+            // Walk ancestors from canon_root downward to ensure no pre-existing symlink/junction.
+            if let Ok(rel_parent) = parent.strip_prefix(&canon_root) {
+                let mut cur = canon_root.clone();
+                for comp in rel_parent.components() {
+                    cur.push(comp);
+                    if let Ok(meta) = fs::symlink_metadata(&cur) {
+                        if meta.file_type().is_symlink() {
+                            return Err(anyhow!(
+                                "Refusing to extract through symlink directory: {}",
+                                cur.display()
+                            ));
+                        }
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::fs::MetadataExt as _;
+                            if (meta.file_attributes() & 0x0400) != 0 {
+                                return Err(anyhow!(
+                                    "Refusing to extract through reparse point directory: {}",
+                                    cur.display()
+                                ));
+                            }
+                        }
+                    } else {
+                        fs::create_dir(&cur)?;
+                    }
+                }
+            } else {
+                return Err(anyhow!("Archive entry escapes target extraction directory"));
+            }
+        }
+        if let Ok(meta) = fs::symlink_metadata(&target) {
+            if meta.file_type().is_symlink() {
+                return Err(anyhow!(
+                    "Refusing to overwrite symlink during archive extraction: {}",
+                    target.display()
+                ));
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt as _;
+                if (meta.file_attributes() & 0x0400) != 0 {
+                    return Err(anyhow!(
+                        "Refusing to overwrite reparse point during archive extraction: {}",
+                        target.display()
+                    ));
+                }
+            }
         }
         let mut out = fs::File::create(&target)?;
-        std::io::copy(&mut entry, &mut out)?;
+        let mut limited = entry.take(remaining.saturating_add(1));
+        let written = std::io::copy(&mut limited, &mut out)?;
+        if written > remaining {
+            drop(out);
+            let _ = fs::remove_file(&target);
+            return Err(anyhow!(
+                "Portable archive exceeds 500 MB safe extraction cap"
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(written);
         extracted += 1;
     }
     Ok(extracted)

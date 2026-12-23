@@ -461,6 +461,16 @@ impl AltairApp {
 
     pub fn apply_proxy_setting(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.proxy_url_input.read(cx).value().trim().to_string();
+        if !raw.is_empty() && reqwest::Proxy::all(&raw).is_err() {
+            self.push_toast(
+                Some("Invalid Proxy URL"),
+                format!("Could not parse proxy URL '{raw}'. Expected http://, https://, or socks5:// URL."),
+                Some(ToastLevel::Error),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         self.state.settings.proxy_url = (!raw.is_empty()).then_some(raw.clone());
         self.state.http = crate::state::build_http_client(self.state.settings.proxy_url.as_deref());
         self.state.save_settings();
@@ -536,14 +546,25 @@ impl AltairApp {
             let result: anyhow::Result<AltairBundle> = async {
                 let toml_text = if raw_url.contains("gist.github.com/") && !raw_url.contains("/raw")
                 {
-                    let gist_id = raw_url
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
+                    let parsed_gist_url = reqwest::Url::parse(raw_url.trim())
+                        .map_err(|_| anyhow::anyhow!("Invalid Gist URL"))?;
+                    if parsed_gist_url.scheme() != "https"
+                        || !parsed_gist_url
+                            .host_str()
+                            .is_some_and(|h| h.eq_ignore_ascii_case("gist.github.com"))
+                    {
+                        anyhow::bail!("Gist URL must use https://gist.github.com/");
+                    }
+                    let gist_id = parsed_gist_url
+                        .path_segments()
+                        .and_then(|mut segs| segs.rfind(|s| !s.is_empty()))
                         .unwrap_or("")
                         .trim();
-                    if gist_id.is_empty() {
-                        anyhow::bail!("Could not extract Gist ID from URL");
+                    if gist_id.is_empty()
+                        || gist_id.len() > 64
+                        || !gist_id.chars().all(|c| c.is_ascii_alphanumeric())
+                    {
+                        anyhow::bail!("Could not extract a valid Gist ID from URL");
                     }
                     let api_url = format!("https://api.github.com/gists/{gist_id}");
                     let gh_cfg = altair_pm::GitHubClientConfig::from_saved_credentials();
@@ -551,7 +572,13 @@ impl AltairApp {
                         .send()
                         .await?;
                     altair_pm::record_github_headers_from_response(resp.headers(), &gh_cfg);
-                    let json: serde_json::Value = resp.error_for_status()?.json().await?;
+                    let api_text = crate::app::sync_tasks::read_bounded_text(
+                        resp.error_for_status()?,
+                        2 * 1024 * 1024,
+                    )
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("Gist API response exceeded size limit"))?;
+                    let json: serde_json::Value = serde_json::from_str(&api_text)?;
                     let files = json["files"]
                         .as_object()
                         .ok_or_else(|| anyhow::anyhow!("Gist contains no files"))?;
@@ -570,22 +597,22 @@ impl AltairApp {
                     {
                         content.to_string()
                     } else if let Some(raw_u) = chosen["raw_url"].as_str() {
-                        http.get(raw_u)
-                            .send()
-                            .await?
-                            .error_for_status()?
-                            .text()
-                            .await?
+                        let safe_raw = crate::media::validate_remote_fetch_url(raw_u, false)
+                            .ok_or_else(|| anyhow::anyhow!("Blocked unsafe Gist raw_url"))?;
+                        let r = http.get(safe_raw).send().await?.error_for_status()?;
+                        crate::app::sync_tasks::read_bounded_text(r, 2 * 1024 * 1024)
+                            .await
+                            .ok_or_else(|| anyhow::anyhow!("Gist bundle exceeded 2 MiB limit"))?
                     } else {
                         anyhow::bail!("Gist file content unavailable")
                     }
                 } else {
-                    http.get(&raw_url)
-                        .send()
-                        .await?
-                        .error_for_status()?
-                        .text()
-                        .await?
+                    let safe_url = crate::media::validate_remote_fetch_url(&raw_url, false)
+                        .ok_or_else(|| anyhow::anyhow!("Blocked unsafe or non-HTTPS bundle URL"))?;
+                    let r = http.get(safe_url).send().await?.error_for_status()?;
+                    crate::app::sync_tasks::read_bounded_text(r, 2 * 1024 * 1024)
+                        .await
+                        .ok_or_else(|| anyhow::anyhow!("Bundle download exceeded 2 MiB limit"))?
                 };
                 AltairBundle::from_toml_or_json(None, &toml_text).map_err(Into::into)
             }

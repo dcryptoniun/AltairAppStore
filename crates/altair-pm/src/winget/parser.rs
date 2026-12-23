@@ -299,16 +299,24 @@ fn find_header_char_offset(header: &str, candidates: &[&str]) -> Option<usize> {
         let mut search_from = 0;
         while let Some(rel) = lower_header[search_from..].find(cand) {
             let byte_pos = search_from + rel;
-            let char_pos = header[..byte_pos].chars().count();
+            let char_pos = lower_header[..byte_pos].chars().count();
             let cand_chars = cand.chars().count();
-            let before_ok = char_pos == 0 || header_chars[char_pos - 1].1.is_whitespace();
+            let before_ok = char_pos == 0
+                || header_chars
+                    .get(char_pos - 1)
+                    .is_some_and(|(_, ch)| ch.is_whitespace());
             let after_idx = char_pos + cand_chars;
-            let after_ok =
-                after_idx >= header_chars.len() || header_chars[after_idx].1.is_whitespace();
+            let after_ok = after_idx >= header_chars.len()
+                || header_chars
+                    .get(after_idx)
+                    .is_some_and(|(_, ch)| ch.is_whitespace());
             if before_ok && after_ok {
                 return Some(char_pos);
             }
-            let step = header[byte_pos..].chars().next().map_or(1, char::len_utf8);
+            let step = lower_header[byte_pos..]
+                .chars()
+                .next()
+                .map_or(1, char::len_utf8);
             search_from = byte_pos + step;
         }
     }
@@ -575,8 +583,51 @@ pub(crate) fn extract_installer_log_path(line: &str) -> Option<&str> {
 }
 
 /// Reads an MSI / WinGet diagnostic log file (UTF-8 or UTF-16LE) and extracts the root cause line.
+/// Restricted to non-reparse `.log` files inside `%TEMP%` or WinGet's `DiagOutputDir`, capped at 2 MiB.
 pub fn read_msi_failure_detail(log_path: &str) -> Option<String> {
-    let bytes = std::fs::read(log_path).ok()?;
+    use std::io::Read as _;
+
+    const MAX_MSI_LOG_BYTES: u64 = 2 * 1024 * 1024;
+    let p = std::path::Path::new(log_path.trim());
+    if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log"))
+        || crate::uninstaller::safety::protected_paths::contains_parent_traversal(log_path)
+    {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(p).ok()?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if (meta.file_attributes() & 0x0400) != 0 {
+            return None;
+        }
+    }
+    let canon = std::fs::canonicalize(p).ok()?;
+    let norm =
+        crate::uninstaller::safety::protected_paths::normalize_path_str(&canon.to_string_lossy());
+    let temp_dir_canon =
+        std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+    let temp_norm = crate::uninstaller::safety::protected_paths::normalize_path_str(
+        &temp_dir_canon.to_string_lossy(),
+    );
+    let temp_prefix = if temp_norm.ends_with('\\') {
+        temp_norm
+    } else {
+        format!("{temp_norm}\\")
+    };
+    let in_temp = !temp_prefix.eq("\\") && norm.starts_with(&temp_prefix);
+    let in_winget_diag = norm.contains(r"\microsoft.desktopappinstaller_")
+        && norm.contains(r"\localstate\diagoutputdir\");
+    if !in_temp && !in_winget_diag {
+        return None;
+    }
+
+    let file = std::fs::File::open(&canon).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_MSI_LOG_BYTES).read_to_end(&mut bytes).ok()?;
     let text = if bytes.starts_with(&[0xFF, 0xFE]) {
         let (pairs, _) = bytes[2..].as_chunks::<2>();
         let u16s: Vec<u16> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();

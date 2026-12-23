@@ -344,48 +344,54 @@ impl AltairApp {
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((part, snap, reg_len, reg_error, hms)) = rx.await {
+            let Ok((part, snap, reg_len, reg_error, hms)) = rx.await else {
                 let _ = this.update(cx, |app, cx| {
-                    if app.state.inventory_scan_gen != scan_gen {
-                        tracing::debug!(
-                            provider = %source.display_name(),
-                            expected_gen = app.state.inventory_scan_gen,
-                            stale_gen = scan_gen,
-                            "ignoring stale provider retry scan result"
-                        );
-                        return;
-                    }
                     app.state.retrying_provider = None;
-                    app.state.provider_partitions.insert(source, part.clone());
-                    app.state.installed = snap.installed;
-                    app.state.updates = snap.updates;
-                    let mut entries = snap.diagnostics;
-                    entries.push(registry_diagnostic_entry(reg_len, &hms, reg_error));
-                    app.state.scan_report = altair_pm::InventoryScanReport { providers: entries };
-                    app.state.sync_installed_flags();
-                    app.sync_tray_status();
-                    if app.state.settings.is_auto_update_enabled() {
-                        app.maybe_apply_auto_update_policy(cx);
-                    }
-                    if let Some(err) = &part.diagnostic.error_summary {
-                        app.set_status_banner(
-                            format!("{} retry failed: {err}", part.diagnostic.label),
-                            cx,
-                        );
-                    } else {
-                        app.set_status_banner(
-                            format!(
-                                "{} refreshed ({} installed, {} update(s)).",
-                                part.diagnostic.label,
-                                part.diagnostic.inventory_count,
-                                part.diagnostic.update_count
-                            ),
-                            cx,
-                        );
-                    }
                     cx.notify();
                 });
-            }
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.state.retrying_provider = None;
+                if app.state.inventory_scan_gen != scan_gen {
+                    tracing::debug!(
+                        provider = %source.display_name(),
+                        expected_gen = app.state.inventory_scan_gen,
+                        stale_gen = scan_gen,
+                        "ignoring stale provider retry scan result"
+                    );
+                    cx.notify();
+                    return;
+                }
+                app.state.provider_partitions.insert(source, part.clone());
+                app.state.installed = snap.installed;
+                app.state.updates = snap.updates;
+                let mut entries = snap.diagnostics;
+                entries.push(registry_diagnostic_entry(reg_len, &hms, reg_error));
+                app.state.scan_report = altair_pm::InventoryScanReport { providers: entries };
+                app.state.sync_installed_flags();
+                app.sync_tray_status();
+                if app.state.settings.is_auto_update_enabled() {
+                    app.maybe_apply_auto_update_policy(cx);
+                }
+                if let Some(err) = &part.diagnostic.error_summary {
+                    app.set_status_banner(
+                        format!("{} retry failed: {err}", part.diagnostic.label),
+                        cx,
+                    );
+                } else {
+                    app.set_status_banner(
+                        format!(
+                            "{} refreshed ({} installed, {} update(s)).",
+                            part.diagnostic.label,
+                            part.diagnostic.inventory_count,
+                            part.diagnostic.update_count
+                        ),
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

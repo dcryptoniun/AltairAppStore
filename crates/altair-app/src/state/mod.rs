@@ -32,7 +32,7 @@ impl AltairState {
         db.seed_bundled_if_needed()?;
 
         let curated_apps = db.query(&altair_core::CatalogQuery {
-            limit: 500,
+            limit: 5000,
             ..Default::default()
         })?;
         let taxonomy = db.load_taxonomy().unwrap_or_default();

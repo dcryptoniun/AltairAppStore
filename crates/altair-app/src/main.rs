@@ -472,13 +472,15 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                 );
             if needs_admin {
                 if settings.auto_elevate_admin_packages {
-                    let (program, args, display_cmd) = match effective_src {
+                    let resolved = match effective_src {
                         PackageSourceKind::Chocolatey => {
-                            let a = vec!["upgrade".into(), pkg_id.into(), "-y".into()];
-                            let disp = format!("choco {}", a.join(" "));
-                            ("choco".to_string(), a, disp)
+                            altair_pm::resolve_elevated_choco_program().map(|p| {
+                                let a = vec!["upgrade".into(), pkg_id.into(), "-y".into()];
+                                let disp = format!("choco {}", a.join(" "));
+                                (p.to_string_lossy().into_owned(), a, disp)
+                            })
                         }
-                        _ => {
+                        _ => altair_pm::resolve_elevated_winget_program().map(|p| {
                             let a = WingetProvider::build_upgrade_args_with_options(
                                 pkg_id,
                                 app.install_scope,
@@ -486,8 +488,12 @@ fn run_background_scheduler_pass(paths: &AppPaths, settings: &AltairSettings) {
                                 false,
                             );
                             let disp = format!("winget {}", a.join(" "));
-                            ("winget".to_string(), a, disp)
-                        }
+                            (p.to_string_lossy().into_owned(), a, disp)
+                        }),
+                    };
+                    let Some((program, args, display_cmd)) = resolved else {
+                        skipped_admin += 1;
+                        continue;
                     };
                     elevated_specs.push(ElevatedCommandSpec {
                         display_cmd,

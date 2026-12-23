@@ -275,6 +275,7 @@ impl AltairApp {
         });
         let backup_gist_pat_input = cx.new(|cx| {
             InputState::new(window, cx)
+                .masked(true)
                 .placeholder("Paste GitHub Gist PAT with `gist` scope (ghp_... or github_pat_...)")
         });
         let dev_tool_exact_input = cx.new(|cx| {
@@ -695,8 +696,8 @@ impl Render for AltairApp {
                         let next = (idx + 1) % urls.len();
                         this.state.lightbox_media = Some((urls, next));
                         cx.notify();
-                        return;
                     }
+                    return;
                 }
 
                 if let Some(target) = this.state.capturing_shortcut {
@@ -838,8 +839,15 @@ impl Render for AltairApp {
                 {
                     this.state.confirm_delete_startup_batch = None;
                     cx.notify();
+                } else if key.eq_ignore_ascii_case("escape")
+                    && this.state.uninstall_confirm_prompt.is_some()
+                {
+                    this.state.uninstall_confirm_prompt = None;
+                    cx.notify();
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {
                     this.state.command_palette_open = false;
+                    this.palette_query.clear();
+                    this.focus_handle.focus(window, cx);
                     cx.notify();
                 } else if key.eq_ignore_ascii_case("escape")
                     && matches!(this.state.screen, Screen::AppDetail(_))

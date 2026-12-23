@@ -299,7 +299,11 @@ def write_github_output(values: dict[str, str]) -> None:
     with open(output_path, "a", encoding="utf-8") as fh:
         for key, val in values.items():
             if "\n" in val:
-                delimiter = "ALTAIR_EOF"
+                import secrets as _secrets
+
+                delimiter = f"ALTAIR_EOF_{_secrets.token_hex(16)}"
+                while delimiter in val:
+                    delimiter = f"ALTAIR_EOF_{_secrets.token_hex(16)}"
                 fh.write(f"{key}<<{delimiter}\n{val}\n{delimiter}\n")
             else:
                 fh.write(f"{key}={val}\n")
