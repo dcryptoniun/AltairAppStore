@@ -675,11 +675,7 @@ fn render_support_reminders_section(
             move |disabled, cx| {
                 view.update(cx, |app, cx| {
                     app.state.settings.donation_reminder_disabled = disabled;
-                    if disabled {
-                        app.state.donation_banner_dismissed_session = true;
-                    } else {
-                        app.state.donation_banner_dismissed_session = false;
-                    }
+                    app.state.donation_banner_dismissed_session = disabled;
                     app.state.save_settings();
                     app.audit_setting_change(
                         "Hide Donation Reminders",
