@@ -977,6 +977,7 @@ pub(crate) enum ElevatedMarker {
     Done(usize, i32),
 }
 
+#[cfg(test)]
 pub(crate) fn escape_ps_single(raw: &str) -> String {
     raw.replace('\'', "''")
         .replace('\u{2018}', "\u{2018}\u{2018}")
@@ -1001,6 +1002,7 @@ pub(crate) fn parse_elevated_marker(line: &str) -> Option<ElevatedMarker> {
 }
 
 /// Builds the PowerShell runner script executed under elevated UAC privileges.
+#[cfg(test)]
 pub(crate) fn build_elevated_script(specs: &[ElevatedCommandSpec], log_path: &Path) -> String {
     let mut out = String::new();
     let log_esc = escape_ps_single(&log_path.to_string_lossy());

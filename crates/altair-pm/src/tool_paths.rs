@@ -132,10 +132,8 @@ pub fn read_fresh_windows_env() -> HashMap<String, String> {
             if let Some(p) = read_reg_env_string(&user_env, "Path") {
                 path_segments.push(p);
             }
-            for var in ["SCOOP"] {
-                if let Some(v) = read_reg_env_string(&user_env, var) {
-                    map.insert(var.to_ascii_uppercase(), v);
-                }
+            if let Some(v) = read_reg_env_string(&user_env, "SCOOP") {
+                map.insert("SCOOP".to_string(), v);
             }
             for var in ["SCOOP_GLOBAL", "ChocolateyInstall"] {
                 let key = var.to_ascii_uppercase();
