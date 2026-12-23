@@ -846,7 +846,7 @@ impl Render for AltairApp {
                     cx.notify();
                 } else if key.eq_ignore_ascii_case("escape") && this.state.command_palette_open {
                     this.state.command_palette_open = false;
-                    this.state.palette_query.clear();
+                    this.palette_query.clear();
                     this.focus_handle.focus(window, cx);
                     cx.notify();
                 } else if key.eq_ignore_ascii_case("escape")

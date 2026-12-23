@@ -194,10 +194,9 @@ pub fn take_pending_uri_file() -> Option<String> {
     if !meta.is_file() || meta.file_type().is_symlink() {
         return None;
     }
-    let mut file = std::fs::File::open(&path).ok()?;
+    let file = std::fs::File::open(&path).ok()?;
     let mut buf = Vec::with_capacity(513);
     file.take(1024).read_to_end(&mut buf).ok()?;
-    drop(file);
     let _ = std::fs::remove_file(&path);
     let content = String::from_utf8(buf).ok()?;
     let trimmed = content.trim();

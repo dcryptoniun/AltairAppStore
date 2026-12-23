@@ -6,7 +6,7 @@ use crate::components::{
 };
 use crate::state::{AltairState, QueueFilter, Screen};
 use crate::toasts::ToastLevel;
-use altair_core::{QueueTask, QueueTaskKind, QueueTaskStatus};
+use altair_core::{PackageSourceKind, QueueTask, QueueTaskKind, QueueTaskStatus};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::InteractiveElementExt as _;

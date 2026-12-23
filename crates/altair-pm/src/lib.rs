@@ -131,8 +131,8 @@ pub use startup::{
 };
 pub use tool_paths::{
     ToolId, get_tool_custom_paths, read_fresh_windows_env, resolve_choco_program,
-    resolve_scoop_roots, resolve_tool_candidates, resolve_winget_program, set_tool_custom_paths,
-    system_locale_tag,
+    resolve_elevated_choco_program, resolve_elevated_winget_program, resolve_scoop_roots,
+    resolve_tool_candidates, resolve_winget_program, set_tool_custom_paths, system_locale_tag,
 };
 pub use update_merge::{
     GitHubCheckTarget, MergedInventorySnapshot, ProviderScanPartition,

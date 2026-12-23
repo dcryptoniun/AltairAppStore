@@ -34,7 +34,7 @@ pub fn render_command_palette(
         .on_click(move |_, _, cx| {
             v_backdrop.update(cx, |app, cx| {
                 app.state.command_palette_open = false;
-                app.state.palette_query.clear();
+                app.palette_query.clear();
                 cx.notify();
             });
         })

@@ -662,7 +662,6 @@ where
                     return 0;
                 }
 
-                let total_targets = targets.len();
                 let mut succeeded = 0usize;
                 let mut failed = 0usize;
                 let mut last_err_code = 1;

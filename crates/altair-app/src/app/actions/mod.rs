@@ -572,12 +572,12 @@ impl AltairApp {
                         .send()
                         .await?;
                     altair_pm::record_github_headers_from_response(resp.headers(), &gh_cfg);
-                    let api_text =
-                        crate::media::read_bounded_text(resp.error_for_status()?, 2 * 1024 * 1024)
-                            .await
-                            .ok_or_else(|| {
-                                anyhow::anyhow!("Gist API response exceeded size limit")
-                            })?;
+                    let api_text = crate::app::sync_tasks::read_bounded_text(
+                        resp.error_for_status()?,
+                        2 * 1024 * 1024,
+                    )
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("Gist API response exceeded size limit"))?;
                     let json: serde_json::Value = serde_json::from_str(&api_text)?;
                     let files = json["files"]
                         .as_object()
@@ -600,7 +600,7 @@ impl AltairApp {
                         let safe_raw = crate::media::validate_remote_fetch_url(raw_u, false)
                             .ok_or_else(|| anyhow::anyhow!("Blocked unsafe Gist raw_url"))?;
                         let r = http.get(safe_raw).send().await?.error_for_status()?;
-                        crate::media::read_bounded_text(r, 2 * 1024 * 1024)
+                        crate::app::sync_tasks::read_bounded_text(r, 2 * 1024 * 1024)
                             .await
                             .ok_or_else(|| anyhow::anyhow!("Gist bundle exceeded 2 MiB limit"))?
                     } else {
@@ -610,7 +610,7 @@ impl AltairApp {
                     let safe_url = crate::media::validate_remote_fetch_url(&raw_url, false)
                         .ok_or_else(|| anyhow::anyhow!("Blocked unsafe or non-HTTPS bundle URL"))?;
                     let r = http.get(safe_url).send().await?.error_for_status()?;
-                    crate::media::read_bounded_text(r, 2 * 1024 * 1024)
+                    crate::app::sync_tasks::read_bounded_text(r, 2 * 1024 * 1024)
                         .await
                         .ok_or_else(|| anyhow::anyhow!("Bundle download exceeded 2 MiB limit"))?
                 };
