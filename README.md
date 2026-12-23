@@ -16,6 +16,16 @@
     <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue" alt="MIT and Apache 2.0 license" /></a>
     <a href="https://rustyard.store/apps/altair/"><img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard" /></a>
   </p>
+  <p>
+    <strong>English</strong> ·
+    <a href="README.de-DE.md">Deutsch</a> ·
+    <a href="README.es-ES.md">Español</a> ·
+    <a href="README.fr-FR.md">Français</a> ·
+    <a href="README.hi-IN.md">हिन्दी</a> ·
+    <a href="README.ja-JP.md">日本語</a> ·
+    <a href="README.pt-BR.md">Português (BR)</a> ·
+    <a href="README.zh-CN.md">简体中文</a>
+  </p>
 </div>
 
 ---
@@ -40,7 +50,7 @@
 
 ## Major features
 
-- **Curated Discovery & Multi-Source Search** — Explore collections, categories, and Starter Packs backed by a SHA-256-verified remote catalog ([`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog)), instant SQLite FTS5 search, optional WinGet `source2.msix` indexing, and live search across WinGet, Microsoft Store, Scoop, Chocolatey, GitHub Releases, and dev-tool registries.
+- **Curated Discovery & Multi-Source Search** — Explore collections, categories, auto-rotating Featured Starter Packs (with pause/play and dot indicators), 4 daily-refreshed **Featured Today** picks, and a SHA-256-verified remote catalog ([`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog)), instant SQLite FTS5 search, optional WinGet `source2.msix` indexing, and live search across WinGet, Microsoft Store, Scoop, Chocolatey, GitHub Releases, and dev-tool registries.
 - **Rich App Details & Per-App Install Options** — View descriptions, icons, screenshots, release notes, versions, and publisher info. Choose install source, User/Machine scope, architecture (`x64`/`arm64`), install directory, portable mode, and custom args, or batch-install selected apps.
 - **Unified Favorites App List** — Star (`★`) favorite apps across **Discover**, **Browse**, **Library**, and **App Detail** independently of version pins, browse your collapsible **Your Favorites** shelf on Discover, filter with **Favorites First**, install missing favorites in one click, and export favorites as a reusable `.toml` bundle.
 - **Unified Library, Exclusions & Cleanup** — Combines Windows Registry ARP inventory with managed package sources. Features one primary action per row plus overflow & right-click menus, a dedicated **Favorites** tab, **Ignore List** (ignored apps & skipped versions separate from pinned apps), **Duplicate Finder** (preserves shared `%AppData%`), and **Clean Uninstall** leftover inspection.
@@ -51,7 +61,7 @@
 - **Windows Debloater & Privacy Optimizer** — Dedicated **Debloater** sidebar screen (5 tabs: *Overview & Presets*, *Bloatware Apps*, *Privacy & AI*, *System & UI*, *Snapshots & Rollback*) powered by declarative, schema-validated TOML rules (`assets/debloat/*.toml`). Includes live search across apps, tweaks, registry keys, services, and tasks; 3-tier safety badges (`Safe`/`Moderate`/`Advanced`); 3-way AppX classification with clickable Store/WinGet reinstall actions (including from Snapshots); immutable protected-component locks; Win10/11 build & MDM detection; post-update drift detection; Pre-Apply Diff Preview (with compatibility warnings, skipped items, and reboot advisory); post-apply verification & Result Summary modal; fail-closed JSON + double-clickable UTF-16LE `.reg` snapshots (covering registry, services, scheduled tasks, and optional features + Restore Point sequence tracking); single-UAC `altair-elevator.exe` execution; **Import / Export Profile** `.toml`; and 1-click rollback.
 - **Restore Points & Recovery Manager** — Dedicated **Recovery** sidebar screen and Command Palette action to list, create, and delete Windows System Restore Points (`srclient.dll` + `Get-ComputerRestorePoint` via `altair-elevator.exe`), launch Microsoft's official System Restore wizard (`rstrui.exe`) and System Protection settings (`SystemPropertiesProtection.exe`), and jump straight to Uninstall Quarantine backups or Program Files orphan audits.
 - **Backups, Settings Sync & Packs** — Export/import installed apps (`.toml`, UniGetUI `.ubundle`/`.json`, WinGet JSON, PowerShell `.ps1`), schedule local backups with optional GitHub Secret Gist sync, and **back up, export, or import app settings** (`.toml`, auto-backing up before import and excluding Credential Manager tokens).
-- **Native Customization & Localization** — 6 built-in themes plus custom `.toml` imports, Mica/Acrylic/Solid backdrops, Windows accent sync, 90%–115% scaling, unified `Compact` / `Comfortable` / `Spacious` density across **Library**, **Updates**, **Queue**, and **Startup**, grouped sidebar (**Store**, **Manage**, **System**, **App**), Command Palette (`Ctrl+K`) quick actions, rebindable shortcuts (incl. `Alt+Left` back navigation), Reduced Motion support, and 8 languages (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `zh-CN`).
+- **Native Customization & Localization** — 6 built-in themes plus custom `.toml` imports, Mica/Acrylic/Solid backdrops, Windows accent sync, 90%–115% scaling, unified `Compact` / `Comfortable` / `Spacious` density across **Library**, **Updates**, **Queue**, and **Startup**, grouped sidebar (**Store**, **Manage**, **System**, **App**), Command Palette (`Ctrl+K`) quick actions, rebindable shortcuts (incl. `Alt+Left` back navigation), hold-`Ctrl` (or custom key) on-screen shortcut overlay, optional solo-dev support reminder (every 15 days, permanently hideable in Settings), Reduced Motion support, and 8 languages (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `zh-CN`).
 - **Least-Privilege Elevation & Local-First Security** — Runs unprivileged as standard user; only Machine-scope ops route through the allowlisted `altair-elevator.exe` helper via UAC. Scoop user-scope installs never elevate. SHA-256 verification fails closed on catalog and self-updates, and tokens live in Windows Credential Manager.
 
 ## Download and install

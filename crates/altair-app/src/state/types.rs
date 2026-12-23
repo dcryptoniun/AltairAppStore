@@ -376,6 +376,8 @@ pub enum ShortcutAction {
     ToggleSidebar,
     Refresh,
     FocusSearch,
+    NavigateBack,
+    OverlayHoldKey,
 }
 
 /// Shared application state owned by the root GPUI view.
@@ -395,6 +397,9 @@ pub struct AltairState {
     pub sidebar_collapsed: bool,
     pub search_text: String,
     pub spotlight_index: usize,
+    pub spotlight_paused: bool,
+    pub shortcut_overlay_active: bool,
+    pub donation_banner_dismissed_session: bool,
     pub command_palette_open: bool,
     pub terminal_drawer_open: bool,
     pub terminal_drawer_expanded: bool,

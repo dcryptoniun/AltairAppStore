@@ -13,11 +13,16 @@ impl AltairApp {
             .filter(|t| t.status.is_active())
             .count();
 
-        let nav_item = |label: String, icon: IconName, target: Screen, badge: Option<usize>| {
+        let overlay_visible = self.shortcut_overlay_visible();
+
+        let nav_item = |label: String,
+                        icon: IconName,
+                        target: Screen,
+                        badge: Option<usize>,
+                        shortcut: Option<&'static str>| {
             let active = self.state.screen == target
                 || (target == Screen::Support && self.state.screen == Screen::Logs);
             let is_updates = target == Screen::Updates;
-            let is_queue = target == Screen::Queue;
             let is_library = target == Screen::Library;
             let v = view.clone();
             let mut item = SidebarMenuItem::new(label)
@@ -28,58 +33,83 @@ impl AltairApp {
                     v.update(cx, |app, cx| app.navigate(scr, cx));
                 });
             let mut collapsed_dot: Option<Hsla> = None;
-            if let Some(count) = badge
-                && count > 0
-            {
+            let show_count = badge.filter(|&c| c > 0);
+            if let Some(count) = show_count {
                 if is_updates {
                     collapsed_dot = Some(rgb(0xDC_26_26).into());
                 } else if is_library {
                     collapsed_dot = Some(cx.theme().warning);
-                } else if is_queue {
+                } else if target == Screen::Queue {
                     collapsed_dot = Some(cx.theme().primary);
                 }
-                if !collapsed {
-                    item = item.suffix(move |_, cx| {
-                        let text = if is_library {
-                            format!("{count} dup")
-                        } else if count > 99 {
-                            "99+".to_string()
-                        } else {
-                            count.to_string()
-                        };
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_center()
-                            .h(px(20.0))
-                            .min_w(px(20.0))
-                            .px_1p5()
-                            .mr_0p5()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgba(0xFF_FF_FF_2A))
-                            .bg(if is_updates {
-                                rgb(0xDC_26_26).into()
-                            } else if is_library {
-                                cx.theme().warning
+            }
+            if !collapsed && (show_count.is_some() || (overlay_visible && shortcut.is_some())) {
+                let sc_label = if overlay_visible { shortcut } else { None };
+                item = item.suffix(move |_, cx| {
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_1()
+                        .when_some(show_count, |row, count| {
+                            let text = if is_library {
+                                format!("{count} dup")
+                            } else if count > 99 {
+                                "99+".to_string()
                             } else {
-                                cx.theme().primary
-                            })
-                            .child(
+                                count.to_string()
+                            };
+                            row.child(
                                 div()
-                                    .text_color(if is_library {
-                                        rgb(0x18_18_1B).into()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .justify_center()
+                                    .h(px(20.0))
+                                    .min_w(px(20.0))
+                                    .px_1p5()
+                                    .mr_0p5()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgba(0xFF_FF_FF_2A))
+                                    .bg(if is_updates {
+                                        rgb(0xDC_26_26).into()
+                                    } else if is_library {
+                                        cx.theme().warning
                                     } else {
-                                        Hsla::from(rgb(0xFF_FF_FF))
+                                        cx.theme().primary
                                     })
-                                    .text_xs()
-                                    .font_bold()
-                                    .line_height(relative(1.0))
-                                    .child(text),
+                                    .child(
+                                        div()
+                                            .text_color(if is_library {
+                                                rgb(0x18_18_1B).into()
+                                            } else {
+                                                Hsla::from(rgb(0xFF_FF_FF))
+                                            })
+                                            .text_xs()
+                                            .font_bold()
+                                            .line_height(relative(1.0))
+                                            .child(text),
+                                    ),
                             )
-                    });
-                }
+                        })
+                        .when_some(sc_label, |row, sc| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded(px(4.0))
+                                    .bg(cx.theme().primary.opacity(0.16))
+                                    .border_1()
+                                    .border_color(cx.theme().primary.opacity(0.45))
+                                    .text_color(cx.theme().primary)
+                                    .text_xs()
+                                    .font_semibold()
+                                    .line_height(relative(1.0))
+                                    .child(sc),
+                            )
+                        })
+                });
             }
             AltairSidebarItem {
                 item,
@@ -142,18 +172,21 @@ impl AltairApp {
                             IconName::LayoutDashboard,
                             Screen::Discover,
                             None,
+                            Some("Ctrl+1"),
                         ))
                         .child(nav_item(
                             self.state.t("nav-browse"),
                             IconName::Folder,
                             Screen::Browse,
                             None,
+                            Some("Ctrl+2"),
                         ))
                         .child(nav_item(
                             self.state.t("nav-packs"),
                             IconName::Star,
                             Screen::Packs,
                             None,
+                            Some("Ctrl+3"),
                         )),
                 ),
             )
@@ -165,18 +198,21 @@ impl AltairApp {
                             IconName::FolderOpen,
                             Screen::Library,
                             (dup_count > 0).then_some(dup_count),
+                            Some("Ctrl+4"),
                         ))
                         .child(nav_item(
                             self.state.t("nav-updates"),
                             IconName::ArrowDown,
                             Screen::Updates,
                             Some(update_count),
+                            Some("Ctrl+6"),
                         ))
                         .child(nav_item(
                             self.state.t("nav-queue"),
                             IconName::Inbox,
                             Screen::Queue,
                             Some(active_queue),
+                            Some("Ctrl+7"),
                         )),
                 ),
             )
@@ -188,6 +224,7 @@ impl AltairApp {
                             IconName::Rocket,
                             Screen::Startup,
                             None,
+                            Some("Ctrl+5"),
                         ))
                         .child(nav_item(
                             self.state.t("nav-debloater"),
@@ -195,6 +232,7 @@ impl AltairApp {
                             Screen::Debloater,
                             (!self.state.debloat.drift_items.is_empty())
                                 .then_some(self.state.debloat.drift_items.len()),
+                            None,
                         ))
                         .child(nav_item(
                             self.state.t("nav-recovery"),
@@ -205,6 +243,7 @@ impl AltairApp {
                                 .as_ref()
                                 .map(|s| s.points.len())
                                 .filter(|&n| n > 0),
+                            None,
                         )),
                 ),
             )
@@ -216,18 +255,21 @@ impl AltairApp {
                             IconName::Settings,
                             Screen::Settings,
                             None,
+                            Some("Ctrl+8"),
                         ))
                         .child(nav_item(
                             self.state.t("nav-support"),
                             IconName::HandHelping,
                             Screen::Support,
                             None,
+                            Some("Ctrl+9"),
                         ))
                         .child(nav_item(
                             self.state.t("nav-about"),
                             IconName::Info,
                             Screen::About,
                             self.state.has_ready_self_update_badge(),
+                            Some("Ctrl+0"),
                         )),
                 ),
             )
@@ -278,6 +320,13 @@ impl AltairApp {
 
         let search_width = self.state.settings.search_bar_width;
         let full_search = search_width == SearchBarWidth::FullWidth;
+
+        let overlay_visible = self.shortcut_overlay_visible();
+        let search_shortcut_txt =
+            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.focus_search);
+        let refresh_shortcut_txt =
+            KeyboardShortcuts::format_display(&self.state.settings.shortcuts.refresh);
+        let palette_shortcut_txt = shortcut_txt.clone();
 
         TitleBar::new()
             .h(px(44.0))
@@ -363,11 +412,15 @@ impl AltairApp {
                                             .prefix(Icon::new(IconName::Search).small()),
                                     ),
                             )
+                            .when(overlay_visible, |row| {
+                                row.child(shortcut_keycap_pill(&search_shortcut_txt, cx))
+                            })
                             .child(
                                 Button::new("tb-palette")
                                     .outline()
                                     .small()
                                     .icon(IconName::Terminal)
+                                    .when(overlay_visible, |b| b.label(palette_shortcut_txt.clone()))
                                     .tooltip(palette_tooltip)
                                     .on_click(move |_, window, cx| {
                                         v_pal.update(cx, |app, cx| {
@@ -543,6 +596,7 @@ impl AltairApp {
                                     .outline()
                                     .small()
                                     .icon(IconName::RefreshCw)
+                                    .when(overlay_visible, |b| b.label(refresh_shortcut_txt))
                                     .loading(self.state.scanning_inventory)
                                     .tooltip(refresh_tooltip)
                                     .on_click(move |_, _, cx| {
@@ -744,6 +798,234 @@ impl AltairApp {
             banner,
         ))
     }
+
+    pub(super) fn shortcut_overlay_visible(&self) -> bool {
+        let key = self.state.settings.shortcut_overlay_key.trim();
+        if key.eq_ignore_ascii_case("off") {
+            return false;
+        }
+        self.state.shortcut_overlay_active || key.eq_ignore_ascii_case("always")
+    }
+
+    pub(super) fn render_donation_banner(
+        &self,
+        view: &Entity<Self>,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if self.state.screen == Screen::About
+            || self.state.donation_banner_dismissed_session
+            || !self.state.settings.should_show_donation_banner(Utc::now())
+        {
+            return None;
+        }
+        let v_donate = view.clone();
+        let v_dismiss = view.clone();
+        let v_never = view.clone();
+        let banner = h_flex()
+            .flex_shrink_0()
+            .justify_between()
+            .items_center()
+            .flex_wrap()
+            .gap_3()
+            .px_4()
+            .py_2p5()
+            .rounded(px(10.0))
+            .bg(cx.theme().primary.opacity(0.08))
+            .border_1()
+            .border_color(cx.theme().primary.opacity(0.28))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w(px(260.0))
+                    .gap_2p5()
+                    .items_center()
+                    .child(
+                        Icon::new(IconName::Heart)
+                            .small()
+                            .text_color(cx.theme().primary),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(self.state.t("donation-banner-message")),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .flex_wrap()
+                    .child(
+                        Button::new("donate-banner-never")
+                            .ghost()
+                            .xsmall()
+                            .label(self.state.t("donation-banner-never"))
+                            .on_click(move |_, _, cx| {
+                                v_never.update(cx, |app, cx| {
+                                    app.state.settings.donation_reminder_disabled = true;
+                                    app.state.donation_banner_dismissed_session = true;
+                                    app.state.save_settings();
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("donate-banner-dismiss")
+                            .outline()
+                            .xsmall()
+                            .label(self.state.t("donation-banner-dismiss"))
+                            .on_click(move |_, _, cx| {
+                                v_dismiss.update(cx, |app, cx| {
+                                    app.state.settings.donation_reminder_last_dismissed =
+                                        Some(Utc::now().to_rfc3339());
+                                    app.state.donation_banner_dismissed_session = true;
+                                    app.state.save_settings();
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("donate-banner-cta")
+                            .primary()
+                            .xsmall()
+                            .icon(IconName::Heart)
+                            .label(self.state.t("donation-banner-donate"))
+                            .on_click(move |_, _, cx| {
+                                v_donate.update(cx, |app, cx| {
+                                    app.state.donation_banner_dismissed_session = true;
+                                    app.navigate(Screen::About, cx);
+                                });
+                            }),
+                    ),
+            );
+        Some(animate_pop_in(
+            "donation-banner-anim",
+            self.state.effective_reduced_motion(),
+            banner,
+        ))
+    }
+
+    pub(super) fn render_shortcut_overlay(&self, cx: &App) -> Option<AnyElement> {
+        if !self.shortcut_overlay_visible() || self.state.command_palette_open {
+            return None;
+        }
+        let sc = &self.state.settings.shortcuts;
+        let hold_label = format_overlay_hold_key(&self.state.settings.shortcut_overlay_key);
+        let items: Vec<(String, String)> = vec![
+            (
+                KeyboardShortcuts::format_display(&sc.command_palette),
+                self.state.t("sc-hud-palette"),
+            ),
+            (
+                KeyboardShortcuts::format_display(&sc.focus_search),
+                self.state.t("sc-hud-search"),
+            ),
+            (
+                KeyboardShortcuts::format_display(&sc.toggle_sidebar),
+                self.state.t("sc-hud-sidebar"),
+            ),
+            (
+                KeyboardShortcuts::format_display(&sc.refresh),
+                self.state.t("sc-hud-refresh"),
+            ),
+            (
+                KeyboardShortcuts::format_display(&sc.navigate_back),
+                self.state.t("sc-hud-back"),
+            ),
+            ("Ctrl+1–0".to_string(), self.state.t("sc-hud-screens")),
+            ("Ctrl+L".to_string(), self.state.t("sc-hud-logs")),
+            ("F5".to_string(), self.state.t("sc-hud-refresh")),
+            ("Esc".to_string(), self.state.t("sc-hud-close")),
+        ];
+        let hud = div()
+            .id("shortcut-overlay-hud")
+            .absolute()
+            .bottom(px(16.0))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                v_flex()
+                    .max_w(px(920.0))
+                    .gap_2()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(12.0))
+                    .bg(cx.theme().popover.opacity(0.96))
+                    .border_1()
+                    .border_color(cx.theme().primary.opacity(0.45))
+                    .shadow_lg()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_bold()
+                                    .text_color(cx.theme().primary)
+                                    .child(self.state.t("sc-hud-title")),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.state.tf(
+                                        "sc-hud-hold-hint",
+                                        &[(
+                                            "key",
+                                            altair_core::FluentValue::from(hold_label.as_str()),
+                                        )],
+                                    )),
+                            ),
+                    )
+                    .child(h_flex().flex_wrap().gap_x_3().gap_y_1p5().children(
+                        items.into_iter().map(|(key, label)| {
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(shortcut_keycap_pill(&key, cx))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .child(label),
+                                )
+                        }),
+                    )),
+            );
+        Some(hud.into_any_element())
+    }
+}
+
+pub(crate) fn format_overlay_hold_key(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "ctrl" | "control" => "Ctrl".to_string(),
+        "alt" => "Alt".to_string(),
+        "shift" => "Shift".to_string(),
+        "always" => "Always".to_string(),
+        "off" => "Off".to_string(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
+fn shortcut_keycap_pill(key: &str, cx: &App) -> Div {
+    div()
+        .flex_shrink_0()
+        .px_1p5()
+        .py_0p5()
+        .rounded(px(4.0))
+        .bg(cx.theme().primary.opacity(0.16))
+        .border_1()
+        .border_color(cx.theme().primary.opacity(0.45))
+        .text_color(cx.theme().primary)
+        .text_xs()
+        .font_semibold()
+        .line_height(relative(1.0))
+        .child(key.to_string())
 }
 
 #[derive(Clone)]

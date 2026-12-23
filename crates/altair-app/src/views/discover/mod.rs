@@ -1,0 +1,535 @@
+mod hero;
+mod rails;
+
+use crate::app::AltairApp;
+use crate::components::{
+    EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, badge_pill,
+    filter_chip_with_hint, loading_banner, sticky_page,
+};
+use crate::state::{AltairState, Screen};
+use altair_core::{CardDensity, CatalogApp, DiscoverCollectionMeta};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashSet;
+
+pub(super) fn deterministic_mix(seed: u64, rail_idx: u64, slug: &str) -> u64 {
+    let mut h = seed ^ (rail_idx.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    for &b in slug.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    }
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^ (h >> 31)
+}
+
+/// Returns today's deterministic calendar seed (`YYYYMMDD`) so daily featured apps
+/// stay stable throughout the day and refresh automatically each new day.
+pub(crate) fn daily_featured_seed() -> u64 {
+    chrono::Local::now()
+        .format("%Y%m%d")
+        .to_string()
+        .parse::<u64>()
+        .unwrap_or(20_260_101)
+}
+
+/// Selects `count` pseudo-random distinct apps from `curated` for the given `day_seed`.
+pub(crate) fn select_daily_featured_indices(
+    curated: &[CatalogApp],
+    day_seed: u64,
+    count: usize,
+) -> Vec<usize> {
+    if curated.is_empty() || count == 0 {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(u64, usize)> = curated
+        .iter()
+        .enumerate()
+        .map(|(ix, app)| (deterministic_mix(day_seed, 777, &app.slug), ix))
+        .collect();
+    ranked.sort_unstable_by_key(|&(score, ix)| (score, ix));
+    ranked
+        .into_iter()
+        .take(count.min(curated.len()))
+        .map(|(_, ix)| ix)
+        .collect()
+}
+
+pub(crate) fn select_discover_collections<'a>(
+    curated: &'a [CatalogApp],
+    collections: &[DiscoverCollectionMeta],
+    show_installed: bool,
+    is_installed: impl Fn(&CatalogApp) -> bool,
+    seed: u64,
+) -> Vec<(String, Vec<&'a CatalogApp>)> {
+    let mut used: HashSet<&'a str> = HashSet::new();
+    let eligible = |a: &&CatalogApp| show_installed || !is_installed(a);
+    let mut out = Vec::with_capacity(collections.len());
+
+    for (rail_idx, col) in collections.iter().enumerate() {
+        let limit = col.max_items.max(1);
+        let mut pool: Vec<&'a CatalogApp> = Vec::new();
+
+        if !col.priority_slugs.is_empty() {
+            let mut priority_apps: Vec<&'a CatalogApp> = col
+                .priority_slugs
+                .iter()
+                .filter_map(|slug| curated.iter().find(|a| a.slug == *slug))
+                .filter(&eligible)
+                .filter(|a| !used.contains(a.slug.as_str()))
+                .collect();
+            priority_apps.sort_by_key(|a| deterministic_mix(seed, rail_idx as u64, &a.slug));
+            pool.extend(priority_apps);
+        }
+
+        let mut primary: Vec<&'a CatalogApp> = curated
+            .iter()
+            .filter(&eligible)
+            .filter(|a| !used.contains(a.slug.as_str()))
+            .filter(|a| !pool.iter().any(|p| p.slug == a.slug))
+            .filter(|a| {
+                let cat_ok = col.category_slugs.is_empty()
+                    || col.category_slugs.iter().any(|slug| a.in_category(slug));
+                let badges_ok = col.required_badges.iter().all(|badge| a.has_badge(*badge));
+                cat_ok && badges_ok
+            })
+            .collect();
+        primary.sort_by_key(|a| deterministic_mix(seed, (rail_idx + 10) as u64, &a.slug));
+        pool.extend(primary);
+
+        if col.backfill_from_curated && pool.len() < limit {
+            let mut fallback: Vec<&'a CatalogApp> = curated
+                .iter()
+                .filter(&eligible)
+                .filter(|a| !used.contains(a.slug.as_str()))
+                .filter(|a| !pool.iter().any(|p| p.slug == a.slug))
+                .collect();
+            fallback.sort_by_key(|a| deterministic_mix(seed, (rail_idx + 100) as u64, &a.slug));
+            pool.extend(fallback);
+        }
+
+        let mut picked = Vec::with_capacity(limit);
+        for app in pool {
+            if picked.len() >= limit {
+                break;
+            }
+            if used.insert(app.slug.as_str()) {
+                picked.push(app);
+            }
+        }
+        out.push((col.id.clone(), picked));
+    }
+
+    out
+}
+
+/// Screen 1: Discover (Curated Home Storefront).
+pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+    let compact = state.settings.card_density == CardDensity::Compact;
+    let packs = &state.starter_packs;
+    let spotlight_idx = if packs.is_empty() {
+        0
+    } else {
+        state.spotlight_index % packs.len()
+    };
+    let spotlight_pack = packs.get(spotlight_idx);
+
+    let pending_updates = state.actionable_updates_count();
+    let v_go_upd = view.clone();
+
+    let header = v_flex()
+        .gap_3()
+        .w_full()
+        .when(state.scanning_inventory, |this| {
+            this.child(loading_banner(&state.t("discover-scanning-banner"), cx))
+        })
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(state.tf(
+                                    "discover-stats",
+                                    &[
+                                        (
+                                            "curated",
+                                            altair_core::FluentValue::from(
+                                                state.catalog_stats.curated_count as i64,
+                                            ),
+                                        ),
+                                        (
+                                            "installed",
+                                            altair_core::FluentValue::from(
+                                                state.installed.len() as i64
+                                            ),
+                                        ),
+                                    ],
+                                )),
+                        )
+                        .when(pending_updates > 0, |this| {
+                            this.child(
+                                Button::new("disc-upd-pill")
+                                    .outline()
+                                    .xsmall()
+                                    .icon(IconName::ArrowUp)
+                                    .label(state.tf(
+                                        "discover-updates-pill",
+                                        &[(
+                                            "count",
+                                            altair_core::FluentValue::from(pending_updates as i64),
+                                        )],
+                                    ))
+                                    .tooltip("Jump to Updates & Auto-Update Center")
+                                    .on_click(move |_, _, cx| {
+                                        v_go_upd.update(cx, |app, cx| {
+                                            app.navigate(Screen::Updates, cx);
+                                        });
+                                    }),
+                            )
+                        }),
+                ),
+        )
+        // Sticky Category Quick-Chips Row
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(filter_chip_with_hint(
+                    "disc-chip-all",
+                    &state.t("discover-browse-all"),
+                    false,
+                    Some(IconName::LayoutGrid),
+                    Some("Open full catalog across all categories in Browse"),
+                    cx,
+                    {
+                        let v = view.clone();
+                        move |_, cx| {
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = None;
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        }
+                    },
+                ))
+                .children(state.taxonomy.quick_categories().into_iter().map(|cat| {
+                    let v = view.clone();
+                    let cat_slug = cat.slug.clone();
+                    let short_name = state.localized_category_short(&cat_slug);
+                    let display_name = state.localized_category_name(&cat_slug);
+                    let icon = AltairState::category_icon(&cat.icon);
+                    filter_chip_with_hint(
+                        &format!("disc-chip-{cat_slug}"),
+                        &short_name,
+                        false,
+                        Some(icon),
+                        Some(&display_name),
+                        cx,
+                        move |_, cx| {
+                            let s = cat_slug.clone();
+                            v.update(cx, |app, cx| {
+                                app.state.browse_category = Some(s);
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        },
+                    )
+                })),
+        )
+        .when(!state.selected_catalog_slugs.is_empty(), |this| {
+            let count = state.selected_catalog_slugs.len();
+            let v_inst = view.clone();
+            let v_pack = view.clone();
+            let v_clr = view.clone();
+            this.child(animate_pop_in(
+                "disc-sel-bar-anim",
+                state.effective_reduced_motion(),
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(10.0))
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().primary.opacity(0.45))
+                    .child(badge_pill(
+                        &state.tf(
+                            "common-selected-count",
+                            &[("count", altair_core::FluentValue::from(count as i64))],
+                        ),
+                        cx.theme().primary,
+                        cx.theme().primary.opacity(0.16),
+                    ))
+                    .child(
+                        Button::new("disc-sel-install")
+                            .primary()
+                            .xsmall()
+                            .icon(IconName::Download)
+                            .label(state.tf(
+                                "discover-install-selected",
+                                &[("count", altair_core::FluentValue::from(count as i64))],
+                            ))
+                            .tooltip("Queue silent installs/updates for all checked apps")
+                            .on_click(move |_, window, cx| {
+                                v_inst.update(cx, |app, cx| {
+                                    app.enqueue_selected_catalog_installs(window, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("disc-sel-pack")
+                            .outline()
+                            .xsmall()
+                            .icon(IconName::Package)
+                            .label(state.t("discover-save-as-pack"))
+                            .tooltip("Open Pack Builder pre-filled with selected apps")
+                            .on_click(move |_, _, cx| {
+                                v_pack.update(cx, |app, cx| {
+                                    app.save_selected_catalog_as_pack(cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("disc-sel-clear")
+                            .outline()
+                            .xsmall()
+                            .label(state.t("common-clear"))
+                            .on_click(move |_, _, cx| {
+                                v_clr.update(cx, |app, cx| {
+                                    app.state.selected_catalog_slugs.clear();
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            ))
+        });
+
+    let daily_featured =
+        select_daily_featured_indices(&state.curated_apps, daily_featured_seed(), 4);
+    let has_discover_content = spotlight_pack.is_some()
+        || !daily_featured.is_empty()
+        || !state.discover_rails_cache.collections.is_empty();
+    let v_browse_empty = view.clone();
+    let body: AnyElement = if !has_discover_content {
+        if state.curated_apps.is_empty() && state.syncing_index {
+            EmptyState::new(
+                "disc-loading-catalog",
+                IconName::Database,
+                state.t("loading-catalog-title"),
+                state.t("loading-catalog-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(state.effective_reduced_motion())
+            .render(cx)
+        } else {
+            EmptyState::new(
+                "disc-empty-welcome",
+                IconName::Rocket,
+                state.t("empty-discover-title"),
+                state.t("empty-discover-desc"),
+            )
+            .variant(EmptyStateVariant::Page)
+            .tone(EmptyStateTone::Primary)
+            .reduced_motion(state.effective_reduced_motion())
+            .action(
+                Button::new("disc-empty-browse")
+                    .primary()
+                    .small()
+                    .icon(IconName::LayoutGrid)
+                    .label(state.t("empty-discover-cta"))
+                    .on_click(move |_, _, cx| {
+                        v_browse_empty.update(cx, |app, cx| {
+                            app.state.browse_category = None;
+                            app.state.refresh_browse_results();
+                            app.navigate(Screen::Browse, cx);
+                        });
+                    }),
+            )
+            .render(cx)
+        }
+    } else {
+        v_flex()
+            .gap_6()
+            .w_full()
+            .when(state.favorite_count() > 0, |this| {
+                this.child(rails::render_favorites_shelf(state, view.clone(), cx))
+            })
+            .when_some(spotlight_pack, |this, pack| {
+                this.child(hero::render_hero_banner(
+                    state,
+                    pack,
+                    spotlight_idx,
+                    packs.len(),
+                    view.clone(),
+                    cx,
+                ))
+            })
+            .when(!daily_featured.is_empty(), |this| {
+                this.child(rails::render_daily_featured_rail(
+                    &daily_featured,
+                    state,
+                    view.clone(),
+                    compact,
+                    cx,
+                ))
+            })
+            .children(state.discover_rails_cache.collections.iter().filter_map(
+                |(col_id, app_indices)| {
+                    let col_meta = state
+                        .taxonomy
+                        .discover_collections
+                        .iter()
+                        .find(|c| c.id == *col_id)?;
+                    let title = state
+                        .taxonomy
+                        .localized_collection_title(col_meta, state.active_locale_tag());
+                    let subtitle = state
+                        .taxonomy
+                        .localized_collection_subtitle(col_meta, state.active_locale_tag());
+                    let subtitle_opt = (!subtitle.trim().is_empty()).then_some(subtitle);
+                    Some(rails::render_rail(
+                        &format!("disc-{col_id}"),
+                        &title,
+                        subtitle_opt.as_deref(),
+                        app_indices,
+                        state,
+                        view.clone(),
+                        compact,
+                        cx,
+                    ))
+                },
+            ))
+            .into_any_element()
+    };
+
+    sticky_page(
+        "scroll-discover",
+        state.effective_reduced_motion(),
+        header,
+        body,
+        cx,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{select_daily_featured_indices, select_discover_collections};
+    use altair_core::{AppMedia, BadgeKind, CatalogApp, CatalogTaxonomy, PackageSources};
+    use std::collections::HashSet;
+
+    fn mock_app(slug: &str, cat: &str, foss: bool) -> CatalogApp {
+        CatalogApp {
+            slug: slug.to_string(),
+            name: slug.to_string(),
+            publisher: "Org".to_string(),
+            summary: String::new(),
+            description: String::new(),
+            categories: vec![cat.to_string()],
+            tags: Vec::new(),
+            badges: if foss { vec![BadgeKind::Foss] } else { vec![] },
+            license: "MIT".to_string(),
+            homepage: String::new(),
+            repository: None,
+            version: "1.0.0".to_string(),
+            size_mb: None,
+            installer_type: String::new(),
+            self_updating: false,
+            no_admin_required: true,
+            sources: PackageSources::default(),
+            media: AppMedia::default(),
+            is_curated: true,
+            popularity_score: 0,
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn discover_backfills_hidden_installed_apps_and_rotates_with_seed() {
+        let mut catalog = Vec::new();
+        for slug in [
+            "powertoys",
+            "everything",
+            "nanazip",
+            "vlc",
+            "localsend",
+            "sharex",
+        ] {
+            catalog.push(mock_app(slug, "system-utilities", true));
+        }
+        for i in 0..24 {
+            let cat = if i % 2 == 0 {
+                "system-utilities"
+            } else {
+                "developer-terminal"
+            };
+            catalog.push(mock_app(&format!("extra-{i}"), cat, true));
+        }
+        let installed: HashSet<&str> = ["powertoys", "everything", "nanazip"].into_iter().collect();
+        let taxonomy = CatalogTaxonomy::bundled_default();
+
+        let rails = select_discover_collections(
+            &catalog,
+            &taxonomy.discover_collections,
+            false,
+            |a| installed.contains(a.slug.as_str()),
+            101,
+        );
+        assert_eq!(rails.len(), 3);
+        assert_eq!(rails[0].1.len(), 6);
+        assert_eq!(rails[1].1.len(), 6);
+        assert_eq!(rails[2].1.len(), 6);
+
+        let all_shown: Vec<&str> = rails
+            .iter()
+            .flat_map(|(_, apps)| apps.iter().map(|a| a.slug.as_str()))
+            .collect();
+        for slug in &all_shown {
+            assert!(!installed.contains(slug));
+        }
+        let unique: HashSet<&str> = all_shown.iter().copied().collect();
+        assert_eq!(unique.len(), 18);
+
+        let rails_next = select_discover_collections(
+            &catalog,
+            &taxonomy.discover_collections,
+            false,
+            |a| installed.contains(a.slug.as_str()),
+            102,
+        );
+        let s1: Vec<&str> = rails[0].1.iter().map(|a| a.slug.as_str()).collect();
+        let s2: Vec<&str> = rails_next[0].1.iter().map(|a| a.slug.as_str()).collect();
+        assert_ne!(s1, s2);
+    }
+
+    #[test]
+    fn daily_featured_is_deterministic_per_day_and_refreshes_across_days() {
+        let catalog: Vec<CatalogApp> = (0..40)
+            .map(|i| mock_app(&format!("app-{i}"), "system-utilities", true))
+            .collect();
+        let day1_a = select_daily_featured_indices(&catalog, 20261223, 4);
+        let day1_b = select_daily_featured_indices(&catalog, 20261223, 4);
+        let day2 = select_daily_featured_indices(&catalog, 20261224, 4);
+
+        assert_eq!(day1_a.len(), 4);
+        assert_eq!(day1_a, day1_b);
+        assert_eq!(day1_a.iter().copied().collect::<HashSet<_>>().len(), 4);
+        assert_ne!(day1_a, day2);
+    }
+}

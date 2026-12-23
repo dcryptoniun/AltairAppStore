@@ -580,6 +580,10 @@ const fn default_backup_retention_count() -> u16 {
     10
 }
 
+fn default_shortcut_overlay_key() -> String {
+    "ctrl".to_string()
+}
+
 /// Which finished Activity Queue entries are eligible for automatic interval removal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -821,6 +825,14 @@ pub struct AltairSettings {
     pub backup_gist_enabled: bool,
     #[serde(default)]
     pub backup_gist_id: Option<String>,
+
+    // Shortcut Overlay & Solo-Dev Donation Reminders
+    #[serde(default = "default_shortcut_overlay_key")]
+    pub shortcut_overlay_key: String,
+    #[serde(default)]
+    pub donation_reminder_disabled: bool,
+    #[serde(default)]
+    pub donation_reminder_last_dismissed: Option<String>,
 }
 
 impl Default for AltairSettings {
@@ -958,11 +970,30 @@ impl Default for AltairSettings {
             backup_last_run_utc: None,
             backup_gist_enabled: false,
             backup_gist_id: None,
+
+            shortcut_overlay_key: default_shortcut_overlay_key(),
+            donation_reminder_disabled: false,
+            donation_reminder_last_dismissed: None,
         }
     }
 }
 
 impl AltairSettings {
+    /// Returns `true` when the polite solo-dev donation banner should be shown
+    /// (reminders enabled and either never dismissed or `>= 15` days since last dismiss).
+    pub fn should_show_donation_banner(&self, now: chrono::DateTime<chrono::Utc>) -> bool {
+        if self.donation_reminder_disabled {
+            return false;
+        }
+        let Some(raw) = self.donation_reminder_last_dismissed.as_deref() else {
+            return true;
+        };
+        let Ok(last) = chrono::DateTime::parse_from_rfc3339(raw) else {
+            return true;
+        };
+        now.signed_duration_since(last.with_timezone(&chrono::Utc)) >= chrono::Duration::days(15)
+    }
+
     /// Returns `true` when Altair should automatically install detected updates (respecting Smart Guards).
     pub fn is_auto_update_enabled(&self) -> bool {
         self.update_mode != UpdateMode::Manual
@@ -1562,5 +1593,27 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn donation_reminder_and_shortcut_overlay_defaults() {
+        let mut s = AltairSettings::default();
+        assert_eq!(s.shortcut_overlay_key, "ctrl");
+        assert!(!s.donation_reminder_disabled);
+
+        let now = chrono::Utc::now();
+        assert!(s.should_show_donation_banner(now));
+
+        // Dismissed 10 days ago -> stay hidden
+        s.donation_reminder_last_dismissed = Some((now - chrono::Duration::days(10)).to_rfc3339());
+        assert!(!s.should_show_donation_banner(now));
+
+        // Dismissed 15 days ago -> remind again
+        s.donation_reminder_last_dismissed = Some((now - chrono::Duration::days(15)).to_rfc3339());
+        assert!(s.should_show_donation_banner(now));
+
+        // Permanently disabled -> never remind
+        s.donation_reminder_disabled = true;
+        assert!(!s.should_show_donation_banner(now));
     }
 }

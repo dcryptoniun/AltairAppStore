@@ -1,5 +1,5 @@
 mod actions;
-mod chrome;
+pub(crate) mod chrome;
 mod queue_runner;
 pub(crate) mod sync_tasks;
 mod tray_bridge;
@@ -106,6 +106,7 @@ pub struct AltairApp {
     toast_timer_running: bool,
     banner_dismiss_task: Option<Task<()>>,
     queue_cleanup_timer_running: bool,
+    spotlight_timer_running: bool,
     bounds_save_seq: u64,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -603,6 +604,7 @@ impl AltairApp {
             toast_timer_running: false,
             banner_dismiss_task: None,
             queue_cleanup_timer_running: false,
+            spotlight_timer_running: false,
             bounds_save_seq: 0,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -647,6 +649,7 @@ impl AltairApp {
         }
         app.start_auto_update_scheduler(cx);
         app.start_queue_auto_clear_loop(cx);
+        app.start_spotlight_rotation_loop(cx);
         if let Some((id, source)) = initial_app_target {
             app.open_deeplink_app(&id, source.as_deref(), Some(window), cx);
         }
@@ -666,6 +669,8 @@ impl Render for AltairApp {
             .map(|_| self.state.installing_pm_dep == Some(PackageManagerKind::Winget));
         let self_update_banner = self.render_self_update_banner(&view, cx);
         let cleanup_banner = self.render_cleanup_banner(&view, cx);
+        let donation_banner = self.render_donation_banner(&view, cx);
+        let shortcut_overlay = self.render_shortcut_overlay(cx);
 
         div()
             .track_focus(&self.focus_handle)
@@ -674,6 +679,49 @@ impl Render for AltairApp {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, _window, cx| {
+                if this.state.capturing_shortcut.is_some() {
+                    return;
+                }
+                let next_active = match this
+                    .state
+                    .settings
+                    .shortcut_overlay_key
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "ctrl" | "control" => ev.modifiers.control,
+                    "alt" => ev.modifiers.alt,
+                    "shift" => ev.modifiers.shift,
+                    "always" => true,
+                    "off" => false,
+                    _ => return,
+                };
+                if this.state.shortcut_overlay_active != next_active {
+                    this.state.shortcut_overlay_active = next_active;
+                    cx.notify();
+                }
+            }))
+            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _window, cx| {
+                let target = this
+                    .state
+                    .settings
+                    .shortcut_overlay_key
+                    .trim()
+                    .to_ascii_lowercase();
+                if target == "always" || target == "off" {
+                    return;
+                }
+                let released = ev.keystroke.key.to_ascii_lowercase();
+                let matches = released == target
+                    || (target == "ctrl" && released == "control")
+                    || (target == "control" && released == "ctrl");
+                if matches && this.state.shortcut_overlay_active {
+                    this.state.shortcut_overlay_active = false;
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let ctrl = ev.keystroke.modifiers.control;
                 let shift = ev.keystroke.modifiers.shift;
@@ -703,6 +751,23 @@ impl Render for AltairApp {
                 if let Some(target) = this.state.capturing_shortcut {
                     if key.eq_ignore_ascii_case("escape") {
                         this.state.capturing_shortcut = None;
+                        cx.notify();
+                        return;
+                    }
+                    if target == ShortcutAction::OverlayHoldKey {
+                        let normalized = match key.to_ascii_lowercase().as_str() {
+                            "control" | "ctrl" => "ctrl".to_string(),
+                            "alt" => "alt".to_string(),
+                            "shift" => "shift".to_string(),
+                            "platform" | "meta" | "win" | "super" | "printscreen" | "snapshot" => {
+                                return;
+                            }
+                            other => other.to_string(),
+                        };
+                        this.state.settings.shortcut_overlay_key = normalized;
+                        this.state.shortcut_overlay_active = false;
+                        this.state.capturing_shortcut = None;
+                        this.state.save_settings();
                         cx.notify();
                         return;
                     }
@@ -748,10 +813,37 @@ impl Render for AltairApp {
                         ShortcutAction::FocusSearch => {
                             this.state.settings.shortcuts.focus_search = binding;
                         }
+                        ShortcutAction::NavigateBack => {
+                            this.state.settings.shortcuts.navigate_back = binding;
+                        }
+                        ShortcutAction::OverlayHoldKey => {}
                     }
                     this.state.capturing_shortcut = None;
                     this.state.save_settings();
                     cx.notify();
+                    return;
+                }
+
+                let hold_key = this
+                    .state
+                    .settings
+                    .shortcut_overlay_key
+                    .trim()
+                    .to_ascii_lowercase();
+                if !matches!(
+                    hold_key.as_str(),
+                    "ctrl" | "control" | "alt" | "shift" | "always" | "off"
+                ) && !ctrl
+                    && !shift
+                    && !alt
+                    && !platform
+                    && !function
+                    && key.eq_ignore_ascii_case(&hold_key)
+                {
+                    if !this.state.shortcut_overlay_active {
+                        this.state.shortcut_overlay_active = true;
+                        cx.notify();
+                    }
                     return;
                 }
 
@@ -864,6 +956,11 @@ impl Render for AltairApp {
                     && matches!(this.state.screen, Screen::AppDetail(_))
                 {
                     this.go_back(cx);
+                } else if key.eq_ignore_ascii_case("escape")
+                    && this.state.shortcut_overlay_active
+                {
+                    this.state.shortcut_overlay_active = false;
+                    cx.notify();
                 }
             }))
             .child(self.render_titlebar(cx))
@@ -889,6 +986,9 @@ impl Render for AltairApp {
                                         this.child(div().flex_shrink_0().child(el))
                                     })
                                     .when_some(cleanup_banner, |this, el| {
+                                        this.child(div().flex_shrink_0().child(el))
+                                    })
+                                    .when_some(donation_banner, |this, el| {
                                         this.child(div().flex_shrink_0().child(el))
                                     })
                                     .when_some(missing_winget, |this, installing| {
@@ -1317,7 +1417,8 @@ impl Render for AltairApp {
                                     cx,
                                 ),
                                 |this, toast_layer| this.child(toast_layer),
-                            ),
+                            )
+                            .when_some(shortcut_overlay, |this, hud| this.child(hud)),
                     ),
             )
             // Global Ctrl+K Command Palette overlay
