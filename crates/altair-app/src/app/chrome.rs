@@ -25,16 +25,17 @@ impl AltairApp {
             let is_updates = target == Screen::Updates;
             let is_library = target == Screen::Library;
             let v = view.clone();
+            let target_click = target.clone();
             let mut item = SidebarMenuItem::new(label)
                 .icon(icon)
                 .active(active)
                 .on_click(move |_, _, cx| {
-                    let scr = target.clone();
+                    let scr = target_click.clone();
                     v.update(cx, |app, cx| app.navigate(scr, cx));
                 });
             let mut collapsed_dot: Option<Hsla> = None;
             let show_count = badge.filter(|&c| c > 0);
-            if let Some(count) = show_count {
+            if show_count.is_some() {
                 if is_updates {
                     collapsed_dot = Some(rgb(0xDC_26_26).into());
                 } else if is_library {

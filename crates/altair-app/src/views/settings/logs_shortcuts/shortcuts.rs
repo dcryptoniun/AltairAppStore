@@ -11,7 +11,11 @@ use gpui_kit::*;
 
 use super::super::{field_label, settings_section, shortcut_row};
 
-pub(super) fn render_shortcuts_tab(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {
+pub(in crate::views::settings) fn render_shortcuts_tab(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> Div {
     let state = &app_root.state;
     let s = &state.settings;
     let current_hold = s.shortcut_overlay_key.trim().to_ascii_lowercase();

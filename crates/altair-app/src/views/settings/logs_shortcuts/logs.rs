@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use super::super::{field_label, settings_section, toggle_row};
 
-pub(super) fn render_logs_queue_tab(
+pub(in crate::views::settings) fn render_logs_queue_tab(
     app_root: &AltairApp,
     view: Entity<AltairApp>,
     cx: &App,
