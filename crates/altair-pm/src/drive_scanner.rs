@@ -943,7 +943,7 @@ fn should_skip_dir_name(name_lower: &str, user_excludes: &[String]) -> bool {
     if name_lower.starts_with('.') {
         return true;
     }
-    if BUILTIN_SKIP_DIR_NAMES.iter().any(|bad| *bad == name_lower) {
+    if BUILTIN_SKIP_DIR_NAMES.contains(&name_lower) {
         return true;
     }
     user_excludes.iter().any(|pat| {
