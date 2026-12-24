@@ -194,6 +194,15 @@ pub(super) fn render_update_rows(
             let notes_text = state.update_release_notes.get(&pkg_id).cloned();
             let loading_notes = state.loading_update_notes.as_deref() == Some(&pkg_id);
             let host_change = state.installer_host_change_for(&pkg_id).cloned();
+            let is_location_locked = state
+                .settings
+                .package_options_for(&pkg_id)
+                .or_else(|| {
+                    app.catalog_slug
+                        .as_deref()
+                        .and_then(|s| state.settings.package_options_for(s))
+                })
+                .is_some_and(|o| o.lock_location);
             let is_selected = state.selected_update_ids.contains(&pkg_id);
             let pkg_chk = pkg_id.clone();
             let v_chk = view.clone();
