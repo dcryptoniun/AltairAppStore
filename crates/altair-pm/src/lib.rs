@@ -48,8 +48,9 @@ pub use drive_scanner::{
     DetectedDrive, PortableExtractReport, ResolvedScanRoot, WELL_KNOWN_APP_DIRS,
     backup_portable_dir_before_update, discover_multi_drive_scoop_roots,
     is_non_default_install_location, list_available_drives, match_data_preserve_pattern,
-    resolve_orphan_scan_roots, resolve_portable_roots, resolve_scan_roots,
-    scan_custom_and_drive_apps, scan_roots_for_apps, validate_custom_folder_path,
+    read_folder_metadata_hint, resolve_orphan_scan_roots, resolve_portable_roots,
+    resolve_scan_roots, scan_custom_and_drive_apps, scan_roots_for_apps,
+    validate_custom_folder_path,
 };
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{

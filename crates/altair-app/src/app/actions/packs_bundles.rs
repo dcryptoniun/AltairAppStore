@@ -622,13 +622,18 @@ impl AltairApp {
             }
         }
         if self.state.settings.portable_custom_root.is_none()
-            && prefs.portable_custom_root.is_some()
+            && let Some(ref root) = prefs.portable_custom_root
+            && altair_core::AltairSettings::is_valid_custom_path_syntax(root)
         {
-            self.state.settings.portable_custom_root = prefs.portable_custom_root.clone();
+            self.state.settings.portable_custom_root =
+                altair_core::AltairSettings::normalize_location_path(root);
             restored += 1;
         }
-        if let Some(mode) = prefs.drive_scan_mode {
+        if let Some(mode) = prefs.drive_scan_mode
+            && self.state.settings.drive_scan_mode != mode
+        {
             self.state.settings.drive_scan_mode = mode;
+            restored += 1;
         }
         for d in &prefs.scanned_drives {
             if !self

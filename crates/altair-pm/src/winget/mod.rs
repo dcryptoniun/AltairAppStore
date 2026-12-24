@@ -153,9 +153,11 @@ impl WingetProvider {
             args.push("--scope".into());
             args.push(sc.as_winget_arg().into());
         }
-        if let Some(loc) = custom_location.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(loc) =
+            custom_location.and_then(altair_core::AltairSettings::normalize_location_path)
+        {
             args.push("--location".into());
-            args.push(loc.to_string());
+            args.push(loc);
         }
         if force_allusers {
             args.push("--custom".into());

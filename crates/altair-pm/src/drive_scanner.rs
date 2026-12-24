@@ -228,11 +228,12 @@ pub fn validate_custom_folder_path(raw: &str) -> std::result::Result<PathBuf, &'
     if trimmed.chars().any(char::is_control) {
         return Err("Folder path contains invalid control characters.");
     }
-    if trimmed.contains("..") {
+    let no_verb = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
+    if no_verb.split(['\\', '/']).any(|seg| seg == "..") {
         return Err("Relative parent traversal ('..') is not allowed.");
     }
-    let path = PathBuf::from(trimmed);
-    if !path.is_absolute() {
+    let path = PathBuf::from(no_verb);
+    if !path.is_absolute() && !AltairSettings::is_valid_custom_path_syntax(no_verb) {
         return Err("Enter a full absolute folder path (e.g. D:\\Apps).");
     }
     if !path.exists() {
@@ -417,14 +418,16 @@ pub fn resolve_portable_roots(settings: &AltairSettings, drives: &[DetectedDrive
 }
 
 /// Returns `true` when `loc` appears to be a non-default / custom installation path
-/// (e.g. non-`C:` drive, or outside standard Windows Program Files / AppData / Scoop roots).
+/// (e.g. non-system drive, or outside standard Windows Program Files / AppData / Scoop roots).
 pub fn is_non_default_install_location(loc: &str, default_portable_root: &Path) -> bool {
     let norm = normalize_path_key(loc);
     if norm.is_empty() {
         return false;
     }
+    let sys_drive = AltairSettings::system_drive_letter();
+    let sys_low = sys_drive.to_ascii_lowercase();
     if let Some(drive) = AltairSettings::normalize_drive_letter(loc)
-        && !drive.eq_ignore_ascii_case("C:")
+        && !drive.eq_ignore_ascii_case(&sys_drive)
     {
         return true;
     }
@@ -432,11 +435,30 @@ pub fn is_non_default_install_location(loc: &str, default_portable_root: &Path) 
     if !def_port.is_empty() && norm.starts_with(&def_port) {
         return false;
     }
-    !(norm.starts_with("c:\\program files\\")
-        || norm.starts_with("c:\\program files (x86)\\")
+    !(norm.starts_with(&format!("{sys_low}\\program files\\"))
+        || norm.starts_with(&format!("{sys_low}\\program files (x86)\\"))
         || norm.contains("\\appdata\\local\\programs\\")
         || norm.contains("\\scoop\\apps\\")
         || norm.contains("\\program files\\windowsapps\\"))
+}
+
+/// Returns `true` if `norm_key` is a bare drive root or well-known multi-app container directory
+/// that should never be allowed to poison `known_locs` prefix matching.
+fn is_overly_broad_known_root(norm_key: &str) -> bool {
+    let bytes = norm_key.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        let rest = &norm_key[3..];
+        if WELL_KNOWN_APP_DIRS
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(rest))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Scans enabled drives, well-known app folders, custom scan folders, and manually pinned
@@ -458,15 +480,19 @@ pub fn scan_roots_for_apps(
 ) -> Vec<InstalledApp> {
     let mut known_locs: HashSet<String> = HashSet::new();
     let mut known_repos: HashSet<String> = HashSet::new();
+    let mut known_winget_ids: HashSet<String> = HashSet::new();
     for app in known_apps {
         if let Some(loc) = app.install_location.as_deref() {
             let k = normalize_path_key(loc);
-            if !k.is_empty() {
+            if !k.is_empty() && !is_overly_broad_known_root(&k) {
                 known_locs.insert(k);
             }
         }
         if app.source == PackageSourceKind::GitHub && app.id.contains('/') {
             known_repos.insert(app.id.to_ascii_lowercase());
+        }
+        if let Some(wid) = app.winget_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            known_winget_ids.insert(wid.trim().to_ascii_lowercase());
         }
     }
 
@@ -481,15 +507,32 @@ pub fn scan_roots_for_apps(
     let mut seen_locs: HashSet<String> = HashSet::new();
     let mut visited_dirs = 0usize;
 
-    // 1. Manually pinned custom app entries (always honored if folder exists).
+    // 1. Manually pinned custom app entries (always honored if folder exists & not already known).
     for entry in &settings.custom_apps {
+        if entry
+            .github_repo
+            .as_deref()
+            .is_some_and(|r| known_repos.contains(&r.trim().to_ascii_lowercase()))
+        {
+            continue;
+        }
+        if entry
+            .winget_id
+            .as_deref()
+            .is_some_and(|w| known_winget_ids.contains(&w.trim().to_ascii_lowercase()))
+        {
+            continue;
+        }
         if let Some(app) = build_app_from_custom_entry(entry) {
             let key = app
                 .install_location
                 .as_deref()
                 .map(normalize_path_key)
                 .unwrap_or_default();
-            if !key.is_empty() && !known_locs.contains(&key) && seen_locs.insert(key) {
+            if !key.is_empty()
+                && !path_matches_any_known_dir(&key, &known_locs)
+                && seen_locs.insert(key)
+            {
                 discovered.push(app);
             }
         }
@@ -526,21 +569,26 @@ pub fn scan_roots_for_apps(
                 // 2a. Altair portable receipt (`altair-portable.json`)
                 if root.scan_install_receipts {
                     let receipt_path = dir.join(crate::github::PORTABLE_RECEIPT_FILENAME);
-                    if receipt_path.is_file()
-                        && let Some(app) = parse_portable_receipt_app(&dir, &receipt_path)
-                    {
-                        if app.source == PackageSourceKind::GitHub
-                            && known_repos.contains(&app.id.to_ascii_lowercase())
-                        {
+                    if receipt_path.is_file() {
+                        if let Some(app) = parse_portable_receipt_app(&dir, &receipt_path) {
+                            if app.source == PackageSourceKind::GitHub
+                                && known_repos.contains(&app.id.to_ascii_lowercase())
+                            {
+                                seen_locs.insert(dir_key);
+                                continue;
+                            }
+                            seen_locs.insert(dir_key);
+                            known_locs.insert(normalize_path_key(
+                                app.install_location.as_deref().unwrap_or(""),
+                            ));
+                            discovered.push(app);
+                            continue;
+                        }
+                        // Receipt belongs to an already-known GitHub repo even if exe moved: skip duplicate.
+                        if receipt_matches_known_repo(&receipt_path, &known_repos) {
                             seen_locs.insert(dir_key);
                             continue;
                         }
-                        seen_locs.insert(dir_key);
-                        known_locs.insert(normalize_path_key(
-                            app.install_location.as_deref().unwrap_or(""),
-                        ));
-                        discovered.push(app);
-                        continue;
                     }
                 }
 
@@ -666,6 +714,25 @@ fn build_app_from_custom_entry(entry: &CustomAppEntry) -> Option<InstalledApp> {
     })
 }
 
+fn receipt_matches_known_repo(receipt_path: &Path, known_repos: &HashSet<String>) -> bool {
+    if known_repos.is_empty() || is_symlink_or_reparse(receipt_path) {
+        return false;
+    }
+    let Ok(meta) = fs::symlink_metadata(receipt_path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > 64 * 1024 {
+        return false;
+    }
+    let Ok(raw) = fs::read_to_string(receipt_path) else {
+        return false;
+    };
+    let Ok(receipt) = serde_json::from_str::<crate::github::PortableAppReceipt>(&raw) else {
+        return false;
+    };
+    known_repos.contains(&receipt.github_repo.trim().to_ascii_lowercase())
+}
+
 fn parse_portable_receipt_app(dir: &Path, receipt_path: &Path) -> Option<InstalledApp> {
     if is_symlink_or_reparse(receipt_path) {
         return None;
@@ -691,6 +758,8 @@ fn parse_portable_receipt_app(dir: &Path, receipt_path: &Path) -> Option<Install
     if !exe_ok {
         return None;
     }
+    let clean_dir = AltairSettings::normalize_location_path(&canon_dir.to_string_lossy())
+        .unwrap_or_else(|| canon_dir.to_string_lossy().into_owned());
     Some(InstalledApp {
         id: receipt.github_repo.clone(),
         name: receipt.name,
@@ -701,7 +770,7 @@ fn parse_portable_receipt_app(dir: &Path, receipt_path: &Path) -> Option<Install
         update_source: None,
         winget_id: None,
         catalog_slug: (!receipt.slug.trim().is_empty()).then_some(receipt.slug),
-        install_location: Some(canon_dir.to_string_lossy().into_owned()),
+        install_location: Some(clean_dir),
         uninstall_command: None,
         quiet_uninstall_command: None,
         registry_key_path: None,
@@ -814,7 +883,7 @@ fn detect_standalone_app_dir(dir: &Path) -> Option<InstalledApp> {
             has_uninstaller = true;
             continue;
         }
-        if is_noise_executable(&lower) {
+        if is_noise_executable(&lower, &dir_norm) {
             continue;
         }
         let size = meta.len();
@@ -878,6 +947,18 @@ fn detect_standalone_app_dir(dir: &Path) -> Option<InstalledApp> {
     })
 }
 
+/// Attempts to infer `(name, publisher, version)` hints for a user-pinned custom app folder
+/// from `App\AppInfo\appinfo.ini` or `version.txt` / `VERSION`.
+pub fn read_folder_metadata_hint(dir: &Path) -> (Option<String>, Option<String>, Option<String>) {
+    if let Some(pa) = parse_portableapps_ini(dir) {
+        let ver = (!pa.installed_version.trim().is_empty()).then_some(pa.installed_version);
+        let pub_name = (!pa.publisher.trim().is_empty()).then_some(pa.publisher);
+        return (Some(pa.name), pub_name, ver);
+    }
+    let ver = read_hint_version_file(dir);
+    (None, None, ver)
+}
+
 fn clean_display_name(dir_name: &str, exe_stem: &str) -> String {
     let d_clean = dir_name.replace(['_', '.'], " ");
     let trimmed = d_clean.trim();
@@ -914,8 +995,8 @@ fn read_hint_version_file(dir: &Path) -> Option<String> {
     None
 }
 
-fn is_noise_executable(stem_lower: &str) -> bool {
-    [
+fn is_noise_executable(stem_lower: &str, dir_norm: &str) -> bool {
+    let always_skip = [
         "setup",
         "installer",
         "crashpad",
@@ -928,15 +1009,22 @@ fn is_noise_executable(stem_lower: &str) -> bool {
         "helper",
         "service",
         "dotnet",
-        "7za",
-        "curl",
-        "aria2c",
-        "ffmpeg",
         "notification_helper",
         "chrome_proxy",
-    ]
-    .iter()
-    .any(|bad| stem_lower.contains(bad))
+    ];
+    if always_skip.iter().any(|bad| stem_lower.contains(bad)) {
+        return true;
+    }
+    // Helper CLI tools (ffmpeg, curl, aria2c, 7za) are noise inside another app's folder,
+    // but legitimate when the folder itself is named after that tool (e.g. D:\Tools\ffmpeg\ffmpeg.exe).
+    let stem_norm = crate::registry::normalize_app_name(stem_lower);
+    let tool_matches_folder = !dir_norm.is_empty() && stem_norm == dir_norm;
+    if tool_matches_folder {
+        return false;
+    }
+    ["7za", "curl", "aria2c", "ffmpeg"]
+        .iter()
+        .any(|bad| stem_lower.contains(bad))
 }
 
 fn should_skip_dir_name(name_lower: &str, user_excludes: &[String]) -> bool {
@@ -1010,7 +1098,7 @@ pub fn match_data_preserve_pattern(rel_path: &Path, patterns: &[String]) -> bool
 }
 
 /// Creates a timestamped safety backup of user-data files (or full folder snapshot) inside
-/// `backup_root\<app_folder>\pre-update-<stamp>` before updating a portable app in-place.
+/// `backup_root\portable-pre-update\<app_folder>\backup-<stamp>` before updating a portable app in-place.
 pub fn backup_portable_dir_before_update(
     install_dir: &Path,
     backup_root: &Path,
@@ -1019,23 +1107,37 @@ pub fn backup_portable_dir_before_update(
     data_patterns: &[String],
     retention_keep: usize,
 ) -> Result<Option<PathBuf>> {
+    const MAX_BACKUP_SCAN_DIRS: usize = 4_000;
     if mode == PortableUpdateBackupMode::Off || !install_dir.is_dir() {
         return Ok(None);
     }
     if is_symlink_or_reparse(install_dir) {
         anyhow::bail!("Refusing to back up symlink or reparse-point install directory.");
     }
+    let canon_install_dir = fs::canonicalize(install_dir)
+        .with_context(|| format!("Failed to resolve {}", install_dir.display()))?;
 
     let safe_app = crate::github::sanitize_portable_folder_name(app_folder);
     let app_backup_parent = backup_root.join("portable-pre-update").join(safe_app);
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let dest_root = app_backup_parent.join(format!("backup-{stamp}"));
+    let mut dest_root = app_backup_parent.join(format!("backup-{stamp}"));
+    let mut suffix = 1u32;
+    while dest_root.exists() && suffix <= 99 {
+        dest_root = app_backup_parent.join(format!("backup-{stamp}-{suffix}"));
+        suffix += 1;
+    }
 
     let mut copied_files = 0usize;
     let mut copied_bytes = 0u64;
+    let mut scanned_dirs = 0usize;
+    let mut created_dest = false;
     let mut stack = vec![install_dir.to_path_buf()];
 
     while let Some(cur) = stack.pop() {
+        if scanned_dirs >= MAX_BACKUP_SCAN_DIRS {
+            break;
+        }
+        scanned_dirs += 1;
         let Ok(entries) = fs::read_dir(&cur) else {
             continue;
         };
@@ -1067,22 +1169,44 @@ pub fn backup_portable_dir_before_update(
             if !include {
                 continue;
             }
-            let dst = dest_root.join(rel);
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)?;
+            if !fs::canonicalize(&src)
+                .ok()
+                .is_some_and(|c| c.starts_with(&canon_install_dir))
+            {
+                continue;
             }
             let size = meta.len();
             if copied_bytes.saturating_add(size) > MAX_BACKUP_BYTES {
                 break;
             }
-            fs::copy(&src, &dst)
-                .with_context(|| format!("Failed to back up {} before update", src.display()))?;
+            let dst = dest_root.join(rel);
+            if let Some(parent) = dst.parent() {
+                if let Err(err) = fs::create_dir_all(parent) {
+                    if created_dest && copied_files == 0 {
+                        let _ = fs::remove_dir_all(&dest_root);
+                    }
+                    return Err(err).with_context(|| {
+                        format!("Failed to create backup directory {}", parent.display())
+                    });
+                }
+                created_dest = true;
+            }
+            if let Err(err) = fs::copy(&src, &dst) {
+                if created_dest && copied_files == 0 {
+                    let _ = fs::remove_dir_all(&dest_root);
+                }
+                return Err(err)
+                    .with_context(|| format!("Failed to back up {} before update", src.display()));
+            }
             copied_files += 1;
             copied_bytes = copied_bytes.saturating_add(size);
         }
     }
 
     if copied_files == 0 {
+        if created_dest {
+            let _ = fs::remove_dir_all(&dest_root);
+        }
         return Ok(None);
     }
 
@@ -1290,6 +1414,50 @@ mod tests {
         .expect("backup created");
         assert!(snap.join("data").join("prefs.json").is_file());
         assert!(!snap.join("TinyTool.exe").exists());
+
+        // Standalone CLI tool matching its own folder name should be discovered.
+        let ff_dir = apps_dir.join("ffmpeg");
+        fs::create_dir_all(&ff_dir).unwrap();
+        fs::write(ff_dir.join("ffmpeg.exe"), vec![0u8; 80 * 1024]).unwrap();
+        let found_ff = scan_roots_for_apps(
+            &[ResolvedScanRoot {
+                path: apps_dir.clone(),
+                label: None,
+                max_depth: 2,
+                scan_portable_apps: true,
+                scan_install_receipts: true,
+                scan_for_orphans: false,
+                is_custom: true,
+            }],
+            &settings,
+            &[],
+        );
+        assert!(
+            found_ff
+                .iter()
+                .any(|a| a.name.eq_ignore_ascii_case("ffmpeg"))
+        );
+
+        // Metadata hint helper reads PortableApps appinfo.ini and version.txt cleanly.
+        let (pa_name, pa_pub, pa_ver) = read_folder_metadata_hint(&pa_dir);
+        assert_eq!(pa_name.as_deref(), Some("KeePass"));
+        assert_eq!(pa_pub.as_deref(), Some("Dominik Reichl"));
+        assert_eq!(pa_ver.as_deref(), Some("2.57"));
+        let (_, _, sa_ver) = read_folder_metadata_hint(&sa_dir);
+        assert_eq!(sa_ver.as_deref(), Some("1.4.2"));
+
+        // Overly broad roots like bare drive or C:\Program Files must not poison known_locs.
+        assert!(is_overly_broad_known_root("d:"));
+        assert!(is_overly_broad_known_root("c:\\program files"));
+        assert!(!is_overly_broad_known_root("c:\\program files\\7-zip"));
+
+        // Folder names containing ".." inside the name pass; parent traversal components fail.
+        assert!(AltairSettings::is_valid_custom_path_syntax(
+            r"D:\Apps\My..App"
+        ));
+        assert!(!AltairSettings::is_valid_custom_path_syntax(
+            r"D:\Apps\..\Windows"
+        ));
 
         let _ = fs::remove_dir_all(&root);
     }

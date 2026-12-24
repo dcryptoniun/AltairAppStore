@@ -352,7 +352,18 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             move |_, cx| {
                                                 let d = drv_click.clone();
                                                 v_drv.update(cx, |app, cx| {
-                                                    app.state.library_drive_filter = Some(d);
+                                                    if app
+                                                        .state
+                                                        .library_drive_filter
+                                                        .as_deref()
+                                                        .is_some_and(|cur| {
+                                                            cur.eq_ignore_ascii_case(&d)
+                                                        })
+                                                    {
+                                                        app.state.library_drive_filter = None;
+                                                    } else {
+                                                        app.state.library_drive_filter = Some(d);
+                                                    }
                                                     cx.notify();
                                                 });
                                             },
@@ -939,6 +950,26 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                 let is_running = state.is_installed_app_running(app);
                                 let is_fav = state.is_installed_app_favorited(app);
                                 let linked_gh = state.custom_or_catalog_github_repo(app);
+                                let is_pinned_custom = state.settings.custom_apps.iter().any(|c| {
+                                    c.id.eq_ignore_ascii_case(&app.id)
+                                        || app.install_location.as_deref().is_some_and(|loc| {
+                                            c.install_location
+                                                .trim()
+                                                .trim_end_matches(['\\', '/'])
+                                                .eq_ignore_ascii_case(
+                                                    loc.trim().trim_end_matches(['\\', '/']),
+                                                )
+                                        })
+                                });
+                                let is_location_locked = state
+                                    .settings
+                                    .package_options_for(key)
+                                    .or_else(|| {
+                                        app.catalog_slug
+                                            .as_deref()
+                                            .and_then(|s| state.settings.package_options_for(s))
+                                    })
+                                    .is_some_and(|o| o.lock_location);
 
                                 let row_el = div()
                                     .id(SharedString::from(format!("lib-vrow-{row_idx}")))
@@ -955,6 +986,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             is_running,
                                             unmanaged_tip,
                                             linked_github_repo: linked_gh.as_deref(),
+                                            is_pinned_custom,
+                                            is_location_locked,
                                             density,
                                             view: view_ent.clone(),
                                         },

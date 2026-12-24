@@ -1366,6 +1366,55 @@ impl AltairSettings {
         }
     }
 
+    /// Returns the active Windows system drive letter (e.g. `"C:"`), falling back to `"C:"`.
+    pub fn system_drive_letter() -> String {
+        std::env::var("SystemDrive")
+            .ok()
+            .and_then(|s| Self::normalize_drive_letter(&s))
+            .unwrap_or_else(|| "C:".to_string())
+    }
+
+    /// Cleans a Windows install location path by trimming whitespace/quotes, stripping `\\?\`
+    /// verbatim prefixes, and removing redundant trailing slashes (keeping drive roots like `D:\`).
+    pub fn normalize_location_path(raw: &str) -> Option<String> {
+        let trimmed = raw.trim().trim_matches('"');
+        if trimmed.is_empty() {
+            return None;
+        }
+        let no_verb = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
+        let stripped = no_verb.trim_end_matches(['\\', '/']);
+        if stripped.is_empty() {
+            return None;
+        }
+        // Keep bare drive root as "D:\" rather than "D:".
+        if stripped.len() == 2
+            && stripped.as_bytes()[0].is_ascii_alphabetic()
+            && stripped.as_bytes()[1] == b':'
+        {
+            return Some(format!("{}\\", stripped.to_ascii_uppercase()));
+        }
+        Some(stripped.to_string())
+    }
+
+    /// Syntactically validates a custom path (works even when the target drive is currently disconnected).
+    /// Rejects empty strings, control characters, relative paths, and `..` parent-directory components.
+    pub fn is_valid_custom_path_syntax(raw: &str) -> bool {
+        let trimmed = raw.trim().trim_matches('"');
+        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+            return false;
+        }
+        let no_verb = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
+        let p = Path::new(no_verb);
+        let looks_windows_abs = no_verb.len() >= 3
+            && no_verb.as_bytes()[0].is_ascii_alphabetic()
+            && no_verb.as_bytes()[1] == b':'
+            && matches!(no_verb.as_bytes()[2], b'\\' | b'/');
+        if !p.is_absolute() && !looks_windows_abs {
+            return false;
+        }
+        !no_verb.split(['\\', '/']).any(|seg| seg == "..")
+    }
+
     /// Returns `true` when the given drive letter (`"C:"`, `"D:"`, etc.) should be auto-scanned.
     pub fn is_drive_enabled_for_scan(&self, drive_letter: &str, is_removable: bool) -> bool {
         let Some(norm) = Self::normalize_drive_letter(drive_letter) else {
@@ -1378,7 +1427,8 @@ impl AltairSettings {
         {
             return false;
         }
-        let is_system = norm.eq_ignore_ascii_case("C:");
+        let sys_drive = Self::system_drive_letter();
+        let is_system = norm.eq_ignore_ascii_case(&sys_drive);
         match self.drive_scan_mode {
             DriveScanMode::SystemOnly => is_system,
             DriveScanMode::AllFixedDrives => !is_removable,
@@ -1402,16 +1452,19 @@ impl AltairSettings {
 
     /// Adds or updates a custom scan folder deduplicated case-insensitively.
     pub fn add_custom_scan_folder(&mut self, folder: CustomScanFolder) -> bool {
-        let trimmed = folder.path.trim().trim_end_matches(['\\', '/']).to_string();
-        if trimmed.is_empty() {
+        let Some(trimmed) = Self::normalize_location_path(&folder.path) else {
+            return false;
+        };
+        if !Self::is_valid_custom_path_syntax(&trimmed) {
             return false;
         }
+        let cmp_key = trimmed.trim_end_matches(['\\', '/']);
         let depth = folder.sanitized_depth();
         if let Some(existing) = self.custom_scan_folders.iter_mut().find(|f| {
             f.path
                 .trim()
                 .trim_end_matches(['\\', '/'])
-                .eq_ignore_ascii_case(&trimmed)
+                .eq_ignore_ascii_case(cmp_key)
         }) {
             existing.enabled = true;
             if folder.label.is_some() {
@@ -1445,18 +1498,17 @@ impl AltairSettings {
 
     /// Adds or updates a manually registered custom app folder entry.
     pub fn upsert_custom_app(&mut self, mut entry: CustomAppEntry) -> bool {
-        let loc_clean = entry
-            .install_location
-            .trim()
-            .trim_end_matches(['\\', '/'])
-            .to_string();
-        if loc_clean.is_empty() {
+        let Some(loc_clean) = Self::normalize_location_path(&entry.install_location) else {
+            return false;
+        };
+        if !Self::is_valid_custom_path_syntax(&loc_clean) {
             return false;
         }
+        let cmp_key = loc_clean.trim_end_matches(['\\', '/']);
         if entry.id.trim().is_empty() {
             entry.id = format!(
                 "folder::{}",
-                loc_clean.replace('/', "\\").to_ascii_lowercase()
+                cmp_key.replace('/', "\\").to_ascii_lowercase()
             );
         }
         if let Some(existing) = self.custom_apps.iter_mut().find(|a| {
@@ -1464,7 +1516,7 @@ impl AltairSettings {
                 || a.install_location
                     .trim()
                     .trim_end_matches(['\\', '/'])
-                    .eq_ignore_ascii_case(&loc_clean)
+                    .eq_ignore_ascii_case(cmp_key)
         }) {
             entry.install_location = loc_clean;
             *existing = entry;
@@ -1494,8 +1546,8 @@ impl AltairSettings {
     pub fn resolve_portable_root_override(&self) -> Option<PathBuf> {
         self.portable_custom_root
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(Self::normalize_location_path)
+            .filter(|s| Self::is_valid_custom_path_syntax(s))
             .map(PathBuf::from)
     }
 
@@ -1535,16 +1587,14 @@ impl AltairSettings {
             .package_options_for(package_id)
             .or_else(|| app_slug.and_then(|s| self.package_options_for(s)))
             .and_then(|o| o.custom_location.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(Self::normalize_location_path)
         {
-            return Some(loc.to_string());
+            return Some(loc);
         }
         let global = self
             .custom_install_dir
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())?;
+            .and_then(Self::normalize_location_path)?;
         if self.custom_install_append_subfolder {
             let sub = Self::sanitize_app_subfolder(app_folder_name);
             Some(
@@ -1554,7 +1604,7 @@ impl AltairSettings {
                     .into_owned(),
             )
         } else {
-            Some(global.to_string())
+            Some(global)
         }
     }
 
@@ -1573,18 +1623,14 @@ impl AltairSettings {
             .package_options_for(package_id)
             .or_else(|| app_slug.and_then(|s| self.package_options_for(s)))
             .and_then(|o| o.custom_location.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .and_then(Self::normalize_location_path)
         {
-            return (Some(saved.to_string()), true);
+            return (Some(saved), true);
         }
         if self.preserve_custom_location_on_update
-            && let Some(det) = detected_location
-                .map(str::trim)
-                .map(|s| s.trim_matches('"'))
-                .filter(|s| !s.is_empty())
+            && let Some(det) = detected_location.and_then(Self::normalize_location_path)
         {
-            return (Some(det.to_string()), true);
+            return (Some(det), true);
         }
         (None, false)
     }
@@ -1628,18 +1674,17 @@ impl AltairSettings {
 
     /// Records a package's custom location into `package_options` (preserving existing flags).
     pub fn remember_package_location(&mut self, package_id: &str, location: &str, lock: bool) {
-        let clean = location
-            .trim()
-            .trim_matches('"')
-            .trim_end_matches(['\\', '/']);
-        if package_id.trim().is_empty() || clean.is_empty() {
+        let Some(clean) = Self::normalize_location_path(location) else {
+            return;
+        };
+        if package_id.trim().is_empty() || !Self::is_valid_custom_path_syntax(&clean) {
             return;
         }
         let mut opts = self
             .package_options_for(package_id)
             .cloned()
             .unwrap_or_default();
-        opts.custom_location = Some(clean.to_string());
+        opts.custom_location = Some(clean);
         if lock {
             opts.lock_location = true;
         }
@@ -2257,5 +2302,33 @@ mod tests {
         assert!(s.custom_apps[0].id.starts_with("folder::"));
         assert!(s.remove_custom_app(r"e:\tools\mytool"));
         assert!(s.custom_apps.is_empty());
+
+        // Path normalization & traversal hardening.
+        assert_eq!(
+            AltairSettings::normalize_location_path(r"\\?\D:\Apps\Tool\").as_deref(),
+            Some(r"D:\Apps\Tool")
+        );
+        assert_eq!(
+            AltairSettings::normalize_location_path(r"d:/").as_deref(),
+            Some(r"D:\")
+        );
+        assert!(AltairSettings::is_valid_custom_path_syntax(
+            r"D:\Apps\My..App"
+        ));
+        assert!(!AltairSettings::is_valid_custom_path_syntax(
+            r"D:\Apps\..\Windows"
+        ));
+        assert!(!AltairSettings::is_valid_custom_path_syntax(
+            "D:\\Apps\\Bad\nPath"
+        ));
+        assert!(!AltairSettings::is_valid_custom_path_syntax(
+            r"relative\dir"
+        ));
+        assert!(!s.add_custom_scan_folder(CustomScanFolder::new(r"D:\Apps\..\Windows", None)));
+        assert!(!s.upsert_custom_app(CustomAppEntry {
+            name: "Escape".into(),
+            install_location: r"D:\Apps\..\System32".into(),
+            ..Default::default()
+        }));
     }
 }

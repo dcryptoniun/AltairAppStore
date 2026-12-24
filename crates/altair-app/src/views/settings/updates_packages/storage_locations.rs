@@ -116,7 +116,7 @@ pub(super) fn render_storage_locations_section(
                     .child(field_label("Detected Drives", cx))
                     .when(drives.is_empty(), |row| {
                         row.child(badge_pill(
-                            "No logical drives enumerated in this environment",
+                            "No drives detected yet — click Refresh Drives",
                             cx.theme().muted_foreground,
                             cx.theme().secondary,
                         ))
@@ -137,8 +137,10 @@ pub(super) fn render_storage_locations_section(
                             move |_, cx| {
                                 let lt = letter.clone();
                                 v_drv.update(cx, |app, cx| {
+                                    let detected_snapshot = app.state.detected_drives.clone();
                                     let st = &mut app.state.settings;
                                     let currently_on = st.is_drive_enabled_for_scan(&lt, is_rem);
+                                    let mut switched_mode_note: Option<String> = None;
                                     if currently_on {
                                         if !st
                                             .excluded_drives
@@ -150,13 +152,48 @@ pub(super) fn render_storage_locations_section(
                                         st.scanned_drives.retain(|d| !d.eq_ignore_ascii_case(&lt));
                                     } else {
                                         st.excluded_drives.retain(|d| !d.eq_ignore_ascii_case(&lt));
-                                        if st.drive_scan_mode == DriveScanMode::SelectedDrives
-                                            && !st
-                                                .scanned_drives
-                                                .iter()
-                                                .any(|d| d.eq_ignore_ascii_case(&lt))
-                                        {
-                                            st.scanned_drives.push(lt.clone());
+                                        match st.drive_scan_mode {
+                                            DriveScanMode::SystemOnly => {
+                                                let sys =
+                                                    altair_core::AltairSettings::system_drive_letter();
+                                                st.drive_scan_mode = DriveScanMode::SelectedDrives;
+                                                st.scanned_drives = vec![sys, lt.clone()];
+                                                st.scanned_drives.sort();
+                                                st.scanned_drives.dedup();
+                                                switched_mode_note = Some(format!(
+                                                    "Switched to Selected Drives to include {lt}."
+                                                ));
+                                            }
+                                            DriveScanMode::AllFixedDrives if is_rem => {
+                                                st.drive_scan_mode =
+                                                    DriveScanMode::AllFixedAndRemovable;
+                                                switched_mode_note = Some(format!(
+                                                    "Switched to All Fixed + Removable to include USB drive {lt}."
+                                                ));
+                                            }
+                                            DriveScanMode::SelectedDrives => {
+                                                if st.scanned_drives.is_empty() {
+                                                    // Seed currently-enabled fixed drives before adding the new one.
+                                                    for d in &detected_snapshot {
+                                                        if !d.is_removable
+                                                            && !st.excluded_drives.iter().any(|ex| {
+                                                                ex.eq_ignore_ascii_case(&d.letter)
+                                                            })
+                                                        {
+                                                            st.scanned_drives
+                                                                .push(d.letter.clone());
+                                                        }
+                                                    }
+                                                }
+                                                if !st
+                                                    .scanned_drives
+                                                    .iter()
+                                                    .any(|d| d.eq_ignore_ascii_case(&lt))
+                                                {
+                                                    st.scanned_drives.push(lt.clone());
+                                                }
+                                            }
+                                            _ => {}
                                         }
                                     }
                                     app.state.save_settings();
@@ -167,11 +204,30 @@ pub(super) fn render_storage_locations_section(
                                             if currently_on { "Excluded" } else { "Included" }
                                         ),
                                     );
+                                    if let Some(note) = switched_mode_note {
+                                        app.push_toast(
+                                            Some("Drive Scan Mode Updated"),
+                                            note,
+                                            Some(crate::toasts::ToastLevel::Info),
+                                            cx,
+                                        );
+                                    }
                                     cx.notify();
                                 });
                             },
                         )
-                    })),
+                    }))
+                    .when(
+                        s.drive_scan_mode == DriveScanMode::SelectedDrives
+                            && s.scanned_drives.is_empty(),
+                        |row| {
+                            row.child(badge_pill(
+                                "None selected — defaulting to all fixed drives",
+                                cx.theme().warning,
+                                cx.theme().warning.opacity(0.14),
+                            ))
+                        },
+                    ),
             )
             // 3. Discovery toggles & depth
             .child(toggle_row(
@@ -231,7 +287,7 @@ pub(super) fn render_storage_locations_section(
                     .items_center()
                     .flex_wrap()
                     .child(field_label("Default Scan Depth", cx))
-                    .children([1u8, 2, 3, 4].into_iter().map(|d| {
+                    .children([1u8, 2, 3, 4, 5].into_iter().map(|d| {
                         let v = view.clone();
                         filter_chip_with_hint(
                             &format!("stor-depth-{d}"),
@@ -314,6 +370,16 @@ pub(super) fn render_storage_locations_section(
                                                 });
                                                 app.state.settings.custom_install_dir = None;
                                                 app.state.save_settings();
+                                                app.audit_setting_change(
+                                                    "Default Custom Install Dir",
+                                                    "Cleared",
+                                                );
+                                                app.push_toast(
+                                                    None,
+                                                    "Cleared default custom install root.",
+                                                    Some(crate::toasts::ToastLevel::Info),
+                                                    cx,
+                                                );
                                                 cx.notify();
                                             });
                                         }),
@@ -396,6 +462,16 @@ pub(super) fn render_storage_locations_section(
                                                 });
                                                 app.state.settings.portable_custom_root = None;
                                                 app.state.save_settings();
+                                                app.audit_setting_change(
+                                                    "Custom Portable Root",
+                                                    "Reset to default",
+                                                );
+                                                app.push_toast(
+                                                    None,
+                                                    "Reset portable root to default (%LOCALAPPDATA%\\Programs\\AltairPortable).",
+                                                    Some(crate::toasts::ToastLevel::Info),
+                                                    cx,
+                                                );
                                                 cx.notify();
                                             });
                                         }),
@@ -490,13 +566,14 @@ pub(super) fn render_storage_locations_section(
                         let f_path_port = folder.path.clone();
                         let f_path_orph = folder.path.clone();
                         let f_path_depth = folder.path.clone();
+                        let is_missing = !Path::new(&f_path).is_dir();
                         let v_tog = view.clone();
                         let v_port = view.clone();
                         let v_orph = view.clone();
                         let v_depth = view.clone();
                         let v_rm = view.clone();
                         let cur_depth = folder.sanitized_depth();
-                        let next_depth = if cur_depth >= 4 { 1 } else { cur_depth + 1 };
+                        let next_depth = if cur_depth >= 5 { 1 } else { cur_depth + 1 };
                         h_flex()
                             .justify_between()
                             .items_center()
@@ -506,7 +583,11 @@ pub(super) fn render_storage_locations_section(
                             .rounded(px(8.0))
                             .bg(cx.theme().popover)
                             .border_1()
-                            .border_color(cx.theme().border)
+                            .border_color(if is_missing {
+                                cx.theme().warning.opacity(0.55)
+                            } else {
+                                cx.theme().border
+                            })
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -538,17 +619,31 @@ pub(super) fn render_storage_locations_section(
                                         v_flex()
                                             .min_w_0()
                                             .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .truncate()
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
                                                     .child(
-                                                        folder
-                                                            .label
-                                                            .clone()
-                                                            .unwrap_or_else(|| f_path.clone()),
-                                                    ),
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .truncate()
+                                                            .child(
+                                                                folder
+                                                                    .label
+                                                                    .clone()
+                                                                    .unwrap_or_else(|| {
+                                                                        f_path.clone()
+                                                                    }),
+                                                            ),
+                                                    )
+                                                    .when(is_missing, |row| {
+                                                        row.child(badge_pill(
+                                                            "Disconnected",
+                                                            cx.theme().warning,
+                                                            cx.theme().warning.opacity(0.16),
+                                                        ))
+                                                    }),
                                             )
                                             .child(
                                                 div()
@@ -569,7 +664,7 @@ pub(super) fn render_storage_locations_section(
                                         &format!("Depth {cur_depth}"),
                                         true,
                                         None,
-                                        Some("Click to cycle folder scan depth (1–4)"),
+                                        Some("Click to cycle folder scan depth (1–5)"),
                                         cx,
                                         move |_, cx| {
                                             let p = f_path_depth.clone();
@@ -662,7 +757,124 @@ pub(super) fn render_storage_locations_section(
                                             }),
                                     ),
                             )
-                    })),
+                    }))
+                    .when(!s.custom_apps.is_empty(), |box_el| {
+                        box_el
+                            .child(
+                                div()
+                                    .pt_1()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(format!(
+                                        "Pinned Single App Folders ({})",
+                                        s.custom_apps.len()
+                                    )),
+                            )
+                            .children(s.custom_apps.iter().enumerate().map(|(idx, ca)| {
+                                let p_open = ca.install_location.clone();
+                                let id_rm = ca.id.clone();
+                                let nm_rm = ca.name.clone();
+                                let is_missing = !Path::new(&ca.install_location).is_dir();
+                                let v_rm = view.clone();
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .gap_2()
+                                    .p_2()
+                                    .rounded(px(8.0))
+                                    .bg(cx.theme().popover)
+                                    .border_1()
+                                    .border_color(if is_missing {
+                                        cx.theme().warning.opacity(0.55)
+                                    } else {
+                                        cx.theme().border
+                                    })
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .truncate()
+                                                            .child(ca.name.clone()),
+                                                    )
+                                                    .when(is_missing, |row| {
+                                                        row.child(badge_pill(
+                                                            "Disconnected",
+                                                            cx.theme().warning,
+                                                            cx.theme().warning.opacity(0.16),
+                                                        ))
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .truncate()
+                                                    .child(ca.install_location.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_1()
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "ca-open-{idx}"
+                                                )))
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::FolderOpen)
+                                                .tooltip("Open app folder in Explorer")
+                                                .on_click(move |_, _, cx| {
+                                                    cx.open_with_system(Path::new(&p_open));
+                                                }),
+                                            )
+                                            .child(
+                                                Button::new(SharedString::from(format!(
+                                                    "ca-rm-{idx}"
+                                                )))
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::Trash)
+                                                .tooltip("Unpin from Library (files remain on disk)")
+                                                .on_click(move |_, _, cx| {
+                                                    let id = id_rm.clone();
+                                                    let nm = nm_rm.clone();
+                                                    v_rm.update(cx, |app, cx| {
+                                                        if app
+                                                            .state
+                                                            .settings
+                                                            .remove_custom_app(&id)
+                                                        {
+                                                            app.state.save_settings();
+                                                            app.push_toast(
+                                                                None,
+                                                                format!(
+                                                                    "Unpinned '{nm}' from Library (files kept on disk)."
+                                                                ),
+                                                                Some(
+                                                                    crate::toasts::ToastLevel::Info,
+                                                                ),
+                                                                cx,
+                                                            );
+                                                            app.refresh_installed_inventory(
+                                                                true, cx,
+                                                            );
+                                                        }
+                                                    });
+                                                }),
+                                            ),
+                                    )
+                            }))
+                    }),
             )
             // 6. Update location preservation & portable data safety
             .child(div().h(px(1.0)).w_full().bg(cx.theme().border))
@@ -711,7 +923,7 @@ pub(super) fn render_storage_locations_section(
                 "stor-dup-guard",
                 "Prevent duplicate installations during updates",
                 s.prevent_duplicate_install_on_update,
-                Some("Prioritizes in-place upgrades over default-path reinstalls whenever an app lives on another drive or custom folder"),
+                Some("Blocks cross-source fallbacks from installing a second copy on C:\\ when an app lives in a custom folder or non-system drive"),
                 cx,
                 {
                     let v = view.clone();
@@ -755,7 +967,21 @@ pub(super) fn render_storage_locations_section(
                                 });
                             },
                         )
-                    })),
+                    }))
+                    .child({
+                        let v_bkp_open = view.clone();
+                        Button::new("stor-bkp-open")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::FolderOpen)
+                            .label("Open Backups")
+                            .tooltip("Open portable pre-update backup snapshots in Explorer")
+                            .on_click(move |_, _, cx| {
+                                v_bkp_open.update(cx, |app, cx| {
+                                    app.open_portable_backups_folder(cx);
+                                });
+                            })
+                    }),
             )
             // 7. Excluded folder names & preserve patterns
             .child(

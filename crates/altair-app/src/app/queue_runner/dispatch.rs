@@ -222,10 +222,21 @@ impl AltairApp {
         });
         let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
-        let custom_location = if let Some(explicit) = override_location
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        {
+        let explicit_saved_loc = self
+            .state
+            .settings
+            .package_options_for(&package_id)
+            .or_else(|| {
+                resolved_slug
+                    .as_deref()
+                    .and_then(|s| self.state.settings.package_options_for(s))
+            })
+            .and_then(|o| o.custom_location.as_deref())
+            .and_then(altair_core::AltairSettings::normalize_location_path);
+        let override_trimmed = override_location
+            .and_then(|s| altair_core::AltairSettings::normalize_location_path(&s));
+        let location_is_explicit = override_trimmed.is_some() || explicit_saved_loc.is_some();
+        let custom_location = if let Some(explicit) = override_trimmed {
             Some(explicit)
         } else if kind == QueueTaskKind::Update {
             self.state
@@ -250,11 +261,8 @@ impl AltairApp {
             )
             && let Some(ref loc) = custom_location
             && altair_pm::is_non_default_install_location(loc, &altair_pm::default_portable_root())
-            && !self
-                .state
-                .settings
-                .package_options_for(&package_id)
-                .and_then(|o| o.custom_location.as_deref())
+            && !explicit_saved_loc
+                .as_deref()
                 .is_some_and(|existing| existing.eq_ignore_ascii_case(loc))
         {
             self.state
@@ -267,6 +275,8 @@ impl AltairApp {
         let portable_root_override = self.state.settings.resolve_portable_root_override();
         let preserve_custom_location_on_update =
             self.state.settings.preserve_custom_location_on_update;
+        let prevent_duplicate_install_on_update =
+            self.state.settings.prevent_duplicate_install_on_update;
         let preserve_patterns = self
             .state
             .settings
@@ -445,6 +455,8 @@ impl AltairApp {
                             portable_roots: &portable_roots,
                             portable_root_override: portable_root_override.as_deref(),
                             preserve_custom_location_on_update,
+                            prevent_duplicate_install_on_update,
+                            location_is_explicit,
                             preserve_patterns: &preserve_patterns,
                             portable_backup_mode,
                             backup_root_dir: &backup_root_dir,
@@ -479,6 +491,8 @@ impl AltairApp {
                             portable_roots: &portable_roots,
                             portable_root_override: portable_root_override.as_deref(),
                             preserve_custom_location_on_update,
+                            prevent_duplicate_install_on_update,
+                            location_is_explicit,
                             preserve_patterns: &preserve_patterns,
                             portable_backup_mode,
                             backup_root_dir: &backup_root_dir,

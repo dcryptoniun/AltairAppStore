@@ -63,7 +63,11 @@ impl AltairApp {
                     Some(ToastLevel::Success),
                     cx,
                 );
-                cx.notify();
+                if self.state.settings.scan_custom_dir_subfolders {
+                    self.refresh_installed_inventory(true, cx);
+                } else {
+                    cx.notify();
+                }
             }
             Err(msg) => {
                 self.push_toast(Some("Invalid Folder"), msg, Some(ToastLevel::Error), cx);
@@ -84,7 +88,15 @@ impl AltairApp {
                 return Some(());
             };
             let _ = this.update_in(window, |app, win, cx| {
-                let p_str = path.to_string_lossy().into_owned();
+                let raw = path.to_string_lossy().into_owned();
+                let valid = match altair_pm::validate_custom_folder_path(&raw) {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        app.push_toast(Some("Invalid Folder"), msg, Some(ToastLevel::Error), cx);
+                        return;
+                    }
+                };
+                let p_str = valid.to_string_lossy().into_owned();
                 app.custom_install_dir_input
                     .update(cx, |inp, cx| inp.set_value(p_str.clone(), win, cx));
                 app.state.settings.custom_install_dir = Some(p_str.clone());
@@ -96,7 +108,11 @@ impl AltairApp {
                     Some(ToastLevel::Success),
                     cx,
                 );
-                cx.notify();
+                if app.state.settings.scan_custom_dir_subfolders {
+                    app.refresh_installed_inventory(true, cx);
+                } else {
+                    cx.notify();
+                }
             });
             Some(())
         })
@@ -131,7 +147,7 @@ impl AltairApp {
                     Some(ToastLevel::Success),
                     cx,
                 );
-                cx.notify();
+                self.refresh_installed_inventory(true, cx);
             }
             Err(msg) => {
                 self.push_toast(Some("Invalid Folder"), msg, Some(ToastLevel::Error), cx);
@@ -152,7 +168,15 @@ impl AltairApp {
                 return Some(());
             };
             let _ = this.update_in(window, |app, win, cx| {
-                let p_str = path.to_string_lossy().into_owned();
+                let raw = path.to_string_lossy().into_owned();
+                let valid = match altair_pm::validate_custom_folder_path(&raw) {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        app.push_toast(Some("Invalid Folder"), msg, Some(ToastLevel::Error), cx);
+                        return;
+                    }
+                };
+                let p_str = valid.to_string_lossy().into_owned();
                 app.portable_root_input
                     .update(cx, |inp, cx| inp.set_value(p_str.clone(), win, cx));
                 app.state.settings.portable_custom_root = Some(p_str.clone());
@@ -164,7 +188,7 @@ impl AltairApp {
                     Some(ToastLevel::Success),
                     cx,
                 );
-                cx.notify();
+                app.refresh_installed_inventory(true, cx);
             });
             Some(())
         })
@@ -236,20 +260,28 @@ impl AltairApp {
             }
             let _ = this.update_in(window, |app, _, cx| {
                 let mut count = 0usize;
+                let mut skipped = 0usize;
+                let mut last_err = None;
                 for path in paths {
                     let p_str = path.to_string_lossy().into_owned();
-                    if let Ok(valid) = altair_pm::validate_custom_folder_path(&p_str) {
-                        let label = valid
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .map(str::to_string);
-                        app.state
-                            .settings
-                            .add_custom_scan_folder(CustomScanFolder::new(
-                                valid.to_string_lossy().into_owned(),
-                                label,
-                            ));
-                        count += 1;
+                    match altair_pm::validate_custom_folder_path(&p_str) {
+                        Ok(valid) => {
+                            let label = valid
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .map(str::to_string);
+                            app.state
+                                .settings
+                                .add_custom_scan_folder(CustomScanFolder::new(
+                                    valid.to_string_lossy().into_owned(),
+                                    label,
+                                ));
+                            count += 1;
+                        }
+                        Err(msg) => {
+                            skipped += 1;
+                            last_err = Some(msg);
+                        }
                     }
                 }
                 if count > 0 {
@@ -258,13 +290,27 @@ impl AltairApp {
                         "Custom Scan Folders Added",
                         &format!("{count} folder(s)"),
                     );
+                    let msg = if skipped > 0 {
+                        format!(
+                            "Added {count} custom scan folder(s); skipped {skipped} invalid folder(s) ({}).",
+                            last_err.unwrap_or("unsupported path")
+                        )
+                    } else {
+                        format!("Added {count} custom scan folder(s) — rescanning Library.")
+                    };
                     app.push_toast(
                         Some("Scan Folder Added"),
-                        format!("Added {count} custom scan folder(s) — rescanning Library."),
-                        Some(ToastLevel::Success),
+                        msg,
+                        Some(if skipped > 0 {
+                            ToastLevel::Warning
+                        } else {
+                            ToastLevel::Success
+                        }),
                         cx,
                     );
                     app.refresh_installed_inventory(true, cx);
+                } else if let Some(err) = last_err {
+                    app.push_toast(Some("Invalid Folder"), err, Some(ToastLevel::Error), cx);
                 }
             });
             Some(())
@@ -293,12 +339,15 @@ impl AltairApp {
                         return;
                     }
                 };
-                let name = valid
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("Custom App")
-                    .to_string();
+                let (hint_name, hint_pub, hint_ver) = altair_pm::read_folder_metadata_hint(&valid);
+                let name = hint_name.unwrap_or_else(|| {
+                    valid
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("Custom App")
+                        .to_string()
+                });
                 let exe_path = altair_pm::find_primary_portable_exe(&valid, &name)
                     .map(|p| p.to_string_lossy().into_owned());
                 let loc = valid.to_string_lossy().into_owned();
@@ -307,8 +356,8 @@ impl AltairApp {
                     name: name.clone(),
                     install_location: loc.clone(),
                     exe_path,
-                    publisher: "Custom Folder".to_string(),
-                    version: String::new(),
+                    publisher: hint_pub.unwrap_or_else(|| "Custom Folder".to_string()),
+                    version: hint_ver.unwrap_or_default(),
                     github_repo: None,
                     winget_id: None,
                     preserve_data_patterns: Vec::new(),
@@ -348,7 +397,15 @@ impl AltairApp {
                 return Some(());
             };
             let _ = this.update_in(window, |app, win, cx| {
-                let p_str = path.to_string_lossy().into_owned();
+                let raw = path.to_string_lossy().into_owned();
+                let valid = match altair_pm::validate_custom_folder_path(&raw) {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        app.push_toast(Some("Invalid Folder"), msg, Some(ToastLevel::Error), cx);
+                        return;
+                    }
+                };
+                let p_str = valid.to_string_lossy().into_owned();
                 app.detail_location_input
                     .update(cx, |inp, cx| inp.set_value(p_str.clone(), win, cx));
                 app.save_detail_package_options(
@@ -401,20 +458,55 @@ impl AltairApp {
                 Some(ToastLevel::Info),
                 cx,
             );
-        } else if let Some(loc) = install_location.map(str::trim).filter(|s| !s.is_empty()) {
+        } else if let Some(loc) =
+            install_location.and_then(altair_core::AltairSettings::normalize_location_path)
+        {
+            if !altair_core::AltairSettings::is_valid_custom_path_syntax(&loc) {
+                self.push_toast(
+                    Some("Invalid Folder"),
+                    "Enter a full absolute path (e.g. D:\\Apps\\MyApp) before locking.",
+                    Some(ToastLevel::Warning),
+                    cx,
+                );
+                return;
+            }
             self.state
                 .settings
-                .remember_package_location(package_id, loc, true);
+                .remember_package_location(package_id, &loc, true);
             self.state.save_settings();
-            self.audit_setting_change("Locked App Location", loc);
+            self.audit_setting_change("Locked App Location", &loc);
             self.push_toast(
                 Some("Location Locked"),
                 format!("Updates for {package_id} will stay inside {loc}."),
                 Some(ToastLevel::Success),
                 cx,
             );
+        } else {
+            self.push_toast(
+                Some("No Folder Set"),
+                "Enter or browse for a custom install folder first to lock this app's location.",
+                Some(ToastLevel::Info),
+                cx,
+            );
         }
         cx.notify();
+    }
+
+    /// Opens the pre-update portable backups folder in Windows Explorer.
+    pub fn open_portable_backups_folder(&mut self, cx: &mut Context<Self>) {
+        let base =
+            altair_core::resolve_backup_dir(&self.state.settings, &self.state.paths.data_dir);
+        let sub = base.join("portable-pre-update");
+        if let Err(err) = std::fs::create_dir_all(&sub) {
+            self.push_toast(
+                Some("Backup Folder"),
+                format!("Could not open backup folder: {err}"),
+                Some(ToastLevel::Error),
+                cx,
+            );
+            return;
+        }
+        cx.open_with_system(&sub);
     }
 
     /// Adds a folder-name exclusion pattern for multi-drive scanning.

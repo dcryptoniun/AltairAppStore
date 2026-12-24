@@ -24,6 +24,8 @@ pub(super) struct LibraryRowProps<'a> {
     pub is_running: bool,
     pub unmanaged_tip: &'static str,
     pub linked_github_repo: Option<&'a str>,
+    pub is_pinned_custom: bool,
+    pub is_location_locked: bool,
     pub density: CardDensity,
     pub view: Entity<AltairApp>,
 }
@@ -37,6 +39,8 @@ fn build_library_row_menu(
     task_active: bool,
     primary_is_launch: bool,
     linked_github_repo: Option<&str>,
+    is_pinned_custom: bool,
+    is_location_locked: bool,
     view: &Entity<AltairApp>,
 ) -> PopupMenu {
     let key = app.effective_package_id().to_string();
@@ -173,36 +177,46 @@ fn build_library_row_menu(
                 }),
         );
         menu = menu.item(
-            PopupMenuItem::new("Lock / Preserve Install Location")
-                .icon(IconName::Lock)
-                .on_click(move |_, _, cx| {
-                    let p = pkg_lock.clone();
-                    let l = loc_lock.clone();
-                    v_lock.update(cx, |this, cx| {
-                        this.toggle_lock_app_location(&p, Some(l.as_str()), cx);
-                    });
-                }),
+            PopupMenuItem::new(if is_location_locked {
+                "Unlock Install Location"
+            } else {
+                "Lock / Preserve Install Location"
+            })
+            .icon(IconName::Lock)
+            .on_click(move |_, _, cx| {
+                let p = pkg_lock.clone();
+                let l = loc_lock.clone();
+                v_lock.update(cx, |this, cx| {
+                    this.toggle_lock_app_location(&p, Some(l.as_str()), cx);
+                });
+            }),
         );
     }
 
-    // Allow removing manually pinned custom folder entries without touching files on disk
-    if app.id.starts_with("folder::") {
+    // Allow unpinning manually added custom folder entries without touching files on disk
+    if is_pinned_custom {
         let id_rm = app.id.clone();
+        let loc_rm = app.install_location.clone();
         let nm_rm = app.name.clone();
         let v_rm = view.clone();
         menu = menu.item(
-            PopupMenuItem::new("Remove Custom Folder Entry")
+            PopupMenuItem::new("Unpin Custom Folder Entry")
                 .icon(IconName::X)
                 .on_click(move |_, _, cx| {
                     let id = id_rm.clone();
+                    let loc = loc_rm.clone();
                     let nm = nm_rm.clone();
                     v_rm.update(cx, |this, cx| {
-                        if this.state.settings.remove_custom_app(&id) {
+                        let removed = this.state.settings.remove_custom_app(&id)
+                            || loc
+                                .as_deref()
+                                .is_some_and(|l| this.state.settings.remove_custom_app(l));
+                        if removed {
                             this.state.save_settings();
                             this.push_toast(
                                 None,
                                 format!(
-                                    "Removed custom entry '{nm}' from Library (files kept on disk)."
+                                    "Unpinned custom entry '{nm}' from Library (files kept on disk)."
                                 ),
                                 Some(crate::toasts::ToastLevel::Info),
                                 cx,
@@ -311,6 +325,8 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
         is_running,
         unmanaged_tip,
         linked_github_repo,
+        is_pinned_custom,
+        is_location_locked,
         density,
         view,
     } = props;
@@ -489,8 +505,9 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                     },
                                 )
                                 .when_some(
-                                    app.drive_letter()
-                                        .filter(|d| !d.eq_ignore_ascii_case("C:")),
+                                    app.is_non_system_drive()
+                                        .then(|| app.drive_letter())
+                                        .flatten(),
                                     |this, drv| {
                                         this.child(badge_pill(
                                             &format!("{drv}\\"),
@@ -499,9 +516,20 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                         ))
                                     },
                                 )
-                                .when(app.id.starts_with("folder::"), |this| {
+                                .when(is_location_locked, |this| {
                                     this.child(badge_pill(
-                                        "Custom Folder",
+                                        "Locked",
+                                        cx.theme().success,
+                                        cx.theme().success.opacity(0.16),
+                                    ))
+                                })
+                                .when(is_pinned_custom || app.id.starts_with("folder::"), |this| {
+                                    this.child(badge_pill(
+                                        if is_pinned_custom {
+                                            "Pinned Folder"
+                                        } else {
+                                            "Custom Folder"
+                                        },
                                         cx.theme().muted_foreground,
                                         cx.theme().secondary.opacity(0.75),
                                     ))
@@ -688,6 +716,8 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                     task_active,
                                     primary_is_launch,
                                     menu_linked_overflow.as_deref(),
+                                    is_pinned_custom,
+                                    is_location_locked,
                                     &menu_view_overflow,
                                 )
                             },
@@ -712,6 +742,8 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                 task_active,
                 primary_is_launch,
                 menu_linked_ctx.as_deref(),
+                is_pinned_custom,
+                is_location_locked,
                 &menu_view_ctx,
             )
         })

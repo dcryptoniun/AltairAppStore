@@ -714,10 +714,11 @@ impl InstalledApp {
             .and_then(crate::settings::AltairSettings::normalize_drive_letter)
     }
 
-    /// Returns `true` when this app is installed on a non-system drive (anything other than `C:`).
+    /// Returns `true` when this app is installed on a non-system drive (anything other than `SystemDrive`, default `C:`).
     pub fn is_non_system_drive(&self) -> bool {
+        let sys = crate::settings::AltairSettings::system_drive_letter();
         self.drive_letter()
-            .is_some_and(|d| !d.eq_ignore_ascii_case("C:"))
+            .is_some_and(|d| !d.eq_ignore_ascii_case(&sys))
     }
 
     /// Returns `true` when this installed record represents Altair App Store itself

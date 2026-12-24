@@ -736,9 +736,20 @@ pub(super) fn render_detail_options_panel(
                                                 let p = pid_lock.clone();
                                                 let d = cur_loc_for_lock.clone();
                                                 v_lock.update(cx, |this, cx| {
+                                                    let typed = this
+                                                        .detail_location_input
+                                                        .read(cx)
+                                                        .value()
+                                                        .trim()
+                                                        .to_string();
+                                                    let fallback = if !typed.is_empty() {
+                                                        Some(typed)
+                                                    } else {
+                                                        d
+                                                    };
                                                     this.toggle_lock_app_location(
                                                         &p,
-                                                        d.as_deref(),
+                                                        fallback.as_deref(),
                                                         cx,
                                                     );
                                                 });

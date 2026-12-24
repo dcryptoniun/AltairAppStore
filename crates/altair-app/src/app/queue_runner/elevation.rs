@@ -75,6 +75,18 @@ impl AltairApp {
             let detected_scope = inst.and_then(|a| a.install_scope);
             let detected_msi = inst.is_some_and(|a| a.is_msi());
             let detected_loc = inst.and_then(|a| a.install_location.as_deref());
+            let has_explicit_saved_loc = self
+                .state
+                .settings
+                .package_options_for(&task.package_id)
+                .or_else(|| {
+                    task.app_slug
+                        .as_deref()
+                        .and_then(|s| self.state.settings.package_options_for(s))
+                })
+                .and_then(|o| o.custom_location.as_deref())
+                .and_then(altair_core::AltairSettings::normalize_location_path)
+                .is_some();
             let custom_dir = if task.kind == QueueTaskKind::Update {
                 self.state
                     .settings
@@ -84,6 +96,13 @@ impl AltairApp {
                         detected_loc,
                     )
                     .0
+                    .filter(|loc| {
+                        has_explicit_saved_loc
+                            || altair_pm::is_non_default_install_location(
+                                loc,
+                                &altair_pm::default_portable_root(),
+                            )
+                    })
             } else {
                 self.state.settings.resolve_new_install_location(
                     &task.package_id,

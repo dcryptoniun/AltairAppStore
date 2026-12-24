@@ -1,5 +1,5 @@
 use crate::app::AltairApp;
-use crate::components::badge_pill;
+use crate::components::{badge_pill, filter_chip_with_hint};
 use crate::state::{AltairState, Screen, SettingsTab};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -147,23 +147,45 @@ pub(super) fn render_library_folders_panel(
                                         &drv.letter,
                                         drv.is_removable,
                                     );
-                                    badge_pill(
-                                        &drv.display_summary(),
-                                        if on {
-                                            cx.theme().success
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        },
-                                        if on {
-                                            cx.theme().success.opacity(0.14)
-                                        } else {
-                                            cx.theme().popover
+                                    let active_filter = state
+                                        .library_drive_filter
+                                        .as_deref()
+                                        .is_some_and(|d| d.eq_ignore_ascii_case(&drv.letter));
+                                    let drv_lt = drv.letter.clone();
+                                    let v_flt = view.clone();
+                                    let label = if on {
+                                        drv.display_summary()
+                                    } else {
+                                        format!("{} (paused)", drv.display_summary())
+                                    };
+                                    filter_chip_with_hint(
+                                        &format!("lib-panel-drv-{}", drv.letter),
+                                        &label,
+                                        active_filter,
+                                        None,
+                                        Some("Click to filter Library to apps on this drive (click again to clear)"),
+                                        cx,
+                                        move |_, cx| {
+                                            let d = drv_lt.clone();
+                                            v_flt.update(cx, |app, cx| {
+                                                if app
+                                                    .state
+                                                    .library_drive_filter
+                                                    .as_deref()
+                                                    .is_some_and(|x| x.eq_ignore_ascii_case(&d))
+                                                {
+                                                    app.state.library_drive_filter = None;
+                                                } else {
+                                                    app.state.library_drive_filter = Some(d);
+                                                }
+                                                cx.notify();
+                                            });
                                         },
                                     )
                                 })),
                         )
                     })
-                    .when(s.custom_scan_folders.is_empty(), |box_el| {
+                    .when(s.custom_scan_folders.is_empty() && s.custom_apps.is_empty(), |box_el| {
                         box_el.child(
                             div()
                                 .text_xs()
@@ -174,6 +196,7 @@ pub(super) fn render_library_folders_panel(
                     .children(s.custom_scan_folders.iter().enumerate().map(|(idx, f)| {
                         let p_open = f.path.clone();
                         let p_rm = f.path.clone();
+                        let is_missing = !Path::new(&f.path).is_dir();
                         let v_rm = view.clone();
                         h_flex()
                             .justify_between()
@@ -184,7 +207,11 @@ pub(super) fn render_library_folders_panel(
                             .rounded(px(8.0))
                             .bg(cx.theme().popover)
                             .border_1()
-                            .border_color(cx.theme().border)
+                            .border_color(if is_missing {
+                                cx.theme().warning.opacity(0.55)
+                            } else {
+                                cx.theme().border
+                            })
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -192,13 +219,25 @@ pub(super) fn render_library_folders_panel(
                                     .min_w_0()
                                     .flex_1()
                                     .child(badge_pill(
-                                        if f.enabled { "Active" } else { "Paused" },
-                                        if f.enabled {
+                                        if is_missing {
+                                            "Disconnected"
+                                        } else if f.enabled {
+                                            "Active"
+                                        } else {
+                                            "Paused"
+                                        },
+                                        if is_missing {
+                                            cx.theme().warning
+                                        } else if f.enabled {
                                             cx.theme().success
                                         } else {
                                             cx.theme().muted_foreground
                                         },
-                                        cx.theme().secondary,
+                                        if is_missing {
+                                            cx.theme().warning.opacity(0.16)
+                                        } else {
+                                            cx.theme().secondary
+                                        },
                                     ))
                                     .child(
                                         div()
@@ -223,6 +262,7 @@ pub(super) fn render_library_folders_panel(
                                             .ghost()
                                             .xsmall()
                                             .icon(IconName::FolderOpen)
+                                            .tooltip("Open folder in Explorer")
                                             .on_click(move |_, _, cx| {
                                                 cx.open_with_system(Path::new(&p_open));
                                             }),
@@ -243,7 +283,107 @@ pub(super) fn render_library_folders_panel(
                                             }),
                                     ),
                             )
-                    })),
+                    }))
+                    .when(!s.custom_apps.is_empty(), |box_el| {
+                        box_el.children(s.custom_apps.iter().enumerate().map(|(idx, ca)| {
+                            let p_open = ca.install_location.clone();
+                            let id_rm = ca.id.clone();
+                            let nm_rm = ca.name.clone();
+                            let is_missing = !Path::new(&ca.install_location).is_dir();
+                            let v_rm = view.clone();
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .gap_2()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded(px(8.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(if is_missing {
+                                    cx.theme().warning.opacity(0.55)
+                                } else {
+                                    cx.theme().border
+                                })
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .child(badge_pill(
+                                            if is_missing {
+                                                "Disconnected"
+                                            } else {
+                                                "Pinned App"
+                                            },
+                                            if is_missing {
+                                                cx.theme().warning
+                                            } else {
+                                                cx.theme().accent
+                                            },
+                                            if is_missing {
+                                                cx.theme().warning.opacity(0.16)
+                                            } else {
+                                                cx.theme().accent.opacity(0.14)
+                                            },
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().foreground)
+                                                .truncate()
+                                                .child(format!(
+                                                    "{} — {}",
+                                                    ca.name, ca.install_location
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "lib-ca-open-{idx}"
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::FolderOpen)
+                                            .tooltip("Open app folder in Explorer")
+                                            .on_click(move |_, _, cx| {
+                                                cx.open_with_system(Path::new(&p_open));
+                                            }),
+                                        )
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "lib-ca-rm-{idx}"
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Trash)
+                                            .tooltip("Unpin from Library (keeps files on disk)")
+                                            .on_click(move |_, _, cx| {
+                                                let id = id_rm.clone();
+                                                let nm = nm_rm.clone();
+                                                v_rm.update(cx, |app, cx| {
+                                                    if app.state.settings.remove_custom_app(&id) {
+                                                        app.state.save_settings();
+                                                        app.push_toast(
+                                                            None,
+                                                            format!(
+                                                                "Unpinned '{nm}' from Library (files kept on disk)."
+                                                            ),
+                                                            Some(crate::toasts::ToastLevel::Info),
+                                                            cx,
+                                                        );
+                                                        app.refresh_installed_inventory(true, cx);
+                                                    }
+                                                });
+                                            }),
+                                        ),
+                                )
+                        }))
+                    }),
             )
             .into_any_element(),
     )
