@@ -47,6 +47,170 @@ pub struct ToolCustomPaths {
     pub vcpkg: Option<String>,
 }
 
+/// Policy controlling which drives are auto-scanned for installed & portable applications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DriveScanMode {
+    SystemOnly,
+    #[default]
+    AllFixedDrives,
+    SelectedDrives,
+    AllFixedAndRemovable,
+}
+
+impl DriveScanMode {
+    pub const fn all() -> [Self; 4] {
+        [
+            Self::SystemOnly,
+            Self::AllFixedDrives,
+            Self::SelectedDrives,
+            Self::AllFixedAndRemovable,
+        ]
+    }
+
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::SystemOnly => "System Drive Only (C:)",
+            Self::AllFixedDrives => "All Fixed Drives",
+            Self::SelectedDrives => "Selected Drives",
+            Self::AllFixedAndRemovable => "Fixed + Removable (USB)",
+        }
+    }
+}
+
+/// Policy controlling safety backups taken before updating portable apps in-place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PortableUpdateBackupMode {
+    Off,
+    #[default]
+    DataOnly,
+    FullSnapshot,
+}
+
+impl PortableUpdateBackupMode {
+    pub const fn all() -> [Self; 3] {
+        [Self::Off, Self::DataOnly, Self::FullSnapshot]
+    }
+
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::DataOnly => "User Data Only",
+            Self::FullSnapshot => "Full Folder Snapshot",
+        }
+    }
+}
+
+fn default_scan_depth() -> u8 {
+    2
+}
+
+/// User-configured custom folder root scanned for installed, portable, and orphaned apps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomScanFolder {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_scan_depth")]
+    pub max_depth: u8,
+    #[serde(default = "default_true")]
+    pub scan_portable_apps: bool,
+    #[serde(default = "default_true")]
+    pub scan_install_receipts: bool,
+    #[serde(default = "default_true")]
+    pub scan_for_orphans: bool,
+}
+
+impl Default for CustomScanFolder {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            label: None,
+            enabled: true,
+            max_depth: default_scan_depth(),
+            scan_portable_apps: true,
+            scan_install_receipts: true,
+            scan_for_orphans: true,
+        }
+    }
+}
+
+impl CustomScanFolder {
+    pub fn new(path: impl Into<String>, label: Option<String>) -> Self {
+        Self {
+            path: path.into().trim().to_string(),
+            label: label
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            ..Self::default()
+        }
+    }
+
+    pub fn sanitized_depth(&self) -> u8 {
+        self.max_depth.clamp(1, 5)
+    }
+}
+
+/// Manually registered application folder or portable executable pinned inside Library.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomAppEntry {
+    pub id: String,
+    pub name: String,
+    pub install_location: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe_path: Option<String>,
+    #[serde(default)]
+    pub publisher: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winget_id: Option<String>,
+    #[serde(default)]
+    pub preserve_data_patterns: Vec<String>,
+    #[serde(default)]
+    pub added_at_utc: String,
+}
+
+/// Default relative folder/file patterns preserved untouched during in-place portable updates.
+pub fn default_portable_preserve_patterns() -> Vec<String> {
+    [
+        "data",
+        "config",
+        "configs",
+        "settings",
+        "profiles",
+        "profile",
+        "user",
+        "userdata",
+        "plugins",
+        "extensions",
+        "themes",
+        "saves",
+        "backup",
+        "backups",
+        "*.ini",
+        "*.cfg",
+        "*.conf",
+        "*.toml",
+        "*.db",
+        "*.sqlite",
+        "*.sqlite3",
+        "portable.txt",
+        "portable.dat",
+        "altair-portable.json",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
 /// Persistent per-package install/upgrade overrides remembered across future updates.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -61,6 +225,14 @@ pub struct PackageInstallOptions {
     pub no_desktop_shortcut: bool,
     pub no_start_menu_shortcuts: bool,
     pub interactive: bool,
+    #[serde(default)]
+    pub lock_location: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserve_data_on_update: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable_backup_mode: Option<PortableUpdateBackupMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_preserve_patterns: Vec<String>,
 }
 
 impl PackageInstallOptions {
@@ -84,6 +256,10 @@ impl PackageInstallOptions {
             && !self.no_desktop_shortcut
             && !self.no_start_menu_shortcuts
             && !self.interactive
+            && !self.lock_location
+            && self.preserve_data_on_update.is_none()
+            && self.portable_backup_mode.is_none()
+            && self.extra_preserve_patterns.is_empty()
     }
 }
 
@@ -683,6 +859,40 @@ pub struct AltairSettings {
     pub install_scope: InstallScope,
     pub target_arch: TargetArch,
     pub custom_install_dir: Option<String>,
+    #[serde(default = "default_true")]
+    pub custom_install_append_subfolder: bool,
+    #[serde(default)]
+    pub portable_custom_root: Option<String>,
+    #[serde(default = "default_true")]
+    pub preserve_custom_location_on_update: bool,
+    #[serde(default = "default_true")]
+    pub auto_remember_custom_location: bool,
+    #[serde(default = "default_true")]
+    pub prevent_duplicate_install_on_update: bool,
+    #[serde(default)]
+    pub portable_update_backup_mode: PortableUpdateBackupMode,
+    #[serde(default = "default_portable_preserve_patterns")]
+    pub portable_preserve_data_patterns: Vec<String>,
+    #[serde(default)]
+    pub drive_scan_mode: DriveScanMode,
+    #[serde(default)]
+    pub scanned_drives: Vec<String>,
+    #[serde(default)]
+    pub excluded_drives: Vec<String>,
+    #[serde(default = "default_true")]
+    pub scan_well_known_app_dirs: bool,
+    #[serde(default = "default_true")]
+    pub scan_custom_dir_subfolders: bool,
+    #[serde(default = "default_true")]
+    pub scan_include_unregistered_exes: bool,
+    #[serde(default = "default_scan_depth")]
+    pub scan_folder_max_depth: u8,
+    #[serde(default)]
+    pub custom_scan_folders: Vec<CustomScanFolder>,
+    #[serde(default)]
+    pub scan_exclude_patterns: Vec<String>,
+    #[serde(default)]
+    pub custom_apps: Vec<CustomAppEntry>,
     pub prefer_portable_scoop: bool,
     #[serde(default)]
     pub no_desktop_shortcut: bool,
@@ -894,6 +1104,23 @@ impl Default for AltairSettings {
             install_scope: InstallScope::User,
             target_arch: TargetArch::Auto,
             custom_install_dir: None,
+            custom_install_append_subfolder: true,
+            portable_custom_root: None,
+            preserve_custom_location_on_update: true,
+            auto_remember_custom_location: true,
+            prevent_duplicate_install_on_update: true,
+            portable_update_backup_mode: PortableUpdateBackupMode::DataOnly,
+            portable_preserve_data_patterns: default_portable_preserve_patterns(),
+            drive_scan_mode: DriveScanMode::AllFixedDrives,
+            scanned_drives: Vec::new(),
+            excluded_drives: Vec::new(),
+            scan_well_known_app_dirs: true,
+            scan_custom_dir_subfolders: true,
+            scan_include_unregistered_exes: true,
+            scan_folder_max_depth: default_scan_depth(),
+            custom_scan_folders: Vec::new(),
+            scan_exclude_patterns: Vec::new(),
+            custom_apps: Vec::new(),
             prefer_portable_scoop: false,
             no_desktop_shortcut: false,
             no_start_menu_shortcuts: false,
@@ -1073,6 +1300,11 @@ impl AltairSettings {
     }
 
     /// Merges global installation defaults with any per-package overrides for `package_id`.
+    ///
+    /// Note: `custom_location` stays strictly per-package here so updates never accidentally
+    /// redirect an already-installed app into the bare global `custom_install_dir` root.
+    /// Call [`Self::resolve_new_install_location`] for fresh installs or
+    /// [`Self::resolve_effective_update_location`] for upgrades.
     pub fn effective_package_options(&self, package_id: &str) -> PackageInstallOptions {
         let saved = self.package_options_for(package_id);
         PackageInstallOptions {
@@ -1080,9 +1312,13 @@ impl AltairSettings {
             prefer_portable: saved.is_some_and(|s| s.prefer_portable),
             scope: saved.and_then(|s| s.scope).or(Some(self.install_scope)),
             arch: saved.and_then(|s| s.arch).or(Some(self.target_arch)),
-            custom_location: saved
-                .and_then(|s| s.custom_location.clone())
-                .or_else(|| self.custom_install_dir.clone()),
+            custom_location: saved.and_then(|s| {
+                s.custom_location
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+            }),
             custom_args: saved.and_then(|s| s.custom_args.clone()),
             skip_hash_check: saved
                 .map(|s| s.skip_hash_check || self.default_skip_hash_check)
@@ -1096,7 +1332,318 @@ impl AltairSettings {
             interactive: saved
                 .map(|s| s.interactive || self.default_interactive_installs)
                 .unwrap_or(self.default_interactive_installs),
+            lock_location: saved.is_some_and(|s| s.lock_location),
+            preserve_data_on_update: saved
+                .and_then(|s| s.preserve_data_on_update)
+                .or(Some(self.preserve_custom_location_on_update)),
+            portable_backup_mode: saved
+                .and_then(|s| s.portable_backup_mode)
+                .or(Some(self.portable_update_backup_mode)),
+            extra_preserve_patterns: saved
+                .map(|s| s.extra_preserve_patterns.clone())
+                .unwrap_or_default(),
         }
+    }
+
+    /// Normalizes a drive identifier (`"d"`, `"D:"`, `"d:\\"`) into `"D:"`.
+    pub fn normalize_drive_letter(raw: &str) -> Option<String> {
+        let trimmed = raw.trim().trim_matches('"');
+        let first = trimmed.chars().next()?;
+        if !first.is_ascii_alphabetic() {
+            return None;
+        }
+        let rest = &trimmed[first.len_utf8()..];
+        if rest.is_empty()
+            || rest == ":"
+            || rest == ":\\"
+            || rest == ":/"
+            || rest.starts_with(":\\")
+            || rest.starts_with(":/")
+        {
+            Some(format!("{}:", first.to_ascii_uppercase()))
+        } else {
+            None
+        }
+    }
+
+    /// Returns `true` when the given drive letter (`"C:"`, `"D:"`, etc.) should be auto-scanned.
+    pub fn is_drive_enabled_for_scan(&self, drive_letter: &str, is_removable: bool) -> bool {
+        let Some(norm) = Self::normalize_drive_letter(drive_letter) else {
+            return false;
+        };
+        if self
+            .excluded_drives
+            .iter()
+            .any(|d| Self::normalize_drive_letter(d).as_deref() == Some(norm.as_str()))
+        {
+            return false;
+        }
+        let is_system = norm.eq_ignore_ascii_case("C:");
+        match self.drive_scan_mode {
+            DriveScanMode::SystemOnly => is_system,
+            DriveScanMode::AllFixedDrives => !is_removable,
+            DriveScanMode::AllFixedAndRemovable => true,
+            DriveScanMode::SelectedDrives => {
+                if self.scanned_drives.is_empty() {
+                    !is_removable
+                } else {
+                    self.scanned_drives
+                        .iter()
+                        .any(|d| Self::normalize_drive_letter(d).as_deref() == Some(norm.as_str()))
+                }
+            }
+        }
+    }
+
+    /// Returns sanitized scan depth clamped to `1..=5`.
+    pub fn sanitized_scan_depth(&self) -> u8 {
+        self.scan_folder_max_depth.clamp(1, 5)
+    }
+
+    /// Adds or updates a custom scan folder deduplicated case-insensitively.
+    pub fn add_custom_scan_folder(&mut self, folder: CustomScanFolder) -> bool {
+        let trimmed = folder.path.trim().trim_end_matches(['\\', '/']).to_string();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let depth = folder.sanitized_depth();
+        if let Some(existing) = self.custom_scan_folders.iter_mut().find(|f| {
+            f.path
+                .trim()
+                .trim_end_matches(['\\', '/'])
+                .eq_ignore_ascii_case(&trimmed)
+        }) {
+            existing.enabled = true;
+            if folder.label.is_some() {
+                existing.label = folder.label;
+            }
+            existing.max_depth = depth;
+            existing.scan_portable_apps = folder.scan_portable_apps;
+            existing.scan_install_receipts = folder.scan_install_receipts;
+            existing.scan_for_orphans = folder.scan_for_orphans;
+            return false;
+        }
+        let mut clean = folder;
+        clean.path = trimmed;
+        clean.max_depth = depth;
+        self.custom_scan_folders.push(clean);
+        true
+    }
+
+    /// Removes a custom scan folder matching `path` (case-insensitive).
+    pub fn remove_custom_scan_folder(&mut self, path: &str) -> bool {
+        let needle = path.trim().trim_end_matches(['\\', '/']);
+        let before = self.custom_scan_folders.len();
+        self.custom_scan_folders.retain(|f| {
+            !f.path
+                .trim()
+                .trim_end_matches(['\\', '/'])
+                .eq_ignore_ascii_case(needle)
+        });
+        self.custom_scan_folders.len() != before
+    }
+
+    /// Adds or updates a manually registered custom app folder entry.
+    pub fn upsert_custom_app(&mut self, mut entry: CustomAppEntry) -> bool {
+        let loc_clean = entry
+            .install_location
+            .trim()
+            .trim_end_matches(['\\', '/'])
+            .to_string();
+        if loc_clean.is_empty() {
+            return false;
+        }
+        if entry.id.trim().is_empty() {
+            entry.id = format!(
+                "folder::{}",
+                loc_clean.replace('/', "\\").to_ascii_lowercase()
+            );
+        }
+        if let Some(existing) = self.custom_apps.iter_mut().find(|a| {
+            a.id.eq_ignore_ascii_case(&entry.id)
+                || a.install_location
+                    .trim()
+                    .trim_end_matches(['\\', '/'])
+                    .eq_ignore_ascii_case(&loc_clean)
+        }) {
+            entry.install_location = loc_clean;
+            *existing = entry;
+            return false;
+        }
+        entry.install_location = loc_clean;
+        self.custom_apps.push(entry);
+        true
+    }
+
+    /// Removes a manually registered custom app entry by ID or install location.
+    pub fn remove_custom_app(&mut self, id_or_path: &str) -> bool {
+        let needle = id_or_path.trim().trim_end_matches(['\\', '/']);
+        let before = self.custom_apps.len();
+        self.custom_apps.retain(|a| {
+            !a.id.eq_ignore_ascii_case(needle)
+                && !a
+                    .install_location
+                    .trim()
+                    .trim_end_matches(['\\', '/'])
+                    .eq_ignore_ascii_case(needle)
+        });
+        self.custom_apps.len() != before
+    }
+
+    /// Returns the optional user-configured override root for Altair-managed portable apps.
+    pub fn resolve_portable_root_override(&self) -> Option<PathBuf> {
+        self.portable_custom_root
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }
+
+    /// Sanitizes an app display name or slug into a safe Windows subfolder name.
+    pub fn sanitize_app_subfolder(name: &str) -> String {
+        let cleaned: String = name
+            .trim()
+            .chars()
+            .map(|c| {
+                if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                    || c.is_control()
+                {
+                    '-'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let trimmed = cleaned.trim().trim_matches(['.', '-', ' ']);
+        if trimmed.is_empty() {
+            "App".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    /// Resolves the target directory for a **fresh install** (never used blindly for updates):
+    /// 1. Explicit per-app `custom_location` (verbatim)
+    /// 2. Global `custom_install_dir` (with `<app-subfolder>` appended when `custom_install_append_subfolder` is enabled)
+    pub fn resolve_new_install_location(
+        &self,
+        package_id: &str,
+        app_slug: Option<&str>,
+        app_folder_name: &str,
+    ) -> Option<String> {
+        if let Some(loc) = self
+            .package_options_for(package_id)
+            .or_else(|| app_slug.and_then(|s| self.package_options_for(s)))
+            .and_then(|o| o.custom_location.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(loc.to_string());
+        }
+        let global = self
+            .custom_install_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        if self.custom_install_append_subfolder {
+            let sub = Self::sanitize_app_subfolder(app_folder_name);
+            Some(
+                PathBuf::from(global)
+                    .join(sub)
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        } else {
+            Some(global.to_string())
+        }
+    }
+
+    /// Resolves the location to preserve when **updating** an existing installation.
+    /// Returns `(location, was_preserved_from_detected)`:
+    /// 1. Explicit per-package saved `custom_location` (highest priority — locked or remembered)
+    /// 2. Detected `installed_location` when `preserve_custom_location_on_update` is enabled
+    /// 3. `None` (never redirects an update into the bare global `custom_install_dir` root!)
+    pub fn resolve_effective_update_location(
+        &self,
+        package_id: &str,
+        app_slug: Option<&str>,
+        detected_location: Option<&str>,
+    ) -> (Option<String>, bool) {
+        if let Some(saved) = self
+            .package_options_for(package_id)
+            .or_else(|| app_slug.and_then(|s| self.package_options_for(s)))
+            .and_then(|o| o.custom_location.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return (Some(saved.to_string()), true);
+        }
+        if self.preserve_custom_location_on_update
+            && let Some(det) = detected_location
+                .map(str::trim)
+                .map(|s| s.trim_matches('"'))
+                .filter(|s| !s.is_empty())
+        {
+            return (Some(det.to_string()), true);
+        }
+        (None, false)
+    }
+
+    /// Returns the combined list of relative folder/file patterns to preserve during in-place portable updates.
+    pub fn effective_preserve_patterns(
+        &self,
+        package_id: &str,
+        app_slug: Option<&str>,
+    ) -> Vec<String> {
+        let opts = self
+            .package_options_for(package_id)
+            .or_else(|| app_slug.and_then(|s| self.package_options_for(s)));
+        if opts.and_then(|o| o.preserve_data_on_update) == Some(false) {
+            return Vec::new();
+        }
+        let mut patterns = self.portable_preserve_data_patterns.clone();
+        if let Some(o) = opts {
+            for pat in &o.extra_preserve_patterns {
+                let p = pat.trim();
+                if !p.is_empty() && !patterns.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                    patterns.push(p.to_string());
+                }
+            }
+        }
+        if let Some(custom) = self.custom_apps.iter().find(|a| {
+            a.id.eq_ignore_ascii_case(package_id)
+                || a.winget_id
+                    .as_deref()
+                    .is_some_and(|w| w.eq_ignore_ascii_case(package_id))
+        }) {
+            for pat in &custom.preserve_data_patterns {
+                let p = pat.trim();
+                if !p.is_empty() && !patterns.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                    patterns.push(p.to_string());
+                }
+            }
+        }
+        patterns
+    }
+
+    /// Records a package's custom location into `package_options` (preserving existing flags).
+    pub fn remember_package_location(&mut self, package_id: &str, location: &str, lock: bool) {
+        let clean = location
+            .trim()
+            .trim_matches('"')
+            .trim_end_matches(['\\', '/']);
+        if package_id.trim().is_empty() || clean.is_empty() {
+            return;
+        }
+        let mut opts = self
+            .package_options_for(package_id)
+            .cloned()
+            .unwrap_or_default();
+        opts.custom_location = Some(clean.to_string());
+        if lock {
+            opts.lock_location = true;
+        }
+        self.set_package_options(package_id, opts);
     }
     /// Returns `font_scale` safely clamped to the supported UI range (`0.90..=1.15`).
     pub fn sanitized_font_scale(&self) -> f32 {
@@ -1404,6 +1951,10 @@ mod tests {
                 no_desktop_shortcut: false,
                 no_start_menu_shortcuts: true,
                 interactive: false,
+                lock_location: true,
+                preserve_data_on_update: Some(true),
+                portable_backup_mode: Some(PortableUpdateBackupMode::DataOnly),
+                extra_preserve_patterns: vec!["bookmarks".to_string()],
             },
         );
 
@@ -1615,5 +2166,96 @@ mod tests {
         // Permanently disabled -> never remind
         s.donation_reminder_disabled = true;
         assert!(!s.should_show_donation_banner(now));
+    }
+
+    #[test]
+    fn storage_drive_and_location_preservation_rules() {
+        let mut s = AltairSettings::default();
+        assert_eq!(s.drive_scan_mode, DriveScanMode::AllFixedDrives);
+        assert!(s.preserve_custom_location_on_update);
+        assert!(s.auto_remember_custom_location);
+        assert!(s.custom_install_append_subfolder);
+        assert_eq!(
+            s.portable_update_backup_mode,
+            PortableUpdateBackupMode::DataOnly
+        );
+
+        assert_eq!(
+            AltairSettings::normalize_drive_letter("d").as_deref(),
+            Some("D:")
+        );
+        assert_eq!(
+            AltairSettings::normalize_drive_letter(r"e:\Apps\Tool").as_deref(),
+            Some("E:")
+        );
+        assert!(s.is_drive_enabled_for_scan("C:", false));
+        assert!(s.is_drive_enabled_for_scan("D:", false));
+        assert!(!s.is_drive_enabled_for_scan("F:", true));
+
+        s.drive_scan_mode = DriveScanMode::SystemOnly;
+        assert!(s.is_drive_enabled_for_scan("C:", false));
+        assert!(!s.is_drive_enabled_for_scan("D:", false));
+
+        s.drive_scan_mode = DriveScanMode::SelectedDrives;
+        s.scanned_drives = vec!["D:".into(), "E:".into()];
+        s.excluded_drives = vec!["E:".into()];
+        assert!(!s.is_drive_enabled_for_scan("C:", false));
+        assert!(s.is_drive_enabled_for_scan("D:", false));
+        assert!(!s.is_drive_enabled_for_scan("E:", false));
+
+        // Global custom_install_dir derives per-app subfolder for fresh installs, never leaks bare root into updates.
+        s.custom_install_dir = Some(r"D:\Apps".into());
+        let resolved_new = s
+            .resolve_new_install_location("Vendor.App", Some("app"), "My App")
+            .unwrap();
+        assert_eq!(resolved_new.replace('/', "\\"), r"D:\Apps\My App");
+        assert_eq!(
+            s.resolve_effective_update_location("Vendor.App", Some("app"), None),
+            (None, false)
+        );
+        assert_eq!(
+            s.resolve_effective_update_location(
+                "Vendor.App",
+                Some("app"),
+                Some(r"E:\Portable\VendorApp")
+            ),
+            (Some(r"E:\Portable\VendorApp".into()), true)
+        );
+
+        // Locked/remembered per-app location wins over detected location.
+        s.remember_package_location("Vendor.App", r"F:\Custom\App", true);
+        assert_eq!(
+            s.resolve_effective_update_location(
+                "Vendor.App",
+                Some("app"),
+                Some(r"E:\Portable\VendorApp")
+            ),
+            (Some(r"F:\Custom\App".into()), true)
+        );
+        assert!(s.effective_package_options("Vendor.App").lock_location);
+
+        // Custom scan folders deduplicate cleanly.
+        assert!(
+            s.add_custom_scan_folder(CustomScanFolder::new(r"D:\Portable\", Some("Port".into())))
+        );
+        assert!(!s.add_custom_scan_folder(CustomScanFolder::new(
+            r"d:\portable",
+            Some("Updated".into())
+        )));
+        assert_eq!(s.custom_scan_folders.len(), 1);
+        assert_eq!(s.custom_scan_folders[0].label.as_deref(), Some("Updated"));
+        assert!(s.remove_custom_scan_folder(r"D:\PORTABLE"));
+        assert!(s.custom_scan_folders.is_empty());
+
+        // Custom apps upsert/remove cleanly.
+        assert!(s.upsert_custom_app(CustomAppEntry {
+            name: "MyTool".into(),
+            install_location: r"E:\Tools\MyTool\".into(),
+            ..Default::default()
+        }));
+        assert_eq!(s.custom_apps.len(), 1);
+        assert!(s.custom_apps[0].id.starts_with("folder::"));
+        assert!(s.remove_custom_app(r"e:\tools\mytool"));
+        assert!(s.custom_apps.is_empty());
     }
 }

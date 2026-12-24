@@ -88,6 +88,12 @@ pub struct AltairApp {
     pub dev_tool_exact_input: Entity<InputState>,
     pub backup_prefix_input: Entity<InputState>,
     pub restore_point_desc_input: Entity<InputState>,
+    pub custom_install_dir_input: Entity<InputState>,
+    pub portable_root_input: Entity<InputState>,
+    pub custom_scan_folder_input: Entity<InputState>,
+    pub custom_scan_label_input: Entity<InputState>,
+    pub scan_exclude_input: Entity<InputState>,
+    pub preserve_pattern_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
@@ -210,6 +216,48 @@ impl AltairApp {
         });
         let detail_github_repo_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("owner/repo or https://github.com/owner/repo")
+        });
+        let init_custom_dir = state
+            .settings
+            .custom_install_dir
+            .clone()
+            .unwrap_or_default();
+        let init_portable_root = state
+            .settings
+            .portable_custom_root
+            .clone()
+            .unwrap_or_default();
+        let custom_install_dir_input = cx.new(|cx| {
+            let mut st =
+                InputState::new(window, cx).placeholder(r"e.g. D:\Apps (default installer root)");
+            if !init_custom_dir.is_empty() {
+                st.set_value(init_custom_dir, window, cx);
+            }
+            st
+        });
+        let portable_root_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx).placeholder(
+                r"e.g. D:\Portable (overrides %LOCALAPPDATA%\Programs\AltairPortable)",
+            );
+            if !init_portable_root.is_empty() {
+                st.set_value(init_portable_root, window, cx);
+            }
+            st
+        });
+        let custom_scan_folder_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(r"Add folder to scan (e.g. E:\MyApps or D:\Games)...")
+        });
+        let custom_scan_label_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Optional label (e.g. Portable SSD)")
+        });
+        let scan_exclude_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Folder name or glob to skip (e.g. SteamLibrary)")
+        });
+        let preserve_pattern_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Data path or glob to keep (e.g. user.db, saves)")
         });
         let init_proxy = state.settings.proxy_url.clone().unwrap_or_default();
         let init_pre = state.settings.pre_install_hook.clone().unwrap_or_default();
@@ -586,6 +634,12 @@ impl AltairApp {
             dev_tool_exact_input,
             backup_prefix_input,
             restore_point_desc_input,
+            custom_install_dir_input,
+            portable_root_input,
+            custom_scan_folder_input,
+            custom_scan_label_input,
+            scan_exclude_input,
+            preserve_pattern_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
@@ -2245,8 +2299,31 @@ impl Render for AltairApp {
                                                                                 cx.theme().danger,
                                                                                 cx.theme().danger.opacity(0.16),
                                                                             ))
+                                                                        })
+                                                                        .when(entry.location_locked, |b| {
+                                                                            b.child(badge_pill(
+                                                                                "Location Locked",
+                                                                                cx.theme().success,
+                                                                                cx.theme().success.opacity(0.16),
+                                                                            ))
+                                                                        })
+                                                                        .when(entry.location_preserved && !entry.location_locked, |b| {
+                                                                            b.child(badge_pill(
+                                                                                "Location Preserved",
+                                                                                cx.theme().accent,
+                                                                                cx.theme().accent.opacity(0.14),
+                                                                            ))
                                                                         }),
                                                                 )
+                                                                .when_some(entry.target_location.as_ref(), |b, loc| {
+                                                                    b.child(
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .text_color(cx.theme().muted_foreground)
+                                                                            .truncate()
+                                                                            .child(format!("Target folder: {loc}")),
+                                                                    )
+                                                                })
                                                                 .when_some(entry.special_note.as_ref(), |b, note| {
                                                                     b.child(
                                                                         div()

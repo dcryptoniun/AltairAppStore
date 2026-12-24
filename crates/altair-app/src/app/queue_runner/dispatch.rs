@@ -222,7 +222,61 @@ impl AltairApp {
         });
         let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
-        let custom_location = override_location.or(effective_opts.custom_location);
+        let custom_location = if let Some(explicit) = override_location
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            Some(explicit)
+        } else if kind == QueueTaskKind::Update {
+            self.state
+                .settings
+                .resolve_effective_update_location(
+                    &package_id,
+                    resolved_slug.as_deref(),
+                    inst_install_loc.as_deref(),
+                )
+                .0
+        } else {
+            self.state.settings.resolve_new_install_location(
+                &package_id,
+                resolved_slug.as_deref(),
+                resolved_slug.as_deref().unwrap_or(&app_name),
+            )
+        };
+        if self.state.settings.auto_remember_custom_location
+            && matches!(
+                kind,
+                QueueTaskKind::Install | QueueTaskKind::Adopt | QueueTaskKind::Update
+            )
+            && let Some(ref loc) = custom_location
+            && altair_pm::is_non_default_install_location(loc, &altair_pm::default_portable_root())
+            && !self
+                .state
+                .settings
+                .package_options_for(&package_id)
+                .and_then(|o| o.custom_location.as_deref())
+                .is_some_and(|existing| existing.eq_ignore_ascii_case(loc))
+        {
+            self.state
+                .settings
+                .remember_package_location(&package_id, loc, false);
+            self.state.save_settings();
+        }
+        let portable_roots =
+            altair_pm::resolve_portable_roots(&self.state.settings, &self.state.detected_drives);
+        let portable_root_override = self.state.settings.resolve_portable_root_override();
+        let preserve_custom_location_on_update =
+            self.state.settings.preserve_custom_location_on_update;
+        let preserve_patterns = self
+            .state
+            .settings
+            .effective_preserve_patterns(&package_id, resolved_slug.as_deref());
+        let portable_backup_mode = effective_opts
+            .portable_backup_mode
+            .unwrap_or(self.state.settings.portable_update_backup_mode);
+        let backup_root_dir =
+            altair_core::resolve_backup_dir(&self.state.settings, &self.state.paths.data_dir);
+        let backup_retention_count = (self.state.settings.backup_retention_count as usize).max(1);
         let hook_action_match = match kind {
             QueueTaskKind::Install | QueueTaskKind::Adopt => self.state.settings.hook_on_install,
             QueueTaskKind::Update => self.state.settings.hook_on_update,
@@ -388,6 +442,13 @@ impl AltairApp {
                             github_enabled,
                             http: &github_http,
                             stage_dir: &github_stage_dir,
+                            portable_roots: &portable_roots,
+                            portable_root_override: portable_root_override.as_deref(),
+                            preserve_custom_location_on_update,
+                            preserve_patterns: &preserve_patterns,
+                            portable_backup_mode,
+                            backup_root_dir: &backup_root_dir,
+                            backup_retention_count,
                             skip_desktop_shortcut,
                             skip_start_menu_shortcuts,
                             elevate,
@@ -415,6 +476,13 @@ impl AltairApp {
                             github_enabled,
                             http: &github_http,
                             stage_dir: &github_stage_dir,
+                            portable_roots: &portable_roots,
+                            portable_root_override: portable_root_override.as_deref(),
+                            preserve_custom_location_on_update,
+                            preserve_patterns: &preserve_patterns,
+                            portable_backup_mode,
+                            backup_root_dir: &backup_root_dir,
+                            backup_retention_count,
                             skip_desktop_shortcut,
                             skip_start_menu_shortcuts,
                             clean_upgrade,

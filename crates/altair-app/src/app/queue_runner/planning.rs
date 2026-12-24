@@ -132,6 +132,24 @@ impl AltairApp {
                 } else {
                     None
                 };
+                let (target_location, location_preserved) = self
+                    .state
+                    .settings
+                    .resolve_effective_update_location(
+                        &pkg_id,
+                        a.catalog_slug.as_deref(),
+                        a.install_location.as_deref(),
+                    );
+                let location_locked = self
+                    .state
+                    .settings
+                    .package_options_for(&pkg_id)
+                    .or_else(|| {
+                        a.catalog_slug
+                            .as_deref()
+                            .and_then(|s| self.state.settings.package_options_for(s))
+                    })
+                    .is_some_and(|o| o.lock_location);
                 crate::state::UpdatePlanEntry {
                     app_slug: a.catalog_slug.clone(),
                     app_name: a.name.clone(),
@@ -145,6 +163,9 @@ impl AltairApp {
                     },
                     available_version: a.available_version.clone().unwrap_or_default(),
                     scope: a.install_scope,
+                    target_location,
+                    location_preserved,
+                    location_locked,
                     expects_uac,
                     is_running,
                     host_change,

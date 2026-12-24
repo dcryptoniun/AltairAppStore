@@ -242,6 +242,14 @@ pub fn resolve_scoop_roots(
         push_root(PathBuf::from(profile).join("scoop"));
     }
     push_root(PathBuf::from(r"C:\ProgramData\scoop"));
+    for drive in crate::drive_scanner::list_available_drives() {
+        if !drive.is_removable {
+            let cand = drive.root_path.join("scoop");
+            if cand.join("apps").is_dir() {
+                push_root(cand);
+            }
+        }
+    }
 
     roots
 }

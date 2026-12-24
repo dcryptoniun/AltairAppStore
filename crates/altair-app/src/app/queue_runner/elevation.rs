@@ -68,15 +68,29 @@ impl AltairApp {
             let arch = effective_opts
                 .arch
                 .unwrap_or(self.state.settings.target_arch);
-            let custom_dir = effective_opts
-                .custom_location
-                .or_else(|| self.state.settings.custom_install_dir.clone());
             let inst = self
                 .state
                 .find_installed_by_source_and_id(task.source, &task.package_id)
                 .or_else(|| self.state.find_installed_by_package_id(&task.package_id));
             let detected_scope = inst.and_then(|a| a.install_scope);
             let detected_msi = inst.is_some_and(|a| a.is_msi());
+            let detected_loc = inst.and_then(|a| a.install_location.as_deref());
+            let custom_dir = if task.kind == QueueTaskKind::Update {
+                self.state
+                    .settings
+                    .resolve_effective_update_location(
+                        &task.package_id,
+                        task.app_slug.as_deref(),
+                        detected_loc,
+                    )
+                    .0
+            } else {
+                self.state.settings.resolve_new_install_location(
+                    &task.package_id,
+                    task.app_slug.as_deref(),
+                    task.app_slug.as_deref().unwrap_or(&task.app_name),
+                )
+            };
             let spec = build_elevated_command_spec(
                 &task,
                 scope,
@@ -419,20 +433,22 @@ pub(super) fn build_elevated_command_spec(
                 QueueTaskKind::Install | QueueTaskKind::Adopt => {
                     WingetProvider::build_install_args(&req)
                 }
-                QueueTaskKind::Update => WingetProvider::build_upgrade_args_with_options(
+                QueueTaskKind::Update => WingetProvider::build_upgrade_args_with_location(
                     &task.package_id,
                     scope_arg,
                     force_allusers,
                     false,
+                    req.custom_location.as_deref(),
                 ),
                 QueueTaskKind::Uninstall => WingetProvider::build_uninstall_args(&task.package_id),
             };
             let machine_fallback_args = if task.kind == QueueTaskKind::Update && !force_allusers {
-                Some(WingetProvider::build_upgrade_args_with_options(
+                Some(WingetProvider::build_upgrade_args_with_location(
                     &task.package_id,
                     Some(altair_core::InstallScope::Machine),
                     true,
                     false,
+                    req.custom_location.as_deref(),
                 ))
             } else if matches!(task.kind, QueueTaskKind::Install | QueueTaskKind::Adopt) {
                 Some(WingetProvider::build_install_args_unscoped(&req))

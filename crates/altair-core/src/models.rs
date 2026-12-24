@@ -707,6 +707,19 @@ impl InstalledApp {
         }
     }
 
+    /// Returns the normalized uppercase drive prefix (e.g. `"C:"`, `"D:"`) from `install_location`, if present.
+    pub fn drive_letter(&self) -> Option<String> {
+        self.install_location
+            .as_deref()
+            .and_then(crate::settings::AltairSettings::normalize_drive_letter)
+    }
+
+    /// Returns `true` when this app is installed on a non-system drive (anything other than `C:`).
+    pub fn is_non_system_drive(&self) -> bool {
+        self.drive_letter()
+            .is_some_and(|d| !d.eq_ignore_ascii_case("C:"))
+    }
+
     /// Returns `true` when this installed record represents Altair App Store itself
     /// across WinGet (`Mayank.Altair`, legacy `dcryptoniun.AltairAppStore`), Scoop (`altair`),
     /// or Registry ARP entries (`Altair App Store`).

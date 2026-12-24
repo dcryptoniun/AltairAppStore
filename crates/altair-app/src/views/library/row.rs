@@ -160,13 +160,56 @@ fn build_library_row_menu(
         );
     }
 
-    // Open Installation Folder
+    // Open Installation Folder & Lock/Preserve Location
     if let Some(loc) = app.install_location.clone() {
+        let loc_lock = loc.clone();
+        let pkg_lock = key.clone();
+        let v_lock = view.clone();
         menu = menu.item(
             PopupMenuItem::new("Open Install Folder")
                 .icon(IconName::FolderOpen)
                 .on_click(move |_, _, cx| {
                     cx.open_with_system(Path::new(&loc));
+                }),
+        );
+        menu = menu.item(
+            PopupMenuItem::new("Lock / Preserve Install Location")
+                .icon(IconName::Lock)
+                .on_click(move |_, _, cx| {
+                    let p = pkg_lock.clone();
+                    let l = loc_lock.clone();
+                    v_lock.update(cx, |this, cx| {
+                        this.toggle_lock_app_location(&p, Some(l.as_str()), cx);
+                    });
+                }),
+        );
+    }
+
+    // Allow removing manually pinned custom folder entries without touching files on disk
+    if app.id.starts_with("folder::") {
+        let id_rm = app.id.clone();
+        let nm_rm = app.name.clone();
+        let v_rm = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Remove Custom Folder Entry")
+                .icon(IconName::X)
+                .on_click(move |_, _, cx| {
+                    let id = id_rm.clone();
+                    let nm = nm_rm.clone();
+                    v_rm.update(cx, |this, cx| {
+                        if this.state.settings.remove_custom_app(&id) {
+                            this.state.save_settings();
+                            this.push_toast(
+                                None,
+                                format!(
+                                    "Removed custom entry '{nm}' from Library (files kept on disk)."
+                                ),
+                                Some(crate::toasts::ToastLevel::Info),
+                                cx,
+                            );
+                            this.refresh_installed_inventory(true, cx);
+                        }
+                    });
                 }),
         );
     }
@@ -444,7 +487,25 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                             cx.theme().secondary.opacity(0.55),
                                         ))
                                     },
-                                ),
+                                )
+                                .when_some(
+                                    app.drive_letter()
+                                        .filter(|d| !d.eq_ignore_ascii_case("C:")),
+                                    |this, drv| {
+                                        this.child(badge_pill(
+                                            &format!("{drv}\\"),
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.14),
+                                        ))
+                                    },
+                                )
+                                .when(app.id.starts_with("folder::"), |this| {
+                                    this.child(badge_pill(
+                                        "Custom Folder",
+                                        cx.theme().muted_foreground,
+                                        cx.theme().secondary.opacity(0.75),
+                                    ))
+                                }),
                         )
                         .child(
                             div()

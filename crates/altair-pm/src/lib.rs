@@ -5,6 +5,7 @@ pub mod cleanup;
 pub mod cli_path;
 pub mod debloat;
 pub mod deps;
+pub mod drive_scanner;
 pub mod duplicates;
 pub mod elevated;
 pub mod export;
@@ -43,6 +44,13 @@ pub use deps::{
     PackageManagerKind, PackageManagerStatus, check_package_manager_dependencies,
     install_or_update_package_manager, parse_pm_version_output,
 };
+pub use drive_scanner::{
+    DetectedDrive, PortableExtractReport, ResolvedScanRoot, WELL_KNOWN_APP_DIRS,
+    backup_portable_dir_before_update, discover_multi_drive_scoop_roots,
+    is_non_default_install_location, list_available_drives, match_data_preserve_pattern,
+    resolve_orphan_scan_roots, resolve_portable_roots, resolve_scan_roots,
+    scan_custom_and_drive_apps, scan_roots_for_apps, validate_custom_folder_path,
+};
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{
     ElevatedBatchEvent, ElevatedCleanupOp, ElevatedCommandSpec, ElevatedDebloatOp,
@@ -59,17 +67,19 @@ pub use github::{
     classify_github_asset, clear_github_release_cache, create_start_menu_shortcut,
     default_portable_root, detect_exe_installer_flavor, download_github_release_asset,
     download_github_release_asset_with_progress, evaluate_github_release_for_installed,
-    extract_github_portable_zip, extract_sha256_from_release_body, fetch_github_releases,
-    fetch_github_releases_with_config, fetch_latest_release, fetch_latest_release_with_config,
-    fetch_release_by_tag, fetch_release_by_tag_with_config, fetch_trusted_release_bytes,
-    find_checksum_asset, find_primary_portable_exe, github_asset_pattern_matches,
-    is_version_newer_loose, last_github_rate_limit_status, list_compatible_windows_assets,
+    extract_github_portable_zip, extract_github_portable_zip_preserving,
+    extract_sha256_from_release_body, fetch_github_releases, fetch_github_releases_with_config,
+    fetch_latest_release, fetch_latest_release_with_config, fetch_release_by_tag,
+    fetch_release_by_tag_with_config, fetch_trusted_release_bytes, find_checksum_asset,
+    find_primary_portable_exe, github_asset_pattern_matches, is_version_newer_loose,
+    last_github_rate_limit_status, list_compatible_windows_assets,
     list_compatible_windows_assets_with_hints, parse_winget_installer_sha256, pick_windows_asset,
     pick_windows_asset_with_hints, pick_windows_asset_with_options,
     probe_github_rate_limit_with_config, record_github_headers_from_response,
     reset_github_rate_limit_status, resolve_release_asset_sha256, sanitize_portable_folder_name,
-    scan_portable_github_apps, search_github_repositories, search_github_repositories_with_config,
-    uninstall_github_portable_app, upload_backup_gist, upload_backup_gist_with_config,
+    scan_portable_github_apps, scan_portable_github_apps_in_roots, search_github_repositories,
+    search_github_repositories_with_config, uninstall_github_portable_app,
+    uninstall_github_portable_app_in_roots, upload_backup_gist, upload_backup_gist_with_config,
     write_portable_receipt,
 };
 pub use guards::{

@@ -19,11 +19,13 @@ use std::rc::Rc;
 
 mod deep_cleanup;
 mod duplicates;
+mod folders;
 mod ignore_list;
 mod orphans;
 mod row;
 use deep_cleanup::render_deep_cleanup_panel;
 use duplicates::render_duplicates_body;
+use folders::render_library_folders_panel;
 use ignore_list::render_ignore_list_body;
 use orphans::render_program_files_orphans_panel;
 use row::{LibraryRowProps, render_library_row};
@@ -146,6 +148,27 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     });
                                 }),
                         )
+                        .child({
+                            let v_fld = view.clone();
+                            let open = state.library_folders_panel_open;
+                            Button::new("lib-folders-btn")
+                                .outline()
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .label(if open {
+                                    "Hide Folders"
+                                } else {
+                                    "Folders & Drives"
+                                })
+                                .tooltip("Manage multi-drive scanning, add custom scan folders, or pin a standalone portable app folder")
+                                .on_click(move |_, _, cx| {
+                                    v_fld.update(cx, |app, cx| {
+                                        app.state.library_folders_panel_open =
+                                            !app.state.library_folders_panel_open;
+                                        cx.notify();
+                                    });
+                                })
+                        })
                         .child(
                             Button::new("lib-rescan")
                                 .primary()
@@ -154,7 +177,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                 .disabled(state.scanning_inventory)
                                 .label(state.t("library-rescan"))
                                 .tooltip(
-                                    "Rescan Windows Registry, WinGet, Scoop, Chocolatey, and enabled dev tools (F5)",
+                                    "Rescan Windows Registry, WinGet, Scoop, Chocolatey, enabled drives, custom folders, and dev tools (F5)",
                                 )
                                 .on_click(move |_, _, cx| {
                                     v_rescan.update(cx, |app, cx| {
@@ -282,7 +305,61 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                         )
                                     }),
                                 )
-                        }),
+                        })
+                        .when(
+                            !is_ignore_view && state.library_filter != LibraryFilter::Duplicates,
+                            |this| {
+                                let mut drives: Vec<String> = state
+                                    .installed
+                                    .iter()
+                                    .filter_map(InstalledApp::drive_letter)
+                                    .collect();
+                                drives.sort();
+                                drives.dedup();
+                                if drives.len() <= 1 {
+                                    return this;
+                                }
+                                let v_all_drv = view.clone();
+                                this.child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
+                                    .child(filter_chip_with_hint(
+                                        "lib-drv-all",
+                                        "All Drives",
+                                        state.library_drive_filter.is_none(),
+                                        None,
+                                        Some("Show apps from every detected drive"),
+                                        cx,
+                                        move |_, cx| {
+                                            v_all_drv.update(cx, |app, cx| {
+                                                app.state.library_drive_filter = None;
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .children(drives.into_iter().map(|drv| {
+                                        let active = state
+                                            .library_drive_filter
+                                            .as_deref()
+                                            .is_some_and(|d| d.eq_ignore_ascii_case(&drv));
+                                        let drv_click = drv.clone();
+                                        let v_drv = view.clone();
+                                        filter_chip_with_hint(
+                                            &format!("lib-drv-{drv}"),
+                                            &drv,
+                                            active,
+                                            None,
+                                            Some("Filter Library apps installed on this drive"),
+                                            cx,
+                                            move |_, cx| {
+                                                let d = drv_click.clone();
+                                                v_drv.update(cx, |app, cx| {
+                                                    app.state.library_drive_filter = Some(d);
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )
+                                    }))
+                            },
+                        ),
                 )
                 .when(!is_ignore_view && !state.selected_library_ids.is_empty(), |this| {
                     let count = state.selected_library_ids.len();
@@ -755,6 +832,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             v_reset.update(cx, |app, cx| {
                                 app.state.library_filter = LibraryFilter::All;
                                 app.state.library_scope_filter = SourceScopeFilter::All;
+                                app.state.library_drive_filter = None;
                                 cx.notify();
                             });
                         })
@@ -1163,12 +1241,16 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
     };
 
     let deep_cleanup_panel = render_deep_cleanup_panel(state, view.clone(), cx);
+    let folders_panel = render_library_folders_panel(state, view.clone(), cx);
     let orphans_panel = render_program_files_orphans_panel(state, view.clone(), cx);
 
     let body = v_flex()
         .size_full()
         .min_h_0()
         .gap_3()
+        .when_some(folders_panel, |this, el| {
+            this.child(div().flex_shrink_0().w_full().child(el))
+        })
         .when_some(deep_cleanup_panel, |this, el| {
             this.child(div().flex_shrink_0().w_full().child(el))
         })
@@ -1249,6 +1331,14 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
                 return false;
             }
             if !state.library_scope_filter.matches(app.source) {
+                return false;
+            }
+            if let Some(drv) = state.library_drive_filter.as_deref()
+                && app
+                    .drive_letter()
+                    .as_deref()
+                    .is_none_or(|a| !a.eq_ignore_ascii_case(drv))
+            {
                 return false;
             }
             match state.library_filter {

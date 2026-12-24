@@ -117,13 +117,14 @@ pub fn render_settings(
                 )
                 .when(!state.settings_search_query.trim().is_empty(), |row| {
                     let q = state.settings_search_query.trim().to_ascii_lowercase();
-                    let index: [(&str, &str, SettingsTab); 14] = [
+                    let index: [(&str, &str, SettingsTab); 15] = [
                         ("Notifications & Tray", "toast desktop banner tray startup login", SettingsTab::General),
                         ("Language & Region", "locale fluent language translation", SettingsTab::General),
                         ("Theme & Accent", "dark light accent color backdrop font density", SettingsTab::Appearance),
                         ("Update Schedule & Edge", "auto update schedule edge quiet hours battery metered", SettingsTab::UpdatesGuards),
                         ("Package Sources", "winget scoop chocolatey msstore npm pipx uv cargo dotnet bun pip vcpkg github pat token", SettingsTab::PackagesHooks),
                         ("Install Defaults", "scope arch portable shortcut interactive hash clean uninstall parallel", SettingsTab::PackagesHooks),
+                        ("Drives, Custom Folders & Locations", "drive disk folder path custom location preserve lock backup portable duplicate c d e usb", SettingsTab::PackagesHooks),
                         ("Cache & Storage", "cache limit clear disk usage", SettingsTab::PackagesHooks),
                         ("Proxy & Catalog URL", "proxy http socks5 catalog sync official custom", SettingsTab::PackagesHooks),
                         ("PowerShell Hooks", "hooks pre post pwsh powershell7 timeout abort env", SettingsTab::PackagesHooks),

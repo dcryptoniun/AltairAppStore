@@ -47,10 +47,11 @@ pub use models::{
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, BackupFormat, BackupSchedule, CardDensity,
-    FavoriteAppEntry, InstallScope, KeyboardShortcuts, NotificationPlacement,
-    PackageInstallOptions, QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch,
-    ToolCustomPaths, UpdateMode, UpdateSchedule, WindowModeState, WindowPlacementState,
-    build_channel_label, is_debug_build,
+    CustomAppEntry, CustomScanFolder, DriveScanMode, FavoriteAppEntry, InstallScope,
+    KeyboardShortcuts, NotificationPlacement, PackageInstallOptions, PortableUpdateBackupMode,
+    QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch, ToolCustomPaths, UpdateMode,
+    UpdateSchedule, WindowModeState, WindowPlacementState, build_channel_label,
+    default_portable_preserve_patterns, is_debug_build,
 };
 pub use taxonomy::{
     CatalogTaxonomy, CategoryLocaleText, CategoryMeta, CollectionLocaleText,

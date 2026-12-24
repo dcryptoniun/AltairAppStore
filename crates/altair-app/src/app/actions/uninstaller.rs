@@ -688,18 +688,13 @@ impl AltairApp {
                 install_location: inst.install_location.clone(),
             })
             .collect();
+        let settings_snap = self.state.settings.clone();
         let rt = self.state.runtime.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         rt.spawn(async move {
             let found = tokio::task::spawn_blocking(move || {
-                let mut roots = Vec::new();
-                for env_var in ["ProgramFiles", "ProgramFiles(x86)"] {
-                    if let Ok(v) = std::env::var(env_var)
-                        && !v.trim().is_empty()
-                    {
-                        roots.push(PathBuf::from(v.trim()));
-                    }
-                }
+                let drives = altair_pm::list_available_drives();
+                let roots = altair_pm::resolve_orphan_scan_roots(&settings_snap, &drives);
                 let running: Vec<String> = altair_pm::running_process_names().into_iter().collect();
                 let graph =
                     altair_pm::uninstaller::OwnershipGraph::build(&remaining, &running, &[]);

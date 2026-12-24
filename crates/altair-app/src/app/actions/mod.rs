@@ -5,6 +5,7 @@ mod debloater;
 mod favorites_hooks;
 mod navigation_settings;
 mod packs_bundles;
+mod storage;
 mod uninstaller;
 
 impl AltairApp {
