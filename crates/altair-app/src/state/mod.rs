@@ -1407,6 +1407,12 @@ impl AltairState {
             _ => None,
         }
     }
+
+    /// Returns `true` when the current running release's What's New / Changelog has not yet been read.
+    pub fn has_unread_changelog(&self) -> bool {
+        self.settings
+            .has_unread_changelog(env!("CARGO_PKG_VERSION"))
+    }
 }
 
 #[cfg(test)]

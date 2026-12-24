@@ -8,12 +8,23 @@ impl AltairApp {
         cx.notify();
     }
 
-    pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
-        if matches!(next, Screen::About)
-            && self.state.about_changelog_expanded
-            && self.state.remote_changelog.is_none()
+    pub fn mark_current_changelog_read(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .settings
+            .mark_changelog_read(env!("CARGO_PKG_VERSION"))
         {
-            self.refresh_remote_changelog(cx);
+            self.state.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
+        if matches!(next, Screen::About) && self.state.about_changelog_expanded {
+            self.mark_current_changelog_read(cx);
+            if self.state.remote_changelog.is_none() {
+                self.refresh_remote_changelog(cx);
+            }
         }
         if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
             self.state.terminal_drawer_open = true;

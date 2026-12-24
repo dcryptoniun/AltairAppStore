@@ -1043,6 +1043,9 @@ pub struct AltairSettings {
     pub donation_reminder_disabled: bool,
     #[serde(default)]
     pub donation_reminder_last_dismissed: Option<String>,
+    /// Last app version whose What's New / Changelog the user opened and read.
+    #[serde(default)]
+    pub last_seen_changelog_version: Option<String>,
 }
 
 impl Default for AltairSettings {
@@ -1201,6 +1204,7 @@ impl Default for AltairSettings {
             shortcut_overlay_key: default_shortcut_overlay_key(),
             donation_reminder_disabled: false,
             donation_reminder_last_dismissed: None,
+            last_seen_changelog_version: None,
         }
     }
 }
@@ -1219,6 +1223,32 @@ impl AltairSettings {
             return true;
         };
         now.signed_duration_since(last.with_timezone(&chrono::Utc)) >= chrono::Duration::days(15)
+    }
+
+    /// Returns `true` when `current_version`'s What's New / Changelog has not yet been read.
+    /// Automatically turns `true` again whenever the user updates to a newer version.
+    pub fn has_unread_changelog(&self, current_version: &str) -> bool {
+        let cur = current_version.trim().trim_start_matches(['v', 'V']);
+        if cur.is_empty() {
+            return false;
+        }
+        match self.last_seen_changelog_version.as_deref() {
+            None => true,
+            Some(seen) => !seen
+                .trim()
+                .trim_start_matches(['v', 'V'])
+                .eq_ignore_ascii_case(cur),
+        }
+    }
+
+    /// Records `current_version` as read; returns `true` if persisted state changed.
+    pub fn mark_changelog_read(&mut self, current_version: &str) -> bool {
+        let cur = current_version.trim().trim_start_matches(['v', 'V']);
+        if cur.is_empty() || !self.has_unread_changelog(cur) {
+            return false;
+        }
+        self.last_seen_changelog_version = Some(cur.to_string());
+        true
     }
 
     /// Returns `true` when Altair should automatically install detected updates (respecting Smart Guards).
@@ -2330,5 +2360,19 @@ mod tests {
             install_location: r"D:\Apps\..\System32".into(),
             ..Default::default()
         }));
+    }
+
+    #[test]
+    fn changelog_unread_and_mark_read_across_versions() {
+        let mut s = AltairSettings::default();
+        assert!(s.has_unread_changelog("0.7.0"));
+        assert!(s.mark_changelog_read("v0.7.0"));
+        assert!(!s.has_unread_changelog("0.7.0"));
+        assert!(!s.mark_changelog_read("0.7.0"));
+        // Next update automatically marks changelog unread again.
+        assert!(s.has_unread_changelog("0.7.1"));
+        assert!(s.has_unread_changelog("0.8.0"));
+        assert!(s.mark_changelog_read("0.8.0"));
+        assert!(!s.has_unread_changelog("v0.8.0"));
     }
 }

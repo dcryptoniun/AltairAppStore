@@ -24,6 +24,9 @@ impl AltairApp {
                 || (target == Screen::Support && self.state.screen == Screen::Logs);
             let is_updates = target == Screen::Updates;
             let is_library = target == Screen::Library;
+            let is_about = target == Screen::About;
+            let about_unread = is_about && self.state.has_unread_changelog();
+            let about_self_update = is_about && self.state.has_ready_self_update_badge().is_some();
             let v = view.clone();
             let target_click = target.clone();
             let mut item = SidebarMenuItem::new(label)
@@ -40,8 +43,12 @@ impl AltairApp {
                     collapsed_dot = Some(rgb(0xDC_26_26).into());
                 } else if is_library {
                     collapsed_dot = Some(cx.theme().warning);
-                } else if target == Screen::Queue {
-                    collapsed_dot = Some(cx.theme().primary);
+                } else if target == Screen::Queue || is_about {
+                    collapsed_dot = Some(if about_self_update {
+                        cx.theme().success
+                    } else {
+                        cx.theme().primary
+                    });
                 }
             }
             if !collapsed && (show_count.is_some() || (overlay_visible && shortcut.is_some())) {
@@ -54,6 +61,8 @@ impl AltairApp {
                         .when_some(show_count, |row, count| {
                             let text = if is_library {
                                 format!("{count} dup")
+                            } else if is_about && about_unread && !about_self_update {
+                                "NEW".to_string()
                             } else if count > 99 {
                                 "99+".to_string()
                             } else {
@@ -76,6 +85,8 @@ impl AltairApp {
                                         rgb(0xDC_26_26).into()
                                     } else if is_library {
                                         cx.theme().warning
+                                    } else if about_self_update {
+                                        cx.theme().success
                                     } else {
                                         cx.theme().primary
                                     })
@@ -269,7 +280,9 @@ impl AltairApp {
                             self.state.t("nav-about"),
                             IconName::Info,
                             Screen::About,
-                            self.state.has_ready_self_update_badge(),
+                            self.state
+                                .has_ready_self_update_badge()
+                                .or_else(|| self.state.has_unread_changelog().then_some(1)),
                             Some("Ctrl+0"),
                         )),
                 ),
