@@ -67,6 +67,12 @@ pub enum CliCommand {
         json: bool,
         force: bool,
     },
+    ReleaseCheck {
+        source: altair_pm::ExternalReleaseSource,
+        target: String,
+        asset: Option<String>,
+        json: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +275,68 @@ where
                 export_path,
                 json,
                 force,
+            }))
+        }
+        "release-check" => {
+            let mut source: Option<altair_pm::ExternalReleaseSource> = None;
+            let mut target: Option<String> = None;
+            let mut asset: Option<String> = None;
+            let mut json = false;
+            let mut idx = 1;
+            while idx < raw.len() {
+                match raw[idx].as_str() {
+                    "--source" => {
+                        let val = raw.get(idx + 1).ok_or("--source requires a source name")?;
+                        source = Some(altair_pm::ExternalReleaseSource::parse_cli(val)?);
+                        idx += 2;
+                    }
+                    "--id" | "--target" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--id requires a project, repo, page, or channel target")?;
+                        target = Some(val.clone());
+                        idx += 2;
+                    }
+                    "--asset" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--asset requires a substring pattern")?;
+                        asset = Some(val.clone());
+                        idx += 2;
+                    }
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
+                    other => {
+                        return Err(format!("Unknown argument for `release-check`: {other}"));
+                    }
+                }
+            }
+            let source = source.ok_or_else(|| {
+                format!(
+                    "`release-check` requires --source ({})",
+                    altair_pm::ExternalReleaseSource::accepted_cli_values()
+                )
+            })?;
+            let target = target.unwrap_or_else(|| {
+                if source == altair_pm::ExternalReleaseSource::Dolphin {
+                    "beta".to_string()
+                } else {
+                    String::new()
+                }
+            });
+            if target.trim().is_empty() {
+                return Err(
+                    "`release-check` requires --id (e.g. group/project, codeberg.org/owner/repo, or creator.itch.io/game)"
+                        .into(),
+                );
+            }
+            Ok(Some(CliCommand::ReleaseCheck {
+                source,
+                target,
+                asset,
+                json,
             }))
         }
         "debloat" => {
@@ -478,6 +546,8 @@ fn print_help() {
            list [--updates] [--source <p>] [--json] List unified local installed apps (or remote updates)\n\
            favorites [--json] [--export <file.toml>] [--force]\n\
                                                     List or export unified favorites bundle\n\
+           release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--asset <pat>] [--json]\n\
+                                                    Query latest release metadata from external hosts\n\
            sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets (network)\n\
            update [--all | --id <package_id>]       Run pending updates headlessly (network; may elevate)\n\
            export [--format toml|winget-json|ps1] [--out <file>]\n\
@@ -503,6 +573,7 @@ fn print_help() {
            --json writes ONLY machine-readable JSON to stdout; warnings & errors go to stderr.\n\
            `altair list` runs a local unified scan (Registry, GitHub portable receipts,\n\
            multi-drive & custom folders, and pinned apps). Pass --updates to query providers.\n\
+           `release-check --source itchio` tracks version/date only (browser download required).\n\
          \n\
          EXAMPLES:\n\
            altair list --json\n\
@@ -510,6 +581,9 @@ fn print_help() {
            altair list --updates --source winget\n\
            altair favorites --json\n\
            altair favorites --export favs.toml --force\n\
+           altair release-check --source gitlab --id group/project --json\n\
+           altair release-check --source gitea --id codeberg.org/owner/repo --json\n\
+           altair release-check --source dolphin --id beta --json\n\
          \n\
          EXIT CODES:\n\
            0  Success / up to date (including empty results)\n\
@@ -918,6 +992,69 @@ where
                     }
                 }
                 0
+            }
+            CliCommand::ReleaseCheck {
+                source,
+                target,
+                asset,
+                json,
+            } => {
+                let client = build_cli_http_client(settings.proxy_url.as_deref());
+                match altair_pm::fetch_external_release(&client, source, &target, asset.as_deref())
+                    .await
+                {
+                    Ok(info) => {
+                        if json {
+                            match serde_json::to_string_pretty(&info) {
+                                Ok(text) => println!("{text}"),
+                                Err(err) => {
+                                    eprintln!("JSON serialization failed: {err}");
+                                    return 1;
+                                }
+                            }
+                        } else {
+                            println!(
+                                "[{}] {} — latest version: {}",
+                                info.source.display_name(),
+                                info.target,
+                                info.version
+                            );
+                            if let Some(date) = &info.published_at {
+                                println!("  Published: {date}");
+                            }
+                            if let Some(page) = &info.page_url {
+                                println!("  Page:      {page}");
+                            }
+                            if info.download_mode == altair_pm::ExternalDownloadMode::BrowserOnly {
+                                println!(
+                                    "  Download:  Browser only (open the release page to download)"
+                                );
+                            } else {
+                                let win_assets: Vec<_> =
+                                    info.assets.iter().filter(|a| a.is_windows).collect();
+                                println!(
+                                    "  Assets:    {} total ({} Windows)",
+                                    info.assets.len(),
+                                    win_assets.len()
+                                );
+                                for a in win_assets.iter().take(5) {
+                                    println!("    - {} ({})", a.name, a.url);
+                                }
+                            }
+                            if let Some(notes) = &info.notes {
+                                let preview: String = notes.lines().next().unwrap_or("").chars().take(120).collect();
+                                if !preview.is_empty() {
+                                    println!("  Notes:     {preview}");
+                                }
+                            }
+                        }
+                        0
+                    }
+                    Err(err) => {
+                        eprintln!("release-check failed: {err}");
+                        1
+                    }
+                }
             }
             CliCommand::Update { package_id, all } => {
                 let targets: Vec<(PackageSourceKind, String)> = if let Some(id) = package_id {
@@ -2831,5 +2968,85 @@ mod tests {
         assert!(parse_cli_args(["altair", "debloat", "import"]).is_err());
         assert!(parse_cli_args(["altair", "debloat"]).is_err());
         assert!(parse_cli_args(["altair", "debloat", "unknown"]).is_err());
+    }
+
+    #[test]
+    fn parses_release_check_args() {
+        assert_eq!(
+            parse_cli_args([
+                "altair",
+                "release-check",
+                "--source",
+                "gitlab",
+                "--id",
+                "org/app",
+                "--json"
+            ])
+            .unwrap(),
+            Some(CliCommand::ReleaseCheck {
+                source: altair_pm::ExternalReleaseSource::GitLab,
+                target: "org/app".to_string(),
+                asset: None,
+                json: true,
+            })
+        );
+        assert_eq!(
+            parse_cli_args([
+                "altair",
+                "release-check",
+                "--source",
+                "codeberg",
+                "--id",
+                "o/r"
+            ])
+            .unwrap(),
+            Some(CliCommand::ReleaseCheck {
+                source: altair_pm::ExternalReleaseSource::Gitea,
+                target: "o/r".to_string(),
+                asset: None,
+                json: false,
+            })
+        );
+        assert_eq!(
+            parse_cli_args(["altair", "release-check", "--source", "dolphin"]).unwrap(),
+            Some(CliCommand::ReleaseCheck {
+                source: altair_pm::ExternalReleaseSource::Dolphin,
+                target: "beta".to_string(),
+                asset: None,
+                json: false,
+            })
+        );
+        assert_eq!(
+            parse_cli_args([
+                "altair",
+                "release-check",
+                "--source",
+                "itchio",
+                "--id",
+                "maker.itch.io/game",
+                "--asset",
+                "win64"
+            ])
+            .unwrap(),
+            Some(CliCommand::ReleaseCheck {
+                source: altair_pm::ExternalReleaseSource::ItchIo,
+                target: "maker.itch.io/game".to_string(),
+                asset: Some("win64".to_string()),
+                json: false,
+            })
+        );
+        assert!(parse_cli_args(["altair", "release-check"]).is_err());
+        assert!(parse_cli_args(["altair", "release-check", "--source", "gitlab"]).is_err());
+        assert!(
+            parse_cli_args([
+                "altair",
+                "release-check",
+                "--source",
+                "bogus",
+                "--id",
+                "a/b"
+            ])
+            .is_err()
+        );
     }
 }

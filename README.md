@@ -96,6 +96,7 @@ altair sync                                     # Sync remote catalog & Scoop bu
 altair check                                    # Check pending updates across enabled sources
 altair list [--updates] [--source <p>] [--json] # Unified local inventory or pending updates
 altair favorites [--json] [--export f.toml] [--force] # View or export unified favorites
+altair release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--json] # Check external release hosts
 altair update --all                             # Run all actionable updates headlessly
 altair update --id Git.Git                      # Update a specific WinGet package
 altair update --id npm:@typescript/native-preview
