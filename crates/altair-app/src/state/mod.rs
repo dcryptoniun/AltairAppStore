@@ -25,7 +25,7 @@ impl AltairState {
     /// Initializes state using an explicit `AppPaths` root (used by tests to avoid shared AppData locks).
     pub(crate) fn bootstrap_with_paths(paths: AppPaths) -> anyhow::Result<Self> {
         let outcome = AltairSettings::load_with_recovery(&paths.config_path());
-        let settings = outcome.settings;
+        let mut settings = outcome.settings;
         let debloat_create_restore_point = settings.debloat_create_restore_point;
         let settings_recovery_warning = outcome.recovery_warning;
         let mut db = CatalogDb::open(&paths.catalog_db_path())?;
