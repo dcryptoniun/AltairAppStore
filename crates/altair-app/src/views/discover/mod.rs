@@ -76,11 +76,7 @@ pub(crate) fn select_daily_featured_indices(
         .map(|(ix, app)| (deterministic_mix(day_seed, 777, &app.slug), ix))
         .collect();
     ranked.sort_unstable_by_key(|&(score, ix)| (score, ix));
-    ranked
-        .into_iter()
-        .take(count.min(ranked.len()))
-        .map(|(_, ix)| ix)
-        .collect()
+    ranked.into_iter().take(count).map(|(_, ix)| ix).collect()
 }
 
 #[cfg(test)]
