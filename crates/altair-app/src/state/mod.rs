@@ -44,7 +44,30 @@ impl AltairState {
         let catalog_stats = db.stats()?;
         let github_token_configured = altair_pm::has_github_token();
         let backup_gist_token_configured = altair_pm::has_backup_gist_token();
-        let themes = crate::theme_loader::load_all_themes(&paths.themes_dir());
+        let mut themes = crate::theme_loader::load_all_themes_with_local(
+            &paths.themes_dir(),
+            &paths.local_custom_theme_path(),
+        );
+        // Preserve existing user accent overrides from pre-lock releases by migrating
+        // them cleanly into the device-local `Custom` theme on first launch.
+        if !altair_core::is_custom_local_theme(&settings.theme_name)
+            && (settings.custom_accent_hex.is_some() || settings.sync_windows_accent)
+        {
+            let base = crate::theme_loader::find_theme(&themes, &settings.theme_name).clone();
+            let mut forked = base.fork_to_local_custom();
+            forked.backdrop = settings.backdrop;
+            let _ = forked.save_atomic(&paths.local_custom_theme_path());
+            if let Some(slot) = themes
+                .iter_mut()
+                .find(|t| altair_core::is_custom_local_theme(&t.name))
+            {
+                *slot = forked;
+            } else {
+                themes.push(forked);
+            }
+            settings.theme_name = altair_core::CUSTOM_LOCAL_THEME_NAME.to_string();
+            let _ = settings.save(&paths.config_path());
+        }
         let queue_gate = QueueConcurrencyGate::new(settings.max_parallel_downloads);
 
         let runtime = Arc::new(

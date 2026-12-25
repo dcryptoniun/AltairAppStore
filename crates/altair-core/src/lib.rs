@@ -59,8 +59,9 @@ pub use taxonomy::{
     DiscoverCollectionMeta, StarterPackI18nMap, StarterPackLocaleText,
 };
 pub use theme::{
-    AltairThemeColors, AltairThemeDef, ThemePolarity, contrast_foreground_hex, normalize_hex_color,
-    parse_hex_rgba, parse_hex_u32_rgba,
+    AltairThemeColors, AltairThemeDef, CUSTOM_LOCAL_THEME_NAME, ThemePolarity,
+    contrast_foreground_hex, is_custom_local_theme, normalize_hex_color, parse_hex_rgba,
+    parse_hex_u32_rgba,
 };
 
 #[cfg(test)]

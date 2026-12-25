@@ -1,7 +1,8 @@
 use crate::app::AltairApp;
-use crate::components::filter_chip_with_hint;
+use crate::components::{badge_pill, filter_chip_with_hint};
 use altair_core::{
-    BackdropMode, CardDensity, SearchBarWidth, normalize_hex_color, parse_hex_u32_rgba,
+    BackdropMode, CardDensity, SearchBarWidth, is_custom_local_theme, normalize_hex_color,
+    parse_hex_u32_rgba,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -9,6 +10,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{field_label, settings_section, toggle_row};
@@ -20,6 +22,24 @@ pub(super) fn render_appearance_tab(
 ) -> Div {
     let state = &app_root.state;
     let s = &state.settings;
+    let active_theme = crate::theme_loader::find_theme(&state.themes, &s.theme_name);
+    let is_custom_active = is_custom_local_theme(&active_theme.name);
+    let local_custom_theme = state.themes.iter().find(|t| is_custom_local_theme(&t.name));
+    let effective_backdrop = if is_custom_active {
+        s.backdrop
+    } else {
+        active_theme.backdrop
+    };
+    let effective_custom_hex = if is_custom_active {
+        s.custom_accent_hex.as_deref()
+    } else {
+        None
+    };
+    let effective_sync_win = is_custom_active && s.sync_windows_accent;
+    let base_label = local_custom_theme
+        .and_then(|t| t.base_theme.as_deref())
+        .unwrap_or("Altair Midnight (OLED)")
+        .to_string();
 
     v_flex().gap_4().w_full().child(settings_section(
         &state.t("settings-appearance-section"),
@@ -27,31 +47,69 @@ pub(super) fn render_appearance_tab(
             .gap_3()
             .child(
                 v_flex()
-                    .gap_1p5()
+                    .gap_2()
                     .child(
                         h_flex()
                             .justify_between()
                             .items_center()
+                            .flex_wrap()
+                            .gap_2()
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(state.t("settings-themes-label")),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(state.t("settings-themes-label")),
+                                    )
+                                    .child(if is_custom_active {
+                                        badge_pill(
+                                            &format!("Custom (This Device) • {base_label}"),
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.16),
+                                        )
+                                    } else {
+                                        badge_pill(
+                                            "Preset • Locked",
+                                            cx.theme().muted_foreground,
+                                            cx.theme().secondary,
+                                        )
+                                    }),
                             )
-                            .child({
-                                let v_imp_thm = view.clone();
-                                Button::new("set-import-theme")
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::Upload)
-                                    .label(state.t("settings-import-theme"))
-                                    .tooltip("Import a custom .toml color theme into Altair")
-                                    .on_click(move |_, window, cx| {
-                                        v_imp_thm.update(cx, |app, cx| {
-                                            app.import_custom_theme_file(window, cx)
-                                        });
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .child({
+                                        let v_exp = view.clone();
+                                        Button::new("set-export-theme")
+                                            .outline()
+                                            .small()
+                                            .icon(IconName::Download)
+                                            .label("Export .toml")
+                                            .tooltip("Export the active theme (with current accent & backdrop) as a .toml file")
+                                            .on_click(move |_, window, cx| {
+                                                v_exp.update(cx, |app, cx| {
+                                                    app.export_active_theme_file(window, cx)
+                                                });
+                                            })
                                     })
-                            }),
+                                    .child({
+                                        let v_imp_thm = view.clone();
+                                        Button::new("set-import-theme")
+                                            .outline()
+                                            .small()
+                                            .icon(IconName::Upload)
+                                            .label(state.t("settings-import-theme"))
+                                            .tooltip("Import a custom .toml color theme as a locked preset")
+                                            .on_click(move |_, window, cx| {
+                                                v_imp_thm.update(cx, |app, cx| {
+                                                    app.import_custom_theme_file(window, cx)
+                                                });
+                                            })
+                                    }),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -59,15 +117,25 @@ pub(super) fn render_appearance_tab(
                             .flex_wrap()
                             .children(state.themes.iter().map(|t| {
                                 let name = t.name.clone();
+                                let is_local = is_custom_local_theme(&name);
                                 let active = s.theme_name.eq_ignore_ascii_case(&name);
                                 let v = view.clone();
-                                let chip_label = name.clone();
+                                let chip_label = if is_local {
+                                    "Custom (This Device)".to_string()
+                                } else {
+                                    name.clone()
+                                };
+                                let hint = if is_local {
+                                    "Your device-local editable theme copy"
+                                } else {
+                                    "Apply this preset with its recommended accent & backdrop"
+                                };
                                 filter_chip_with_hint(
                                     &format!("thm-{}", name),
                                     &chip_label,
                                     active,
-                                    None,
-                                    Some("Apply this theme preset"),
+                                    is_local.then_some(IconName::Palette),
+                                    Some(hint),
                                     cx,
                                     move |window, cx| {
                                         let n = name.clone();
@@ -75,12 +143,83 @@ pub(super) fn render_appearance_tab(
                                     },
                                 )
                             })),
-                    ),
+                    )
+                    .when(local_custom_theme.is_some(), |box_el| {
+                        let v_save = view.clone();
+                        let v_exp_c = view.clone();
+                        let v_reset = view.clone();
+                        let reset_lbl = format!("Reset to {base_label}");
+                        box_el.child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .flex_wrap()
+                                .p_2p5()
+                                .rounded(px(8.0))
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(if is_custom_active {
+                                    cx.theme().accent.opacity(0.5)
+                                } else {
+                                    cx.theme().border
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(200.0))
+                                        .child(
+                                            Input::new(&app_root.custom_theme_name_input)
+                                                .small()
+                                                .cleanable(true),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("set-save-custom-theme")
+                                        .primary()
+                                        .xsmall()
+                                        .icon(IconName::Check)
+                                        .label("Save to Themes")
+                                        .tooltip("Save your device-local Custom theme as a reusable preset in your Themes folder")
+                                        .on_click(move |_, window, cx| {
+                                            v_save.update(cx, |app, cx| {
+                                                app.save_local_custom_theme_as_preset(window, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("set-export-custom-theme")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::Download)
+                                        .label("Export…")
+                                        .tooltip("Export your device-local Custom theme as a standalone .toml file")
+                                        .on_click(move |_, window, cx| {
+                                            v_exp_c.update(cx, |app, cx| {
+                                                app.export_active_theme_file(window, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("set-discard-custom-theme")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::RotateCcw)
+                                        .label(reset_lbl)
+                                        .tooltip("Discard the device-local Custom theme and restore the base preset")
+                                        .on_click(move |_, window, cx| {
+                                            v_reset.update(cx, |app, cx| {
+                                                app.discard_local_custom_theme(window, cx);
+                                            });
+                                        }),
+                                ),
+                        )
+                    }),
             )
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
+                    .flex_wrap()
                     .child(field_label(&state.t("settings-backdrop-label"), cx))
                     .children(
                         [
@@ -91,19 +230,32 @@ pub(super) fn render_appearance_tab(
                         .into_iter()
                         .map(|(lbl, mode)| {
                             let v = view.clone();
+                            let hint = if is_custom_active {
+                                "Switch window surface translucency style"
+                            } else {
+                                "Locked to preset — changing forks to local Custom theme"
+                            };
                             filter_chip_with_hint(
                                 &format!("bd-{mode:?}"),
                                 &lbl,
-                                s.backdrop == mode,
+                                effective_backdrop == mode,
                                 None,
-                                Some("Switch window surface translucency style"),
+                                Some(hint),
                                 cx,
                                 move |window, cx| {
                                     v.update(cx, |app, cx| app.set_backdrop(mode, window, cx));
                                 },
                             )
                         }),
-                    ),
+                    )
+                    .when(!is_custom_active, |row| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Editing forks to Custom"),
+                        )
+                    }),
             )
             .child(
                 h_flex()
@@ -224,7 +376,7 @@ pub(super) fn render_appearance_tab(
                                 filter_chip_with_hint(
                                     "acc-default",
                                     &state.t("settings-accent-default"),
-                                    s.custom_accent_hex.is_none() && !s.sync_windows_accent,
+                                    effective_custom_hex.is_none() && !effective_sync_win,
                                     None,
                                     Some("Use the active theme's built-in primary accent color"),
                                     cx,
@@ -249,9 +401,7 @@ pub(super) fn render_appearance_tab(
                                 .into_iter()
                                 .map(|(lbl, hex)| {
                                     let v = view.clone();
-                                    let active = s
-                                        .custom_accent_hex
-                                        .as_deref()
+                                    let active = effective_custom_hex
                                         .and_then(normalize_hex_color)
                                         .as_deref()
                                         == Some(hex);
@@ -403,7 +553,7 @@ pub(super) fn render_appearance_tab(
                     )
                     .child(
                         Switch::new("set-win-accent")
-                            .checked(s.sync_windows_accent)
+                            .checked(effective_sync_win)
                             .on_change({
                                 let v = view.clone();
                                 move |val, window, cx| {

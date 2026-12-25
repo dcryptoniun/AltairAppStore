@@ -603,6 +603,12 @@ impl AppPaths {
         self.data_dir.join("themes")
     }
 
+    /// Device-local working theme file created when editing a locked preset.
+    /// Kept outside `themes_dir()` and `settings.toml` backups so it stays local to this device.
+    pub fn local_custom_theme_path(&self) -> PathBuf {
+        self.data_dir.join("local-custom-theme.toml")
+    }
+
     pub fn packs_dir(&self) -> PathBuf {
         self.data_dir.join("packs")
     }

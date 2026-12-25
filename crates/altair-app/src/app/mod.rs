@@ -79,6 +79,7 @@ pub struct AltairApp {
     pub pre_hook_input: Entity<InputState>,
     pub post_hook_input: Entity<InputState>,
     pub accent_hex_input: Entity<InputState>,
+    pub custom_theme_name_input: Entity<InputState>,
     pub catalog_url_input: Entity<InputState>,
     pub audit_search_input: Entity<InputState>,
     pub settings_search_input: Entity<InputState>,
@@ -298,6 +299,9 @@ impl AltairApp {
                 st.set_value(init_accent, window, cx);
             }
             st
+        });
+        let custom_theme_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Name for saved theme (e.g. My Glass)")
         });
         let catalog_url_input = cx.new(|cx| {
             let mut st = InputState::new(window, cx)
@@ -625,6 +629,7 @@ impl AltairApp {
             pre_hook_input,
             post_hook_input,
             accent_hex_input,
+            custom_theme_name_input,
             catalog_url_input,
             audit_search_input,
             settings_search_input,
