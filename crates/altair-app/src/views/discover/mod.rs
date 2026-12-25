@@ -38,7 +38,29 @@ pub(crate) fn daily_featured_seed() -> u64 {
         .unwrap_or(20_260_101)
 }
 
-/// Selects `count` pseudo-random distinct apps from `curated` for the given `day_seed`.
+/// Returns `true` when a curated catalog entry has required identity metadata
+/// and at least one valid install source.
+pub(crate) fn is_valid_discover_app(app: &CatalogApp) -> bool {
+    !app.slug.trim().is_empty()
+        && !app.name.trim().is_empty()
+        && !app.sources.all_entries().is_empty()
+}
+
+/// Computes responsive grid column count for Discover card rails based on available content width.
+pub(crate) fn compute_discover_grid_cols(content_width: f32, max_cols: u16) -> u16 {
+    let max_c = max_cols.max(1);
+    if content_width < 680.0 {
+        1
+    } else if content_width < 980.0 {
+        2.min(max_c)
+    } else if content_width < 1260.0 {
+        3.min(max_c)
+    } else {
+        max_c
+    }
+}
+
+/// Selects `count` pseudo-random distinct valid apps from `curated` for the given `day_seed`.
 pub(crate) fn select_daily_featured_indices(
     curated: &[CatalogApp],
     day_seed: u64,
@@ -50,16 +72,18 @@ pub(crate) fn select_daily_featured_indices(
     let mut ranked: Vec<(u64, usize)> = curated
         .iter()
         .enumerate()
+        .filter(|(_, app)| is_valid_discover_app(app))
         .map(|(ix, app)| (deterministic_mix(day_seed, 777, &app.slug), ix))
         .collect();
     ranked.sort_unstable_by_key(|&(score, ix)| (score, ix));
     ranked
         .into_iter()
-        .take(count.min(curated.len()))
+        .take(count.min(ranked.len()))
         .map(|(_, ix)| ix)
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn select_discover_collections<'a>(
     curated: &'a [CatalogApp],
     collections: &[DiscoverCollectionMeta],
@@ -67,8 +91,30 @@ pub(crate) fn select_discover_collections<'a>(
     is_installed: impl Fn(&CatalogApp) -> bool,
     seed: u64,
 ) -> Vec<(String, Vec<&'a CatalogApp>)> {
+    select_discover_collections_excluding(
+        curated,
+        collections,
+        show_installed,
+        is_installed,
+        seed,
+        &HashSet::new(),
+    )
+}
+
+pub(crate) fn select_discover_collections_excluding<'a>(
+    curated: &'a [CatalogApp],
+    collections: &[DiscoverCollectionMeta],
+    show_installed: bool,
+    is_installed: impl Fn(&CatalogApp) -> bool,
+    seed: u64,
+    excluded_slugs: &HashSet<&str>,
+) -> Vec<(String, Vec<&'a CatalogApp>)> {
     let mut used: HashSet<&'a str> = HashSet::new();
-    let eligible = |a: &&CatalogApp| show_installed || !is_installed(a);
+    let eligible = |a: &&CatalogApp| {
+        is_valid_discover_app(a)
+            && !excluded_slugs.contains(a.slug.as_str())
+            && (show_installed || !is_installed(a))
+    };
     let mut out = Vec::with_capacity(collections.len());
 
     for (rail_idx, col) in collections.iter().enumerate() {
@@ -129,7 +175,12 @@ pub(crate) fn select_discover_collections<'a>(
 }
 
 /// Screen 1: Discover (Curated Home Storefront).
-pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_discover(
+    state: &AltairState,
+    view: Entity<AltairApp>,
+    content_width: f32,
+    cx: &App,
+) -> impl IntoElement {
     let compact = state.settings.card_density == CardDensity::Compact;
     let packs = &state.starter_packs;
     let spotlight_idx = if packs.is_empty() {
@@ -369,7 +420,12 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
             .gap_6()
             .w_full()
             .when(state.favorite_count() > 0, |this| {
-                this.child(rails::render_favorites_shelf(state, view.clone(), cx))
+                this.child(rails::render_favorites_shelf(
+                    state,
+                    view.clone(),
+                    content_width,
+                    cx,
+                ))
             })
             .when_some(spotlight_pack, |this, pack| {
                 this.child(hero::render_hero_banner(
@@ -387,6 +443,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                     state,
                     view.clone(),
                     compact,
+                    content_width,
                     cx,
                 ))
             })
@@ -412,6 +469,7 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
                         state,
                         view.clone(),
                         compact,
+                        content_width,
                         cx,
                     ))
                 },
@@ -430,7 +488,10 @@ pub fn render_discover(state: &AltairState, view: Entity<AltairApp>, cx: &App) -
 
 #[cfg(test)]
 mod tests {
-    use super::{select_daily_featured_indices, select_discover_collections};
+    use super::{
+        compute_discover_grid_cols, select_daily_featured_indices, select_discover_collections,
+        select_discover_collections_excluding,
+    };
     use altair_core::{AppMedia, BadgeKind, CatalogApp, CatalogTaxonomy, PackageSources};
     use std::collections::HashSet;
 
@@ -452,7 +513,10 @@ mod tests {
             installer_type: String::new(),
             self_updating: false,
             no_admin_required: true,
-            sources: PackageSources::default(),
+            sources: PackageSources {
+                winget: Some(format!("Org.{slug}")),
+                ..Default::default()
+            },
             media: AppMedia::default(),
             is_curated: true,
             popularity_score: 0,
@@ -531,5 +595,59 @@ mod tests {
         assert_eq!(day1_a, day1_b);
         assert_eq!(day1_a.iter().copied().collect::<HashSet<_>>().len(), 4);
         assert_ne!(day1_a, day2);
+    }
+
+    #[test]
+    fn discover_excludes_invalid_entries_and_daily_featured_duplicates() {
+        assert!(select_daily_featured_indices(&[], 20261223, 4).is_empty());
+
+        let mut catalog: Vec<CatalogApp> = (0..25)
+            .map(|i| mock_app(&format!("valid-{i}"), "system-utilities", true))
+            .collect();
+        let mut empty_slug = mock_app("bad-slug", "system-utilities", true);
+        empty_slug.slug = "   ".to_string();
+        let mut empty_name = mock_app("bad-name", "system-utilities", true);
+        empty_name.name = String::new();
+        let mut no_source = mock_app("bad-source", "system-utilities", true);
+        no_source.sources = PackageSources::default();
+        catalog.push(empty_slug);
+        catalog.push(empty_name);
+        catalog.push(no_source);
+
+        let featured = select_daily_featured_indices(&catalog, 20261223, 4);
+        let featured_slugs: HashSet<&str> = featured
+            .iter()
+            .map(|&ix| catalog[ix].slug.as_str())
+            .collect();
+        assert!(!featured_slugs.contains("   "));
+        assert!(!featured_slugs.contains("bad-name"));
+        assert!(!featured_slugs.contains("bad-source"));
+
+        let taxonomy = CatalogTaxonomy::bundled_default();
+        let rails = select_discover_collections_excluding(
+            &catalog,
+            &taxonomy.discover_collections,
+            true,
+            |_| false,
+            42,
+            &featured_slugs,
+        );
+        for (_, apps) in rails {
+            for app in apps {
+                assert!(!featured_slugs.contains(app.slug.as_str()));
+                assert!(!app.slug.trim().is_empty());
+                assert!(!app.name.trim().is_empty());
+                assert!(!app.sources.all_entries().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn discover_grid_cols_adapts_to_viewport_width() {
+        assert_eq!(compute_discover_grid_cols(500.0, 4), 1);
+        assert_eq!(compute_discover_grid_cols(800.0, 4), 2);
+        assert_eq!(compute_discover_grid_cols(1100.0, 4), 3);
+        assert_eq!(compute_discover_grid_cols(1400.0, 4), 4);
+        assert_eq!(compute_discover_grid_cols(1400.0, 3), 3);
     }
 }

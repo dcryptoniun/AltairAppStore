@@ -721,6 +721,54 @@ impl InstalledApp {
             .is_some_and(|d| !d.eq_ignore_ascii_case(&sys))
     }
 
+    /// Best-effort discovery provenance inferred from source, registry key, and folder metadata.
+    pub fn detection_origin(&self) -> DetectionOrigin {
+        if self.registry_key_path.is_some() {
+            return DetectionOrigin::Registry;
+        }
+        if self.source == PackageSourceKind::GitHub && self.id.contains('/') {
+            return DetectionOrigin::AltairReceipt;
+        }
+        if self.id.starts_with("folder::") {
+            if self.publisher.eq_ignore_ascii_case("portableapps") {
+                return DetectionOrigin::PortableAppsMetadata;
+            }
+            if self.publisher.eq_ignore_ascii_case("custom folder") {
+                return DetectionOrigin::ManualRegistration;
+            }
+            return DetectionOrigin::CustomFolderHeuristic;
+        }
+        if self.source != PackageSourceKind::Unknown {
+            return DetectionOrigin::PackageManager;
+        }
+        DetectionOrigin::Registry
+    }
+
+    /// Evidence-based confidence classification for this installed record.
+    pub fn detection_confidence(&self) -> DetectionConfidence {
+        match self.detection_origin() {
+            DetectionOrigin::Registry
+            | DetectionOrigin::PackageManager
+            | DetectionOrigin::AltairReceipt
+            | DetectionOrigin::PortableAppsMetadata
+            | DetectionOrigin::ManualRegistration => DetectionConfidence::High,
+            DetectionOrigin::CustomFolderHeuristic => {
+                if !self.installed_version.trim().is_empty()
+                    || self.publisher.eq_ignore_ascii_case("custom install")
+                {
+                    DetectionConfidence::Medium
+                } else {
+                    DetectionConfidence::Low
+                }
+            }
+        }
+    }
+
+    /// Returns `true` when this record came only from loose executable folder heuristics.
+    pub fn is_heuristic_discovery(&self) -> bool {
+        self.detection_origin() == DetectionOrigin::CustomFolderHeuristic
+    }
+
     /// Returns `true` when this installed record represents Altair App Store itself
     /// across WinGet (`Mayank.Altair`, legacy `dcryptoniun.AltairAppStore`), Scoop (`altair`),
     /// or Registry ARP entries (`Altair App Store`).
@@ -728,6 +776,71 @@ impl InstalledApp {
         self.name.trim().eq_ignore_ascii_case("altair app store")
             || is_altair_target(Some(self.source), &self.id)
             || self.winget_id.as_deref().is_some_and(is_altair_package_id)
+    }
+}
+
+/// Origin from which an installed application entry was discovered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DetectionOrigin {
+    #[default]
+    Registry,
+    PackageManager,
+    AltairReceipt,
+    PortableAppsMetadata,
+    CustomFolderHeuristic,
+    ManualRegistration,
+}
+
+impl DetectionOrigin {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Registry => "Windows Registry",
+            Self::PackageManager => "Package Manager",
+            Self::AltairReceipt => "Altair Receipt",
+            Self::PortableAppsMetadata => "PortableApps Metadata",
+            Self::CustomFolderHeuristic => "Folder Heuristic",
+            Self::ManualRegistration => "Pinned Folder",
+        }
+    }
+
+    pub const fn as_cli_value(self) -> &'static str {
+        match self {
+            Self::Registry => "registry",
+            Self::PackageManager => "package-manager",
+            Self::AltairReceipt => "altair-receipt",
+            Self::PortableAppsMetadata => "portableapps-metadata",
+            Self::CustomFolderHeuristic => "folder-heuristic",
+            Self::ManualRegistration => "manual-registration",
+        }
+    }
+}
+
+/// Evidence-based confidence level assigned to a discovered application record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DetectionConfidence {
+    #[default]
+    High,
+    Medium,
+    Low,
+}
+
+impl DetectionConfidence {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::High => "High",
+            Self::Medium => "Medium",
+            Self::Low => "Low",
+        }
+    }
+
+    pub const fn as_cli_value(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
     }
 }
 

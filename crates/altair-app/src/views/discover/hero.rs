@@ -102,6 +102,9 @@ pub(super) fn render_hero_banner(
                                                     .on_click(move |_, _, cx| {
                                                         v_dot.update(cx, |app, cx| {
                                                             app.state.spotlight_index = idx;
+                                                            app.state
+                                                                .spotlight_manual_interaction_at =
+                                                                Some(std::time::Instant::now());
                                                             cx.notify();
                                                         });
                                                     })
@@ -119,6 +122,8 @@ pub(super) fn render_hero_banner(
                                                 let len = app.state.starter_packs.len().max(1);
                                                 app.state.spotlight_index =
                                                     (app.state.spotlight_index + len - 1) % len;
+                                                app.state.spotlight_manual_interaction_at =
+                                                    Some(std::time::Instant::now());
                                                 cx.notify();
                                             });
                                         }),
@@ -133,6 +138,8 @@ pub(super) fn render_hero_banner(
                                                 let len = app.state.starter_packs.len().max(1);
                                                 app.state.spotlight_index =
                                                     (app.state.spotlight_index + 1) % len;
+                                                app.state.spotlight_manual_interaction_at =
+                                                    Some(std::time::Instant::now());
                                                 cx.notify();
                                             });
                                         }),

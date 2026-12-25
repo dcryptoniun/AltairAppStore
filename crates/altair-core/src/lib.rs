@@ -41,9 +41,10 @@ pub use identity::{
     prefer_higher_version, split_namespaced_id, versions_match_clean,
 };
 pub use models::{
-    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, GitHubAssetHints, InstalledApp,
-    InstallerTech, PackageSourceKind, PackageSources, ProviderCapabilities, QueueTask,
-    QueueTaskKind, QueueTaskStatus, StarterPack, is_altair_package_id, is_altair_target,
+    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, DetectionConfidence,
+    DetectionOrigin, GitHubAssetHints, InstalledApp, InstallerTech, PackageSourceKind,
+    PackageSources, ProviderCapabilities, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack,
+    is_altair_package_id, is_altair_target,
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, BackupFormat, BackupSchedule, CardDensity,

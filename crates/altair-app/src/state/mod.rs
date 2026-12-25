@@ -100,6 +100,7 @@ impl AltairState {
             search_text: String::new(),
             spotlight_index: 0,
             spotlight_paused: false,
+            spotlight_manual_interaction_at: None,
             shortcut_overlay_active: false,
             donation_banner_dismissed_session: false,
             command_palette_open: false,
@@ -195,6 +196,7 @@ impl AltairState {
             library_drive_filter: None,
             library_folders_panel_open: false,
             detected_drives: altair_pm::list_available_drives(),
+            drive_scan_summary: None,
             library_show_all: false,
             library_show_uninstalled_favorites: true,
             favorite_keys: HashSet::new(),
@@ -561,7 +563,16 @@ impl AltairState {
             curated_installed_idx.push(matched);
         }
 
-        let collections = crate::views::discover::select_discover_collections(
+        let daily_featured_indices = crate::views::discover::select_daily_featured_indices(
+            &self.curated_apps,
+            crate::views::discover::daily_featured_seed(),
+            4,
+        );
+        let daily_featured_slugs: std::collections::HashSet<&str> = daily_featured_indices
+            .iter()
+            .filter_map(|&ix| self.curated_apps.get(ix).map(|a| a.slug.as_str()))
+            .collect();
+        let collections = crate::views::discover::select_discover_collections_excluding(
             &self.curated_apps,
             &self.taxonomy.discover_collections,
             self.settings.show_installed_on_discover,
@@ -572,6 +583,7 @@ impl AltairState {
                     .is_some()
             },
             self.discover_refresh_seed,
+            &daily_featured_slugs,
         )
         .into_iter()
         .map(|(col_id, refs)| {

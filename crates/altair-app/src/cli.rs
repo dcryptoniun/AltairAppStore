@@ -64,6 +64,8 @@ pub enum CliCommand {
     },
     Favorites {
         export_path: Option<PathBuf>,
+        json: bool,
+        force: bool,
     },
 }
 
@@ -220,7 +222,8 @@ where
                         let val = raw
                             .get(idx + 1)
                             .ok_or("--source requires a provider name")?;
-                        source = Some(val.to_ascii_lowercase());
+                        let canonical = parse_cli_source_filter(val)?;
+                        source = Some(canonical_source_slug(canonical).to_string());
                         idx += 2;
                     }
                     "--json" => {
@@ -238,10 +241,20 @@ where
         }
         "favorites" => {
             let mut export_path = None;
+            let mut json = false;
+            let mut force = false;
             let mut idx = 1;
             while idx < raw.len() {
                 match raw[idx].as_str() {
                     "list" => idx += 1,
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
+                    "--force" => {
+                        force = true;
+                        idx += 1;
+                    }
                     "--export" | "export" => {
                         let val = raw
                             .get(idx + 1)
@@ -252,7 +265,11 @@ where
                     other => return Err(format!("Unknown argument for `favorites`: {other}")),
                 }
             }
-            Ok(Some(CliCommand::Favorites { export_path }))
+            Ok(Some(CliCommand::Favorites {
+                export_path,
+                json,
+                force,
+            }))
         }
         "debloat" => {
             let Some(sub) = raw.get(1) else {
@@ -457,11 +474,12 @@ fn print_help() {
          \n\
          COMMANDS:\n\
            ui, launch                               Launch or foreground the Altair GUI window\n\
-           check                                    Check for pending updates across enabled providers\n\
-           list [--updates] [--source <p>] [--json] List installed apps or pending updates\n\
-           favorites [--export <file.toml>]         List or export unified favorites bundle\n\
-           sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets\n\
-           update [--all | --id <package_id>]       Run pending updates headlessly\n\
+           check                                    Check for pending updates across enabled providers (network)\n\
+           list [--updates] [--source <p>] [--json] List unified local installed apps (or remote updates)\n\
+           favorites [--json] [--export <file.toml>] [--force]\n\
+                                                    List or export unified favorites bundle\n\
+           sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets (network)\n\
+           update [--all | --id <package_id>]       Run pending updates headlessly (network; may elevate)\n\
            export [--format toml|winget-json|ps1] [--out <file>]\n\
                                                     Export installed applications\n\
            debloat status [--json]                  Show cleanliness score, OS build & bloat count\n\
@@ -469,17 +487,34 @@ fn print_help() {
            debloat plan [--preset <id> | --profile <file>] [--json]\n\
                                                     Dry-run diff preview (zero writes)\n\
            debloat apply (--preset <id> | --profile <file>) [--no-restore-point] [--yes]\n\
-                                                    Snapshot, apply, and verify debloat changes\n\
+                                                    Snapshot, apply, and verify debloat changes (Admin)\n\
            debloat import <file.toml> [--dry-run | --apply] [--yes]\n\
                                                     Validate/preview (or apply) a saved profile\n\
-           debloat undo [--latest | <snapshot_id>]  Roll back a saved debloat snapshot\n\
+           debloat undo [--latest | <snapshot_id>]  Roll back a saved debloat snapshot (Admin)\n\
            debloat export <file.toml>               Export applied tweaks as portable profile\n\
            help, --help                             Show this help output\n\
          \n\
+         ACCEPTED --source VALUES:\n\
+           winget, msstore (store), scoop, choco (chocolatey), github (gh),\n\
+           npm, pipx, uv (uv-tool), dotnet (dotnet-tool), cargo,\n\
+           psgallery (powershell), bun, pip, vcpkg, unknown (folder, unmanaged)\n\
+         \n\
+         OUTPUT CONTRACT:\n\
+           --json writes ONLY machine-readable JSON to stdout; warnings & errors go to stderr.\n\
+           `altair list` runs a local unified scan (Registry, GitHub portable receipts,\n\
+           multi-drive & custom folders, and pinned apps). Pass --updates to query providers.\n\
+         \n\
+         EXAMPLES:\n\
+           altair list --json\n\
+           altair list --source github --json\n\
+           altair list --updates --source winget\n\
+           altair favorites --json\n\
+           altair favorites --export favs.toml --force\n\
+         \n\
          EXIT CODES:\n\
-           0  Success / up to date\n\
+           0  Success / up to date (including empty results)\n\
            1  Operation failed\n\
-           2  Invalid CLI arguments or package identifier\n\
+           2  Invalid CLI arguments, source filter, or package identifier\n\
            3  Provider unavailable or unsupported operation\n\
            4  Partial batch update failure\n\
          \n\
@@ -698,10 +733,9 @@ where
                             let filtered: Vec<_> = filter_actionable_updates(&settings, updates)
                                 .into_iter()
                                 .filter(|u| {
-                                    source.as_deref().is_none_or(|s| {
-                                        u.source.display_name().eq_ignore_ascii_case(s)
-                                            || format!("{:?}", u.source).eq_ignore_ascii_case(s)
-                                    })
+                                    source
+                                        .as_deref()
+                                        .is_none_or(|s| source_matches_cli_filter(u.source, s))
                                 })
                                 .collect();
                             if json {
@@ -709,7 +743,8 @@ where
                                     .iter()
                                     .map(|u| {
                                         serde_json::json!({
-                                            "source": u.source.display_name(),
+                                            "source": canonical_source_slug(u.source),
+                                            "source_label": u.source.display_name(),
                                             "name": u.name,
                                             "id": u.package_id,
                                             "current_version": u.current_version,
@@ -746,55 +781,84 @@ where
                         }
                     }
                 } else {
-                    let apps = tokio::task::spawn_blocking(scan_registry_installed_apps)
-                        .await
-                        .unwrap_or_default();
-                    let filtered: Vec<_> = apps
-                        .into_iter()
-                        .filter(|a| {
-                            source.as_deref().is_none_or(|s| {
-                                a.source.display_name().eq_ignore_ascii_case(s)
-                                    || format!("{:?}", a.source).eq_ignore_ascii_case(s)
-                            })
-                        })
-                        .collect();
-                    if json {
-                        let rows: Vec<serde_json::Value> = filtered
-                            .iter()
-                            .map(|a| {
-                                serde_json::json!({
-                                    "source": a.source.display_name(),
-                                    "name": a.name,
-                                    "id": a.effective_package_id(),
-                                    "version": a.installed_version,
-                                })
-                            })
-                            .collect();
-                        match serde_json::to_string_pretty(&rows) {
-                            Ok(text) => println!("{text}"),
-                            Err(err) => {
-                                eprintln!("JSON serialization failed: {err}");
-                                return 1;
+                    match collect_unified_local_inventory(&settings).await {
+                        Ok(scan_res) => {
+                            if !scan_res.summary.complete {
+                                eprintln!(
+                                    "Warning: local folder scan was partial ({} unavailable, {} limited, {} access error(s)).",
+                                    scan_res.summary.roots_unavailable,
+                                    scan_res.summary.roots_limited,
+                                    scan_res.summary.access_errors
+                                );
                             }
+                            let filtered: Vec<_> = scan_res
+                                .apps
+                                .into_iter()
+                                .filter(|a| {
+                                    source
+                                        .as_deref()
+                                        .is_none_or(|s| source_matches_cli_filter(a.source, s))
+                                })
+                                .collect();
+                            if json {
+                                let rows: Vec<serde_json::Value> = filtered
+                                    .iter()
+                                    .map(|a| {
+                                        serde_json::json!({
+                                            "source": canonical_source_slug(a.source),
+                                            "source_label": a.source.display_name(),
+                                            "name": a.name,
+                                            "id": a.effective_package_id(),
+                                            "version": a.installed_version,
+                                            "install_location": a.install_location,
+                                            "detection_origin": a.detection_origin().as_cli_value(),
+                                            "detection_confidence": a.detection_confidence().as_cli_value(),
+                                        })
+                                    })
+                                    .collect();
+                                match serde_json::to_string_pretty(&rows) {
+                                    Ok(text) => println!("{text}"),
+                                    Err(err) => {
+                                        eprintln!("JSON serialization failed: {err}");
+                                        return 1;
+                                    }
+                                }
+                            } else if filtered.is_empty() {
+                                println!("No matching installed applications found.");
+                            } else {
+                                for a in filtered {
+                                    println!(
+                                        "[{}] {} ({}) v{} [{}]",
+                                        a.source.display_name(),
+                                        a.name,
+                                        a.effective_package_id(),
+                                        a.installed_version,
+                                        a.detection_origin().display_label()
+                                    );
+                                }
+                            }
+                            0
                         }
-                    } else if filtered.is_empty() {
-                        println!("No matching installed applications found.");
-                    } else {
-                        for a in filtered {
-                            println!(
-                                "[{}] {} ({}) v{}",
-                                a.source.display_name(),
-                                a.name,
-                                a.effective_package_id(),
-                                a.installed_version
-                            );
+                        Err(err) => {
+                            eprintln!("Installed inventory scan failed: {}", concise_error(&err));
+                            1
                         }
                     }
-                    0
                 }
             }
-            CliCommand::Favorites { export_path } => {
+            CliCommand::Favorites {
+                export_path,
+                json,
+                force,
+            } => {
                 if let Some(path) = export_path {
+                    if path.exists() && !force {
+                        eprintln!(
+                            "Refusing to overwrite existing file: {} (pass --force to overwrite).",
+                            path.display()
+                        );
+                        return 1;
+                    }
                     let bundle = altair_core::AltairBundle::from_favorites(
                         "Altair Favorites",
                         &settings.favorite_apps,
@@ -803,11 +867,43 @@ where
                         eprintln!("Failed to export favorites: {err}");
                         return 1;
                     }
-                    println!(
-                        "Exported {} favorite(s) to {}",
-                        settings.favorite_apps.len(),
-                        path.display()
-                    );
+                    if json {
+                        let out = serde_json::json!({
+                            "exported": settings.favorite_apps.len(),
+                            "path": path.display().to_string(),
+                        });
+                        println!("{out}");
+                    } else {
+                        println!(
+                            "Exported {} favorite(s) to {}",
+                            settings.favorite_apps.len(),
+                            path.display()
+                        );
+                    }
+                } else if json {
+                    let rows: Vec<serde_json::Value> = settings
+                        .favorite_apps
+                        .iter()
+                        .map(|fav| {
+                            let src = fav
+                                .preferred_source
+                                .map(canonical_source_slug)
+                                .unwrap_or("auto");
+                            serde_json::json!({
+                                "name": fav.display_name,
+                                "id": fav.package_id.as_deref().unwrap_or(&fav.canonical_key),
+                                "canonical_key": fav.canonical_key,
+                                "source": src,
+                            })
+                        })
+                        .collect();
+                    match serde_json::to_string_pretty(&rows) {
+                        Ok(text) => println!("{text}"),
+                        Err(err) => {
+                            eprintln!("JSON serialization failed: {err}");
+                            return 1;
+                        }
+                    }
                 } else if settings.favorite_apps.is_empty() {
                     println!("No favorite apps saved yet.");
                 } else {
@@ -2131,6 +2227,131 @@ async fn query_all_enabled_updates(
     Ok(updates)
 }
 
+const ACCEPTED_CLI_SOURCES: &str = "winget, msstore (store), scoop, choco (chocolatey), github (gh), npm, pipx, uv (uv-tool), dotnet (dotnet-tool), cargo, psgallery (powershell), bun, pip, vcpkg, unknown (folder, unmanaged)";
+
+fn canonical_source_slug(src: PackageSourceKind) -> &'static str {
+    match src {
+        PackageSourceKind::Winget => "winget",
+        PackageSourceKind::MsStore => "msstore",
+        PackageSourceKind::Scoop => "scoop",
+        PackageSourceKind::Chocolatey => "choco",
+        PackageSourceKind::GitHub => "github",
+        PackageSourceKind::Npm => "npm",
+        PackageSourceKind::Pipx => "pipx",
+        PackageSourceKind::UvTool => "uv",
+        PackageSourceKind::DotNet => "dotnet",
+        PackageSourceKind::Cargo => "cargo",
+        PackageSourceKind::PowerShellGallery => "psgallery",
+        PackageSourceKind::Bun => "bun",
+        PackageSourceKind::Pip => "pip",
+        PackageSourceKind::Vcpkg => "vcpkg",
+        PackageSourceKind::Unknown => "unknown",
+    }
+}
+
+fn parse_cli_source_filter(raw: &str) -> std::result::Result<PackageSourceKind, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "winget" => Ok(PackageSourceKind::Winget),
+        "msstore" | "store" => Ok(PackageSourceKind::MsStore),
+        "scoop" => Ok(PackageSourceKind::Scoop),
+        "choco" | "chocolatey" => Ok(PackageSourceKind::Chocolatey),
+        "github" | "gh" => Ok(PackageSourceKind::GitHub),
+        "npm" => Ok(PackageSourceKind::Npm),
+        "pipx" => Ok(PackageSourceKind::Pipx),
+        "uv" | "uv-tool" => Ok(PackageSourceKind::UvTool),
+        "dotnet" | "dotnet-tool" => Ok(PackageSourceKind::DotNet),
+        "cargo" => Ok(PackageSourceKind::Cargo),
+        "psgallery" | "powershell" => Ok(PackageSourceKind::PowerShellGallery),
+        "bun" => Ok(PackageSourceKind::Bun),
+        "pip" => Ok(PackageSourceKind::Pip),
+        "vcpkg" => Ok(PackageSourceKind::Vcpkg),
+        "unknown" | "folder" | "unmanaged" => Ok(PackageSourceKind::Unknown),
+        other => Err(format!(
+            "Unknown source filter `{other}`. Accepted values: {ACCEPTED_CLI_SOURCES}"
+        )),
+    }
+}
+
+fn source_matches_cli_filter(src: PackageSourceKind, filter_slug: &str) -> bool {
+    canonical_source_slug(src).eq_ignore_ascii_case(filter_slug)
+}
+
+/// Collects the unified local installed-app inventory matching the GUI Library pipeline:
+/// Registry ARP + GitHub portable receipts across all enabled drives/roots + Scoop local installs
+/// + multi-drive/custom scan folders & pinned single-app folders.
+async fn collect_unified_local_inventory(
+    settings: &AltairSettings,
+) -> anyhow::Result<altair_pm::DriveScanResult> {
+    let settings_bg = settings.clone();
+    let scoop_res = if settings.enable_scoop {
+        match altair_pm::ScoopProvider::new().list_installed().await {
+            Ok(list) => list,
+            Err(err) => {
+                tracing::warn!(error = %err, "CLI Scoop local inventory scan unavailable");
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+
+    tokio::task::spawn_blocking(move || {
+        let drives = altair_pm::list_available_drives();
+        let portable_roots = altair_pm::resolve_portable_roots(&settings_bg, &drives);
+        let reg = altair_pm::scan_registry_installed_apps();
+        let portable_gh = altair_pm::scan_portable_github_apps_in_roots(&portable_roots);
+
+        let checked_hms = chrono::Local::now().format("%H:%M:%S").to_string();
+        let mut partitions = vec![altair_pm::ProviderScanPartition {
+            source: PackageSourceKind::GitHub,
+            diagnostic: altair_pm::ProviderDiagnosticEntry {
+                source: PackageSourceKind::GitHub,
+                label: "GitHub Portable".to_string(),
+                inventory_state: altair_pm::ProviderHealthState::Ready,
+                update_state: altair_pm::ProviderHealthState::Ready,
+                inventory_count: portable_gh.len(),
+                update_count: 0,
+                error_summary: None,
+                last_checked_hms: Some(checked_hms.clone()),
+            },
+            installed: portable_gh,
+            updates: Vec::new(),
+        }];
+        if !scoop_res.is_empty() {
+            partitions.push(altair_pm::ProviderScanPartition {
+                source: PackageSourceKind::Scoop,
+                diagnostic: altair_pm::ProviderDiagnosticEntry {
+                    source: PackageSourceKind::Scoop,
+                    label: "Scoop".to_string(),
+                    inventory_state: altair_pm::ProviderHealthState::Ready,
+                    update_state: altair_pm::ProviderHealthState::Ready,
+                    inventory_count: scoop_res.len(),
+                    update_count: 0,
+                    error_summary: None,
+                    last_checked_hms: Some(checked_hms),
+                },
+                installed: scoop_res,
+                updates: Vec::new(),
+            });
+        }
+
+        let mut merged = altair_pm::merge_provider_partitions(&partitions, reg, &[], &[], &[]);
+        let mut fs_res = altair_pm::scan_custom_and_drive_apps_with_report(
+            &settings_bg,
+            &drives,
+            &merged.installed,
+        );
+        merged.installed.extend(fs_res.apps);
+        merged
+            .installed
+            .sort_by_key(|a| a.name.to_ascii_lowercase());
+        fs_res.apps = merged.installed;
+        fs_res
+    })
+    .await
+    .map_err(|join_err| anyhow::anyhow!("Local inventory scan task failed: {join_err}"))
+}
+
 fn parse_cli_target_spec(
     raw: &str,
 ) -> std::result::Result<(Option<PackageSourceKind>, String), String> {
@@ -2389,9 +2610,36 @@ mod tests {
         assert_eq!(
             parse_cli_args(["altair.exe", "favorites", "--export", "favs.toml"]).unwrap(),
             Some(CliCommand::Favorites {
-                export_path: Some(PathBuf::from("favs.toml"))
+                export_path: Some(PathBuf::from("favs.toml")),
+                json: false,
+                force: false,
             })
         );
+        assert_eq!(
+            parse_cli_args([
+                "altair.exe",
+                "favorites",
+                "--json",
+                "--export",
+                "favs.toml",
+                "--force"
+            ])
+            .unwrap(),
+            Some(CliCommand::Favorites {
+                export_path: Some(PathBuf::from("favs.toml")),
+                json: true,
+                force: true,
+            })
+        );
+        assert_eq!(
+            parse_cli_source_filter("GH").unwrap(),
+            PackageSourceKind::GitHub
+        );
+        assert_eq!(
+            parse_cli_source_filter("Chocolatey").unwrap(),
+            PackageSourceKind::Chocolatey
+        );
+        assert!(parse_cli_args(["altair.exe", "list", "--source", "bogus"]).is_err());
         assert!(parse_cli_args(["altair.exe", "list", "--bogus"]).is_err());
         assert!(parse_cli_args(["altair.exe", "favorites", "--export"]).is_err());
         assert!(parse_cli_args(["altair.exe", "update", "--unknown"]).is_err());

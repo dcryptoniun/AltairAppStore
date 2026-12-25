@@ -396,7 +396,7 @@ impl AltairApp {
                     scope,
                     arch,
                     interactive: effective_interactive,
-                    custom_location,
+                    custom_location: custom_location.clone(),
                     custom_args: effective_custom_args,
                     version,
                     skip_hash_check,
@@ -546,6 +546,56 @@ impl AltairApp {
                         let _ = prog_tx
                             .send(ProgressEvent::LogLine(format!(
                                 "[hook:post] Package operation succeeded, but post-hook failed: {err}"
+                            )))
+                            .await;
+                    }
+                    if kind == QueueTaskKind::Update
+                        && let Some(expected_loc) = custom_location.as_deref()
+                    {
+                        let pkg_chk = package_id.clone();
+                        let name_chk = app_name_bg.clone();
+                        let src_chk = source;
+                        let roots_chk = portable_roots.clone();
+                        let exp_owned = expected_loc.to_string();
+                        let actual_after = tokio::task::spawn_blocking(move || {
+                            if src_chk == PackageSourceKind::GitHub {
+                                let gh_apps =
+                                    altair_pm::scan_portable_github_apps_in_roots(&roots_chk);
+                                if let Some(found) = gh_apps
+                                    .into_iter()
+                                    .find(|a| a.id.eq_ignore_ascii_case(&pkg_chk))
+                                {
+                                    return found.install_location;
+                                }
+                            }
+                            let norm_target = altair_pm::normalize_app_name(&name_chk);
+                            let reg_apps = altair_pm::scan_registry_installed_apps();
+                            reg_apps
+                                .into_iter()
+                                .find(|a| {
+                                    a.winget_id
+                                        .as_deref()
+                                        .is_some_and(|w| w.eq_ignore_ascii_case(&pkg_chk))
+                                        || a.id.eq_ignore_ascii_case(&pkg_chk)
+                                        || (!norm_target.is_empty()
+                                            && altair_pm::normalize_app_name(&a.name)
+                                                == norm_target)
+                                })
+                                .and_then(|a| a.install_location)
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        let outcome = altair_pm::verify_post_update_location(
+                            Some(&exp_owned),
+                            actual_after.as_deref(),
+                            None,
+                        );
+                        let _ = prog_tx
+                            .send(ProgressEvent::LogLine(format!(
+                                "[location-check] {} — {}",
+                                outcome.status.display_label(),
+                                outcome.summary
                             )))
                             .await;
                     }

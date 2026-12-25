@@ -178,15 +178,29 @@ impl AltairApp {
             let known_for_fs = snap.installed.clone();
             let drives_for_fs = detected_drives.clone();
             let settings_for_fs = settings_snapshot.clone();
-            let fs_apps = tokio::task::spawn_blocking(move || {
-                altair_pm::scan_custom_and_drive_apps(
+            let fs_res = tokio::task::spawn_blocking(move || {
+                altair_pm::scan_custom_and_drive_apps_with_report(
                     &settings_for_fs,
                     &drives_for_fs,
                     &known_for_fs,
                 )
             })
             .await
-            .unwrap_or_default();
+            .unwrap_or_else(|join_err| {
+                tracing::error!(error = %join_err, "Multi-drive custom-folder scan task failed");
+                altair_pm::DriveScanResult::default()
+            });
+            let fs_apps = fs_res.apps;
+            let drive_scan_summary = fs_res.summary;
+            if !drive_scan_summary.complete {
+                tracing::warn!(
+                    roots_limited = drive_scan_summary.roots_limited,
+                    roots_unavailable = drive_scan_summary.roots_unavailable,
+                    access_errors = drive_scan_summary.access_errors,
+                    dirs_visited = drive_scan_summary.dirs_visited,
+                    "Multi-drive folder scan completed partially"
+                );
+            }
             let fs_count = fs_apps.len();
             if fs_count > 0 {
                 snap.installed.extend(fs_apps);
@@ -212,6 +226,7 @@ impl AltairApp {
                 scan_report,
                 partition_map,
                 detected_drives,
+                drive_scan_summary,
             ));
         });
 
@@ -225,6 +240,7 @@ impl AltairApp {
                 scan_report,
                 partition_map,
                 detected_drives,
+                drive_scan_summary,
             )) = rx.await
             {
                 let _ = this.update(cx, |app, cx| {
@@ -242,6 +258,7 @@ impl AltairApp {
                     app.state.scan_report = scan_report;
                     app.state.provider_partitions = partition_map;
                     app.state.detected_drives = detected_drives;
+                    app.state.drive_scan_summary = Some(drive_scan_summary);
                     app.state.guard_status = guards;
                     app.state.set_running_processes(procs);
                     app.state.discover_refresh_seed =

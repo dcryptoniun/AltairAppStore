@@ -1295,15 +1295,29 @@ impl Render for AltairApp {
                                         let reduced = self.state.effective_reduced_motion();
                                         let anim_gen = self.state.screen_anim_gen;
                                         let (anim_id, content) = match &self.state.screen {
-                                            Screen::Discover => (
-                                                format!("scr-discover-{anim_gen}"),
-                                                views::discover::render_discover(
-                                                    &self.state,
-                                                    view.clone(),
-                                                    cx,
+                                            Screen::Discover => {
+                                                let sidebar_w =
+                                                    if self.state.settings.sidebar_collapsed {
+                                                        48.0
+                                                    } else {
+                                                        220.0
+                                                    };
+                                                let content_w =
+                                                    (window.viewport_size().width.as_f32()
+                                                        - sidebar_w
+                                                        - 64.0)
+                                                        .max(320.0);
+                                                (
+                                                    format!("scr-discover-{anim_gen}"),
+                                                    views::discover::render_discover(
+                                                        &self.state,
+                                                        view.clone(),
+                                                        content_w,
+                                                        cx,
+                                                    )
+                                                    .into_any_element(),
                                                 )
-                                                .into_any_element(),
-                                            ),
+                                            }
                                             Screen::Browse => (
                                                 format!("scr-browse-{anim_gen}"),
                                                 views::browse::render_browse(

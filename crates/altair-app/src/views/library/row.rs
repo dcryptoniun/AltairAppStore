@@ -255,8 +255,21 @@ fn build_library_row_menu(
         ));
     }
 
-    // Uninstall / Deep Uninstall
-    if !task_active
+    // Uninstall / Deep Uninstall — keep heuristic-only folder discoveries safe from accidental removal
+    if !task_active && app.is_heuristic_discovery() {
+        let p_hide = key;
+        let v_hide = view.clone();
+        menu = menu.separator().item(
+            PopupMenuItem::new("Hide / Ignore Detected Folder")
+                .icon(IconName::EyeOff)
+                .on_click(move |_, _, cx| {
+                    let p = p_hide.clone();
+                    v_hide.update(cx, |this, cx| {
+                        this.ignore_package(&p, cx);
+                    });
+                }),
+        );
+    } else if !task_active
         && (src != PackageSourceKind::Unknown
             || app.uninstall_command.is_some()
             || app.quiet_uninstall_command.is_some()
@@ -524,15 +537,37 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                     ))
                                 })
                                 .when(is_pinned_custom || app.id.starts_with("folder::"), |this| {
-                                    this.child(badge_pill(
-                                        if is_pinned_custom {
-                                            "Pinned Folder"
-                                        } else {
-                                            "Custom Folder"
-                                        },
-                                        cx.theme().muted_foreground,
-                                        cx.theme().secondary.opacity(0.75),
-                                    ))
+                                    let (label, fg, bg) = if is_pinned_custom {
+                                        (
+                                            "Pinned Folder".to_string(),
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.14),
+                                        )
+                                    } else {
+                                        let orig = app.detection_origin();
+                                        let conf = app.detection_confidence();
+                                        let fg = match conf {
+                                            altair_core::DetectionConfidence::High => {
+                                                cx.theme().success
+                                            }
+                                            altair_core::DetectionConfidence::Medium => {
+                                                cx.theme().muted_foreground
+                                            }
+                                            altair_core::DetectionConfidence::Low => {
+                                                cx.theme().warning
+                                            }
+                                        };
+                                        (
+                                            format!(
+                                                "{} • {}",
+                                                orig.display_label(),
+                                                conf.display_label()
+                                            ),
+                                            fg,
+                                            fg.opacity(0.14),
+                                        )
+                                    };
+                                    this.child(badge_pill(&label, fg, bg))
                                 }),
                         )
                         .child(

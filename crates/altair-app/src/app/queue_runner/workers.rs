@@ -1346,21 +1346,30 @@ async fn run_pre_update_portable_backup(
     let app_f = app_folder.to_string();
     let mode = ctx.portable_backup_mode;
     let pats = ctx.preserve_patterns.to_vec();
-    let keep = ctx.backup_retention_count;
+    let policy = altair_pm::BackupPolicy::with_retention(ctx.backup_retention_count);
     match tokio::task::spawn_blocking(move || {
-        altair_pm::backup_portable_dir_before_update(&dir_bkp, &bkp_root, &app_f, mode, &pats, keep)
+        altair_pm::backup_portable_dir_with_report(
+            &dir_bkp, &bkp_root, &app_f, None, mode, &pats, policy,
+        )
     })
     .await
     {
-        Ok(Ok(Some(snap))) => {
+        Ok(Ok(Some(report))) => {
             let _ = ctx
                 .prog_tx
                 .send(ProgressEvent::LogLine(format!(
-                    "[backup] Created pre-update safety snapshot ({}) → {}",
-                    mode.display_label(),
-                    snap.display()
+                    "[backup] {}",
+                    report.status_summary(mode)
                 )))
                 .await;
+            if !report.complete || report.truncated {
+                for w in report.warnings.iter().take(5) {
+                    let _ = ctx
+                        .prog_tx
+                        .send(ProgressEvent::LogLine(format!("[backup]   warning: {w}")))
+                        .await;
+                }
+            }
         }
         Ok(Ok(None)) => {
             let _ = ctx

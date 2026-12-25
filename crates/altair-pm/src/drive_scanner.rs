@@ -2,7 +2,7 @@ use altair_core::{
     AltairSettings, CustomAppEntry, InstallScope, InstalledApp, PackageSourceKind,
     PortableUpdateBackupMode,
 };
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,14 +51,78 @@ const BUILTIN_SKIP_DIR_NAMES: &[&str] = &[
     "uninstall information",
 ];
 
-/// Maximum directories visited across all roots in a single background scan pass.
-const MAX_SCAN_DIRS_PER_PASS: usize = 4_000;
+/// Fair per-root and global traversal limits for multi-drive app discovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanPolicy {
+    pub per_root_max_dirs: usize,
+    pub global_max_dirs: usize,
+}
 
-/// Maximum files copied inside a single pre-update backup snapshot.
-const MAX_BACKUP_FILES: usize = 10_000;
+impl Default for ScanPolicy {
+    fn default() -> Self {
+        Self {
+            per_root_max_dirs: 600,
+            global_max_dirs: 4_000,
+        }
+    }
+}
 
-/// Maximum total bytes copied inside a single pre-update backup snapshot (500 MiB).
-const MAX_BACKUP_BYTES: u64 = 500 * 1024 * 1024;
+/// Final state recorded for each resolved scan root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootScanStatus {
+    Completed,
+    SkippedUnavailable,
+    SkippedDuplicateOverlap,
+    LimitReached,
+    AccessError,
+}
+
+impl RootScanStatus {
+    pub const fn display_label(self) -> &'static str {
+        match self {
+            Self::Completed => "Scanned",
+            Self::SkippedUnavailable => "Disconnected",
+            Self::SkippedDuplicateOverlap => "Nested / Overlap",
+            Self::LimitReached => "Limit Reached",
+            Self::AccessError => "Access Error",
+        }
+    }
+}
+
+/// Per-root diagnostic report produced by a multi-drive scan pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootScanReport {
+    pub path: PathBuf,
+    pub label: Option<String>,
+    pub status: RootScanStatus,
+    pub dirs_visited: usize,
+    pub apps_found: usize,
+    pub duplicates_ignored: usize,
+    pub access_errors: usize,
+    pub note: Option<String>,
+}
+
+/// Aggregate summary of a multi-drive & custom-folder scan pass.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DriveScanSummary {
+    pub roots_configured: usize,
+    pub roots_scanned: usize,
+    pub roots_unavailable: usize,
+    pub roots_limited: usize,
+    pub dirs_visited: usize,
+    pub apps_discovered: usize,
+    pub duplicates_ignored: usize,
+    pub access_errors: usize,
+    pub complete: bool,
+    pub root_reports: Vec<RootScanReport>,
+}
+
+/// Full result returned by `scan_custom_and_drive_apps_with_report` / `scan_roots_for_apps_with_report`.
+#[derive(Debug, Clone, Default)]
+pub struct DriveScanResult {
+    pub apps: Vec<InstalledApp>,
+    pub summary: DriveScanSummary,
+}
 
 /// A logical drive discovered on the local Windows system.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -461,6 +525,49 @@ fn is_overly_broad_known_root(norm_key: &str) -> bool {
     false
 }
 
+/// Checks whether `candidate` duplicates or nests inside/around an already-configured custom folder.
+/// Returns a concise human-readable warning string if overlapping, without deleting user config.
+pub fn detect_overlapping_custom_root(
+    existing: &[altair_core::CustomScanFolder],
+    candidate: &Path,
+) -> Option<String> {
+    let cand_canon = fs::canonicalize(candidate)
+        .ok()
+        .map(|p| normalize_path_key(&p.to_string_lossy()))
+        .unwrap_or_else(|| normalize_path_key(&candidate.to_string_lossy()));
+    if cand_canon.is_empty() {
+        return None;
+    }
+    let cand_prefix = format!("{cand_canon}\\");
+    for f in existing {
+        let ex_path = Path::new(f.path.trim());
+        let ex_canon = fs::canonicalize(ex_path)
+            .ok()
+            .map(|p| normalize_path_key(&p.to_string_lossy()))
+            .unwrap_or_else(|| normalize_path_key(&f.path));
+        if ex_canon.is_empty() {
+            continue;
+        }
+        if ex_canon == cand_canon {
+            return Some(format!("Exact duplicate of existing folder '{}'.", f.path));
+        }
+        let ex_prefix = format!("{ex_canon}\\");
+        if cand_canon.starts_with(&ex_prefix) {
+            return Some(format!(
+                "Nested inside existing scan folder '{}' (overlapping subtrees are skipped automatically).",
+                f.path
+            ));
+        }
+        if ex_canon.starts_with(&cand_prefix) {
+            return Some(format!(
+                "Contains existing scan folder '{}' (overlapping subtrees are skipped automatically).",
+                f.path
+            ));
+        }
+    }
+    None
+}
+
 /// Scans enabled drives, well-known app folders, custom scan folders, and manually pinned
 /// `custom_apps` while avoiding duplicates against `known_apps` (ARP/WinGet/Scoop/Choco/GitHub).
 pub fn scan_custom_and_drive_apps(
@@ -468,8 +575,41 @@ pub fn scan_custom_and_drive_apps(
     drives: &[DetectedDrive],
     known_apps: &[InstalledApp],
 ) -> Vec<InstalledApp> {
+    scan_custom_and_drive_apps_with_report(settings, drives, known_apps).apps
+}
+
+/// Full multi-drive scan returning both discovered apps and per-root completeness diagnostics.
+pub fn scan_custom_and_drive_apps_with_report(
+    settings: &AltairSettings,
+    drives: &[DetectedDrive],
+    known_apps: &[InstalledApp],
+) -> DriveScanResult {
     let roots = resolve_scan_roots(settings, drives);
-    scan_roots_for_apps(&roots, settings, known_apps)
+    let mut result =
+        scan_roots_for_apps_with_report(&roots, settings, known_apps, ScanPolicy::default());
+    // Surface configured custom roots that are currently disconnected/unavailable without deleting them.
+    for cf in &settings.custom_scan_folders {
+        if !cf.enabled {
+            continue;
+        }
+        let p = PathBuf::from(cf.path.trim());
+        if !p.is_dir() || is_symlink_or_reparse(&p) {
+            result.summary.roots_configured += 1;
+            result.summary.roots_unavailable += 1;
+            result.summary.complete = false;
+            result.summary.root_reports.push(RootScanReport {
+                path: p,
+                label: cf.label.clone(),
+                status: RootScanStatus::SkippedUnavailable,
+                dirs_visited: 0,
+                apps_found: 0,
+                duplicates_ignored: 0,
+                access_errors: 0,
+                note: Some("Drive disconnected, folder missing, or symlink/reparse point.".into()),
+            });
+        }
+    }
+    result
 }
 
 /// Core testable scanner operating on explicit `ResolvedScanRoot` entries.
@@ -478,6 +618,17 @@ pub fn scan_roots_for_apps(
     settings: &AltairSettings,
     known_apps: &[InstalledApp],
 ) -> Vec<InstalledApp> {
+    scan_roots_for_apps_with_report(roots, settings, known_apps, ScanPolicy::default()).apps
+}
+
+/// Fair round-robin multi-root scanner enforcing both per-root and global directory budgets so a
+/// large early root never starves later drives or custom folders.
+pub fn scan_roots_for_apps_with_report(
+    roots: &[ResolvedScanRoot],
+    settings: &AltairSettings,
+    known_apps: &[InstalledApp],
+    policy: ScanPolicy,
+) -> DriveScanResult {
     let mut known_locs: HashSet<String> = HashSet::new();
     let mut known_repos: HashSet<String> = HashSet::new();
     let mut known_winget_ids: HashSet<String> = HashSet::new();
@@ -505,7 +656,12 @@ pub fn scan_roots_for_apps(
 
     let mut discovered: Vec<InstalledApp> = Vec::new();
     let mut seen_locs: HashSet<String> = HashSet::new();
-    let mut visited_dirs = 0usize;
+    let mut visited_canon_dirs: HashSet<String> = HashSet::new();
+    let mut summary = DriveScanSummary {
+        roots_configured: roots.len(),
+        complete: true,
+        ..Default::default()
+    };
 
     // 1. Manually pinned custom app entries (always honored if folder exists & not already known).
     for entry in &settings.custom_apps {
@@ -514,6 +670,7 @@ pub fn scan_roots_for_apps(
             .as_deref()
             .is_some_and(|r| known_repos.contains(&r.trim().to_ascii_lowercase()))
         {
+            summary.duplicates_ignored += 1;
             continue;
         }
         if entry
@@ -521,6 +678,7 @@ pub fn scan_roots_for_apps(
             .as_deref()
             .is_some_and(|w| known_winget_ids.contains(&w.trim().to_ascii_lowercase()))
         {
+            summary.duplicates_ignored += 1;
             continue;
         }
         if let Some(app) = build_app_from_custom_entry(entry) {
@@ -534,40 +692,139 @@ pub fn scan_roots_for_apps(
                 && seen_locs.insert(key)
             {
                 discovered.push(app);
+            } else {
+                summary.duplicates_ignored += 1;
             }
         }
     }
 
-    // 2. Scan each resolved root (receipts, PortableApps appinfo.ini, loose portable exes).
-    for root in roots {
-        if visited_dirs >= MAX_SCAN_DIRS_PER_PASS {
+    // 2. Build per-root traversal queues for fair round-robin scheduling.
+    struct RootState<'a> {
+        root: &'a ResolvedScanRoot,
+        stack: Vec<(PathBuf, usize)>,
+        report: RootScanReport,
+        active: bool,
+    }
+
+    let mut states: Vec<RootState<'_>> = roots
+        .iter()
+        .map(|root| {
+            let available = root.path.is_dir() && !is_symlink_or_reparse(&root.path);
+            let mut report = RootScanReport {
+                path: root.path.clone(),
+                label: root.label.clone(),
+                status: if available {
+                    RootScanStatus::Completed
+                } else {
+                    RootScanStatus::SkippedUnavailable
+                },
+                dirs_visited: 0,
+                apps_found: 0,
+                duplicates_ignored: 0,
+                access_errors: 0,
+                note: (!available).then(|| {
+                    "Directory unavailable, disconnected, or symlink/reparse point.".to_string()
+                }),
+            };
+            if !available {
+                summary.roots_unavailable += 1;
+                summary.complete = false;
+                report.note = Some("Unavailable or disconnected at scan time.".to_string());
+                RootState {
+                    root,
+                    stack: Vec::new(),
+                    report,
+                    active: false,
+                }
+            } else {
+                RootState {
+                    root,
+                    stack: vec![(root.path.clone(), 0usize)],
+                    report,
+                    active: true,
+                }
+            }
+        })
+        .collect();
+
+    let per_root_cap = policy.per_root_max_dirs.max(1);
+    let global_cap = policy.global_max_dirs.max(1);
+    let mut global_visited = 0usize;
+
+    // Give each root one directory slice per round so no single large folder can starve later roots.
+    loop {
+        if global_visited >= global_cap {
+            for st in &mut states {
+                if st.active && !st.stack.is_empty() {
+                    st.active = false;
+                    st.report.status = RootScanStatus::LimitReached;
+                    st.report.note = Some(format!("Global scan cap ({global_cap}) reached."));
+                    summary.roots_limited += 1;
+                    summary.complete = false;
+                }
+            }
             break;
         }
-        if !root.path.is_dir() || is_symlink_or_reparse(&root.path) {
-            continue;
-        }
-        let max_depth = root.max_depth.clamp(1, 5) as usize;
-        let mut stack = vec![(root.path.clone(), 0usize)];
-
-        while let Some((dir, depth)) = stack.pop() {
-            if visited_dirs >= MAX_SCAN_DIRS_PER_PASS {
+        let mut progressed = false;
+        for st in &mut states {
+            if !st.active {
+                continue;
+            }
+            if global_visited >= global_cap {
                 break;
             }
-            visited_dirs += 1;
+            if st.report.dirs_visited >= per_root_cap {
+                st.active = false;
+                if !st.stack.is_empty() {
+                    st.report.status = RootScanStatus::LimitReached;
+                    st.report.note =
+                        Some(format!("Per-root scan cap ({per_root_cap} dirs) reached."));
+                    summary.roots_limited += 1;
+                    summary.complete = false;
+                }
+                continue;
+            }
+            let Some((dir, depth)) = st.stack.pop() else {
+                st.active = false;
+                continue;
+            };
+            progressed = true;
+
+            let canon_key = fs::canonicalize(&dir)
+                .ok()
+                .map(|p| normalize_path_key(&p.to_string_lossy()))
+                .unwrap_or_else(|| normalize_path_key(&dir.to_string_lossy()));
+            if !canon_key.is_empty() && !visited_canon_dirs.insert(canon_key) {
+                st.report.duplicates_ignored += 1;
+                summary.duplicates_ignored += 1;
+                if depth == 0 {
+                    st.active = false;
+                    st.report.status = RootScanStatus::SkippedDuplicateOverlap;
+                    st.report.note = Some("Already covered by another overlapping root.".into());
+                }
+                continue;
+            }
+
+            global_visited += 1;
+            st.report.dirs_visited += 1;
 
             if depth > 0 {
                 let dir_key = normalize_path_key(&dir.to_string_lossy());
                 if dir_key.is_empty() || seen_locs.contains(&dir_key) {
+                    st.report.duplicates_ignored += 1;
+                    summary.duplicates_ignored += 1;
                     continue;
                 }
 
                 // Skip folders already owned by an existing ARP/WinGet/Scoop/GitHub entry.
                 if path_matches_any_known_dir(&dir_key, &known_locs) {
+                    st.report.duplicates_ignored += 1;
+                    summary.duplicates_ignored += 1;
                     continue;
                 }
 
                 // 2a. Altair portable receipt (`altair-portable.json`)
-                if root.scan_install_receipts {
+                if st.root.scan_install_receipts {
                     let receipt_path = dir.join(crate::github::PORTABLE_RECEIPT_FILENAME);
                     if receipt_path.is_file() {
                         if let Some(app) = parse_portable_receipt_app(&dir, &receipt_path) {
@@ -575,6 +832,8 @@ pub fn scan_roots_for_apps(
                                 && known_repos.contains(&app.id.to_ascii_lowercase())
                             {
                                 seen_locs.insert(dir_key);
+                                st.report.duplicates_ignored += 1;
+                                summary.duplicates_ignored += 1;
                                 continue;
                             }
                             seen_locs.insert(dir_key);
@@ -582,40 +841,57 @@ pub fn scan_roots_for_apps(
                                 app.install_location.as_deref().unwrap_or(""),
                             ));
                             discovered.push(app);
+                            st.report.apps_found += 1;
                             continue;
                         }
-                        // Receipt belongs to an already-known GitHub repo even if exe moved: skip duplicate.
                         if receipt_matches_known_repo(&receipt_path, &known_repos) {
                             seen_locs.insert(dir_key);
+                            st.report.duplicates_ignored += 1;
+                            summary.duplicates_ignored += 1;
                             continue;
                         }
                     }
                 }
 
                 // 2b. PortableApps.com metadata (`App\AppInfo\appinfo.ini`)
-                if root.scan_portable_apps
+                if st.root.scan_portable_apps
                     && let Some(app) = parse_portableapps_ini(&dir)
                 {
                     seen_locs.insert(dir_key);
                     discovered.push(app);
+                    st.report.apps_found += 1;
                     continue;
                 }
 
                 // 2c. Standalone/portable executable directory detection
-                if root.scan_portable_apps
+                if st.root.scan_portable_apps
                     && let Some(app) = detect_standalone_app_dir(&dir)
                 {
                     seen_locs.insert(dir_key);
                     discovered.push(app);
+                    st.report.apps_found += 1;
                     continue;
                 }
             }
 
+            let max_depth = st.root.max_depth.clamp(1, 5) as usize;
             if depth >= max_depth {
                 continue;
             }
-            let Ok(entries) = fs::read_dir(&dir) else {
-                continue;
+            let entries = match fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(err) => {
+                    st.report.access_errors += 1;
+                    summary.access_errors += 1;
+                    summary.complete = false;
+                    if depth == 0 {
+                        st.report.status = RootScanStatus::AccessError;
+                    }
+                    if st.report.note.is_none() {
+                        st.report.note = Some(format!("Access error: {err}"));
+                    }
+                    continue;
+                }
             };
             for entry in entries.flatten() {
                 let child = entry.path();
@@ -632,13 +908,28 @@ pub fn scan_roots_for_apps(
                 if should_skip_dir_name(&name_lower, &user_excludes) {
                     continue;
                 }
-                stack.push((child, depth + 1));
+                st.stack.push((child, depth + 1));
             }
+        }
+        if !progressed {
+            break;
         }
     }
 
+    summary.dirs_visited = global_visited;
+    for st in states {
+        if st.report.dirs_visited > 0 || st.report.status == RootScanStatus::Completed {
+            summary.roots_scanned += 1;
+        }
+        summary.root_reports.push(st.report);
+    }
+
     discovered.sort_by_key(|a| a.name.to_ascii_lowercase());
-    discovered
+    summary.apps_discovered = discovered.len();
+    DriveScanResult {
+        apps: discovered,
+        summary,
+    }
 }
 
 fn build_app_from_custom_entry(entry: &CustomAppEntry) -> Option<InstalledApp> {
@@ -1099,6 +1390,7 @@ pub fn match_data_preserve_pattern(rel_path: &Path, patterns: &[String]) -> bool
 
 /// Creates a timestamped safety backup of user-data files (or full folder snapshot) inside
 /// `backup_root\portable-pre-update\<app_folder>\backup-<stamp>` before updating a portable app in-place.
+/// Delegates to [`crate::portable_backup::backup_portable_dir_with_report`] for versioned manifests and completeness tracking.
 pub fn backup_portable_dir_before_update(
     install_dir: &Path,
     backup_root: &Path,
@@ -1107,131 +1399,16 @@ pub fn backup_portable_dir_before_update(
     data_patterns: &[String],
     retention_keep: usize,
 ) -> Result<Option<PathBuf>> {
-    const MAX_BACKUP_SCAN_DIRS: usize = 4_000;
-    if mode == PortableUpdateBackupMode::Off || !install_dir.is_dir() {
-        return Ok(None);
-    }
-    if is_symlink_or_reparse(install_dir) {
-        anyhow::bail!("Refusing to back up symlink or reparse-point install directory.");
-    }
-    let canon_install_dir = fs::canonicalize(install_dir)
-        .with_context(|| format!("Failed to resolve {}", install_dir.display()))?;
-
-    let safe_app = crate::github::sanitize_portable_folder_name(app_folder);
-    let app_backup_parent = backup_root.join("portable-pre-update").join(safe_app);
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let mut dest_root = app_backup_parent.join(format!("backup-{stamp}"));
-    let mut suffix = 1u32;
-    while dest_root.exists() && suffix <= 99 {
-        dest_root = app_backup_parent.join(format!("backup-{stamp}-{suffix}"));
-        suffix += 1;
-    }
-
-    let mut copied_files = 0usize;
-    let mut copied_bytes = 0u64;
-    let mut scanned_dirs = 0usize;
-    let mut created_dest = false;
-    let mut stack = vec![install_dir.to_path_buf()];
-
-    while let Some(cur) = stack.pop() {
-        if scanned_dirs >= MAX_BACKUP_SCAN_DIRS {
-            break;
-        }
-        scanned_dirs += 1;
-        let Ok(entries) = fs::read_dir(&cur) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if copied_files >= MAX_BACKUP_FILES || copied_bytes >= MAX_BACKUP_BYTES {
-                break;
-            }
-            let src = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&src) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || is_reparse_metadata(&meta) {
-                continue;
-            }
-            if meta.is_dir() {
-                stack.push(src);
-                continue;
-            }
-            let Ok(rel) = src.strip_prefix(install_dir) else {
-                continue;
-            };
-            let include = match mode {
-                PortableUpdateBackupMode::Off => false,
-                PortableUpdateBackupMode::FullSnapshot => true,
-                PortableUpdateBackupMode::DataOnly => {
-                    match_data_preserve_pattern(rel, data_patterns)
-                }
-            };
-            if !include {
-                continue;
-            }
-            if !fs::canonicalize(&src)
-                .ok()
-                .is_some_and(|c| c.starts_with(&canon_install_dir))
-            {
-                continue;
-            }
-            let size = meta.len();
-            if copied_bytes.saturating_add(size) > MAX_BACKUP_BYTES {
-                break;
-            }
-            let dst = dest_root.join(rel);
-            if let Some(parent) = dst.parent() {
-                if let Err(err) = fs::create_dir_all(parent) {
-                    if created_dest && copied_files == 0 {
-                        let _ = fs::remove_dir_all(&dest_root);
-                    }
-                    return Err(err).with_context(|| {
-                        format!("Failed to create backup directory {}", parent.display())
-                    });
-                }
-                created_dest = true;
-            }
-            if let Err(err) = fs::copy(&src, &dst) {
-                if created_dest && copied_files == 0 {
-                    let _ = fs::remove_dir_all(&dest_root);
-                }
-                return Err(err)
-                    .with_context(|| format!("Failed to back up {} before update", src.display()));
-            }
-            copied_files += 1;
-            copied_bytes = copied_bytes.saturating_add(size);
-        }
-    }
-
-    if copied_files == 0 {
-        if created_dest {
-            let _ = fs::remove_dir_all(&dest_root);
-        }
-        return Ok(None);
-    }
-
-    // Prune older pre-update snapshots beyond `retention_keep`.
-    let keep = retention_keep.clamp(1, 30);
-    if let Ok(entries) = fs::read_dir(&app_backup_parent) {
-        let mut snaps: Vec<(String, PathBuf)> = entries
-            .flatten()
-            .filter_map(|e| {
-                let p = e.path();
-                if p.is_dir() {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    name.starts_with("backup-").then_some((name, p))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        snaps.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, old_dir) in snaps.into_iter().skip(keep) {
-            let _ = fs::remove_dir_all(old_dir);
-        }
-    }
-
-    Ok(Some(dest_root))
+    crate::portable_backup::backup_portable_dir_with_report(
+        install_dir,
+        backup_root,
+        app_folder,
+        None,
+        mode,
+        data_patterns,
+        crate::portable_backup::BackupPolicy::with_retention(retention_keep),
+    )
+    .map(|opt| opt.map(|rep| rep.backup_path))
 }
 
 fn normalize_path_key(raw: &str) -> String {
@@ -1458,6 +1635,103 @@ mod tests {
         assert!(!AltairSettings::is_valid_custom_path_syntax(
             r"D:\Apps\..\Windows"
         ));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fair_scan_prevents_starvation_handles_unavailable_and_overlap() {
+        let root = std::env::temp_dir().join(format!(
+            "altair_fair_scan_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let _ = fs::remove_dir_all(&root);
+
+        let r1 = root.join("BigRoot");
+        for i in 0..8 {
+            let sub = r1.join(format!("Dir{i}"));
+            fs::create_dir_all(&sub).unwrap();
+        }
+        let r2 = root.join("SecondRoot");
+        let app_dir = r2.join("LaterApp");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::write(app_dir.join("LaterApp.exe"), vec![0u8; 80 * 1024]).unwrap();
+
+        let missing = root.join("UnpluggedUSB");
+
+        let res = scan_roots_for_apps_with_report(
+            &[
+                ResolvedScanRoot {
+                    path: r1.clone(),
+                    label: Some("Big".into()),
+                    max_depth: 2,
+                    scan_portable_apps: true,
+                    scan_install_receipts: true,
+                    scan_for_orphans: false,
+                    is_custom: true,
+                },
+                ResolvedScanRoot {
+                    path: missing,
+                    label: Some("USB".into()),
+                    max_depth: 2,
+                    scan_portable_apps: true,
+                    scan_install_receipts: true,
+                    scan_for_orphans: false,
+                    is_custom: true,
+                },
+                ResolvedScanRoot {
+                    path: r2.clone(),
+                    label: Some("Second".into()),
+                    max_depth: 2,
+                    scan_portable_apps: true,
+                    scan_install_receipts: true,
+                    scan_for_orphans: false,
+                    is_custom: true,
+                },
+                // Exact duplicate overlapping root
+                ResolvedScanRoot {
+                    path: r2.clone(),
+                    label: Some("SecondDup".into()),
+                    max_depth: 2,
+                    scan_portable_apps: true,
+                    scan_install_receipts: true,
+                    scan_for_orphans: false,
+                    is_custom: true,
+                },
+            ],
+            &AltairSettings::default(),
+            &[],
+            ScanPolicy {
+                per_root_max_dirs: 2,
+                global_max_dirs: 20,
+            },
+        );
+
+        // BigRoot hits per-root limit, USB is marked unavailable, yet SecondRoot is STILL discovered!
+        assert!(res.apps.iter().any(|a| a.name == "LaterApp"));
+        assert!(!res.summary.complete);
+        assert_eq!(res.summary.roots_unavailable, 1);
+        assert_eq!(res.summary.roots_limited, 1);
+        assert!(
+            res.summary
+                .root_reports
+                .iter()
+                .any(|r| r.status == RootScanStatus::SkippedUnavailable)
+        );
+        assert!(
+            res.summary
+                .root_reports
+                .iter()
+                .any(|r| r.status == RootScanStatus::SkippedDuplicateOverlap)
+        );
+
+        // Overlap detection flags nested child folder clearly
+        let existing = vec![altair_core::CustomScanFolder::new(
+            root.to_string_lossy().into_owned(),
+            Some("Parent".into()),
+        )];
+        let overlap = detect_overlapping_custom_root(&existing, &r2);
+        assert!(overlap.is_some());
 
         let _ = fs::remove_dir_all(&root);
     }

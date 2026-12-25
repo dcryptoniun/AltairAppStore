@@ -14,6 +14,7 @@ mod install_defaults;
 mod network_catalog;
 mod packages_hooks;
 mod providers;
+mod storage;
 mod storage_locations;
 pub(super) use packages_hooks::render_packages_hooks_tab;
 

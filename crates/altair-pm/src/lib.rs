@@ -11,7 +11,9 @@ pub mod elevated;
 pub mod export;
 pub mod github;
 pub mod guards;
+pub mod location_verify;
 pub mod msstore;
+pub mod portable_backup;
 pub mod powershell;
 pub mod process;
 pub mod provider;
@@ -45,11 +47,13 @@ pub use deps::{
     install_or_update_package_manager, parse_pm_version_output,
 };
 pub use drive_scanner::{
-    DetectedDrive, PortableExtractReport, ResolvedScanRoot, WELL_KNOWN_APP_DIRS,
-    backup_portable_dir_before_update, discover_multi_drive_scoop_roots,
-    is_non_default_install_location, list_available_drives, match_data_preserve_pattern,
-    read_folder_metadata_hint, resolve_orphan_scan_roots, resolve_portable_roots,
-    resolve_scan_roots, scan_custom_and_drive_apps, scan_roots_for_apps,
+    DetectedDrive, DriveScanResult, DriveScanSummary, PortableExtractReport, ResolvedScanRoot,
+    RootScanReport, RootScanStatus, ScanPolicy, WELL_KNOWN_APP_DIRS,
+    backup_portable_dir_before_update, detect_overlapping_custom_root,
+    discover_multi_drive_scoop_roots, is_non_default_install_location, list_available_drives,
+    match_data_preserve_pattern, read_folder_metadata_hint, resolve_orphan_scan_roots,
+    resolve_portable_roots, resolve_scan_roots, scan_custom_and_drive_apps,
+    scan_custom_and_drive_apps_with_report, scan_roots_for_apps, scan_roots_for_apps_with_report,
     validate_custom_folder_path,
 };
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
@@ -89,9 +93,19 @@ pub use guards::{
     evaluate_guards_with_signals, is_app_running, is_in_quiet_hours, is_internet_available,
     matched_running_processes, running_process_names,
 };
+pub use location_verify::{
+    LocationVerificationOutcome, LocationVerificationStatus, expand_env_vars_with,
+    normalize_location_for_compare, verify_post_update_location,
+};
 pub use msstore::{
     MsStoreProvider, is_msix_package_id, is_msstore_framework_id, parse_msstore_list_table,
     parse_msstore_upgrade_table,
+};
+pub use portable_backup::{
+    BACKUP_MANIFEST_FILENAME, BACKUP_MANIFEST_SCHEMA_VERSION, BackupManifest, BackupPolicy,
+    BackupReport, RestoreReport, backup_portable_dir_with_report,
+    load_and_validate_backup_manifest, restore_portable_backup_dir,
+    validate_manifest_relative_path,
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use process::{

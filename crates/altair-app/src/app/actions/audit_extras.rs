@@ -488,9 +488,14 @@ impl AltairApp {
                 let alive = this
                     .update(cx, |app, cx| {
                         let len = app.state.starter_packs.len();
+                        let recently_interacted = app
+                            .state
+                            .spotlight_manual_interaction_at
+                            .is_some_and(|at| at.elapsed() < Duration::from_secs(16));
                         if app.state.screen == Screen::Discover
                             && !app.state.effective_reduced_motion()
                             && !app.state.spotlight_paused
+                            && !recently_interacted
                             && len > 1
                         {
                             app.state.spotlight_index = (app.state.spotlight_index + 1) % len;

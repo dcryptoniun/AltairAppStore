@@ -221,6 +221,10 @@ impl AltairApp {
             }
         };
         let label = (!raw_label.is_empty()).then_some(raw_label);
+        let overlap_note = altair_pm::detect_overlapping_custom_root(
+            &self.state.settings.custom_scan_folders,
+            &valid_path,
+        );
         let p_str = valid_path.to_string_lossy().into_owned();
         let added = self
             .state
@@ -232,13 +236,17 @@ impl AltairApp {
         self.custom_scan_label_input
             .update(cx, |inp, cx| inp.set_value("", window, cx));
         self.audit_setting_change("Custom Scan Folder Added", &p_str);
+        let body = match overlap_note {
+            Some(note) => format!("Configured {p_str}. Note: {note}"),
+            None => format!("Now scanning {p_str} for apps."),
+        };
         self.push_toast(
             Some(if added {
                 "Scan Folder Added"
             } else {
                 "Scan Folder Updated"
             }),
-            format!("Now scanning {p_str} for apps."),
+            body,
             Some(ToastLevel::Success),
             cx,
         );
@@ -259,24 +267,40 @@ impl AltairApp {
                 return Some(());
             }
             let _ = this.update_in(window, |app, _, cx| {
-                let mut count = 0usize;
+                let mut added = 0usize;
+                let mut updated = 0usize;
+                let mut overlapped = 0usize;
                 let mut skipped = 0usize;
                 let mut last_err = None;
                 for path in paths {
                     let p_str = path.to_string_lossy().into_owned();
                     match altair_pm::validate_custom_folder_path(&p_str) {
                         Ok(valid) => {
+                            if altair_pm::detect_overlapping_custom_root(
+                                &app.state.settings.custom_scan_folders,
+                                &valid,
+                            )
+                            .is_some()
+                            {
+                                overlapped += 1;
+                            }
                             let label = valid
                                 .file_name()
                                 .and_then(|n| n.to_str())
+                                .filter(|s| !s.trim().is_empty())
                                 .map(str::to_string);
-                            app.state
+                            if app
+                                .state
                                 .settings
                                 .add_custom_scan_folder(CustomScanFolder::new(
                                     valid.to_string_lossy().into_owned(),
                                     label,
-                                ));
-                            count += 1;
+                                ))
+                            {
+                                added += 1;
+                            } else {
+                                updated += 1;
+                            }
                         }
                         Err(msg) => {
                             skipped += 1;
@@ -284,24 +308,34 @@ impl AltairApp {
                         }
                     }
                 }
-                if count > 0 {
+                if added > 0 || updated > 0 {
                     app.state.save_settings();
                     app.audit_setting_change(
-                        "Custom Scan Folders Added",
-                        &format!("{count} folder(s)"),
+                        "Custom Scan Folders Updated",
+                        &format!(
+                            "{added} added, {updated} already present/updated, {skipped} skipped"
+                        ),
                     );
-                    let msg = if skipped > 0 {
-                        format!(
-                            "Added {count} custom scan folder(s); skipped {skipped} invalid folder(s) ({}).",
-                            last_err.unwrap_or("unsupported path")
-                        )
-                    } else {
-                        format!("Added {count} custom scan folder(s) — rescanning Library.")
-                    };
+                    let mut parts = Vec::new();
+                    if added > 0 {
+                        parts.push(format!("{added} added"));
+                    }
+                    if updated > 0 {
+                        parts.push(format!("{updated} updated/already present"));
+                    }
+                    if overlapped > 0 {
+                        parts.push(format!("{overlapped} nested/overlapping"));
+                    }
+                    if skipped > 0 {
+                        parts.push(format!(
+                            "{skipped} rejected ({})",
+                            last_err.unwrap_or("invalid path")
+                        ));
+                    }
                     app.push_toast(
-                        Some("Scan Folder Added"),
-                        msg,
-                        Some(if skipped > 0 {
+                        Some("Custom Scan Folders"),
+                        format!("{} — rescanning Library.", parts.join(", ")),
+                        Some(if skipped > 0 || overlapped > 0 {
                             ToastLevel::Warning
                         } else {
                             ToastLevel::Success

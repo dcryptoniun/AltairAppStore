@@ -10,6 +10,7 @@ use gpui_kit::*;
 pub(super) fn render_favorites_shelf(
     state: &AltairState,
     view: Entity<AltairApp>,
+    content_width: f32,
     cx: &App,
 ) -> Div {
     let fav_count = state.favorite_count();
@@ -98,7 +99,7 @@ pub(super) fn render_favorites_shelf(
             shelf.child(
                 div()
                     .grid()
-                    .grid_cols(3)
+                    .grid_cols(super::compute_discover_grid_cols(content_width, 3))
                     .gap_2p5()
                     .children(fav_items.into_iter().map(|fav| {
                         let is_inst = state.is_favorite_installed(&fav);
@@ -214,6 +215,7 @@ pub(super) fn render_daily_featured_rail(
     state: &AltairState,
     view: Entity<AltairApp>,
     compact: bool,
+    content_width: f32,
     cx: &App,
 ) -> Div {
     let title = state.t("discover-featured-today-title");
@@ -236,7 +238,7 @@ pub(super) fn render_daily_featured_rail(
         )
         .child(render_card_grid(
             "disc-daily-feat",
-            4,
+            super::compute_discover_grid_cols(content_width, 4),
             app_indices,
             state,
             view,
@@ -254,6 +256,7 @@ pub(super) fn render_rail(
     state: &AltairState,
     view: Entity<AltairApp>,
     compact: bool,
+    content_width: f32,
     cx: &App,
 ) -> Div {
     v_flex()
@@ -261,7 +264,7 @@ pub(super) fn render_rail(
         .child(section_header(title, subtitle, cx))
         .child(render_card_grid(
             prefix,
-            3,
+            super::compute_discover_grid_cols(content_width, 3),
             app_indices,
             state,
             view,
