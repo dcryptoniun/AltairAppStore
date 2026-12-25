@@ -10,9 +10,17 @@ const BUILTIN_THEMES: &[&str] = &[
     include_str!("../../../assets/themes/altair-midnight.toml"),
     include_str!("../../../assets/themes/fluent-mica-dark.toml"),
     include_str!("../../../assets/themes/fluent-mica-light.toml"),
+    include_str!("../../../assets/themes/glass.toml"),
     include_str!("../../../assets/themes/catppuccin-mocha.toml"),
     include_str!("../../../assets/themes/tokyo-night.toml"),
     include_str!("../../../assets/themes/nord.toml"),
+    include_str!("../../../assets/themes/milk.toml"),
+    include_str!("../../../assets/themes/chai.toml"),
+    include_str!("../../../assets/themes/coffee.toml"),
+    include_str!("../../../assets/themes/retro.toml"),
+    include_str!("../../../assets/themes/crt.toml"),
+    include_str!("../../../assets/themes/cyberpunk.toml"),
+    include_str!("../../../assets/themes/hacker.toml"),
 ];
 
 /// Loads all built-in `.toml` themes plus any user-supplied `.toml` themes from `custom_dir`.
@@ -197,7 +205,7 @@ mod tests {
     #[test]
     fn builtin_themes_parse_with_valid_hex_colors() {
         let themes = load_all_themes(Path::new("__nonexistent__"));
-        assert_eq!(themes.len(), 6);
+        assert_eq!(themes.len(), 14);
         for theme in &themes {
             let c = &theme.colors;
             for hex in [

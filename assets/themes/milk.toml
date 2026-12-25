@@ -1,0 +1,18 @@
+name = "Milk"
+mode = "light"
+backdrop = "solid"
+
+[colors]
+background = "#FAF8F4"
+surface = "#FFFFFF"
+surface_elevated = "#F2EDE4"
+border = "#DDD4C6"
+foreground = "#2C2620"
+muted_foreground = "#6E6358"
+primary = "#8B6F4E"
+primary_foreground = "#FFFFFF"
+accent = "#C49A6C"
+accent_foreground = "#1F1812"
+success = "#2E7D52"
+warning = "#C27803"
+danger = "#C43E3E"

@@ -1,0 +1,18 @@
+name = "Retro"
+mode = "light"
+backdrop = "solid"
+
+[colors]
+background = "#E9E1CF"
+surface = "#F4EEE0"
+surface_elevated = "#DDD3BC"
+border = "#AEA083"
+foreground = "#24211B"
+muted_foreground = "#5E5647"
+primary = "#B84423"
+primary_foreground = "#FFFFFF"
+accent = "#2A7B7C"
+accent_foreground = "#FFFFFF"
+success = "#3A7A49"
+warning = "#B87A14"
+danger = "#A62E2E"
