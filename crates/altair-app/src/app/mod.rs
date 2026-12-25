@@ -95,6 +95,9 @@ pub struct AltairApp {
     pub custom_scan_label_input: Entity<InputState>,
     pub scan_exclude_input: Entity<InputState>,
     pub preserve_pattern_input: Entity<InputState>,
+    pub external_target_input: Entity<InputState>,
+    pub external_name_input: Entity<InputState>,
+    pub external_asset_input: Entity<InputState>,
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
@@ -260,6 +263,14 @@ impl AltairApp {
             InputState::new(window, cx)
                 .placeholder("Data path or glob to keep (e.g. user.db, saves)")
         });
+        let external_target_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("group/project, codeberg.org/o/r, creator.itch.io/app, or 'beta'")
+        });
+        let external_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Optional display name"));
+        let external_asset_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Optional asset filter (e.g. x64)"));
         let init_proxy = state.settings.proxy_url.clone().unwrap_or_default();
         let init_pre = state.settings.pre_install_hook.clone().unwrap_or_default();
         let init_post = state.settings.post_install_hook.clone().unwrap_or_default();
@@ -645,6 +656,9 @@ impl AltairApp {
             custom_scan_label_input,
             scan_exclude_input,
             preserve_pattern_input,
+            external_target_input,
+            external_name_input,
+            external_asset_input,
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),

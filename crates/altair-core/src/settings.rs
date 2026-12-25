@@ -178,6 +178,68 @@ pub struct CustomAppEntry {
     pub added_at_utc: String,
 }
 
+/// User-tracked external release entry (GitLab, Gitea/Forgejo/Codeberg, itch.io, or Dolphin).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackedExternalApp {
+    pub id: String,
+    pub name: String,
+    /// Source slug: `"gitlab"`, `"gitea"`, `"itchio"`, or `"dolphin"`.
+    pub source: String,
+    pub target: String,
+    #[serde(default)]
+    pub installed_version: Option<String>,
+    #[serde(default)]
+    pub latest_version: Option<String>,
+    #[serde(default)]
+    pub latest_published_at: Option<String>,
+    #[serde(default)]
+    pub latest_page_url: Option<String>,
+    #[serde(default)]
+    pub latest_asset_name: Option<String>,
+    #[serde(default)]
+    pub latest_asset_url: Option<String>,
+    #[serde(default)]
+    pub latest_notes: Option<String>,
+    #[serde(default)]
+    pub preferred_asset_substr: Option<String>,
+    #[serde(default)]
+    pub install_location: Option<String>,
+    #[serde(default)]
+    pub browser_only: bool,
+    #[serde(default)]
+    pub last_checked_at: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+impl TrackedExternalApp {
+    /// Returns `true` when a known `latest_version` differs from / exceeds `installed_version`.
+    pub fn has_update(&self) -> bool {
+        let Some(latest) = self
+            .latest_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return false;
+        };
+        let Some(inst) = self
+            .installed_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return false;
+        };
+        match crate::identity::compare_versions_clean(inst, latest) {
+            crate::identity::VersionComparison::Newer => true,
+            crate::identity::VersionComparison::Equal
+            | crate::identity::VersionComparison::Older => false,
+            crate::identity::VersionComparison::Incomparable => !inst.eq_ignore_ascii_case(latest),
+        }
+    }
+}
+
 /// Default relative folder/file patterns preserved untouched during in-place portable updates.
 pub fn default_portable_preserve_patterns() -> Vec<String> {
     [
@@ -899,6 +961,8 @@ pub struct AltairSettings {
     pub scan_exclude_patterns: Vec<String>,
     #[serde(default)]
     pub custom_apps: Vec<CustomAppEntry>,
+    #[serde(default)]
+    pub tracked_external_apps: Vec<TrackedExternalApp>,
     pub prefer_portable_scoop: bool,
     #[serde(default)]
     pub no_desktop_shortcut: bool,
@@ -1130,6 +1194,7 @@ impl Default for AltairSettings {
             custom_scan_folders: Vec::new(),
             scan_exclude_patterns: Vec::new(),
             custom_apps: Vec::new(),
+            tracked_external_apps: Vec::new(),
             prefer_portable_scoop: false,
             no_desktop_shortcut: false,
             no_start_menu_shortcuts: false,
@@ -1576,6 +1641,29 @@ impl AltairSettings {
                     .eq_ignore_ascii_case(needle)
         });
         self.custom_apps.len() != before
+    }
+
+    /// Inserts or updates a tracked external release entry (GitLab, Gitea/Codeberg, itch.io, Dolphin).
+    /// Returns `true` if a new entry was added, `false` if an existing one was updated.
+    pub fn upsert_tracked_external_app(&mut self, entry: TrackedExternalApp) -> bool {
+        if let Some(existing) = self
+            .tracked_external_apps
+            .iter_mut()
+            .find(|e| e.id.eq_ignore_ascii_case(&entry.id))
+        {
+            *existing = entry;
+            return false;
+        }
+        self.tracked_external_apps.push(entry);
+        true
+    }
+
+    /// Removes a tracked external release entry by ID (never deletes files on disk).
+    pub fn remove_tracked_external_app(&mut self, id: &str) -> bool {
+        let before = self.tracked_external_apps.len();
+        self.tracked_external_apps
+            .retain(|e| !e.id.eq_ignore_ascii_case(id));
+        self.tracked_external_apps.len() != before
     }
 
     /// Returns the optional user-configured override root for Altair-managed portable apps.
@@ -2380,5 +2468,38 @@ mod tests {
         assert!(s.has_unread_changelog("0.8.0"));
         assert!(s.mark_changelog_read("0.8.0"));
         assert!(!s.has_unread_changelog("v0.8.0"));
+    }
+
+    #[test]
+    fn tracked_external_apps_upsert_update_and_remove() {
+        let mut s = AltairSettings::default();
+        let entry = TrackedExternalApp {
+            id: "gitlab::gitlab.com/org/app".into(),
+            name: "My App".into(),
+            source: "gitlab".into(),
+            target: "gitlab.com/org/app".into(),
+            installed_version: Some("1.0.0".into()),
+            latest_version: Some("1.2.0".into()),
+            latest_published_at: None,
+            latest_page_url: None,
+            latest_asset_name: None,
+            latest_asset_url: None,
+            latest_notes: None,
+            preferred_asset_substr: None,
+            install_location: None,
+            browser_only: false,
+            last_checked_at: None,
+            last_error: None,
+        };
+        assert!(entry.has_update());
+        assert!(s.upsert_tracked_external_app(entry.clone()));
+        assert!(!s.upsert_tracked_external_app(TrackedExternalApp {
+            installed_version: Some("1.2.0".into()),
+            ..entry
+        }));
+        assert_eq!(s.tracked_external_apps.len(), 1);
+        assert!(!s.tracked_external_apps[0].has_update());
+        assert!(s.remove_tracked_external_app("GITLAB::GITLAB.COM/ORG/APP"));
+        assert!(s.tracked_external_apps.is_empty());
     }
 }

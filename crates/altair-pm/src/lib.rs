@@ -66,10 +66,11 @@ pub use elevated::{
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use external_releases::{
     ExternalDownloadMode, ExternalReleaseAsset, ExternalReleaseInfo, ExternalReleaseSource,
-    fetch_external_release, is_windows_asset_name, parse_dolphin_feed_json,
-    parse_gitea_release_json, parse_gitlab_release_json, parse_itchio_page_html,
-    resolve_dolphin_feed_url, resolve_gitea_api_url, resolve_gitlab_api_url,
-    resolve_itchio_page_url, validate_external_https_url,
+    download_external_release_asset, fetch_external_release, is_windows_asset_name,
+    parse_dolphin_feed_json, parse_gitea_release_json, parse_gitlab_release_json,
+    parse_itchio_page_html, pick_preferred_windows_asset, resolve_dolphin_feed_url,
+    resolve_gitea_api_url, resolve_gitlab_api_url, resolve_itchio_page_url,
+    sanitize_download_filename, validate_external_https_url,
 };
 pub use github::{
     ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubClientConfig,

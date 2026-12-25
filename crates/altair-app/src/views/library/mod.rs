@@ -19,12 +19,14 @@ use std::rc::Rc;
 
 mod deep_cleanup;
 mod duplicates;
+mod external_releases;
 mod folders;
 mod ignore_list;
 mod orphans;
 mod row;
 use deep_cleanup::render_deep_cleanup_panel;
 use duplicates::render_duplicates_body;
+use external_releases::render_external_releases_panel;
 use folders::render_library_folders_panel;
 use ignore_list::render_ignore_list_body;
 use orphans::render_program_files_orphans_panel;
@@ -165,6 +167,39 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     v_fld.update(cx, |app, cx| {
                                         app.state.library_folders_panel_open =
                                             !app.state.library_folders_panel_open;
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .child({
+                            let v_ext = view.clone();
+                            let open = state.library_external_panel_open;
+                            let upd_count = state
+                                .settings
+                                .tracked_external_apps
+                                .iter()
+                                .filter(|e| e.has_update())
+                                .count();
+                            let total = state.settings.tracked_external_apps.len();
+                            let lbl = if open {
+                                "Hide External".to_string()
+                            } else if upd_count > 0 {
+                                format!("External Sources ({upd_count}↑)")
+                            } else if total > 0 {
+                                format!("External Sources ({total})")
+                            } else {
+                                "External Sources".to_string()
+                            };
+                            Button::new("lib-external-btn")
+                                .outline()
+                                .small()
+                                .icon(IconName::Globe)
+                                .label(lbl)
+                                .tooltip("Track & update releases from GitLab, Gitea / Codeberg, itch.io, and Dolphin Emulator")
+                                .on_click(move |_, _, cx| {
+                                    v_ext.update(cx, |app, cx| {
+                                        app.state.library_external_panel_open =
+                                            !app.state.library_external_panel_open;
                                         cx.notify();
                                     });
                                 })
@@ -1275,6 +1310,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
 
     let deep_cleanup_panel = render_deep_cleanup_panel(state, view.clone(), cx);
     let folders_panel = render_library_folders_panel(state, view.clone(), cx);
+    let external_panel = render_external_releases_panel(app_root, state, view.clone(), cx);
     let orphans_panel = render_program_files_orphans_panel(state, view.clone(), cx);
 
     let body = v_flex()
@@ -1282,6 +1318,9 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         .min_h_0()
         .gap_3()
         .when_some(folders_panel, |this, el| {
+            this.child(div().flex_shrink_0().w_full().child(el))
+        })
+        .when_some(external_panel, |this, el| {
             this.child(div().flex_shrink_0().w_full().child(el))
         })
         .when_some(deep_cleanup_panel, |this, el| {

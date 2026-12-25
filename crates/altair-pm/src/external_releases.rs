@@ -785,6 +785,135 @@ pub async fn fetch_external_release(
     }
 }
 
+const MAX_EXTERNAL_ASSET_BYTES: u64 = 250 * 1024 * 1024;
+const EXTERNAL_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Picks the best Windows asset from an `ExternalReleaseInfo`, honoring an optional
+/// case-insensitive substring hint first.
+pub fn pick_preferred_windows_asset<'a>(
+    info: &'a ExternalReleaseInfo,
+    preferred_substr: Option<&str>,
+) -> Option<&'a ExternalReleaseAsset> {
+    if info.download_mode == ExternalDownloadMode::BrowserOnly || info.assets.is_empty() {
+        return None;
+    }
+    let needle = preferred_substr
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    if let Some(ref pat) = needle
+        && let Some(matched) = info
+            .assets
+            .iter()
+            .find(|a| a.is_windows && a.name.to_ascii_lowercase().contains(pat))
+    {
+        return Some(matched);
+    }
+    info.assets
+        .iter()
+        .find(|a| a.is_windows && a.name.to_ascii_lowercase().ends_with(".msi"))
+        .or_else(|| {
+            info.assets
+                .iter()
+                .find(|a| a.is_windows && a.name.to_ascii_lowercase().ends_with(".exe"))
+        })
+        .or_else(|| {
+            info.assets
+                .iter()
+                .find(|a| a.is_windows && a.name.to_ascii_lowercase().ends_with(".zip"))
+        })
+        .or_else(|| info.assets.iter().find(|a| a.is_windows))
+}
+
+/// Sanitizes an untrusted release asset filename into a safe single path component.
+pub fn sanitize_download_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let mut cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '(' | ')' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    cleaned = cleaned.trim_matches(['.', ' ']).to_string();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "altair-external-download.bin".to_string()
+    } else {
+        cleaned.chars().take(128).collect()
+    }
+}
+
+/// Downloads an external release asset over validated public HTTPS into `dest_dir`,
+/// enforcing redirect checks, a 250 MiB cap, and atomic `.part` file replacement.
+pub async fn download_external_release_asset(
+    client: &reqwest::Client,
+    asset_url: &str,
+    dest_dir: &std::path::Path,
+    raw_name: &str,
+) -> Result<std::path::PathBuf> {
+    validate_external_https_url(asset_url)?;
+    std::fs::create_dir_all(dest_dir)
+        .with_context(|| format!("Failed to create download dir {}", dest_dir.display()))?;
+    let safe_name = sanitize_download_filename(raw_name);
+    let final_path = dest_dir.join(&safe_name);
+    let part_path = dest_dir.join(format!("{safe_name}.part"));
+
+    let mut resp = client
+        .get(asset_url)
+        .timeout(EXTERNAL_DOWNLOAD_TIMEOUT)
+        .send()
+        .await
+        .with_context(|| format!("Failed to start download from {asset_url}"))?;
+    validate_external_https_url(resp.url().as_str())
+        .context("Download redirected to disallowed external URL")?;
+    if !resp.status().is_success() {
+        return Err(anyhow!(
+            "Download server returned HTTP {} for '{}'",
+            resp.status(),
+            safe_name
+        ));
+    }
+    if let Some(len) = resp.content_length()
+        && len > MAX_EXTERNAL_ASSET_BYTES
+    {
+        return Err(anyhow!(
+            "Asset '{safe_name}' exceeds maximum allowed size ({MAX_EXTERNAL_ASSET_BYTES} bytes)"
+        ));
+    }
+
+    let mut file = std::fs::File::create(&part_path)
+        .with_context(|| format!("Failed to create temp file {}", part_path.display()))?;
+    let mut total: u64 = 0;
+    let write_res: Result<()> = async {
+        use std::io::Write as _;
+        while let Some(chunk) = resp.chunk().await? {
+            total = total.saturating_add(chunk.len() as u64);
+            if total > MAX_EXTERNAL_ASSET_BYTES {
+                return Err(anyhow!(
+                    "Asset '{safe_name}' exceeded maximum allowed size ({MAX_EXTERNAL_ASSET_BYTES} bytes)"
+                ));
+            }
+            file.write_all(&chunk)?;
+        }
+        file.sync_all()?;
+        Ok(())
+    }
+    .await;
+    drop(file);
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&part_path);
+        return Err(err);
+    }
+    if let Err(err) = altair_core::atomic_replace_file(&part_path, &final_path) {
+        let _ = std::fs::remove_file(&part_path);
+        return Err(err).with_context(|| format!("Failed to finalize {}", final_path.display()));
+    }
+    Ok(final_path)
+}
+
 async fn read_bounded_utf8(mut resp: reqwest::Response, max_bytes: usize) -> Result<String> {
     if let Some(len) = resp.content_length()
         && len as usize > max_bytes
@@ -984,5 +1113,61 @@ mod tests {
         assert_eq!(itch.download_mode, ExternalDownloadMode::BrowserOnly);
         assert!(itch.assets.is_empty());
         assert!(itch.notes.unwrap().contains("tool-win64.zip"));
+    }
+
+    #[test]
+    fn sanitizes_filenames_and_picks_windows_asset() {
+        assert_eq!(
+            sanitize_download_filename("../../evil/app:setup?.exe"),
+            "app_setup_.exe"
+        );
+        assert_eq!(
+            sanitize_download_filename(".."),
+            "altair-external-download.bin"
+        );
+        assert_eq!(
+            sanitize_download_filename(""),
+            "altair-external-download.bin"
+        );
+
+        let info = ExternalReleaseInfo {
+            source: ExternalReleaseSource::Gitea,
+            target: "codeberg.org/org/app".into(),
+            version: "1.0.0".into(),
+            published_at: None,
+            page_url: None,
+            notes: None,
+            download_mode: ExternalDownloadMode::DirectAsset,
+            assets: vec![
+                ExternalReleaseAsset {
+                    name: "app-linux.AppImage".into(),
+                    url: "https://codeberg.org/org/app/app-linux.AppImage".into(),
+                    size_bytes: None,
+                    is_windows: false,
+                },
+                ExternalReleaseAsset {
+                    name: "app-portable-x64.zip".into(),
+                    url: "https://codeberg.org/org/app/app-portable-x64.zip".into(),
+                    size_bytes: None,
+                    is_windows: true,
+                },
+                ExternalReleaseAsset {
+                    name: "app-setup-x64.msi".into(),
+                    url: "https://codeberg.org/org/app/app-setup-x64.msi".into(),
+                    size_bytes: None,
+                    is_windows: true,
+                },
+            ],
+        };
+        assert_eq!(
+            pick_preferred_windows_asset(&info, None).unwrap().name,
+            "app-setup-x64.msi"
+        );
+        assert_eq!(
+            pick_preferred_windows_asset(&info, Some("portable"))
+                .unwrap()
+                .name,
+            "app-portable-x64.zip"
+        );
     }
 }
