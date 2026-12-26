@@ -238,8 +238,9 @@ def update_packaging_manifests(
     portable_sha256: str,
     winget_dir: Path,
     scoop_manifest: Path,
+    choco_dir: Path | None = None,
 ) -> list[Path]:
-    """Updates WinGet and Scoop packaging manifests for the given release version & SHA-256 digests."""
+    """Updates WinGet, Scoop, and optional Chocolatey packaging manifests for the given release version & SHA-256 digests."""
     if not SEMVER_RE.match(version):
         raise ValueError(f"Invalid SemVer version: '{version}'")
     for label, digest in (("setup", setup_sha256), ("portable", portable_sha256)):
@@ -287,6 +288,53 @@ def update_packaging_manifests(
     arch64["hash"] = portable_sha256.lower()
     scoop_manifest.write_text(json.dumps(scoop_data, indent=2) + "\n", encoding="utf-8")
     updated_files.append(scoop_manifest)
+
+    if choco_dir is not None and choco_dir.exists():
+        nuspec_path = choco_dir / "altair-app-store.nuspec"
+        if nuspec_path.exists():
+            nuspec_text = nuspec_path.read_text(encoding="utf-8-sig")
+            nuspec_text, ver_count = re.subn(
+                r"(<version>)[^<]+(</version>)",
+                rf"\g<1>{version}\g<2>",
+                nuspec_text,
+                count=1,
+            )
+            if ver_count != 1:
+                raise ValueError(f"Expected <version> element in {nuspec_path}")
+            nuspec_text, notes_count = re.subn(
+                r"(<releaseNotes>)[^<]+(</releaseNotes>)",
+                rf"\g<1>https://github.com/dcryptoniun/AltairAppStore/releases/tag/{tag}\g<2>",
+                nuspec_text,
+                count=1,
+            )
+            if notes_count != 1:
+                raise ValueError(f"Expected <releaseNotes> element in {nuspec_path}")
+            nuspec_path.write_text(nuspec_text, encoding="utf-8")
+            updated_files.append(nuspec_path)
+
+        install_ps1 = choco_dir / "tools" / "chocolateyInstall.ps1"
+        if install_ps1.exists():
+            ps1_text = install_ps1.read_text(encoding="utf-8-sig")
+            ps1_text, v_count = re.subn(
+                r"^(\$version\s*=\s*')[^']+(')",
+                rf"\g<1>{version}\g<2>",
+                ps1_text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            if v_count != 1:
+                raise ValueError(f"Expected $version assignment in {install_ps1}")
+            ps1_text, c_count = re.subn(
+                r"^(\$checksum64\s*=\s*')[^']+(')",
+                rf"\g<1>{setup_sha256.lower()}\g<2>",
+                ps1_text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            if c_count != 1:
+                raise ValueError(f"Expected $checksum64 assignment in {install_ps1}")
+            install_ps1.write_text(ps1_text, encoding="utf-8")
+            updated_files.append(install_ps1)
 
     return updated_files
 
@@ -353,6 +401,7 @@ def main() -> int:
     p_manifests.add_argument("--sums", required=True, help="Path to SHA256SUMS.txt")
     p_manifests.add_argument("--winget-dir", default="packaging/winget")
     p_manifests.add_argument("--scoop-manifest", default="packaging/scoop/altair.json")
+    p_manifests.add_argument("--choco-dir", default="packaging/chocolatey/altair-app-store")
 
     sub.add_parser("test", help="Run internal unit tests")
 
@@ -433,6 +482,7 @@ def main() -> int:
                 portable_sha256=digests[portable_name],
                 winget_dir=Path(args.winget_dir),
                 scoop_manifest=Path(args.scoop_manifest),
+                choco_dir=Path(args.choco_dir),
             )
             for path in modified:
                 print(f"Updated {path}")
@@ -572,6 +622,7 @@ class ReleaseHelperTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[2]
         src_winget = repo_root / "packaging" / "winget"
         src_scoop = repo_root / "packaging" / "scoop" / "altair.json"
+        src_choco = repo_root / "packaging" / "chocolatey" / "altair-app-store"
         if not src_winget.exists() or not src_scoop.exists():
             return
 
@@ -581,6 +632,9 @@ class ReleaseHelperTests(unittest.TestCase):
             shutil.copytree(src_winget, dst_winget)
             dst_scoop = tmp_root / "altair.json"
             shutil.copy2(src_scoop, dst_scoop)
+            dst_choco = tmp_root / "altair-app-store" if src_choco.exists() else None
+            if dst_choco is not None:
+                shutil.copytree(src_choco, dst_choco)
 
             update_packaging_manifests(
                 version="0.6.0",
@@ -588,6 +642,7 @@ class ReleaseHelperTests(unittest.TestCase):
                 portable_sha256=portable_sha,
                 winget_dir=dst_winget,
                 scoop_manifest=dst_scoop,
+                choco_dir=dst_choco,
             )
 
             version_text = (dst_winget / "Mayank.Altair.yaml").read_text(encoding="utf-8")
@@ -608,6 +663,13 @@ class ReleaseHelperTests(unittest.TestCase):
                 scoop_data["autoupdate"]["architecture"]["64bit"]["url"],
                 "https://github.com/dcryptoniun/AltairAppStore/releases/download/v$version/altair-v$version-windows-x64-portable.zip",
             )
+            if dst_choco is not None:
+                nuspec_text = (dst_choco / "altair-app-store.nuspec").read_text(encoding="utf-8")
+                ps1_text = (dst_choco / "tools" / "chocolateyInstall.ps1").read_text(encoding="utf-8")
+                self.assertIn("<version>0.6.0</version>", nuspec_text)
+                self.assertIn("releases/tag/v0.6.0</releaseNotes>", nuspec_text)
+                self.assertIn("$version      = '0.6.0'", ps1_text)
+                self.assertIn(f"$checksum64   = '{setup_sha}'", ps1_text)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>altair-app-store</id>
+    <version>0.7.0</version>
+    <packageSourceUrl>https://github.com/dcryptoniun/AltairAppStore/tree/main/packaging/chocolatey/altair-app-store</packageSourceUrl>
+    <owners>dcryptoniun</owners>
+    <title>Altair App Store</title>
+    <authors>Mayank Meena (@dcryptoniun)</authors>
+    <projectUrl>https://altair.gerstudio.com</projectUrl>
+    <iconUrl>https://raw.githubusercontent.com/dcryptoniun/AltairAppStore/main/assets/icons/altair.png</iconUrl>
+    <copyright>Copyright (c) Mayank Meena (@dcryptoniun)</copyright>
+    <licenseUrl>https://github.com/dcryptoniun/AltairAppStore/blob/main/LICENSE-MIT</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/dcryptoniun/AltairAppStore</projectSourceUrl>
+    <docsUrl>https://github.com/dcryptoniun/AltairAppStore#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/dcryptoniun/AltairAppStore/issues</bugTrackerUrl>
+    <tags>altair-app-store altair app-store package-manager winget scoop chocolatey rust gpui</tags>
+    <summary>Fast, GPU-accelerated, open-source Windows App Store built in pure Rust with GPUI.</summary>
+    <description>Altair App Store is a native Windows software center built in pure Rust with GPUI and gpui-kit, with zero Electron or WebView2 overhead.
+
+It integrates WinGet, Scoop, Chocolatey, and GitHub Releases with Smart Guards, single-UAC batch elevation (`altair-elevator.exe`), deep leftover uninstaller, multi-drive portable detection, and SHA-256 verified catalog sync.
+
+Note: This package uses the distinct ID `altair-app-store` to avoid confusion with `altair-graphql` (Altair GraphQL Client).</description>
+    <releaseNotes>https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.7.0</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

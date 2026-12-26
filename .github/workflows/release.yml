@@ -519,10 +519,14 @@ jobs:
             echo "Triggered Vercel website rebuild for $SCAN_TAG"
           fi
 
-      - name: Open WinGet & Scoop manifest sync PR (new stable releases only)
+      - name: Open WinGet, Scoop & Chocolatey manifest sync PR (new stable releases only)
         if: needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Prefer optional PACKAGING_PR_TOKEN (fine-grained PAT or GitHub App token) so the
+          # opened PR triggers required CI checks and can enable auto-merge. Falls back to
+          # GITHUB_TOKEN when not configured.
+          GH_TOKEN: ${{ secrets.PACKAGING_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          USING_CUSTOM_TOKEN: ${{ secrets.PACKAGING_PR_TOKEN != '' && 'true' || 'false' }}
           VERSION: ${{ needs.detect-version-change.outputs.version }}
           TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
           REPO: ${{ github.repository }}
@@ -532,7 +536,7 @@ jobs:
             --version "$VERSION" \
             --sums release-artifacts/SHA256SUMS.txt
 
-          if git diff --quiet -- packaging/winget packaging/scoop; then
+          if git diff --quiet -- packaging/winget packaging/scoop packaging/chocolatey; then
             echo "Packaging manifests already match ${TAG}; skipping PR."
             exit 0
           fi
@@ -541,20 +545,40 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          git add packaging/winget packaging/scoop
-          git commit -m "chore(packaging): update WinGet & Scoop manifests for ${TAG}"
-          git push --force origin "$BRANCH"
+          git add packaging/winget packaging/scoop packaging/chocolatey
+          git commit -m "chore(packaging): update WinGet, Scoop & Chocolatey manifests for ${TAG}"
+
+          # Pass credentials ephemerally via env config so persist-credentials: false stays intact
+          # and the token never appears on disk or in process argv.
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::${AUTH_HEADER}"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_HEADER}" \
+            git push --force origin "$BRANCH"
 
           OPEN_PRS=$(gh pr list --repo "$REPO" --head "$BRANCH" --base main --state open --json number --jq 'length')
           if [ "$OPEN_PRS" = "0" ]; then
-            gh pr create \
+            PR_URL=$(gh pr create \
               --repo "$REPO" \
               --base main \
               --head "$BRANCH" \
-              --title "chore(packaging): update WinGet & Scoop manifests for ${TAG}" \
-              --body "Automated post-release sync of WinGet (\`packaging/winget/\`) and Scoop (\`packaging/scoop/altair.json\`) manifests with verified SHA-256 digests from [${TAG}](https://github.com/${REPO}/releases/tag/${TAG})."
+              --title "chore(packaging): update WinGet, Scoop & Chocolatey manifests for ${TAG}" \
+              --body "Automated post-release sync of WinGet (\`packaging/winget/\`), Scoop (\`packaging/scoop/altair.json\`), and Chocolatey (\`packaging/chocolatey/altair-app-store/\`) manifests with verified SHA-256 digests from [${TAG}](https://github.com/${REPO}/releases/tag/${TAG}).")
+            echo "Created packaging sync PR: ${PR_URL}"
           else
-            echo "Updated existing open packaging sync PR for ${BRANCH}."
+            PR_URL=$(gh pr list --repo "$REPO" --head "$BRANCH" --base main --state open --json url --jq '.[0].url')
+            echo "Updated existing open packaging sync PR for ${BRANCH}: ${PR_URL}"
+          fi
+
+          if [ "$USING_CUSTOM_TOKEN" = "true" ]; then
+            if gh pr merge "$PR_URL" --auto --squash --delete-branch; then
+              echo "Enabled auto-merge on ${PR_URL}."
+            else
+              echo "::warning::Could not enable auto-merge on ${PR_URL} (check branch ruleset or review requirements)."
+            fi
+          else
+            echo "PACKAGING_PR_TOKEN is not configured; PR opened with GITHUB_TOKEN (auto-merge skipped because GITHUB_TOKEN PRs do not trigger CI checks)."
           fi
 
       # Temporarily disabled while the initial Mayank.Altair submission PR in microsoft/winget-pkgs is pending review.
@@ -585,7 +609,7 @@ jobs:
           fork-user: dcryptoniun
 
       - name: Dispatch dcryptoniun/scoop-bucket excavator sync (new stable releases only)
-        if: needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true'
+        if: ${{ !cancelled() && needs.build-and-publish-release.result == 'success' && needs.detect-version-change.outputs.is_prerelease != 'true' }}
         env:
           SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
           TAG: ${{ needs.detect-version-change.outputs.scan_tag }}
