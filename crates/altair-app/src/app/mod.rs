@@ -1,8 +1,11 @@
 mod actions;
+mod banners;
 pub(crate) mod chrome;
 mod queue_runner;
 pub(crate) mod sync_tasks;
 mod tray_bridge;
+
+use banners::show_fatal_startup_error;
 
 use crate::components::{
     altair_logo, animate_enter, animate_fade, animate_pop_in, badge_pill, dev_build_badge,
@@ -164,7 +167,17 @@ impl AltairApp {
         initial_target: Option<NotificationTarget>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut state = AltairState::bootstrap().expect("Failed to initialize Altair state");
+        let mut state = match AltairState::bootstrap() {
+            Ok(state) => state,
+            Err(err) => {
+                let msg = format!(
+                    "Altair could not start because its local data or settings could not be initialized.\n\nError: {err}\n\nIf you are running the portable version, make sure the folder is writable and not blocked by Windows/antivirus."
+                );
+                tracing::error!("Fatal startup error: {err}");
+                show_fatal_startup_error(&msg);
+                std::process::exit(1);
+            }
+        };
         let initial_app_target = match initial_target {
             Some(NotificationTarget::Updates) => {
                 state.screen = Screen::Updates;
@@ -734,12 +747,8 @@ impl Render for AltairApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
         let banner = self.state.status_banner.clone();
-        let missing_winget = self
-            .state
-            .pm_dependencies
-            .iter()
-            .find(|d| d.kind == PackageManagerKind::Winget && !d.installed)
-            .map(|_| self.state.installing_pm_dep == Some(PackageManagerKind::Winget));
+        let settings_save_error_banner = self.render_settings_save_error_banner(&view, cx);
+        let missing_dep_banners = self.render_missing_dependency_banners(&view, cx);
         let self_update_banner = self.render_self_update_banner(&view, cx);
         let cleanup_banner = self.render_cleanup_banner(&view, cx);
         let donation_banner = self.render_donation_banner(&view, cx);
@@ -1064,70 +1073,10 @@ impl Render for AltairApp {
                                     .when_some(donation_banner, |this, el| {
                                         this.child(div().flex_shrink_0().child(el))
                                     })
-                                    .when_some(missing_winget, |this, installing| {
-                                        let v_inst_wg = view.clone();
-                                        let v_open_deps = view.clone();
-                                        this.child(
-                                            h_flex()
-                                                .flex_shrink_0()
-                                                .justify_between()
-                                                .items_center()
-                                                .flex_wrap()
-                                                .gap_2()
-                                                .px_4()
-                                                .py_2p5()
-                                                .rounded(px(10.0))
-                                                .bg(cx.theme().danger.opacity(0.14))
-                                                .border_1()
-                                                .border_color(cx.theme().danger.opacity(0.45))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_semibold()
-                                                        .text_color(cx.theme().foreground)
-                                                        .child("WinGet (Microsoft App Installer) was not found on this system — installs and updates require WinGet."),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .gap_2()
-                                                        .child(
-                                                            Button::new("dep-open-settings")
-                                                                .outline()
-                                                                .xsmall()
-                                                                .label("View Dependencies")
-                                                                .tooltip("Open Settings → Packages & Dependencies")
-                                                                .on_click(move |_, _, cx| {
-                                                                    v_open_deps.update(cx, |app, cx| {
-                                                                        app.state.settings_tab = crate::state::SettingsTab::PackagesHooks;
-                                                                        app.navigate(Screen::Settings, cx);
-                                                                    });
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            Button::new("dep-install-winget")
-                                                                .primary()
-                                                                .xsmall()
-                                                                .loading(installing)
-                                                                .icon(IconName::Download)
-                                                                .label(if installing {
-                                                                    "Installing WinGet..."
-                                                                } else {
-                                                                    "Install WinGet"
-                                                                })
-                                                                .tooltip("Download and install Microsoft App Installer (WinGet)")
-                                                                .on_click(move |_, _, cx| {
-                                                                    v_inst_wg.update(cx, |app, cx| {
-                                                                        app.install_or_update_pm_dependency(
-                                                                            PackageManagerKind::Winget,
-                                                                            false,
-                                                                            cx,
-                                                                        );
-                                                                    });
-                                                                }),
-                                                        ),
-                                                ),
-                                        )
+                                    .when_some(settings_save_error_banner, |this, el| {
+                                        this.child(el)
                                     })
+                                    .children(missing_dep_banners)
                                     .when_some(banner, |this, banner_state| {
                                         let v_dismiss = view.clone();
                                         let v_hover = view.clone();

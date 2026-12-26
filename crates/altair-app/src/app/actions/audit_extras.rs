@@ -539,8 +539,25 @@ impl AltairApp {
     /// Opens the user's local `.ftl` translation folder in File Explorer for live testing.
     pub fn open_locales_folder(&mut self, cx: &mut Context<Self>) {
         let dir = self.state.paths.locales_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            let msg = format!("Could not create locales folder {}: {err}", dir.display());
+            tracing::warn!("{msg}");
+            self.push_toast(Some("Folder Error"), msg, Some(ToastLevel::Error), cx);
+            return;
+        }
+        #[cfg(windows)]
+        let spawn_res = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+        #[cfg(not(windows))]
+        let spawn_res: std::io::Result<std::process::Child> = Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "File Explorer is only available on Windows",
+        ));
+        if let Err(err) = spawn_res {
+            let msg = format!("Could not open locales folder {}: {err}", dir.display());
+            tracing::warn!("{msg}");
+            self.push_toast(Some("Folder Error"), msg, Some(ToastLevel::Error), cx);
+            return;
+        }
         self.push_toast(
             None,
             format!("Opened locales folder: {}", dir.display()),

@@ -339,7 +339,22 @@ pub(in crate::views::settings) fn render_logs_queue_tab(
                                 .label(state.t("settings-btn-open-logs-folder"))
                                 .tooltip("Open local logs directory containing audit.jsonl and altair-diag-*.log files")
                                 .on_click(move |_, _, cx| {
-                                    let _ = std::fs::create_dir_all(&logs_dir);
+                                    if let Err(err) = std::fs::create_dir_all(&logs_dir) {
+                                        let msg = format!(
+                                            "Could not create logs folder {}: {err}",
+                                            logs_dir.display()
+                                        );
+                                        tracing::warn!("{msg}");
+                                        v_open_logs.update(cx, |app, cx| {
+                                            app.push_toast(
+                                                Some("Folder Error"),
+                                                msg,
+                                                Some(ToastLevel::Error),
+                                                cx,
+                                            );
+                                        });
+                                        return;
+                                    }
                                     cx.open_with_system(&logs_dir);
                                 }),
                         )

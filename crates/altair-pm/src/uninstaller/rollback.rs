@@ -435,8 +435,9 @@ pub fn send_to_recycle_bin_or_quarantine(
     };
     use windows::core::PCWSTR;
 
-    // Double null-terminated UTF-16 path required by SHFileOperationW.
-    let mut wide: Vec<u16> = target
+    // Double null-terminated UTF-16 path required by SHFileOperationW (strip `\\?\` prefix).
+    let clean_target = altair_core::strip_verbatim_prefix(target);
+    let mut wide: Vec<u16> = clean_target
         .as_os_str()
         .to_string_lossy()
         .encode_utf16()
@@ -478,7 +479,8 @@ pub fn schedule_delete_on_reboot(path: &Path) -> Result<()> {
     use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     use windows::core::PCWSTR;
 
-    let wide: Vec<u16> = path
+    let clean_path = altair_core::strip_verbatim_prefix(path);
+    let wide: Vec<u16> = clean_path
         .as_os_str()
         .to_string_lossy()
         .encode_utf16()

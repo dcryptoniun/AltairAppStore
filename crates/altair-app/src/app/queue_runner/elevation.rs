@@ -110,7 +110,7 @@ impl AltairApp {
                     task.app_slug.as_deref().unwrap_or(&task.app_name),
                 )
             };
-            let spec = build_elevated_command_spec(
+            let spec = match build_elevated_command_spec(
                 &task,
                 scope,
                 detected_scope,
@@ -120,7 +120,26 @@ impl AltairApp {
                 effective_opts.custom_args.clone(),
                 effective_opts.no_desktop_shortcut && task.kind != QueueTaskKind::Uninstall,
                 effective_opts.no_start_menu_shortcuts && task.kind != QueueTaskKind::Uninstall,
-            );
+            ) {
+                Ok(spec) => spec,
+                Err(err) => {
+                    self.log_audit(
+                        AuditCategory::Errors,
+                        AuditLevel::Error,
+                        "Admin Operation Blocked",
+                        Some(&task.app_name),
+                        &err,
+                    );
+                    self.set_status_banner(err.clone(), cx);
+                    self.push_toast(
+                        Some("Missing Package Manager"),
+                        err,
+                        Some(ToastLevel::Error),
+                        cx,
+                    );
+                    continue;
+                }
+            };
             let new_id = self.state.push_task(
                 task.app_slug.clone(),
                 task.app_name.clone(),
@@ -363,14 +382,8 @@ pub(super) fn build_elevated_command_spec(
     custom_args: Option<String>,
     skip_desktop_shortcut: bool,
     skip_start_menu_shortcuts: bool,
-) -> ElevatedCommandSpec {
+) -> Result<ElevatedCommandSpec, String> {
     let effective_scope = detected_scope.unwrap_or(settings_scope);
-    let choco_exe = altair_pm::resolve_elevated_choco_program()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(altair_pm::resolve_choco_program);
-    let winget_exe = altair_pm::resolve_elevated_winget_program()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(altair_pm::resolve_winget_program);
     let req = InstallRequest {
         package_id: task.package_id.clone(),
         source: task.source,
@@ -388,6 +401,11 @@ pub(super) fn build_elevated_command_spec(
     };
     match task.source {
         PackageSourceKind::Chocolatey => {
+            let choco_exe = altair_pm::resolve_elevated_choco_program()
+                .map(|p| p.to_string_lossy().into_owned())
+                .ok_or_else(|| {
+                    "Chocolatey (choco.exe) was not found in a trusted system folder. Install or repair Chocolatey in Settings → Packages & Dependencies.".to_string()
+                })?;
             let subcmd = match task.kind {
                 QueueTaskKind::Install | QueueTaskKind::Adopt => "install",
                 QueueTaskKind::Update => "upgrade",
@@ -399,7 +417,7 @@ pub(super) fn build_elevated_command_spec(
                 "-y".to_string(),
                 "--no-progress".to_string(),
             ];
-            ElevatedCommandSpec {
+            Ok(ElevatedCommandSpec {
                 display_cmd: format!("choco {}", args.join(" ")),
                 program: choco_exe,
                 args,
@@ -408,16 +426,21 @@ pub(super) fn build_elevated_command_spec(
                 note: None,
                 skip_desktop_shortcut,
                 skip_start_menu_shortcuts,
-            }
+            })
         }
         _ => {
+            let winget_exe = altair_pm::resolve_elevated_winget_program()
+                .map(|p| p.to_string_lossy().into_owned())
+                .ok_or_else(|| {
+                    "WinGet (Microsoft App Installer) was not found in a trusted WindowsApps path. Install or repair WinGet in Settings → Packages & Dependencies.".to_string()
+                })?;
             let err_lower = task.error.as_deref().unwrap_or("").to_ascii_lowercase();
             let is_tech_mismatch =
                 altair_pm::is_clean_upgrade_error(task.error.as_deref(), &task.package_id);
             if task.kind == QueueTaskKind::Update && is_tech_mismatch {
                 let uninstall_args = WingetProvider::build_uninstall_args(&task.package_id);
                 let install_args = WingetProvider::build_install_args(&req);
-                return ElevatedCommandSpec {
+                return Ok(ElevatedCommandSpec {
                     display_cmd: format!(
                         "winget {} && winget {}",
                         uninstall_args.join(" "),
@@ -433,7 +456,7 @@ pub(super) fn build_elevated_command_spec(
                     ),
                     skip_desktop_shortcut,
                     skip_start_menu_shortcuts,
-                };
+                });
             }
 
             let needs_machine = detected_scope == Some(altair_core::InstallScope::Machine)
@@ -474,7 +497,7 @@ pub(super) fn build_elevated_command_spec(
             } else {
                 None
             };
-            ElevatedCommandSpec {
+            Ok(ElevatedCommandSpec {
                 display_cmd: format!("winget {}", args.join(" ")),
                 program: winget_exe,
                 args,
@@ -483,7 +506,7 @@ pub(super) fn build_elevated_command_spec(
                 note: None,
                 skip_desktop_shortcut,
                 skip_start_menu_shortcuts,
-            }
+            })
         }
     }
 }

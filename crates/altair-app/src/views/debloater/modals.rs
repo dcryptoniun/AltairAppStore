@@ -572,22 +572,38 @@ pub(super) fn render_result_modal(
                             h_flex()
                                 .gap_2()
                                 .when_some(reg_path, |this, p| {
+                                    let v_reg = view.clone();
                                     this.child(
                                         Button::new("deb-res-open-reg")
                                             .outline()
                                             .small()
                                             .icon(IconName::FolderOpen)
                                             .label("Open .reg Backup")
-                                            .on_click(move |_, _, _| {
+                                            .on_click(move |_, _, cx| {
                                                 if let Some(parent) = p.parent() {
                                                     #[cfg(windows)]
                                                     {
-                                                        let _ = std::process::Command::new("explorer.exe")
+                                                        if let Err(err) = std::process::Command::new("explorer.exe")
                                                             .arg(parent)
-                                                            .spawn();
+                                                            .spawn()
+                                                        {
+                                                            let msg = format!(
+                                                                "Could not open backup folder {}: {err}",
+                                                                parent.display()
+                                                            );
+                                                            tracing::warn!("{msg}");
+                                                            v_reg.update(cx, |app, cx| {
+                                                                app.push_toast(
+                                                                    Some("Folder Error"),
+                                                                    msg,
+                                                                    Some(crate::toasts::ToastLevel::Error),
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        }
                                                     }
                                                     #[cfg(not(windows))]
-                                                    let _ = parent;
+                                                    let _ = (parent, &v_reg, cx);
                                                 }
                                             }),
                                     )

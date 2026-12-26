@@ -111,7 +111,22 @@ pub(super) fn render_uninstall_quarantine_section(
                             .icon(IconName::FolderOpen)
                             .label("Open Quarantine Folder")
                             .on_click(move |_, _, cx| {
-                                let _ = std::fs::create_dir_all(&q_dir);
+                                if let Err(err) = std::fs::create_dir_all(&q_dir) {
+                                    let msg = format!(
+                                        "Could not create quarantine folder {}: {err}",
+                                        q_dir.display()
+                                    );
+                                    tracing::warn!("{msg}");
+                                    v_open.update(cx, |app, cx| {
+                                        app.push_toast(
+                                            Some("Folder Error"),
+                                            msg,
+                                            Some(crate::toasts::ToastLevel::Error),
+                                            cx,
+                                        );
+                                    });
+                                    return;
+                                }
                                 cx.open_with_system(&q_dir);
                                 v_open.update(cx, |_, cx| cx.notify());
                             }),

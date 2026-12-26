@@ -556,6 +556,8 @@ pub struct AltairState {
     pub testing_hook: bool,
     pub hook_test_output: Option<(bool, String)>,
     pub settings_recovery_warning: Option<String>,
+    pub settings_save_error: Mutex<Option<String>>,
+    pub dismissed_dep_banners: HashSet<String>,
     pub status_banner: Option<StatusBannerState>,
     pub next_banner_id: u64,
     pub cleanup_preview: Option<(String, Vec<LeftoverEntry>)>,

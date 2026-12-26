@@ -155,16 +155,27 @@ pub fn validate_elevated_program(program: &str) -> Result<()> {
     if !is_abs_win {
         anyhow::bail!("Elevated program must be an absolute path: '{trimmed}'");
     }
+    if norm.split('\\').any(|seg| seg == "..") {
+        anyhow::bail!("Elevated program path cannot contain traversal segments: '{trimmed}'");
+    }
+    let parent_name = norm
+        .rsplit_once('\\')
+        .and_then(|(parent, _)| parent.rsplit_once('\\').map(|(_, name)| name))
+        .unwrap_or_default();
     let allowed = match stem.as_str() {
         "choco" => {
-            norm.contains(r"\programdata\chocolatey\")
-                || norm.contains(r"\program files\chocolatey\")
+            norm.ends_with(r"\choco.exe")
+                && (norm.contains(r"\programdata\chocolatey\")
+                    || norm.contains(r"\program files\chocolatey\"))
         }
         "winget" => {
-            norm.contains(r"\program files\windowsapps\microsoft.desktopappinstaller_")
-                || norm.contains(r"\microsoft\windowsapps\winget.exe")
-                || (norm.contains(r"\microsoft\windowsapps\microsoft.desktopappinstaller_")
-                    && norm.ends_with(r"\winget.exe"))
+            norm.ends_with(r"\winget.exe")
+                && (norm.ends_with(r"\microsoft\windowsapps\winget.exe")
+                    || (norm
+                        .contains(r"\program files\windowsapps\microsoft.desktopappinstaller_")
+                        && parent_name.starts_with("microsoft.desktopappinstaller_"))
+                    || (norm.contains(r"\microsoft\windowsapps\microsoft.desktopappinstaller_")
+                        && parent_name.starts_with("microsoft.desktopappinstaller_")))
         }
         _ => false,
     };
@@ -1861,6 +1872,25 @@ mod tests {
         assert!(validate_elevated_program(r"C:\Temp\winget.exe").is_err());
         assert!(validate_elevated_program("cmd.exe").is_err());
         assert!(validate_elevated_program("winget & calc.exe").is_err());
+        assert!(
+            validate_elevated_program(
+                r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\sub\winget.exe"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_elevated_program(
+                r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.0\..\Evil\winget.exe"
+            )
+            .is_err()
+        );
+        assert!(
+            validate_elevated_program(
+                r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\winget.exe"
+            )
+            .is_ok()
+        );
+        assert!(validate_elevated_program(r"C:\ProgramData\chocolatey\bin\evil.exe").is_err());
         assert!(validate_elevated_program("").is_err());
         assert_eq!(escape_ps_single("a\u{2019}b"), "a\u{2019}\u{2019}b");
         assert!(

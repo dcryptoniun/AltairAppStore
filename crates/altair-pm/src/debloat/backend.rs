@@ -61,8 +61,12 @@ pub fn parse_appx_packages_json(raw: &str) -> Vec<InstalledAppxPackage> {
     if trimmed.is_empty() || trimmed == "null" {
         return Vec::new();
     }
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-        return Vec::new();
+    let val = match serde_json::from_str::<serde_json::Value>(trimmed) {
+        Ok(v) => v,
+        Err(err) => {
+            tracing::warn!("Failed to parse Get-AppxPackage JSON output: {err}");
+            return Vec::new();
+        }
     };
     let items: Vec<&serde_json::Value> = match &val {
         serde_json::Value::Array(arr) => arr.iter().collect(),
@@ -286,7 +290,8 @@ pub(crate) fn remove_appx_native(
     const SCRIPT_ALL: &str = "$p = $env:ALTAIR_APPX_FULL; Remove-AppxPackage -Package $p -AllUsers -ErrorAction SilentlyContinue; $fam = $env:ALTAIR_APPX_FAMILY; if ($fam) { Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq ($fam -split '_')[0] } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue | Out-Null }";
 
     let script = if all_users { SCRIPT_ALL } else { SCRIPT_USER };
-    let out = Command::new("powershell.exe")
+    let ps_exe = crate::powershell::resolve_powershell_exe(false);
+    let out = Command::new(&ps_exe)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("ALTAIR_APPX_FULL", full_name)
         .env("ALTAIR_APPX_FAMILY", family_name)
@@ -318,7 +323,8 @@ pub(crate) fn set_scheduled_task_enabled_native(task_path: &str, enabled: bool) 
     } else {
         "$p = $env:ALTAIR_TASK_PATH; $idx = $p.LastIndexOf('\\'); $folder = $p.Substring(0, $idx + 1); $name = $p.Substring($idx + 1); Disable-ScheduledTask -TaskPath $folder -TaskName $name -ErrorAction Stop | Out-Null"
     };
-    let out = Command::new("powershell.exe")
+    let ps_exe = crate::powershell::resolve_powershell_exe(false);
+    let out = Command::new(&ps_exe)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("ALTAIR_TASK_PATH", task_path)
         .stdin(Stdio::null())
@@ -345,7 +351,8 @@ pub(crate) fn set_optional_feature_enabled_native(feature_name: &str, enabled: b
     } else {
         "Disable-WindowsOptionalFeature -Online -FeatureName $env:ALTAIR_OPT_FEATURE -NoRestart -ErrorAction Stop | Out-Null"
     };
-    let out = Command::new("powershell.exe")
+    let ps_exe = crate::powershell::resolve_powershell_exe(false);
+    let out = Command::new(&ps_exe)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("ALTAIR_OPT_FEATURE", feature_name)
         .stdin(Stdio::null())
@@ -367,10 +374,22 @@ pub fn restart_windows_explorer() -> Result<()> {
     use std::os::windows::process::CommandExt as _;
     use std::process::Command;
 
-    let _ = Command::new("taskkill")
+    match Command::new("taskkill")
         .args(["/F", "/IM", "explorer.exe"])
         .creation_flags(crate::process::CREATE_NO_WINDOW)
-        .output();
+        .output()
+    {
+        Ok(out) if !out.status.success() => {
+            tracing::debug!(
+                "taskkill explorer.exe exited with {} (Explorer may not have been running)",
+                out.status
+            );
+        }
+        Err(err) => {
+            tracing::warn!("Failed to spawn taskkill for explorer.exe: {err}");
+        }
+        Ok(_) => {}
+    }
     std::thread::sleep(std::time::Duration::from_millis(400));
     Command::new("explorer.exe").spawn()?;
     Ok(())
@@ -504,7 +523,23 @@ impl DebloatBackend for WindowsDebloatBackend {
                 Ok(o) if o.status.success() => Ok(parse_appx_packages_json(
                     &String::from_utf8_lossy(&o.stdout),
                 )),
-                Ok(_) | Err(_) => Ok(Vec::new()),
+                Ok(o) => {
+                    let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    tracing::warn!(
+                        "Get-AppxPackage exited with {}: {}",
+                        o.status,
+                        if stderr.is_empty() {
+                            "no stderr output"
+                        } else {
+                            &stderr
+                        }
+                    );
+                    Ok(Vec::new())
+                }
+                Err(err) => {
+                    tracing::warn!("Failed to spawn PowerShell for Get-AppxPackage: {err}");
+                    Ok(Vec::new())
+                }
             }
         }
         #[cfg(not(windows))]
@@ -540,7 +575,8 @@ impl DebloatBackend for WindowsDebloatBackend {
 
             validate_scheduled_task_path(task_path)?;
             const SCRIPT: &str = "$p = $env:ALTAIR_TASK_PATH; $idx = $p.LastIndexOf('\\'); $folder = $p.Substring(0, $idx + 1); $name = $p.Substring($idx + 1); $t = Get-ScheduledTask -TaskPath $folder -TaskName $name -ErrorAction SilentlyContinue; if ($t) { $t.State.ToString() }";
-            let out = Command::new("powershell.exe")
+            let ps_exe = crate::powershell::resolve_powershell_exe(false);
+            let out = Command::new(&ps_exe)
                 .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
                 .env("ALTAIR_TASK_PATH", task_path)
                 .stdin(Stdio::null())
@@ -559,7 +595,16 @@ impl DebloatBackend for WindowsDebloatBackend {
                         Ok(Some(s != "disabled"))
                     }
                 }
-                _ => Ok(None),
+                Ok(o) => {
+                    tracing::warn!("Get-ScheduledTask('{task_path}') exited with {}", o.status);
+                    Ok(None)
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to spawn PowerShell for Get-ScheduledTask('{task_path}'): {err}"
+                    );
+                    Ok(None)
+                }
             }
         }
         #[cfg(not(windows))]
@@ -590,7 +635,8 @@ impl DebloatBackend for WindowsDebloatBackend {
 
             validate_optional_feature_name(feature_name)?;
             const SCRIPT: &str = "$f = Get-WindowsOptionalFeature -Online -FeatureName $env:ALTAIR_OPT_FEATURE -ErrorAction SilentlyContinue; if ($f) { $f.State.ToString() }";
-            let out = Command::new("powershell.exe")
+            let ps_exe = crate::powershell::resolve_powershell_exe(false);
+            let out = Command::new(&ps_exe)
                 .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
                 .env("ALTAIR_OPT_FEATURE", feature_name)
                 .stdin(Stdio::null())
@@ -609,7 +655,19 @@ impl DebloatBackend for WindowsDebloatBackend {
                         Ok(Some(s == "enabled"))
                     }
                 }
-                _ => Ok(None),
+                Ok(o) => {
+                    tracing::warn!(
+                        "Get-WindowsOptionalFeature('{feature_name}') exited with {}",
+                        o.status
+                    );
+                    Ok(None)
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to spawn PowerShell for Get-WindowsOptionalFeature('{feature_name}'): {err}"
+                    );
+                    Ok(None)
+                }
             }
         }
         #[cfg(not(windows))]

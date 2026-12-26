@@ -50,13 +50,19 @@ impl AltairState {
         );
         // Preserve existing user accent overrides from pre-lock releases by migrating
         // them cleanly into the device-local `Custom` theme on first launch.
+        let mut settings_save_error: Option<String> = None;
         if !altair_core::is_custom_local_theme(&settings.theme_name)
             && (settings.custom_accent_hex.is_some() || settings.sync_windows_accent)
         {
             let base = crate::theme_loader::find_theme(&themes, &settings.theme_name).clone();
             let mut forked = base.fork_to_local_custom();
             forked.backdrop = settings.backdrop;
-            let _ = forked.save_atomic(&paths.local_custom_theme_path());
+            if let Err(err) = forked.save_atomic(&paths.local_custom_theme_path()) {
+                tracing::warn!(
+                    "Failed to save migrated local custom theme to {}: {err}",
+                    paths.local_custom_theme_path().display()
+                );
+            }
             if let Some(slot) = themes
                 .iter_mut()
                 .find(|t| altair_core::is_custom_local_theme(&t.name))
@@ -66,7 +72,14 @@ impl AltairState {
                 themes.push(forked);
             }
             settings.theme_name = altair_core::CUSTOM_LOCAL_THEME_NAME.to_string();
-            let _ = settings.save(&paths.config_path());
+            if let Err(err) = settings.save(&paths.config_path()) {
+                let msg = format!(
+                    "Could not save settings to {}: {err}",
+                    paths.config_path().display()
+                );
+                tracing::error!("{msg}");
+                settings_save_error = Some(msg);
+            }
         }
         let queue_gate = QueueConcurrencyGate::new(settings.max_parallel_downloads);
 
@@ -272,6 +285,8 @@ impl AltairState {
             testing_hook: false,
             hook_test_output: None,
             settings_recovery_warning,
+            settings_save_error: Mutex::new(settings_save_error),
+            dismissed_dep_banners: HashSet::new(),
             status_banner: None,
             next_banner_id: 1,
             cleanup_preview: None,
@@ -1440,9 +1455,35 @@ impl AltairState {
         self.guard_status = altair_pm::evaluate_guards(&self.settings);
     }
 
-    /// Persists `settings` to disk.
+    /// Persists `settings` to disk, recording any write failure so the UI can warn the user.
     pub fn save_settings(&self) {
-        let _ = self.settings.save(&self.paths.config_path());
+        let path = self.paths.config_path();
+        match self.settings.save(&path) {
+            Ok(()) => {
+                if let Ok(mut guard) = self.settings_save_error.lock() {
+                    *guard = None;
+                }
+            }
+            Err(err) => {
+                let msg = format!("Could not save settings to {}: {err}", path.display());
+                tracing::error!("{msg}");
+                if let Ok(mut guard) = self.settings_save_error.lock() {
+                    *guard = Some(msg);
+                }
+            }
+        }
+    }
+
+    /// Returns the most recent settings write error, if the last save failed.
+    pub fn last_settings_save_error(&self) -> Option<String> {
+        self.settings_save_error.lock().ok()?.clone()
+    }
+
+    /// Dismisses the active settings save error banner until the next failed save.
+    pub fn clear_settings_save_error(&self) {
+        if let Ok(mut guard) = self.settings_save_error.lock() {
+            *guard = None;
+        }
     }
 
     /// Returns a sidebar badge (`Some(1)`) when an Altair self-update is available or ready.
