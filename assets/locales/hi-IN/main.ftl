@@ -482,3 +482,7 @@ support-card-feat-cta = फ़ीचर अनुरोध फ़ॉर्म �
 support-card-feat-desc = नए स्टोरफ़्रंट फ़ीचर, कीबोर्ड वर्कफ़्लो या स्टार्टर पैक सुधारों का सुझाव दें।
 support-card-feat-title = नए फ़ीचर का अनुरोध करें
 support-header-badge = GITHUB ISSUES • कम्युनिटी सपोर्ट
+about-contributors-heading = समुदाय योगदानकर्ता
+about-contributors-subtitle = कोड, अनुवाद और ऐप चयन के ज़रिए Altair App Store को बेहतर बनाने वाले सभी लोगों का धन्यवाद।
+about-contributors-empty = यहाँ दिखने वाले पहले व्यक्ति बनें! GitHub पर बग फिक्स, ऐप चयन या अनुवाद के लिए PR खोलें।
+about-contributors-cta = योगदान दें

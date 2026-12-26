@@ -14,7 +14,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod sections;
-use sections::{info_tile, related_repo_card, render_third_party_libraries_section};
+use sections::{
+    info_tile, related_repo_card, render_contributors_section, render_third_party_libraries_section,
+};
 
 pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> AnyElement {
     let primary = cx.theme().primary;
@@ -695,6 +697,8 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                         }),
                 )
         })
+        // Community Contributors Panel
+        .child(render_contributors_section(state, border, cx))
         // Expandable Third-Party Libraries & SDKs Panel
         .child(render_third_party_libraries_section(state, view.clone(), border, cx));
 

@@ -482,3 +482,7 @@ support-card-feat-cta = 打开功能建议表单
 support-card-feat-desc = 提出新的商店功能、键盘工作流、包管理器选项或组合包改进建议。
 support-card-feat-title = 请求新功能
 support-header-badge = GITHUB ISSUES • 社区支持
+about-contributors-heading = 社区贡献者
+about-contributors-subtitle = 感谢每一位通过代码、翻译和应用精选帮助改进 Altair App Store 的贡献者。
+about-contributors-empty = 成为第一位出现在这里的人！欢迎在 GitHub 上提交修复、应用收录或翻译 PR。
+about-contributors-cta = 参与贡献

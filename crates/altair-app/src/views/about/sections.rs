@@ -162,6 +162,139 @@ const THIRD_PARTY_LIBRARIES: &[LibraryCategory] = &[
     },
 ];
 
+struct ContributorCredit {
+    handle: &'static str,
+    contribution: &'static str,
+    profile_url: &'static str,
+}
+
+/// Community contributors recognized in **About → Community Contributors**.
+/// Add entries after PRs are merged (public GitHub handle + contribution summary).
+const COMMUNITY_CONTRIBUTORS: &[ContributorCredit] = &[];
+
+pub(super) fn render_contributors_section(state: &AltairState, border: Hsla, cx: &App) -> Div {
+    let primary = cx.theme().primary;
+    let count = COMMUNITY_CONTRIBUTORS.len();
+    div()
+        .p_4()
+        .rounded(px(14.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(border)
+        .child(
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            Icon::new(IconName::Heart)
+                                                .small()
+                                                .text_color(cx.theme().accent),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(state.t("about-contributors-heading")),
+                                        )
+                                        .when(count > 0, |row| {
+                                            row.child(badge_pill(
+                                                &count.to_string(),
+                                                primary,
+                                                primary.opacity(0.14),
+                                            ))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(state.t("about-contributors-subtitle")),
+                                ),
+                        )
+                        .child(
+                            Button::new("about-contributors-cta")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::Github)
+                                .label(state.t("about-contributors-cta"))
+                                .tooltip("https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md")
+                                .on_click(|_, _, cx| {
+                                    cx.open_url(
+                                        "https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md",
+                                    );
+                                }),
+                        ),
+                )
+                .child(match COMMUNITY_CONTRIBUTORS {
+                    [] => div()
+                        .p_3()
+                        .rounded(px(10.0))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(border.opacity(0.6))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(state.t("about-contributors-empty")),
+                    contributors => div().grid().grid_cols(2).gap_2().children(
+                        contributors.iter().enumerate().map(|(idx, person)| {
+                            let url = person.profile_url;
+                            div()
+                                .id(SharedString::from(format!("about-contrib-{idx}")))
+                                .p_2p5()
+                                .rounded(px(8.0))
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(border.opacity(0.6))
+                                .cursor_pointer()
+                                .hover(move |s| s.border_color(primary.opacity(0.55)))
+                                .on_click(move |_, _, cx| cx.open_url(url))
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            h_flex()
+                                                .justify_between()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(person.handle),
+                                                )
+                                                .child(
+                                                    Icon::new(IconName::ExternalLink)
+                                                        .xsmall()
+                                                        .text_color(cx.theme().muted_foreground),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(person.contribution),
+                                        ),
+                                )
+                        }),
+                    ),
+                }),
+        )
+}
+
 pub(super) fn render_third_party_libraries_section(
     state: &AltairState,
     view: Entity<AltairApp>,
