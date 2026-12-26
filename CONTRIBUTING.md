@@ -48,7 +48,7 @@ python .github/scripts/release_helper.py notes --if-present
 
 1. Confirm with the project owner/maintainer before bumping the version.
 2. Inspect all commits since the previous version tag (`git log v<prev>..HEAD --oneline`) and ensure every notable change is listed under `## [Unreleased]`.
-3. Move `## [Unreleased]` items into `## [X.Y.Z] - YYYY-MM-DD`, keep an empty `## [Unreleased]` header at the top, and update the comparison links at the bottom of `CHANGELOG.md`.
+3. Move `## [Unreleased]` items into `## [X.Y.Z] - YYYY-MM-DD` (optionally adding `### Highlights` and `### Contributors` subsections for concise GitHub Release notes generated via `--compact`), keep an empty `## [Unreleased]` header at the top, and update the comparison links at the bottom of `CHANGELOG.md`.
 4. Update `[workspace.package].version = "X.Y.Z"` in `Cargo.toml` and verify `python .github/scripts/release_helper.py check --require-version-section`.
 5. Push/merge to `main`—`.github/workflows/release.yml` will verify everything, tag `vX.Y.Z`, build release binaries + checksums, and publish the GitHub Release automatically.
 

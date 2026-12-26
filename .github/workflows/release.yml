@@ -176,7 +176,7 @@ jobs:
       - name: Extract release notes from CHANGELOG.md
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python .github/scripts/release_helper.py notes --out dist_notes.md
+          python .github/scripts/release_helper.py notes --compact --repo "${{ github.repository }}" --out dist_notes.md
 
       - name: Run fmt, clippy, and tests before releasing
         run: |

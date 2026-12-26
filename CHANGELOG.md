@@ -8,8 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Community Contributors Section on About (`crates/altair-app/src/views/about/{mod,sections}.rs`, `assets/locales/*/main.ftl`):** Added a static, clickable **Community Contributors** card on the **About** screen (localized across all 8 locales with 100% Fluent parity) featuring a **Contribute** link to `CONTRIBUTING.md` and a ready-to-populate contributor grid.
 - **Chocolatey Packaging Scaffold (`packaging/chocolatey/altair-app-store/`):** Added `.nuspec`, `chocolateyInstall.ps1`, and `chocolateyUninstall.ps1` using the distinct ID `altair-app-store` (avoiding collision with `altair-graphql`), with optional automatic sync in `.github/scripts/release_helper.py` and `.github/workflows/release.yml`.
 - **Optional Manifest Auto-Merge Support (`.github/workflows/release.yml`, `packaging/SUBMISSION.md`):** Added support for optional `PACKAGING_PR_TOKEN` so automated post-release packaging PRs trigger CI checks and request `gh pr merge --auto --squash --delete-branch`.
+
+### Changed
+- **Compact GitHub Release Notes (`.github/scripts/release_helper.py`, `.github/workflows/release.yml`):** Added `--compact` mode to `release_helper.py notes` so GitHub Releases stay scannable (rendering `### Highlights` + `### Contributors` when present, or automatically summarizing top-level bullets otherwise) with direct links to the full `CHANGELOG.md` section and GitHub compare diff, while preserving full notes inside `CHANGELOG.md` and the in-app changelog viewer.
+- **PR Template (`.github/PULL_REQUEST_TEMPLATE.md`):** Added a **Localization / Translation (`assets/locales/`)** change-type checkbox and `python .github/scripts/i18n_check.py --strict` checklist item.
 
 ### Fixed
 - **Release Pipeline Packaging Sync Failure & v0.7.0 Manifests (`.github/workflows/release.yml`, `packaging/{winget,scoop,windows}/`):** Fixed `fatal: could not read Username for 'https://github.com'` during `chore/packaging-vX.Y.Z` pushes by passing ephemeral `GIT_CONFIG` auth headers (keeping `persist-credentials: false`), kept `dcryptoniun/scoop-bucket` dispatch running even if the PR step errors, and synced `packaging/winget/`, `packaging/scoop/altair.json`, and `packaging/windows/altair-setup.iss` fallback `NumericVersion` to `0.7.0`.
