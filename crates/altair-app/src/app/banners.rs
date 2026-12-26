@@ -427,7 +427,10 @@ impl AltairApp {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::compute_missing_dependencies;
+    use altair_core::AltairSettings;
+    use altair_pm::{PackageManagerKind, PackageManagerStatus};
+    use std::collections::HashSet;
 
     fn status(kind: PackageManagerKind, installed: bool) -> PackageManagerStatus {
         PackageManagerStatus {
