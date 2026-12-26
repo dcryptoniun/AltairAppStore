@@ -122,6 +122,23 @@ impl WingetProvider {
         force_allusers: bool,
         uninstall_previous: bool,
     ) -> Vec<String> {
+        Self::build_upgrade_args_with_location(
+            package_id,
+            scope,
+            force_allusers,
+            uninstall_previous,
+            None,
+        )
+    }
+
+    /// Builds `winget upgrade` CLI arguments preserving an explicit custom `--location` directory.
+    pub fn build_upgrade_args_with_location(
+        package_id: &str,
+        scope: Option<InstallScope>,
+        force_allusers: bool,
+        uninstall_previous: bool,
+        custom_location: Option<&str>,
+    ) -> Vec<String> {
         let mut args = vec![
             "upgrade".into(),
             "--id".into(),
@@ -135,6 +152,12 @@ impl WingetProvider {
         if let Some(sc) = scope {
             args.push("--scope".into());
             args.push(sc.as_winget_arg().into());
+        }
+        if let Some(loc) =
+            custom_location.and_then(altair_core::AltairSettings::normalize_location_path)
+        {
+            args.push("--location".into());
+            args.push(loc);
         }
         if force_allusers {
             args.push("--custom".into());
@@ -167,9 +190,36 @@ impl WingetProvider {
         uninstall_previous: bool,
         tx: mpsc::Sender<ProgressEvent>,
     ) -> Result<()> {
+        self.upgrade_with_location(
+            package_id,
+            scope,
+            force_allusers,
+            uninstall_previous,
+            None,
+            tx,
+        )
+        .await
+    }
+
+    /// Runs `winget upgrade` preserving an explicit custom install `--location` when provided.
+    pub async fn upgrade_with_location(
+        &self,
+        package_id: &str,
+        scope: Option<InstallScope>,
+        force_allusers: bool,
+        uninstall_previous: bool,
+        custom_location: Option<&str>,
+        tx: mpsc::Sender<ProgressEvent>,
+    ) -> Result<()> {
         let id = validate_package_identifier(package_id, "package ID")?;
         Self::run_streaming(
-            Self::build_upgrade_args_with_options(&id, scope, force_allusers, uninstall_previous),
+            Self::build_upgrade_args_with_location(
+                &id,
+                scope,
+                force_allusers,
+                uninstall_previous,
+                custom_location,
+            ),
             tx,
         )
         .await
@@ -182,6 +232,18 @@ impl WingetProvider {
         scope: InstallScope,
         tx: mpsc::Sender<ProgressEvent>,
     ) -> Result<()> {
+        self.clean_upgrade_with_location(package_id, scope, None, tx)
+            .await
+    }
+
+    /// Performs a two-step clean upgrade preserving the app's custom install directory and `%AppData%` settings.
+    pub async fn clean_upgrade_with_location(
+        &self,
+        package_id: &str,
+        scope: InstallScope,
+        custom_location: Option<&str>,
+        tx: mpsc::Sender<ProgressEvent>,
+    ) -> Result<()> {
         let id = validate_package_identifier(package_id, "package ID")?;
         let _ = tx
             .send(ProgressEvent::LogLine(
@@ -189,18 +251,30 @@ impl WingetProvider {
             ))
             .await;
         Self::run_streaming(Self::build_uninstall_args(&id), tx.clone()).await?;
-        let _ = tx
-            .send(ProgressEvent::LogLine(
-                "[altair] Clean Upgrade (step 2/2): Installing latest release...".to_string(),
-            ))
-            .await;
+        let clean_loc = custom_location
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(loc) = clean_loc.as_deref() {
+            let _ = tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[altair] Clean Upgrade (step 2/2): Reinstalling latest release into preserved location {loc}..."
+                )))
+                .await;
+        } else {
+            let _ = tx
+                .send(ProgressEvent::LogLine(
+                    "[altair] Clean Upgrade (step 2/2): Installing latest release...".to_string(),
+                ))
+                .await;
+        }
         let req = InstallRequest {
             package_id: id,
             source: PackageSourceKind::Winget,
             scope,
             arch: TargetArch::Auto,
             interactive: false,
-            custom_location: None,
+            custom_location: clean_loc,
             custom_args: None,
             version: None,
             skip_hash_check: false,
@@ -535,10 +609,16 @@ impl WingetProvider {
     /// Resets and updates WinGet sources to recover from corrupted `source2.msix` / `msstore` caches.
     pub async fn repair_sources(prefer_pwsh7: bool) -> Result<String> {
         use crate::elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
-        let winget_exe = crate::tool_paths::resolve_winget_program();
         if crate::startup::is_running_elevated() {
             let _ = Self::run_capture(&["source", "reset", "--force"]).await?;
         } else {
+            let winget_exe = crate::tool_paths::resolve_elevated_winget_program()
+                .map(|p| p.to_string_lossy().into_owned())
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Could not locate a trusted WindowsApps winget.exe for elevated source repair."
+                    )
+                })?;
             let spec = ElevatedCommandSpec {
                 display_cmd: "winget source reset --force".to_string(),
                 program: winget_exe,

@@ -1,5 +1,5 @@
 use crate::powershell::resolve_powershell_exe;
-use crate::process::{CREATE_NO_WINDOW, run_streaming_checked};
+use crate::process::{CREATE_NO_WINDOW, run_streaming_checked_with_env};
 use crate::provider::{
     InstallRequest, PackageProvider, PackageUpdateInfo, ProgressEvent, ProviderError,
 };
@@ -354,25 +354,24 @@ impl PackageProvider for PowerShellGalleryProvider {
             InstallScope::Machine => "AllUsers",
             InstallScope::User => "CurrentUser",
         };
-        let ver_arg_psr = req
+        let version = req
             .version
             .as_deref()
             .and_then(|v| validate_psgallery_module_id(v).ok())
-            .map(|v| format!(" -Version '{v}'"))
             .unwrap_or_default();
-        let ver_arg_pm = req
-            .version
-            .as_deref()
-            .and_then(|v| validate_psgallery_module_id(v).ok())
-            .map(|v| format!(" -RequiredVersion '{v}'"))
-            .unwrap_or_default();
-        let script = format!(
-            "if (Get-Command Install-PSResource -ErrorAction SilentlyContinue) {{ \
-                Install-PSResource -Name '{name}' -Scope {scope} -TrustRepository{ver_arg_psr} \
-             }} else {{ \
-                Install-Module -Name '{name}' -Scope {scope} -Force -AllowClobber{ver_arg_pm} \
-             }}"
-        );
+        const SCRIPT: &str = "if (Get-Command Install-PSResource -ErrorAction SilentlyContinue) { \
+                if ($env:ALTAIR_PSG_VER) { \
+                    Install-PSResource -Name $env:ALTAIR_PSG_NAME -Scope $env:ALTAIR_PSG_SCOPE -Version $env:ALTAIR_PSG_VER -TrustRepository \
+                } else { \
+                    Install-PSResource -Name $env:ALTAIR_PSG_NAME -Scope $env:ALTAIR_PSG_SCOPE -TrustRepository \
+                } \
+             } else { \
+                if ($env:ALTAIR_PSG_VER) { \
+                    Install-Module -Name $env:ALTAIR_PSG_NAME -Scope $env:ALTAIR_PSG_SCOPE -RequiredVersion $env:ALTAIR_PSG_VER -Force -AllowClobber \
+                } else { \
+                    Install-Module -Name $env:ALTAIR_PSG_NAME -Scope $env:ALTAIR_PSG_SCOPE -Force -AllowClobber \
+                } \
+             }";
         let exe = resolve_powershell_exe(true);
         let args = vec![
             "-NoProfile".to_string(),
@@ -380,13 +379,19 @@ impl PackageProvider for PowerShellGalleryProvider {
             "-ExecutionPolicy".to_string(),
             "Bypass".to_string(),
             "-Command".to_string(),
-            script,
+            SCRIPT.to_string(),
         ];
         let path_env = read_fresh_windows_env().get("PATH").cloned();
-        run_streaming_checked(
+        let extra_env = [
+            ("ALTAIR_PSG_NAME", name.as_str()),
+            ("ALTAIR_PSG_SCOPE", scope),
+            ("ALTAIR_PSG_VER", version.as_str()),
+        ];
+        run_streaming_checked_with_env(
             std::path::Path::new(&exe),
             &args,
             path_env.as_deref(),
+            &extra_env,
             "psgallery",
             &tx,
             PSG_OP_TIMEOUT,
@@ -396,13 +401,11 @@ impl PackageProvider for PowerShellGalleryProvider {
 
     async fn upgrade(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
         let name = validate_psgallery_module_id(package_id)?;
-        let script = format!(
-            "if (Get-Command Update-PSResource -ErrorAction SilentlyContinue) {{ \
-                Update-PSResource -Name '{name}' -TrustRepository \
-             }} else {{ \
-                Update-Module -Name '{name}' -Force \
-             }}"
-        );
+        const SCRIPT: &str = "if (Get-Command Update-PSResource -ErrorAction SilentlyContinue) { \
+                Update-PSResource -Name $env:ALTAIR_PSG_NAME -TrustRepository \
+             } else { \
+                Update-Module -Name $env:ALTAIR_PSG_NAME -Force \
+             }";
         let exe = resolve_powershell_exe(true);
         let args = vec![
             "-NoProfile".to_string(),
@@ -410,13 +413,15 @@ impl PackageProvider for PowerShellGalleryProvider {
             "-ExecutionPolicy".to_string(),
             "Bypass".to_string(),
             "-Command".to_string(),
-            script,
+            SCRIPT.to_string(),
         ];
         let path_env = read_fresh_windows_env().get("PATH").cloned();
-        run_streaming_checked(
+        let extra_env = [("ALTAIR_PSG_NAME", name.as_str())];
+        run_streaming_checked_with_env(
             std::path::Path::new(&exe),
             &args,
             path_env.as_deref(),
+            &extra_env,
             "psgallery",
             &tx,
             PSG_OP_TIMEOUT,
@@ -426,13 +431,11 @@ impl PackageProvider for PowerShellGalleryProvider {
 
     async fn uninstall(&self, package_id: &str, tx: mpsc::Sender<ProgressEvent>) -> Result<()> {
         let name = validate_psgallery_module_id(package_id)?;
-        let script = format!(
-            "if (Get-Command Uninstall-PSResource -ErrorAction SilentlyContinue) {{ \
-                Uninstall-PSResource -Name '{name}' -Version '*' \
-             }} else {{ \
-                Uninstall-Module -Name '{name}' -AllVersions -Force \
-             }}"
-        );
+        const SCRIPT: &str = "if (Get-Command Uninstall-PSResource -ErrorAction SilentlyContinue) { \
+                Uninstall-PSResource -Name $env:ALTAIR_PSG_NAME -Version '*' \
+             } else { \
+                Uninstall-Module -Name $env:ALTAIR_PSG_NAME -AllVersions -Force \
+             }";
         let exe = resolve_powershell_exe(true);
         let args = vec![
             "-NoProfile".to_string(),
@@ -440,13 +443,15 @@ impl PackageProvider for PowerShellGalleryProvider {
             "-ExecutionPolicy".to_string(),
             "Bypass".to_string(),
             "-Command".to_string(),
-            script,
+            SCRIPT.to_string(),
         ];
         let path_env = read_fresh_windows_env().get("PATH").cloned();
-        run_streaming_checked(
+        let extra_env = [("ALTAIR_PSG_NAME", name.as_str())];
+        run_streaming_checked_with_env(
             std::path::Path::new(&exe),
             &args,
             path_env.as_deref(),
+            &extra_env,
             "psgallery",
             &tx,
             PSG_OP_TIMEOUT,

@@ -24,6 +24,8 @@ pub(super) struct LibraryRowProps<'a> {
     pub is_running: bool,
     pub unmanaged_tip: &'static str,
     pub linked_github_repo: Option<&'a str>,
+    pub is_pinned_custom: bool,
+    pub is_location_locked: bool,
     pub density: CardDensity,
     pub view: Entity<AltairApp>,
 }
@@ -37,6 +39,8 @@ fn build_library_row_menu(
     task_active: bool,
     primary_is_launch: bool,
     linked_github_repo: Option<&str>,
+    is_pinned_custom: bool,
+    is_location_locked: bool,
     view: &Entity<AltairApp>,
 ) -> PopupMenu {
     let key = app.effective_package_id().to_string();
@@ -160,13 +164,66 @@ fn build_library_row_menu(
         );
     }
 
-    // Open Installation Folder
+    // Open Installation Folder & Lock/Preserve Location
     if let Some(loc) = app.install_location.clone() {
+        let loc_lock = loc.clone();
+        let pkg_lock = key.clone();
+        let v_lock = view.clone();
         menu = menu.item(
             PopupMenuItem::new("Open Install Folder")
                 .icon(IconName::FolderOpen)
                 .on_click(move |_, _, cx| {
                     cx.open_with_system(Path::new(&loc));
+                }),
+        );
+        menu = menu.item(
+            PopupMenuItem::new(if is_location_locked {
+                "Unlock Install Location"
+            } else {
+                "Lock / Preserve Install Location"
+            })
+            .icon(IconName::Lock)
+            .on_click(move |_, _, cx| {
+                let p = pkg_lock.clone();
+                let l = loc_lock.clone();
+                v_lock.update(cx, |this, cx| {
+                    this.toggle_lock_app_location(&p, Some(l.as_str()), cx);
+                });
+            }),
+        );
+    }
+
+    // Allow unpinning manually added custom folder entries without touching files on disk
+    if is_pinned_custom {
+        let id_rm = app.id.clone();
+        let loc_rm = app.install_location.clone();
+        let nm_rm = app.name.clone();
+        let v_rm = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Unpin Custom Folder Entry")
+                .icon(IconName::X)
+                .on_click(move |_, _, cx| {
+                    let id = id_rm.clone();
+                    let loc = loc_rm.clone();
+                    let nm = nm_rm.clone();
+                    v_rm.update(cx, |this, cx| {
+                        let removed = this.state.settings.remove_custom_app(&id)
+                            || loc
+                                .as_deref()
+                                .is_some_and(|l| this.state.settings.remove_custom_app(l));
+                        if removed {
+                            this.state.save_settings();
+                            this.push_toast(
+                                None,
+                                format!(
+                                    "Unpinned custom entry '{nm}' from Library (files kept on disk)."
+                                ),
+                                Some(crate::toasts::ToastLevel::Info),
+                                cx,
+                            );
+                            this.refresh_installed_inventory(true, cx);
+                        }
+                    });
                 }),
         );
     }
@@ -198,8 +255,21 @@ fn build_library_row_menu(
         ));
     }
 
-    // Uninstall / Deep Uninstall
-    if !task_active
+    // Uninstall / Deep Uninstall — keep heuristic-only folder discoveries safe from accidental removal
+    if !task_active && app.is_heuristic_discovery() {
+        let p_hide = key;
+        let v_hide = view.clone();
+        menu = menu.separator().item(
+            PopupMenuItem::new("Hide / Ignore Detected Folder")
+                .icon(IconName::EyeOff)
+                .on_click(move |_, _, cx| {
+                    let p = p_hide.clone();
+                    v_hide.update(cx, |this, cx| {
+                        this.ignore_package(&p, cx);
+                    });
+                }),
+        );
+    } else if !task_active
         && (src != PackageSourceKind::Unknown
             || app.uninstall_command.is_some()
             || app.quiet_uninstall_command.is_some()
@@ -268,6 +338,8 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
         is_running,
         unmanaged_tip,
         linked_github_repo,
+        is_pinned_custom,
+        is_location_locked,
         density,
         view,
     } = props;
@@ -444,7 +516,59 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                             cx.theme().secondary.opacity(0.55),
                                         ))
                                     },
-                                ),
+                                )
+                                .when_some(
+                                    app.is_non_system_drive()
+                                        .then(|| app.drive_letter())
+                                        .flatten(),
+                                    |this, drv| {
+                                        this.child(badge_pill(
+                                            &format!("{drv}\\"),
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.14),
+                                        ))
+                                    },
+                                )
+                                .when(is_location_locked, |this| {
+                                    this.child(badge_pill(
+                                        "Locked",
+                                        cx.theme().success,
+                                        cx.theme().success.opacity(0.16),
+                                    ))
+                                })
+                                .when(is_pinned_custom || app.id.starts_with("folder::"), |this| {
+                                    let (label, fg, bg) = if is_pinned_custom {
+                                        (
+                                            "Pinned Folder".to_string(),
+                                            cx.theme().accent,
+                                            cx.theme().accent.opacity(0.14),
+                                        )
+                                    } else {
+                                        let orig = app.detection_origin();
+                                        let conf = app.detection_confidence();
+                                        let fg = match conf {
+                                            altair_core::DetectionConfidence::High => {
+                                                cx.theme().success
+                                            }
+                                            altair_core::DetectionConfidence::Medium => {
+                                                cx.theme().muted_foreground
+                                            }
+                                            altair_core::DetectionConfidence::Low => {
+                                                cx.theme().warning
+                                            }
+                                        };
+                                        (
+                                            format!(
+                                                "{} • {}",
+                                                orig.display_label(),
+                                                conf.display_label()
+                                            ),
+                                            fg,
+                                            fg.opacity(0.14),
+                                        )
+                                    };
+                                    this.child(badge_pill(&label, fg, bg))
+                                }),
                         )
                         .child(
                             div()
@@ -627,6 +751,8 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                     task_active,
                                     primary_is_launch,
                                     menu_linked_overflow.as_deref(),
+                                    is_pinned_custom,
+                                    is_location_locked,
                                     &menu_view_overflow,
                                 )
                             },
@@ -651,6 +777,8 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                 task_active,
                 primary_is_launch,
                 menu_linked_ctx.as_deref(),
+                is_pinned_custom,
+                is_location_locked,
                 &menu_view_ctx,
             )
         })

@@ -5,12 +5,16 @@ pub mod cleanup;
 pub mod cli_path;
 pub mod debloat;
 pub mod deps;
+pub mod drive_scanner;
 pub mod duplicates;
 pub mod elevated;
 pub mod export;
+pub mod external_releases;
 pub mod github;
 pub mod guards;
+pub mod location_verify;
 pub mod msstore;
+pub mod portable_backup;
 pub mod powershell;
 pub mod process;
 pub mod provider;
@@ -43,13 +47,32 @@ pub use deps::{
     PackageManagerKind, PackageManagerStatus, check_package_manager_dependencies,
     install_or_update_package_manager, parse_pm_version_output,
 };
+pub use drive_scanner::{
+    DetectedDrive, DriveScanResult, DriveScanSummary, PortableExtractReport, ResolvedScanRoot,
+    RootScanReport, RootScanStatus, ScanPolicy, WELL_KNOWN_APP_DIRS,
+    backup_portable_dir_before_update, detect_overlapping_custom_root,
+    discover_multi_drive_scoop_roots, is_non_default_install_location, list_available_drives,
+    match_data_preserve_pattern, read_folder_metadata_hint, resolve_orphan_scan_roots,
+    resolve_portable_roots, resolve_scan_roots, scan_custom_and_drive_apps,
+    scan_custom_and_drive_apps_with_report, scan_roots_for_apps, scan_roots_for_apps_with_report,
+    validate_custom_folder_path,
+};
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{
     ElevatedBatchEvent, ElevatedCleanupOp, ElevatedCommandSpec, ElevatedDebloatOp,
-    ElevatedStartupOp, ElevatedStartupSpec, run_elevated_batch, run_elevated_debloat_ops,
-    run_elevated_executable, run_elevated_startup_ops,
+    ElevatedStartupOp, ElevatedStartupSpec, find_elevator_executable, missing_elevator_message,
+    run_elevated_batch, run_elevated_debloat_ops, run_elevated_executable,
+    run_elevated_startup_ops,
 };
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
+pub use external_releases::{
+    ExternalDownloadMode, ExternalReleaseAsset, ExternalReleaseInfo, ExternalReleaseSource,
+    download_external_release_asset, fetch_external_release, is_windows_asset_name,
+    parse_dolphin_feed_json, parse_gitea_release_json, parse_gitlab_release_json,
+    parse_itchio_page_html, pick_preferred_windows_asset, resolve_dolphin_feed_url,
+    resolve_gitea_api_url, resolve_gitlab_api_url, resolve_itchio_page_url,
+    sanitize_download_filename, validate_external_https_url,
+};
 pub use github::{
     ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubClientConfig,
     GitHubRateLimitStatus, GitHubReleaseAsset, GitHubReleaseInfo, GitHubRepoSearchHit,
@@ -59,17 +82,19 @@ pub use github::{
     classify_github_asset, clear_github_release_cache, create_start_menu_shortcut,
     default_portable_root, detect_exe_installer_flavor, download_github_release_asset,
     download_github_release_asset_with_progress, evaluate_github_release_for_installed,
-    extract_github_portable_zip, extract_sha256_from_release_body, fetch_github_releases,
-    fetch_github_releases_with_config, fetch_latest_release, fetch_latest_release_with_config,
-    fetch_release_by_tag, fetch_release_by_tag_with_config, fetch_trusted_release_bytes,
-    find_checksum_asset, find_primary_portable_exe, github_asset_pattern_matches,
-    is_version_newer_loose, last_github_rate_limit_status, list_compatible_windows_assets,
+    extract_github_portable_zip, extract_github_portable_zip_preserving,
+    extract_sha256_from_release_body, fetch_github_releases, fetch_github_releases_with_config,
+    fetch_latest_release, fetch_latest_release_with_config, fetch_release_by_tag,
+    fetch_release_by_tag_with_config, fetch_trusted_release_bytes, find_checksum_asset,
+    find_primary_portable_exe, github_asset_pattern_matches, is_version_newer_loose,
+    last_github_rate_limit_status, list_compatible_windows_assets,
     list_compatible_windows_assets_with_hints, parse_winget_installer_sha256, pick_windows_asset,
     pick_windows_asset_with_hints, pick_windows_asset_with_options,
     probe_github_rate_limit_with_config, record_github_headers_from_response,
     reset_github_rate_limit_status, resolve_release_asset_sha256, sanitize_portable_folder_name,
-    scan_portable_github_apps, search_github_repositories, search_github_repositories_with_config,
-    uninstall_github_portable_app, upload_backup_gist, upload_backup_gist_with_config,
+    scan_portable_github_apps, scan_portable_github_apps_in_roots, search_github_repositories,
+    search_github_repositories_with_config, uninstall_github_portable_app,
+    uninstall_github_portable_app_in_roots, upload_backup_gist, upload_backup_gist_with_config,
     write_portable_receipt,
 };
 pub use guards::{
@@ -78,9 +103,19 @@ pub use guards::{
     evaluate_guards_with_signals, is_app_running, is_in_quiet_hours, is_internet_available,
     matched_running_processes, running_process_names,
 };
+pub use location_verify::{
+    LocationVerificationOutcome, LocationVerificationStatus, expand_env_vars_with,
+    normalize_location_for_compare, verify_post_update_location,
+};
 pub use msstore::{
     MsStoreProvider, is_msix_package_id, is_msstore_framework_id, parse_msstore_list_table,
     parse_msstore_upgrade_table,
+};
+pub use portable_backup::{
+    BACKUP_MANIFEST_FILENAME, BACKUP_MANIFEST_SCHEMA_VERSION, BackupManifest, BackupPolicy,
+    BackupReport, RestoreReport, backup_portable_dir_with_report,
+    load_and_validate_backup_manifest, restore_portable_backup_dir,
+    validate_manifest_relative_path,
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use process::{

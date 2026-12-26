@@ -39,7 +39,7 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                             v_flex()
                                 .gap_1p5()
                                 .child(badge_pill(
-                                    "GITHUB ISSUES • COMMUNITY SUPPORT",
+                                    &state.t("support-header-badge"),
                                     cx.theme().accent,
                                     cx.theme().accent.opacity(0.16),
                                 ))
@@ -71,9 +71,9 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 .gap_4()
                 .child(action_card(
                     "sup-card-bug",
-                    "Report a Bug / Issue",
-                    "Report crashes, WinGet/Scoop parsing errors, UI glitches, or startup issues using the Bug Report template.",
-                    "Open Bug Report Form",
+                    &state.t("support-card-bug-title"),
+                    &state.t("support-card-bug-desc"),
+                    &state.t("support-card-bug-cta"),
                     IconName::Bug,
                     true,
                     BUG_REPORT_URL,
@@ -81,9 +81,9 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(action_card(
                     "sup-card-feat",
-                    "Request a Feature",
-                    "Propose new storefront features, keyboard workflows, package manager options, or Starter Pack improvements.",
-                    "Open Feature Request Form",
+                    &state.t("support-card-feat-title"),
+                    &state.t("support-card-feat-desc"),
+                    &state.t("support-card-feat-cta"),
                     IconName::Sparkles,
                     true,
                     FEATURE_REQUEST_URL,
@@ -91,9 +91,9 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(action_card(
                     "sup-card-app",
-                    "Suggest a Curated App",
-                    "Recommend an awesome free/open-source Windows app or utility for Altair's curated catalog.",
-                    "Submit App Suggestion",
+                    &state.t("support-card-app-title"),
+                    &state.t("support-card-app-desc"),
+                    &state.t("support-card-app-cta"),
                     IconName::Package,
                     false,
                     APP_SUBMISSION_URL,
@@ -101,9 +101,9 @@ pub fn render_support(state: &AltairState, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(action_card(
                     "sup-card-all",
-                    "Browse Open Issues",
-                    "Check existing discussions, known issues, and active roadmap fixes on GitHub before posting.",
-                    "View All GitHub Issues",
+                    &state.t("support-card-all-title"),
+                    &state.t("support-card-all-desc"),
+                    &state.t("support-card-all-cta"),
                     IconName::Github,
                     false,
                     ALL_ISSUES_URL,

@@ -222,7 +222,71 @@ impl AltairApp {
         });
         let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
-        let custom_location = override_location.or(effective_opts.custom_location);
+        let explicit_saved_loc = self
+            .state
+            .settings
+            .package_options_for(&package_id)
+            .or_else(|| {
+                resolved_slug
+                    .as_deref()
+                    .and_then(|s| self.state.settings.package_options_for(s))
+            })
+            .and_then(|o| o.custom_location.as_deref())
+            .and_then(altair_core::AltairSettings::normalize_location_path);
+        let override_trimmed = override_location
+            .and_then(|s| altair_core::AltairSettings::normalize_location_path(&s));
+        let location_is_explicit = override_trimmed.is_some() || explicit_saved_loc.is_some();
+        let custom_location = if let Some(explicit) = override_trimmed {
+            Some(explicit)
+        } else if kind == QueueTaskKind::Update {
+            self.state
+                .settings
+                .resolve_effective_update_location(
+                    &package_id,
+                    resolved_slug.as_deref(),
+                    inst_install_loc.as_deref(),
+                )
+                .0
+        } else {
+            self.state.settings.resolve_new_install_location(
+                &package_id,
+                resolved_slug.as_deref(),
+                resolved_slug.as_deref().unwrap_or(&app_name),
+            )
+        };
+        if self.state.settings.auto_remember_custom_location
+            && matches!(
+                kind,
+                QueueTaskKind::Install | QueueTaskKind::Adopt | QueueTaskKind::Update
+            )
+            && let Some(ref loc) = custom_location
+            && altair_pm::is_non_default_install_location(loc, &altair_pm::default_portable_root())
+            && !explicit_saved_loc
+                .as_deref()
+                .is_some_and(|existing| existing.eq_ignore_ascii_case(loc))
+        {
+            self.state
+                .settings
+                .remember_package_location(&package_id, loc, false);
+            self.state.save_settings();
+        }
+        let portable_roots =
+            altair_pm::resolve_portable_roots(&self.state.settings, &self.state.detected_drives);
+        let portable_root_override = self.state.settings.resolve_portable_root_override();
+        let preserve_custom_location_on_update =
+            self.state.settings.preserve_custom_location_on_update;
+        let prevent_duplicate_install_on_update =
+            self.state.settings.prevent_duplicate_install_on_update;
+        let preserve_patterns = self
+            .state
+            .settings
+            .effective_preserve_patterns(&package_id, resolved_slug.as_deref());
+        let portable_backup_mode = effective_opts
+            .portable_backup_mode
+            .unwrap_or(self.state.settings.portable_update_backup_mode);
+        let backup_root_dir =
+            altair_core::resolve_backup_dir(&self.state.settings, &self.state.paths.data_dir);
+        let backup_retention_count = (self.state.settings.backup_retention_count as usize).max(1);
         let hook_action_match = match kind {
             QueueTaskKind::Install | QueueTaskKind::Adopt => self.state.settings.hook_on_install,
             QueueTaskKind::Update => self.state.settings.hook_on_update,
@@ -249,7 +313,8 @@ impl AltairApp {
         };
         let github_enabled = self.state.settings.enable_github_releases;
         let github_http = self.state.http.clone();
-        let github_stage_dir = self.state.paths.cache_dir.join("github-releases");
+        let (github_stage_dir, github_stage_used_temp) =
+            self.state.paths.resolve_github_stage_dir();
         let app_name_bg = app_name.clone();
         let pkg_id_ui = package_id.clone();
         let app_slug_ui = resolved_slug.clone();
@@ -332,7 +397,7 @@ impl AltairApp {
                     scope,
                     arch,
                     interactive: effective_interactive,
-                    custom_location,
+                    custom_location: custom_location.clone(),
                     custom_args: effective_custom_args,
                     version,
                     skip_hash_check,
@@ -375,6 +440,14 @@ impl AltairApp {
                                 .await;
                         }
                     }
+                    if github_stage_used_temp && source == PackageSourceKind::GitHub {
+                        let _ = prog_tx
+                            .send(ProgressEvent::LogLine(format!(
+                                "[portable] Cache folder is not writable; staging GitHub download in {}",
+                                github_stage_dir.display()
+                            )))
+                            .await;
+                    }
                     if source == PackageSourceKind::GitHub {
                         run_github_package_op(GitHubOpContext {
                             kind,
@@ -388,6 +461,15 @@ impl AltairApp {
                             github_enabled,
                             http: &github_http,
                             stage_dir: &github_stage_dir,
+                            portable_roots: &portable_roots,
+                            portable_root_override: portable_root_override.as_deref(),
+                            preserve_custom_location_on_update,
+                            prevent_duplicate_install_on_update,
+                            location_is_explicit,
+                            preserve_patterns: &preserve_patterns,
+                            portable_backup_mode,
+                            backup_root_dir: &backup_root_dir,
+                            backup_retention_count,
                             skip_desktop_shortcut,
                             skip_start_menu_shortcuts,
                             elevate,
@@ -415,6 +497,15 @@ impl AltairApp {
                             github_enabled,
                             http: &github_http,
                             stage_dir: &github_stage_dir,
+                            portable_roots: &portable_roots,
+                            portable_root_override: portable_root_override.as_deref(),
+                            preserve_custom_location_on_update,
+                            prevent_duplicate_install_on_update,
+                            location_is_explicit,
+                            preserve_patterns: &preserve_patterns,
+                            portable_backup_mode,
+                            backup_root_dir: &backup_root_dir,
+                            backup_retention_count,
                             skip_desktop_shortcut,
                             skip_start_menu_shortcuts,
                             clean_upgrade,
@@ -464,6 +555,56 @@ impl AltairApp {
                         let _ = prog_tx
                             .send(ProgressEvent::LogLine(format!(
                                 "[hook:post] Package operation succeeded, but post-hook failed: {err}"
+                            )))
+                            .await;
+                    }
+                    if kind == QueueTaskKind::Update
+                        && let Some(expected_loc) = custom_location.as_deref()
+                    {
+                        let pkg_chk = package_id.clone();
+                        let name_chk = app_name_bg.clone();
+                        let src_chk = source;
+                        let roots_chk = portable_roots.clone();
+                        let exp_owned = expected_loc.to_string();
+                        let actual_after = tokio::task::spawn_blocking(move || {
+                            if src_chk == PackageSourceKind::GitHub {
+                                let gh_apps =
+                                    altair_pm::scan_portable_github_apps_in_roots(&roots_chk);
+                                if let Some(found) = gh_apps
+                                    .into_iter()
+                                    .find(|a| a.id.eq_ignore_ascii_case(&pkg_chk))
+                                {
+                                    return found.install_location;
+                                }
+                            }
+                            let norm_target = altair_pm::normalize_app_name(&name_chk);
+                            let reg_apps = altair_pm::scan_registry_installed_apps();
+                            reg_apps
+                                .into_iter()
+                                .find(|a| {
+                                    a.winget_id
+                                        .as_deref()
+                                        .is_some_and(|w| w.eq_ignore_ascii_case(&pkg_chk))
+                                        || a.id.eq_ignore_ascii_case(&pkg_chk)
+                                        || (!norm_target.is_empty()
+                                            && altair_pm::normalize_app_name(&a.name)
+                                                == norm_target)
+                                })
+                                .and_then(|a| a.install_location)
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        let outcome = altair_pm::verify_post_update_location(
+                            Some(&exp_owned),
+                            actual_after.as_deref(),
+                            None,
+                        );
+                        let _ = prog_tx
+                            .send(ProgressEvent::LogLine(format!(
+                                "[location-check] {} — {}",
+                                outcome.status.display_label(),
+                                outcome.summary
                             )))
                             .await;
                     }

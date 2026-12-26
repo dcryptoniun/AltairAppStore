@@ -657,16 +657,252 @@ pub(super) fn render_detail_options_panel(
                         }),
                 )
                 .when(supports_location || supports_flags, |b| {
+                    let v_browse = view.clone();
+                    let v_lock = view.clone();
+                    let v_use_cur = view.clone();
+                    let pid_browse = pid.to_string();
+                    let pid_lock = pid.to_string();
+                    let pid_cur = pid.to_string();
+                    let detected_loc = state
+                        .find_installed_for_app(app)
+                        .and_then(|i| i.install_location.clone());
+                    let is_locked = cur_opts.lock_location;
                     b.child(
-                        div()
-                            .grid()
-                            .grid_cols(if supports_location && supports_flags { 2 } else { 1 })
-                            .gap_3()
-                            .when(supports_location, |g| {
-                                g.child(Input::new(&app_root.detail_location_input).cleanable(true))
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .grid()
+                                    .grid_cols(if supports_location && supports_flags {
+                                        2
+                                    } else {
+                                        1
+                                    })
+                                    .gap_3()
+                                    .when(supports_location, |g| {
+                                        g.child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .child(
+                                                    div().flex_1().min_w_0().child(
+                                                        Input::new(&app_root.detail_location_input)
+                                                            .cleanable(true),
+                                                    ),
+                                                )
+                                                .child(
+                                                    Button::new("det-loc-browse")
+                                                        .outline()
+                                                        .small()
+                                                        .icon(IconName::FolderOpen)
+                                                        .tooltip("Browse for a custom install folder and lock updates to it")
+                                                        .on_click(move |_, window, cx| {
+                                                            let p = pid_browse.clone();
+                                                            v_browse.update(cx, |this, cx| {
+                                                                this.pick_detail_custom_location(
+                                                                    p, window, cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                ),
+                                        )
+                                    })
+                                    .when(supports_flags, |g| {
+                                        g.child(
+                                            Input::new(&app_root.detail_override_input)
+                                                .cleanable(true),
+                                        )
+                                    }),
+                            )
+                            .when(supports_location, |box_el| {
+                                let cur_loc_for_lock = detected_loc.clone();
+                                let cur_loc_for_btn = detected_loc.clone();
+                                box_el.child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(filter_chip(
+                                            "det-opt-lock-loc",
+                                            if is_locked {
+                                                "Location Locked"
+                                            } else {
+                                                "Lock Location"
+                                            },
+                                            is_locked,
+                                            Some(IconName::Lock),
+                                            cx,
+                                            move |_, cx| {
+                                                let p = pid_lock.clone();
+                                                let d = cur_loc_for_lock.clone();
+                                                v_lock.update(cx, |this, cx| {
+                                                    let typed = this
+                                                        .detail_location_input
+                                                        .read(cx)
+                                                        .value()
+                                                        .trim()
+                                                        .to_string();
+                                                    let fallback = if !typed.is_empty() {
+                                                        Some(typed)
+                                                    } else {
+                                                        d
+                                                    };
+                                                    this.toggle_lock_app_location(
+                                                        &p,
+                                                        fallback.as_deref(),
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        ))
+                                        .when_some(cur_loc_for_btn, |row, cur| {
+                                            let cur_disp = cur.clone();
+                                            row.child(
+                                                Button::new("det-loc-use-cur")
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .icon(IconName::Folder)
+                                                    .label("Use Current Folder")
+                                                    .tooltip(SharedString::from(format!(
+                                                        "Lock updates to detected folder: {cur_disp}"
+                                                    )))
+                                                    .on_click(move |_, window, cx| {
+                                                        let p = pid_cur.clone();
+                                                        let c = cur.clone();
+                                                        v_use_cur.update(cx, |this, cx| {
+                                                            this.detail_location_input.update(
+                                                                cx,
+                                                                |inp, cx| {
+                                                                    inp.set_value(
+                                                                        c.clone(),
+                                                                        window,
+                                                                        cx,
+                                                                    )
+                                                                },
+                                                            );
+                                                            this.save_detail_package_options(
+                                                                &p,
+                                                                |o| {
+                                                                    o.custom_location = Some(c);
+                                                                    o.lock_location = true;
+                                                                },
+                                                                None,
+                                                                cx,
+                                                            );
+                                                        });
+                                                    }),
+                                            )
+                                        }),
+                                )
                             })
-                            .when(supports_flags, |g| {
-                                g.child(Input::new(&app_root.detail_override_input).cleanable(true))
+                            .when(effective_source == PackageSourceKind::GitHub, |box_el| {
+                                box_el
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child("Preserve Data:"),
+                                            )
+                                            .children(
+                                                [
+                                                    ("Global Default", None),
+                                                    ("Always Preserve", Some(true)),
+                                                    ("Clean Overwrite", Some(false)),
+                                                ]
+                                                .into_iter()
+                                                .map(|(lbl, val)| {
+                                                    let v = view.clone();
+                                                    let p = pid.to_string();
+                                                    filter_chip(
+                                                        &format!("det-preserve-{lbl}"),
+                                                        lbl,
+                                                        cur_opts.preserve_data_on_update == val,
+                                                        None,
+                                                        cx,
+                                                        move |_, cx| {
+                                                            let id = p.clone();
+                                                            v.update(cx, |this, cx| {
+                                                                this.save_detail_package_options(
+                                                                    &id,
+                                                                    |o| {
+                                                                        o.preserve_data_on_update =
+                                                                            val
+                                                                    },
+                                                                    None,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        },
+                                                    )
+                                                }),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child("Pre-Update Backup:"),
+                                            )
+                                            .children(
+                                                [
+                                                    ("Global Default", None),
+                                                    (
+                                                        "Off",
+                                                        Some(
+                                                            altair_core::PortableUpdateBackupMode::Off,
+                                                        ),
+                                                    ),
+                                                    (
+                                                        "Data Only",
+                                                        Some(
+                                                            altair_core::PortableUpdateBackupMode::DataOnly,
+                                                        ),
+                                                    ),
+                                                    (
+                                                        "Full Snapshot",
+                                                        Some(
+                                                            altair_core::PortableUpdateBackupMode::FullSnapshot,
+                                                        ),
+                                                    ),
+                                                ]
+                                                .into_iter()
+                                                .map(|(lbl, mode)| {
+                                                    let v = view.clone();
+                                                    let p = pid.to_string();
+                                                    filter_chip(
+                                                        &format!("det-bkp-{lbl}"),
+                                                        lbl,
+                                                        cur_opts.portable_backup_mode == mode,
+                                                        None,
+                                                        cx,
+                                                        move |_, cx| {
+                                                            let id = p.clone();
+                                                            v.update(cx, |this, cx| {
+                                                                this.save_detail_package_options(
+                                                                    &id,
+                                                                    |o| {
+                                                                        o.portable_backup_mode =
+                                                                            mode
+                                                                    },
+                                                                    None,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        },
+                                                    )
+                                                }),
+                                            ),
+                                    )
                             }),
                     )
                 }),

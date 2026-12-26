@@ -2,9 +2,11 @@ use super::*;
 
 mod audit_extras;
 mod debloater;
+mod external_releases;
 mod favorites_hooks;
 mod navigation_settings;
 mod packs_bundles;
+mod storage;
 mod uninstaller;
 
 impl AltairApp {

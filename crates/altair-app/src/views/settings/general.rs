@@ -16,7 +16,8 @@ pub(super) fn render_general_tab(app_root: &AltairApp, view: Entity<AltairApp>, 
         .w_full()
         .child(render_language_section(app_root, view.clone(), cx))
         .child(render_startup_section(app_root, view.clone(), cx))
-        .child(render_storefront_section(app_root, view, cx))
+        .child(render_storefront_section(app_root, view.clone(), cx))
+        .child(render_support_reminders_section(app_root, view, cx))
 }
 
 #[inline(never)]
@@ -649,6 +650,41 @@ fn render_storefront_section(
                     });
                 },
             )),
+        cx,
+    )
+    .into_any_element()
+}
+
+#[inline(never)]
+fn render_support_reminders_section(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    cx: &App,
+) -> AnyElement {
+    let state = &app_root.state;
+    let s = &state.settings;
+    let hint = state.t("settings-donation-disable-hint");
+    settings_section(
+        &state.t("settings-support-section"),
+        v_flex().gap_3().child(toggle_row(
+            "gen-donation-reminder-disabled",
+            &state.t("settings-donation-disable-label"),
+            s.donation_reminder_disabled,
+            Some(&hint),
+            cx,
+            move |disabled, cx| {
+                view.update(cx, |app, cx| {
+                    app.state.settings.donation_reminder_disabled = disabled;
+                    app.state.donation_banner_dismissed_session = disabled;
+                    app.state.save_settings();
+                    app.audit_setting_change(
+                        "Hide Donation Reminders",
+                        if disabled { "Enabled" } else { "Disabled" },
+                    );
+                    cx.notify();
+                });
+            },
+        )),
         cx,
     )
     .into_any_element()

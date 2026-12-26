@@ -1,0 +1,18 @@
+name = "CRT"
+mode = "dark"
+backdrop = "solid"
+
+[colors]
+background = "#050A06"
+surface = "#0A140C"
+surface_elevated = "#112114"
+border = "#1F4D29"
+foreground = "#B9FFBE"
+muted_foreground = "#63B86A"
+primary = "#39FF6A"
+primary_foreground = "#041206"
+accent = "#FFB000"
+accent_foreground = "#171000"
+success = "#39FF6A"
+warning = "#FFB000"
+danger = "#FF5544"

@@ -12,6 +12,15 @@ pub(super) struct GitHubOpContext<'a> {
     pub(super) github_enabled: bool,
     pub(super) http: &'a reqwest::Client,
     pub(super) stage_dir: &'a std::path::Path,
+    pub(super) portable_roots: &'a [std::path::PathBuf],
+    pub(super) portable_root_override: Option<&'a std::path::Path>,
+    pub(super) preserve_custom_location_on_update: bool,
+    pub(super) prevent_duplicate_install_on_update: bool,
+    pub(super) location_is_explicit: bool,
+    pub(super) preserve_patterns: &'a [String],
+    pub(super) portable_backup_mode: altair_core::PortableUpdateBackupMode,
+    pub(super) backup_root_dir: &'a std::path::Path,
+    pub(super) backup_retention_count: usize,
     pub(super) skip_desktop_shortcut: bool,
     pub(super) skip_start_menu_shortcuts: bool,
     pub(super) elevate: bool,
@@ -38,6 +47,15 @@ pub(super) struct StandardOpContext<'a> {
     pub(super) github_enabled: bool,
     pub(super) http: &'a reqwest::Client,
     pub(super) stage_dir: &'a std::path::Path,
+    pub(super) portable_roots: &'a [std::path::PathBuf],
+    pub(super) portable_root_override: Option<&'a std::path::Path>,
+    pub(super) preserve_custom_location_on_update: bool,
+    pub(super) prevent_duplicate_install_on_update: bool,
+    pub(super) location_is_explicit: bool,
+    pub(super) preserve_patterns: &'a [String],
+    pub(super) portable_backup_mode: altair_core::PortableUpdateBackupMode,
+    pub(super) backup_root_dir: &'a std::path::Path,
+    pub(super) backup_retention_count: usize,
     pub(super) skip_desktop_shortcut: bool,
     pub(super) skip_start_menu_shortcuts: bool,
     pub(super) clean_upgrade: bool,
@@ -65,9 +83,16 @@ async fn run_winget_elevated_install(
     machine_req.scope = altair_core::InstallScope::Machine;
     let args = WingetProvider::build_install_args(&machine_req);
     let unscoped_args = WingetProvider::build_install_args_unscoped(req);
+    let program = altair_pm::resolve_elevated_winget_program()
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Could not locate a trusted WindowsApps winget.exe for elevated install of {package_id}."
+            )
+        })?;
     let spec = ElevatedCommandSpec {
         display_cmd: format!("winget {}", args.join(" ")),
-        program: altair_pm::resolve_winget_program(),
+        program,
         args,
         machine_fallback_args: Some(unscoped_args),
         follow_up_args: None,
@@ -190,6 +215,28 @@ async fn try_standard_fallback_source(
     if err_low.contains("cancel") || err_low.contains("1223") {
         return None;
     }
+    if ctx.kind == QueueTaskKind::Update && ctx.prevent_duplicate_install_on_update {
+        let has_custom_loc = ctx.location_is_explicit
+            || ctx.inst_install_loc.is_some_and(|loc| {
+                altair_pm::is_non_default_install_location(loc, &altair_pm::default_portable_root())
+            });
+        let alt_preserves_custom_dir = *alt_src == PackageSourceKind::GitHub
+            && ctx
+                .req
+                .custom_location
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+        if has_custom_loc && !alt_preserves_custom_dir {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[duplicate-guard] Skipping fallback to {} ({alt_id}) during update to avoid creating a duplicate install away from your custom folder.",
+                    alt_src.display_name()
+                )))
+                .await;
+            return None;
+        }
+    }
     if matches!(ctx.kind, QueueTaskKind::Install | QueueTaskKind::Adopt) {
         let app_name = ctx.app_name.to_string();
         let pkg_id = ctx.package_id.to_string();
@@ -233,6 +280,15 @@ async fn try_standard_fallback_source(
                 github_enabled: ctx.github_enabled,
                 http: ctx.http,
                 stage_dir: ctx.stage_dir,
+                portable_roots: ctx.portable_roots,
+                portable_root_override: ctx.portable_root_override,
+                preserve_custom_location_on_update: ctx.preserve_custom_location_on_update,
+                prevent_duplicate_install_on_update: ctx.prevent_duplicate_install_on_update,
+                location_is_explicit: ctx.location_is_explicit,
+                preserve_patterns: ctx.preserve_patterns,
+                portable_backup_mode: ctx.portable_backup_mode,
+                backup_root_dir: ctx.backup_root_dir,
+                backup_retention_count: ctx.backup_retention_count,
                 skip_desktop_shortcut: ctx.skip_desktop_shortcut,
                 skip_start_menu_shortcuts: ctx.skip_start_menu_shortcuts,
                 elevate: ctx.elevate,
@@ -262,6 +318,15 @@ async fn try_standard_fallback_source(
             github_enabled: ctx.github_enabled,
             http: ctx.http,
             stage_dir: ctx.stage_dir,
+            portable_roots: ctx.portable_roots,
+            portable_root_override: ctx.portable_root_override,
+            preserve_custom_location_on_update: ctx.preserve_custom_location_on_update,
+            prevent_duplicate_install_on_update: ctx.prevent_duplicate_install_on_update,
+            location_is_explicit: ctx.location_is_explicit,
+            preserve_patterns: ctx.preserve_patterns,
+            portable_backup_mode: ctx.portable_backup_mode,
+            backup_root_dir: ctx.backup_root_dir,
+            backup_retention_count: ctx.backup_retention_count,
             skip_desktop_shortcut: ctx.skip_desktop_shortcut,
             skip_start_menu_shortcuts: ctx.skip_start_menu_shortcuts,
             clean_upgrade: ctx.clean_upgrade,
@@ -284,12 +349,34 @@ async fn run_winget_upgrade_with_scope_recovery(
     p: &WingetProvider,
     ctx: &StandardOpContext<'_>,
 ) -> anyhow::Result<()> {
+    let custom_loc_owned = ctx
+        .req
+        .custom_location
+        .as_deref()
+        .and_then(altair_core::AltairSettings::normalize_location_path)
+        .filter(|loc| {
+            ctx.location_is_explicit
+                || altair_pm::is_non_default_install_location(
+                    loc,
+                    &altair_pm::default_portable_root(),
+                )
+        });
+    let custom_loc = custom_loc_owned.as_deref();
+    if let Some(loc) = custom_loc {
+        let _ = ctx
+            .prog_tx
+            .send(ProgressEvent::LogLine(format!(
+                "[winget] Preserving custom install location during update: {loc}"
+            )))
+            .await;
+    }
     let first_res = p
-        .upgrade_with_options(
+        .upgrade_with_location(
             ctx.package_id,
             ctx.effective_scope_override,
             ctx.force_allusers,
             false,
+            custom_loc,
             ctx.prog_tx.clone(),
         )
         .await;
@@ -314,11 +401,12 @@ async fn run_winget_upgrade_with_scope_recovery(
         .await;
 
     if let Ok(()) = p
-        .upgrade_with_options(
+        .upgrade_with_location(
             ctx.package_id,
             None,
             ctx.force_allusers,
             false,
+            custom_loc,
             ctx.prog_tx.clone(),
         )
         .await
@@ -326,18 +414,28 @@ async fn run_winget_upgrade_with_scope_recovery(
         return Ok(());
     }
 
-    if ctx.auto_elevate && !altair_pm::is_running_elevated() {
-        let args = WingetProvider::build_upgrade_args_with_options(
+    if ctx.auto_elevate
+        && !altair_pm::is_running_elevated()
+        && let Some(program) =
+            altair_pm::resolve_elevated_winget_program().map(|p| p.to_string_lossy().into_owned())
+    {
+        let args = WingetProvider::build_upgrade_args_with_location(
             ctx.package_id,
             Some(altair_core::InstallScope::Machine),
             true,
             false,
+            custom_loc,
         );
-        let unscoped_args =
-            WingetProvider::build_upgrade_args_with_options(ctx.package_id, None, false, false);
+        let unscoped_args = WingetProvider::build_upgrade_args_with_location(
+            ctx.package_id,
+            None,
+            false,
+            false,
+            custom_loc,
+        );
         let spec = ElevatedCommandSpec {
             display_cmd: format!("winget {}", args.join(" ")),
-            program: altair_pm::resolve_winget_program(),
+            program,
             args,
             machine_fallback_args: Some(unscoped_args),
             follow_up_args: None,
@@ -461,9 +559,10 @@ pub(super) fn run_standard_provider_op<'a>(
                     }
                     QueueTaskKind::Update => {
                         if ctx.clean_upgrade {
-                            p.clean_upgrade(
+                            p.clean_upgrade_with_location(
                                 ctx.package_id,
                                 ctx.effective_scope_override.unwrap_or(ctx.req.scope),
+                                ctx.req.custom_location.as_deref(),
                                 ctx.prog_tx.clone(),
                             )
                             .await?
@@ -555,6 +654,15 @@ async fn try_github_fallback_source(
             github_enabled: ctx.github_enabled,
             http: ctx.http,
             stage_dir: ctx.stage_dir,
+            portable_roots: ctx.portable_roots,
+            portable_root_override: ctx.portable_root_override,
+            preserve_custom_location_on_update: ctx.preserve_custom_location_on_update,
+            prevent_duplicate_install_on_update: ctx.prevent_duplicate_install_on_update,
+            location_is_explicit: ctx.location_is_explicit,
+            preserve_patterns: ctx.preserve_patterns,
+            portable_backup_mode: ctx.portable_backup_mode,
+            backup_root_dir: ctx.backup_root_dir,
+            backup_retention_count: ctx.backup_retention_count,
             skip_desktop_shortcut: ctx.skip_desktop_shortcut,
             skip_start_menu_shortcuts: ctx.skip_start_menu_shortcuts,
             clean_upgrade: ctx.clean_upgrade,
@@ -581,7 +689,27 @@ pub(super) async fn run_github_package_op(ctx: GitHubOpContext<'_>) -> anyhow::R
                 "Uninstalling GitHub package...".into(),
             ))
             .await;
-        if altair_pm::uninstall_github_portable_app(ctx.package_id, ctx.inst_install_loc)? {
+        let mut uninstall_roots = ctx.portable_roots.to_vec();
+        if let Some(custom_parent) = ctx
+            .req
+            .custom_location
+            .as_deref()
+            .and_then(altair_core::AltairSettings::normalize_location_path)
+            .and_then(|s| {
+                std::path::PathBuf::from(s)
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+            })
+            && custom_parent.is_dir()
+            && !uninstall_roots.iter().any(|r| r == &custom_parent)
+        {
+            uninstall_roots.push(custom_parent);
+        }
+        if altair_pm::uninstall_github_portable_app_in_roots(
+            &uninstall_roots,
+            ctx.package_id,
+            ctx.inst_install_loc,
+        )? {
             let _ = ctx
                 .prog_tx
                 .send(ProgressEvent::LogLine(format!(
@@ -895,7 +1023,21 @@ async fn run_exe_with_optional_elevation(
     {
         cmd.creation_flags(0x0800_0000);
     }
-    let mut child = cmd.spawn()?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err)
+            if matches!(err.raw_os_error(), Some(740 | 5 | 1625))
+                && !altair_pm::is_running_elevated() =>
+        {
+            let _ = prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[github] Installer requested Administrator privileges (spawn error: {err}); prompting UAC elevation..."
+                )))
+                .await;
+            return altair_pm::run_elevated_executable(program, args, interactive).await;
+        }
+        Err(err) => return Err(err.into()),
+    };
     let _job = altair_pm::ChildJobGuard::attach(&child);
     let status = child.wait().await?;
     drop(_job);
@@ -934,28 +1076,71 @@ async fn run_github_downloaded_installer(
     let canonical_portable_dir = || {
         if let Some(loc) = custom_location {
             std::path::PathBuf::from(loc)
+        } else if ctx.kind == QueueTaskKind::Update
+            && ctx.preserve_custom_location_on_update
+            && let Some(existing_loc) = ctx
+                .inst_install_loc
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            std::path::PathBuf::from(existing_loc)
         } else {
             let folder =
                 altair_pm::sanitize_portable_folder_name(ctx.app_slug.unwrap_or(ctx.app_name));
-            altair_pm::default_portable_root().join(folder)
+            ctx.portable_root_override
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(altair_pm::default_portable_root)
+                .join(folder)
         }
     };
 
     match asset_kind {
         altair_pm::GitHubAssetKind::PortableZip => {
             let extract_dir = canonical_portable_dir();
+            let folder_label =
+                altair_pm::sanitize_portable_folder_name(ctx.app_slug.unwrap_or(ctx.app_name));
+            let is_existing = extract_dir.is_dir();
+            if is_existing && ctx.kind == QueueTaskKind::Update {
+                let _ = ctx
+                    .prog_tx
+                    .send(ProgressEvent::LogLine(format!(
+                        "[github] Updating portable app in-place at {} (no duplicate copy created).",
+                        extract_dir.display()
+                    )))
+                    .await;
+                run_pre_update_portable_backup(ctx, &extract_dir, &folder_label).await;
+            }
             let path_owned = path.to_path_buf();
             let extract_owned = extract_dir.clone();
-            let count = tokio::task::spawn_blocking(move || {
-                altair_pm::extract_github_portable_zip(&path_owned, &extract_owned)
+            let pats_owned = if is_existing {
+                ctx.preserve_patterns.to_vec()
+            } else {
+                Vec::new()
+            };
+            let report = tokio::task::spawn_blocking(move || {
+                altair_pm::extract_github_portable_zip_preserving(
+                    &path_owned,
+                    &extract_owned,
+                    &pats_owned,
+                )
             })
             .await??;
             let _ = ctx
                 .prog_tx
-                .send(ProgressEvent::LogLine(format!(
-                    "[github] Extracted {count} portable file(s) to {}",
-                    extract_dir.display()
-                )))
+                .send(ProgressEvent::LogLine(if report.preserved_files > 0 {
+                    format!(
+                        "[github] Extracted {} portable file(s) to {} (preserved {} existing user data/config file(s)).",
+                        report.extracted_files,
+                        extract_dir.display(),
+                        report.preserved_files
+                    )
+                } else {
+                    format!(
+                        "[github] Extracted {} portable file(s) to {}",
+                        report.extracted_files,
+                        extract_dir.display()
+                    )
+                }))
                 .await;
             return install_github_portable_dir(ctx, release_tag, &extract_dir).await;
         }
@@ -1055,6 +1240,11 @@ async fn run_github_downloaded_installer(
             && ctx.req.prefer_portable)
     {
         let install_dir = canonical_portable_dir();
+        if install_dir.is_dir() && ctx.kind == QueueTaskKind::Update {
+            let app_f =
+                altair_pm::sanitize_portable_folder_name(ctx.app_slug.unwrap_or(ctx.app_name));
+            run_pre_update_portable_backup(ctx, &install_dir, &app_f).await;
+        }
         std::fs::create_dir_all(&install_dir)?;
         let exe_name = path
             .file_name()
@@ -1164,4 +1354,72 @@ fn detect_registry_landing(app_name: &str, pkg_id: &str) -> bool {
             norm == target_name
                 || (!repo_tail.is_empty() && repo_tail.len() >= 3 && norm == repo_tail)
         })
+}
+
+async fn run_pre_update_portable_backup(
+    ctx: &GitHubOpContext<'_>,
+    install_dir: &std::path::Path,
+    app_folder: &str,
+) {
+    if ctx.portable_backup_mode == altair_core::PortableUpdateBackupMode::Off
+        || !install_dir.is_dir()
+    {
+        return;
+    }
+    let dir_bkp = install_dir.to_path_buf();
+    let bkp_root = ctx.backup_root_dir.to_path_buf();
+    let app_f = app_folder.to_string();
+    let mode = ctx.portable_backup_mode;
+    let pats = ctx.preserve_patterns.to_vec();
+    let policy = altair_pm::BackupPolicy::with_retention(ctx.backup_retention_count);
+    match tokio::task::spawn_blocking(move || {
+        altair_pm::backup_portable_dir_with_report(
+            &dir_bkp, &bkp_root, &app_f, None, mode, &pats, policy,
+        )
+    })
+    .await
+    {
+        Ok(Ok(Some(report))) => {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[backup] {}",
+                    report.status_summary(mode)
+                )))
+                .await;
+            if !report.complete || report.truncated {
+                for w in report.warnings.iter().take(5) {
+                    let _ = ctx
+                        .prog_tx
+                        .send(ProgressEvent::LogLine(format!("[backup]   warning: {w}")))
+                        .await;
+                }
+            }
+        }
+        Ok(Ok(None)) => {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[backup] Pre-update snapshot ({}) found no matching user data files to copy.",
+                    mode.display_label()
+                )))
+                .await;
+        }
+        Ok(Err(err)) => {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[backup] Warning: pre-update safety snapshot failed ({err}); continuing in-place update with preservation rules."
+                )))
+                .await;
+        }
+        Err(join_err) => {
+            let _ = ctx
+                .prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[backup] Warning: pre-update backup task aborted ({join_err})."
+                )))
+                .await;
+        }
+    }
 }

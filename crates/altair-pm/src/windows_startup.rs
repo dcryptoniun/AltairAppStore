@@ -953,7 +953,8 @@ fn move_file_to_recycle_bin(path: &Path) -> Result<()> {
     };
     use windows::core::PCWSTR;
 
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let clean_path = altair_core::strip_verbatim_prefix(path);
+    let mut wide: Vec<u16> = clean_path.as_os_str().encode_wide().collect();
     // Double null terminator required by SHFILEOPSTRUCTW.pFrom.
     wide.push(0);
     wide.push(0);

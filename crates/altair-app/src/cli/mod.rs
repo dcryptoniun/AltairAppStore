@@ -1,3 +1,9 @@
+mod args;
+mod sources;
+
+pub use args::*;
+use sources::*;
+
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
 use altair_core::{AltairBundle, AltairSettings, AppPaths, PackageSourceKind};
 use altair_pm::{
@@ -7,16 +13,12 @@ use altair_pm::{
     UvToolProvider, VcpkgProvider, WingetProvider, apply_github_outcome_to_state,
     check_github_repo_update_with_config, collect_github_check_targets, concise_error,
     export_powershell_bootstrap, export_winget_import_json, merge_installed_inventory,
-    scan_portable_github_apps, scan_registry_installed_apps, validate_cargo_crate_id,
-    validate_dotnet_tool_id, validate_npm_package_id, validate_package_identifier,
-    validate_psgallery_module_id, validate_python_tool_name, validate_scoop_target,
-    validate_vcpkg_port_id,
+    scan_portable_github_apps, scan_registry_installed_apps,
 };
 use std::io::Write as _;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-fn is_altair_protocol_uri(raw: &str) -> bool {
+pub(super) fn is_altair_protocol_uri(raw: &str) -> bool {
     let lower = raw.trim().trim_matches('"').to_ascii_lowercase();
     lower.starts_with("altair://") || lower.starts_with("altair-dev://")
 }
@@ -35,348 +37,6 @@ fn build_cli_http_client(proxy_url: Option<&str>) -> reqwest::Client {
 fn flush_stdio() {
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
-}
-
-/// Subcommands supported by Altair's headless terminal automation interface.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CliCommand {
-    Help,
-    LaunchUi,
-    Sync {
-        manifest_url: Option<String>,
-    },
-    Check,
-    Update {
-        package_id: Option<String>,
-        all: bool,
-    },
-    Export {
-        format: ExportFormat,
-        out_path: Option<PathBuf>,
-    },
-    Debloat {
-        action: DebloatCliAction,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DebloatCliAction {
-    Status {
-        json: bool,
-    },
-    Presets,
-    Plan {
-        preset_id: Option<String>,
-        profile_path: Option<PathBuf>,
-        json: bool,
-    },
-    Apply {
-        preset_id: Option<String>,
-        profile_path: Option<PathBuf>,
-        create_restore_point: bool,
-        yes: bool,
-    },
-    Import {
-        path: PathBuf,
-        apply: bool,
-        yes: bool,
-    },
-    Undo {
-        snapshot_id: Option<String>,
-    },
-    Export {
-        out_path: PathBuf,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFormat {
-    Toml,
-    WingetJson,
-    PowerShell,
-}
-
-/// Parses optional headless CLI subcommands (`sync`, `check`, `update`, `export`, `--help`).
-/// Returns `None` for standard GUI or `--background-check` / `--open-window` invocations.
-pub fn parse_cli_args<I, S>(args: I) -> std::result::Result<Option<CliCommand>, String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let raw: Vec<String> = args
-        .into_iter()
-        .skip(1)
-        .map(|s| s.as_ref().to_string())
-        .collect();
-    let Some(first) = raw.first() else {
-        return Ok(None);
-    };
-    if first.eq_ignore_ascii_case("--open-uri") || is_altair_protocol_uri(first) {
-        return Ok(None);
-    }
-    if first.starts_with("--") && !matches!(first.as_str(), "--help" | "-h") {
-        return Ok(None);
-    }
-
-    match first.to_ascii_lowercase().as_str() {
-        "--help" | "-h" | "help" => Ok(Some(CliCommand::Help)),
-        "ui" | "launch" => {
-            if raw.len() > 1 {
-                return Err(format!("Unexpected argument for `{first}`: {}", raw[1]));
-            }
-            Ok(Some(CliCommand::LaunchUi))
-        }
-        "sync" => {
-            let mut manifest_url = None;
-            let mut idx = 1;
-            while idx < raw.len() {
-                if raw[idx] == "--url" {
-                    let val = raw.get(idx + 1).ok_or("--url requires a URL argument")?;
-                    manifest_url = Some(val.clone());
-                    idx += 2;
-                } else {
-                    return Err(format!("Unknown argument for `sync`: {}", raw[idx]));
-                }
-            }
-            Ok(Some(CliCommand::Sync { manifest_url }))
-        }
-        "check" => {
-            if raw.len() > 1 {
-                return Err(format!("Unexpected argument for `check`: {}", raw[1]));
-            }
-            Ok(Some(CliCommand::Check))
-        }
-        "update" => {
-            let mut package_id = None;
-            let mut all = false;
-            let mut idx = 1;
-            while idx < raw.len() {
-                match raw[idx].as_str() {
-                    "--all" => {
-                        all = true;
-                        idx += 1;
-                    }
-                    "--id" => {
-                        let val = raw.get(idx + 1).ok_or("--id requires a package ID")?;
-                        package_id = Some(val.clone());
-                        idx += 2;
-                    }
-                    other => return Err(format!("Unknown argument for `update`: {other}")),
-                }
-            }
-            if !all && package_id.is_none() {
-                all = true;
-            }
-            Ok(Some(CliCommand::Update { package_id, all }))
-        }
-        "export" => {
-            let mut format = ExportFormat::Toml;
-            let mut out_path = None;
-            let mut idx = 1;
-            while idx < raw.len() {
-                match raw[idx].as_str() {
-                    "--format" => {
-                        let val = raw
-                            .get(idx + 1)
-                            .ok_or("--format requires one of: toml, winget-json, ps1")?;
-                        format = match val.to_ascii_lowercase().as_str() {
-                            "toml" => ExportFormat::Toml,
-                            "winget-json" | "json" => ExportFormat::WingetJson,
-                            "ps1" | "powershell" => ExportFormat::PowerShell,
-                            _ => return Err(format!("Unsupported export format: {val}")),
-                        };
-                        idx += 2;
-                    }
-                    "--out" => {
-                        let val = raw.get(idx + 1).ok_or("--out requires a file path")?;
-                        out_path = Some(PathBuf::from(val));
-                        idx += 2;
-                    }
-                    other => return Err(format!("Unknown argument for `export`: {other}")),
-                }
-            }
-            Ok(Some(CliCommand::Export { format, out_path }))
-        }
-        "debloat" => {
-            let Some(sub) = raw.get(1) else {
-                return Err(
-                    "Missing subcommand for `debloat` (expected: status, presets, plan, apply, import, undo, export)"
-                        .into(),
-                );
-            };
-            match sub.to_ascii_lowercase().as_str() {
-                "status" => {
-                    let json = raw.get(2).is_some_and(|a| a == "--json");
-                    Ok(Some(CliCommand::Debloat {
-                        action: DebloatCliAction::Status { json },
-                    }))
-                }
-                "presets" => Ok(Some(CliCommand::Debloat {
-                    action: DebloatCliAction::Presets,
-                })),
-                "plan" => {
-                    let mut preset_id = None;
-                    let mut profile_path = None;
-                    let mut json = false;
-                    let mut idx = 2;
-                    while idx < raw.len() {
-                        match raw[idx].as_str() {
-                            "--preset" => {
-                                preset_id = Some(
-                                    raw.get(idx + 1)
-                                        .ok_or("--preset requires a preset ID")?
-                                        .clone(),
-                                );
-                                idx += 2;
-                            }
-                            "--profile" => {
-                                profile_path = Some(PathBuf::from(
-                                    raw.get(idx + 1)
-                                        .ok_or("--profile requires a .toml file path")?,
-                                ));
-                                idx += 2;
-                            }
-                            "--json" => {
-                                json = true;
-                                idx += 1;
-                            }
-                            other => {
-                                return Err(format!(
-                                    "Unknown argument for `debloat plan`: {other}"
-                                ));
-                            }
-                        }
-                    }
-                    if preset_id.is_some() && profile_path.is_some() {
-                        return Err("Pass either --preset or --profile, not both.".into());
-                    }
-                    if preset_id.is_none() && profile_path.is_none() {
-                        preset_id = Some("safe-recommended".to_string());
-                    }
-                    Ok(Some(CliCommand::Debloat {
-                        action: DebloatCliAction::Plan {
-                            preset_id,
-                            profile_path,
-                            json,
-                        },
-                    }))
-                }
-                "apply" => {
-                    let mut preset_id = None;
-                    let mut profile_path = None;
-                    let mut create_restore_point = true;
-                    let mut yes = false;
-                    let mut idx = 2;
-                    while idx < raw.len() {
-                        match raw[idx].as_str() {
-                            "--preset" => {
-                                preset_id = Some(
-                                    raw.get(idx + 1)
-                                        .ok_or("--preset requires a preset ID")?
-                                        .clone(),
-                                );
-                                idx += 2;
-                            }
-                            "--profile" => {
-                                profile_path = Some(PathBuf::from(
-                                    raw.get(idx + 1)
-                                        .ok_or("--profile requires a .toml file path")?,
-                                ));
-                                idx += 2;
-                            }
-                            "--no-restore-point" => {
-                                create_restore_point = false;
-                                idx += 1;
-                            }
-                            "--yes" | "-y" => {
-                                yes = true;
-                                idx += 1;
-                            }
-                            other => {
-                                return Err(format!(
-                                    "Unknown argument for `debloat apply`: {other}"
-                                ));
-                            }
-                        }
-                    }
-                    if preset_id.is_some() && profile_path.is_some() {
-                        return Err("Pass either --preset or --profile, not both.".into());
-                    }
-                    if preset_id.is_none() && profile_path.is_none() {
-                        return Err(
-                            "`debloat apply` requires --preset <id> or --profile <file.toml>."
-                                .into(),
-                        );
-                    }
-                    Ok(Some(CliCommand::Debloat {
-                        action: DebloatCliAction::Apply {
-                            preset_id,
-                            profile_path,
-                            create_restore_point,
-                            yes,
-                        },
-                    }))
-                }
-                "import" => {
-                    let path = raw
-                        .get(2)
-                        .ok_or("`debloat import` requires a profile .toml file path")?;
-                    let mut apply = false;
-                    let mut yes = false;
-                    let mut idx = 3;
-                    while idx < raw.len() {
-                        match raw[idx].as_str() {
-                            "--apply" => {
-                                apply = true;
-                                idx += 1;
-                            }
-                            "--dry-run" => {
-                                apply = false;
-                                idx += 1;
-                            }
-                            "--yes" | "-y" => {
-                                yes = true;
-                                idx += 1;
-                            }
-                            other => {
-                                return Err(format!(
-                                    "Unknown argument for `debloat import`: {other}"
-                                ));
-                            }
-                        }
-                    }
-                    Ok(Some(CliCommand::Debloat {
-                        action: DebloatCliAction::Import {
-                            path: PathBuf::from(path),
-                            apply,
-                            yes,
-                        },
-                    }))
-                }
-                "undo" => {
-                    let snapshot_id = match raw.get(2).map(String::as_str) {
-                        None | Some("--latest") => None,
-                        Some(id) => Some(id.to_string()),
-                    };
-                    Ok(Some(CliCommand::Debloat {
-                        action: DebloatCliAction::Undo { snapshot_id },
-                    }))
-                }
-                "export" => {
-                    let path = raw
-                        .get(2)
-                        .ok_or("`debloat export` requires an output .toml path")?;
-                    Ok(Some(CliCommand::Debloat {
-                        action: DebloatCliAction::Export {
-                            out_path: PathBuf::from(path),
-                        },
-                    }))
-                }
-                other => Err(format!("Unknown `debloat` subcommand: {other}")),
-            }
-        }
-        _ => Ok(None),
-    }
 }
 
 #[cfg(windows)]
@@ -400,9 +60,14 @@ fn print_help() {
          \n\
          COMMANDS:\n\
            ui, launch                               Launch or foreground the Altair GUI window\n\
-           check                                    Check for pending updates across enabled providers\n\
-           sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets\n\
-           update [--all | --id <package_id>]       Run pending updates headlessly\n\
+           check                                    Check for pending updates across enabled providers (network)\n\
+           list [--updates] [--source <p>] [--json] List unified local installed apps (or remote updates)\n\
+           favorites [--json] [--export <file.toml>] [--force]\n\
+                                                    List or export unified favorites bundle\n\
+           release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--asset <pat>] [--json]\n\
+                                                    Query latest release metadata from external hosts\n\
+           sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets (network)\n\
+           update [--all | --id <package_id>]       Run pending updates headlessly (network; may elevate)\n\
            export [--format toml|winget-json|ps1] [--out <file>]\n\
                                                     Export installed applications\n\
            debloat status [--json]                  Show cleanliness score, OS build & bloat count\n\
@@ -410,17 +75,38 @@ fn print_help() {
            debloat plan [--preset <id> | --profile <file>] [--json]\n\
                                                     Dry-run diff preview (zero writes)\n\
            debloat apply (--preset <id> | --profile <file>) [--no-restore-point] [--yes]\n\
-                                                    Snapshot, apply, and verify debloat changes\n\
+                                                    Snapshot, apply, and verify debloat changes (Admin)\n\
            debloat import <file.toml> [--dry-run | --apply] [--yes]\n\
                                                     Validate/preview (or apply) a saved profile\n\
-           debloat undo [--latest | <snapshot_id>]  Roll back a saved debloat snapshot\n\
+           debloat undo [--latest | <snapshot_id>]  Roll back a saved debloat snapshot (Admin)\n\
            debloat export <file.toml>               Export applied tweaks as portable profile\n\
            help, --help                             Show this help output\n\
          \n\
+         ACCEPTED --source VALUES:\n\
+           winget, msstore (store), scoop, choco (chocolatey), github (gh),\n\
+           npm, pipx, uv (uv-tool), dotnet (dotnet-tool), cargo,\n\
+           psgallery (powershell), bun, pip, vcpkg, unknown (folder, unmanaged)\n\
+         \n\
+         OUTPUT CONTRACT:\n\
+           --json writes ONLY machine-readable JSON to stdout; warnings & errors go to stderr.\n\
+           `altair list` runs a local unified scan (Registry, GitHub portable receipts,\n\
+           multi-drive & custom folders, and pinned apps). Pass --updates to query providers.\n\
+           `release-check --source itchio` tracks version/date only (browser download required).\n\
+         \n\
+         EXAMPLES:\n\
+           altair list --json\n\
+           altair list --source github --json\n\
+           altair list --updates --source winget\n\
+           altair favorites --json\n\
+           altair favorites --export favs.toml --force\n\
+           altair release-check --source gitlab --id group/project --json\n\
+           altair release-check --source gitea --id codeberg.org/owner/repo --json\n\
+           altair release-check --source dolphin --id beta --json\n\
+         \n\
          EXIT CODES:\n\
-           0  Success / up to date\n\
+           0  Success / up to date (including empty results)\n\
            1  Operation failed\n\
-           2  Invalid CLI arguments or package identifier\n\
+           2  Invalid CLI arguments, source filter, or package identifier\n\
            3  Provider unavailable or unsupported operation\n\
            4  Partial batch update failure\n\
          \n\
@@ -628,6 +314,266 @@ where
                     exit_code_for_error(&err)
                 }
             },
+            CliCommand::List {
+                updates_only,
+                source,
+                json,
+            } => {
+                if updates_only {
+                    match query_all_enabled_updates(&settings).await {
+                        Ok(updates) => {
+                            let filtered: Vec<_> = filter_actionable_updates(&settings, updates)
+                                .into_iter()
+                                .filter(|u| {
+                                    source
+                                        .as_deref()
+                                        .is_none_or(|s| source_matches_cli_filter(u.source, s))
+                                })
+                                .collect();
+                            if json {
+                                let rows: Vec<serde_json::Value> = filtered
+                                    .iter()
+                                    .map(|u| {
+                                        serde_json::json!({
+                                            "source": canonical_source_slug(u.source),
+                                            "source_label": u.source.display_name(),
+                                            "name": u.name,
+                                            "id": u.package_id,
+                                            "current_version": u.current_version,
+                                            "available_version": u.available_version,
+                                        })
+                                    })
+                                    .collect();
+                                match serde_json::to_string_pretty(&rows) {
+                                    Ok(text) => println!("{text}"),
+                                    Err(err) => {
+                                        eprintln!("JSON serialization failed: {err}");
+                                        return 1;
+                                    }
+                                }
+                            } else if filtered.is_empty() {
+                                println!("No matching pending updates.");
+                            } else {
+                                for u in filtered {
+                                    println!(
+                                        "[{}] {} ({}): {} -> {}",
+                                        u.source.display_name(),
+                                        u.name,
+                                        u.package_id,
+                                        u.current_version,
+                                        u.available_version
+                                    );
+                                }
+                            }
+                            0
+                        }
+                        Err(err) => {
+                            eprintln!("Update check failed: {}", concise_error(&err));
+                            exit_code_for_error(&err)
+                        }
+                    }
+                } else {
+                    match collect_unified_local_inventory(&settings).await {
+                        Ok(scan_res) => {
+                            if !scan_res.summary.complete {
+                                eprintln!(
+                                    "Warning: local folder scan was partial ({} unavailable, {} limited, {} access error(s)).",
+                                    scan_res.summary.roots_unavailable,
+                                    scan_res.summary.roots_limited,
+                                    scan_res.summary.access_errors
+                                );
+                            }
+                            let filtered: Vec<_> = scan_res
+                                .apps
+                                .into_iter()
+                                .filter(|a| {
+                                    source
+                                        .as_deref()
+                                        .is_none_or(|s| source_matches_cli_filter(a.source, s))
+                                })
+                                .collect();
+                            if json {
+                                let rows: Vec<serde_json::Value> = filtered
+                                    .iter()
+                                    .map(|a| {
+                                        serde_json::json!({
+                                            "source": canonical_source_slug(a.source),
+                                            "source_label": a.source.display_name(),
+                                            "name": a.name,
+                                            "id": a.effective_package_id(),
+                                            "version": a.installed_version,
+                                            "install_location": a.install_location,
+                                            "detection_origin": a.detection_origin().as_cli_value(),
+                                            "detection_confidence": a.detection_confidence().as_cli_value(),
+                                        })
+                                    })
+                                    .collect();
+                                match serde_json::to_string_pretty(&rows) {
+                                    Ok(text) => println!("{text}"),
+                                    Err(err) => {
+                                        eprintln!("JSON serialization failed: {err}");
+                                        return 1;
+                                    }
+                                }
+                            } else if filtered.is_empty() {
+                                println!("No matching installed applications found.");
+                            } else {
+                                for a in filtered {
+                                    println!(
+                                        "[{}] {} ({}) v{} [{}]",
+                                        a.source.display_name(),
+                                        a.name,
+                                        a.effective_package_id(),
+                                        a.installed_version,
+                                        a.detection_origin().display_label()
+                                    );
+                                }
+                            }
+                            0
+                        }
+                        Err(err) => {
+                            eprintln!("Installed inventory scan failed: {}", concise_error(&err));
+                            1
+                        }
+                    }
+                }
+            }
+            CliCommand::Favorites {
+                export_path,
+                json,
+                force,
+            } => {
+                if let Some(path) = export_path {
+                    if path.exists() && !force {
+                        eprintln!(
+                            "Refusing to overwrite existing file: {} (pass --force to overwrite).",
+                            path.display()
+                        );
+                        return 1;
+                    }
+                    let bundle = altair_core::AltairBundle::from_favorites(
+                        "Altair Favorites",
+                        &settings.favorite_apps,
+                    );
+                    if let Err(err) = bundle.save_to_file(&path) {
+                        eprintln!("Failed to export favorites: {err}");
+                        return 1;
+                    }
+                    if json {
+                        let out = serde_json::json!({
+                            "exported": settings.favorite_apps.len(),
+                            "path": path.display().to_string(),
+                        });
+                        println!("{out}");
+                    } else {
+                        println!(
+                            "Exported {} favorite(s) to {}",
+                            settings.favorite_apps.len(),
+                            path.display()
+                        );
+                    }
+                } else if json {
+                    let rows: Vec<serde_json::Value> = settings
+                        .favorite_apps
+                        .iter()
+                        .map(|fav| {
+                            let src = fav
+                                .preferred_source
+                                .map(canonical_source_slug)
+                                .unwrap_or("auto");
+                            serde_json::json!({
+                                "name": fav.display_name,
+                                "id": fav.package_id.as_deref().unwrap_or(&fav.canonical_key),
+                                "canonical_key": fav.canonical_key,
+                                "source": src,
+                            })
+                        })
+                        .collect();
+                    match serde_json::to_string_pretty(&rows) {
+                        Ok(text) => println!("{text}"),
+                        Err(err) => {
+                            eprintln!("JSON serialization failed: {err}");
+                            return 1;
+                        }
+                    }
+                } else if settings.favorite_apps.is_empty() {
+                    println!("No favorite apps saved yet.");
+                } else {
+                    println!("{} favorite app(s):", settings.favorite_apps.len());
+                    for fav in &settings.favorite_apps {
+                        let src = fav
+                            .preferred_source
+                            .map(|s| s.display_name())
+                            .unwrap_or("Auto");
+                        let pkg = fav.package_id.as_deref().unwrap_or(&fav.canonical_key);
+                        println!("  - [{src}] {} ({pkg})", fav.display_name);
+                    }
+                }
+                0
+            }
+            CliCommand::ReleaseCheck {
+                source,
+                target,
+                asset,
+                json,
+            } => {
+                let client = build_cli_http_client(settings.proxy_url.as_deref());
+                match altair_pm::fetch_external_release(&client, source, &target, asset.as_deref())
+                    .await
+                {
+                    Ok(info) => {
+                        if json {
+                            match serde_json::to_string_pretty(&info) {
+                                Ok(text) => println!("{text}"),
+                                Err(err) => {
+                                    eprintln!("JSON serialization failed: {err}");
+                                    return 1;
+                                }
+                            }
+                        } else {
+                            println!(
+                                "[{}] {} — latest version: {}",
+                                info.source.display_name(),
+                                info.target,
+                                info.version
+                            );
+                            if let Some(date) = &info.published_at {
+                                println!("  Published: {date}");
+                            }
+                            if let Some(page) = &info.page_url {
+                                println!("  Page:      {page}");
+                            }
+                            if info.download_mode == altair_pm::ExternalDownloadMode::BrowserOnly {
+                                println!(
+                                    "  Download:  Browser only (open the release page to download)"
+                                );
+                            } else {
+                                let win_assets: Vec<_> =
+                                    info.assets.iter().filter(|a| a.is_windows).collect();
+                                println!(
+                                    "  Assets:    {} total ({} Windows)",
+                                    info.assets.len(),
+                                    win_assets.len()
+                                );
+                                for a in win_assets.iter().take(5) {
+                                    println!("    - {} ({})", a.name, a.url);
+                                }
+                            }
+                            if let Some(notes) = &info.notes {
+                                let preview: String = notes.lines().next().unwrap_or("").chars().take(120).collect();
+                                if !preview.is_empty() {
+                                    println!("  Notes:     {preview}");
+                                }
+                            }
+                        }
+                        0
+                    }
+                    Err(err) => {
+                        eprintln!("release-check failed: {err}");
+                        1
+                    }
+                }
+            }
             CliCommand::Update { package_id, all } => {
                 let targets: Vec<(PackageSourceKind, String)> = if let Some(id) = package_id {
                     let (explicit_source, clean) = match parse_cli_target_spec(&id) {
@@ -1936,433 +1882,5 @@ async fn query_all_enabled_updates(
     Ok(updates)
 }
 
-fn parse_cli_target_spec(
-    raw: &str,
-) -> std::result::Result<(Option<PackageSourceKind>, String), String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Package ID cannot be empty".into());
-    }
-    if let Some((prefix, rest)) = trimmed.split_once(':') {
-        let source = match prefix.to_ascii_lowercase().as_str() {
-            "msstore" | "store" => PackageSourceKind::MsStore,
-            "npm" => PackageSourceKind::Npm,
-            "pipx" => PackageSourceKind::Pipx,
-            "uv" | "uv-tool" => PackageSourceKind::UvTool,
-            "dotnet" | "dotnet-tool" => PackageSourceKind::DotNet,
-            "cargo" => PackageSourceKind::Cargo,
-            "psgallery" | "powershell" => PackageSourceKind::PowerShellGallery,
-            "bun" => PackageSourceKind::Bun,
-            "pip" => PackageSourceKind::Pip,
-            "vcpkg" => PackageSourceKind::Vcpkg,
-            "scoop" => PackageSourceKind::Scoop,
-            "choco" | "chocolatey" => PackageSourceKind::Chocolatey,
-            "winget" => PackageSourceKind::Winget,
-            _ => {
-                return Err(format!("Unknown source prefix `{prefix}:` in `{trimmed}`"));
-            }
-        };
-        let clean = match source {
-            PackageSourceKind::Npm | PackageSourceKind::Bun => {
-                validate_npm_package_id(rest).map_err(|e| e.to_string())?
-            }
-            PackageSourceKind::Pipx | PackageSourceKind::UvTool | PackageSourceKind::Pip => {
-                validate_python_tool_name(rest).map_err(|e| e.to_string())?
-            }
-            PackageSourceKind::DotNet => {
-                validate_dotnet_tool_id(rest).map_err(|e| e.to_string())?
-            }
-            PackageSourceKind::Cargo => validate_cargo_crate_id(rest).map_err(|e| e.to_string())?,
-            PackageSourceKind::PowerShellGallery => {
-                validate_psgallery_module_id(rest).map_err(|e| e.to_string())?
-            }
-            PackageSourceKind::Vcpkg => validate_vcpkg_port_id(rest).map_err(|e| e.to_string())?,
-            PackageSourceKind::Scoop => {
-                match validate_scoop_target(rest).map_err(|e| e.to_string())? {
-                    (Some(b), p) => format!("{b}/{p}"),
-                    (None, p) => p.to_string(),
-                }
-            }
-            _ => validate_package_identifier(rest, "package ID").map_err(|e| e.to_string())?,
-        };
-        return Ok((Some(source), clean));
-    }
-
-    if trimmed.starts_with('@') {
-        let clean = validate_npm_package_id(trimmed).map_err(|e| e.to_string())?;
-        return Ok((Some(PackageSourceKind::Npm), clean));
-    }
-    if trimmed.contains('/') {
-        let clean = match validate_scoop_target(trimmed).map_err(|e| e.to_string())? {
-            (Some(b), p) => format!("{b}/{p}"),
-            (None, p) => p.to_string(),
-        };
-        return Ok((Some(PackageSourceKind::Scoop), clean));
-    }
-    let clean = validate_package_identifier(trimmed, "package ID").map_err(|e| e.to_string())?;
-    Ok((None, clean))
-}
-
-async fn detect_cli_target_source(settings: &AltairSettings, id: &str) -> PackageSourceKind {
-    if id.starts_with('@') {
-        return PackageSourceKind::Npm;
-    }
-    if id.contains('/') {
-        return PackageSourceKind::Scoop;
-    }
-    if settings.enable_scoop {
-        let scoop = ScoopProvider::new();
-        if scoop.is_available().await
-            && let Ok(installed) = scoop.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Scoop;
-        }
-    }
-    if settings.enable_chocolatey && !id.contains('.') {
-        let choco = ChocoProvider::new();
-        if choco.is_available().await
-            && let Ok(installed) = choco.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Chocolatey;
-        }
-    }
-    if settings.enable_npm {
-        let npm = NpmProvider::new();
-        if npm.is_available().await
-            && let Ok(installed) = npm.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Npm;
-        }
-    }
-    if settings.enable_pipx {
-        let pipx = PipxProvider::new();
-        if pipx.is_available().await
-            && let Ok(installed) = pipx.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Pipx;
-        }
-    }
-    if settings.enable_uv_tool {
-        let uv = UvToolProvider::new();
-        if uv.is_available().await
-            && let Ok(installed) = uv.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::UvTool;
-        }
-    }
-    if settings.enable_dotnet_tools {
-        let dotnet = DotNetToolProvider::new();
-        if dotnet.is_available().await
-            && let Ok(installed) = dotnet.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::DotNet;
-        }
-    }
-    if settings.enable_cargo {
-        let cargo = CargoProvider::new();
-        if cargo.is_available().await
-            && let Ok(installed) = cargo.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Cargo;
-        }
-    }
-    if settings.enable_bun {
-        let bun = BunProvider::new();
-        if bun.is_available().await
-            && let Ok(installed) = bun.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Bun;
-        }
-    }
-    if settings.enable_psgallery {
-        let psg = PowerShellGalleryProvider::new();
-        if psg.is_available().await
-            && let Ok(installed) = psg.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::PowerShellGallery;
-        }
-    }
-    if settings.enable_pip {
-        let pip = PipProvider::new();
-        if pip.is_available().await
-            && let Ok(installed) = pip.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Pip;
-        }
-    }
-    if settings.enable_vcpkg {
-        let vcpkg = VcpkgProvider::new();
-        if vcpkg.is_available().await
-            && let Ok(installed) = vcpkg.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::Vcpkg;
-        }
-    }
-    if settings.enable_msstore {
-        let store = MsStoreProvider::new();
-        if store.is_available().await
-            && let Ok(installed) = store.list_installed().await
-            && installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
-        {
-            return PackageSourceKind::MsStore;
-        }
-    }
-    PackageSourceKind::Winget
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_cli_subcommands_and_ignores_gui_flags() {
-        assert_eq!(parse_cli_args(["altair.exe"]).unwrap(), None);
-        assert_eq!(parse_cli_args(["altair.exe", "--minimized"]).unwrap(), None);
-        assert_eq!(
-            parse_cli_args(["altair.exe", "--open-uri", "altair://updates"]).unwrap(),
-            None
-        );
-        assert_eq!(
-            parse_cli_args(["altair.exe", "altair://open"]).unwrap(),
-            None
-        );
-        assert_eq!(
-            parse_cli_args(["altair.exe", "--background-check"]).unwrap(),
-            None
-        );
-        assert_eq!(
-            parse_cli_args(["altair.exe", "check"]).unwrap(),
-            Some(CliCommand::Check)
-        );
-        assert_eq!(
-            parse_cli_args(["altair.com", "ui"]).unwrap(),
-            Some(CliCommand::LaunchUi)
-        );
-        assert_eq!(
-            parse_cli_args(["altair.com", "launch"]).unwrap(),
-            Some(CliCommand::LaunchUi)
-        );
-        assert_eq!(
-            parse_cli_args([
-                "altair.exe",
-                "export",
-                "--format",
-                "winget-json",
-                "--out",
-                "apps.json"
-            ])
-            .unwrap(),
-            Some(CliCommand::Export {
-                format: ExportFormat::WingetJson,
-                out_path: Some(PathBuf::from("apps.json"))
-            })
-        );
-        assert_eq!(
-            parse_cli_args(["altair.exe", "update", "--id", "Git.Git"]).unwrap(),
-            Some(CliCommand::Update {
-                package_id: Some("Git.Git".into()),
-                all: false
-            })
-        );
-        assert!(parse_cli_args(["altair.exe", "update", "--unknown"]).is_err());
-        assert!(parse_cli_args(["altair.exe", "export", "--format", "xml"]).is_err());
-    }
-
-    #[test]
-    fn exit_code_for_error_maps_contract_codes() {
-        let invalid: anyhow::Error = ProviderError::InvalidInput("bad id".into()).into();
-        assert_eq!(exit_code_for_error(&invalid), 2);
-
-        let unavailable: anyhow::Error = ProviderError::Unavailable("scoop".into()).into();
-        assert_eq!(exit_code_for_error(&unavailable), 3);
-
-        let unsupported: anyhow::Error = ProviderError::Unsupported("not supported".into()).into();
-        assert_eq!(exit_code_for_error(&unsupported), 3);
-
-        let partial: anyhow::Error = ProviderError::PartialFailure {
-            succeeded: 2,
-            failed: 1,
-            summary: "2 succeeded, 1 failed".into(),
-        }
-        .into();
-        assert_eq!(exit_code_for_error(&partial), 4);
-
-        let cmd_fail: anyhow::Error = ProviderError::CommandFailed {
-            program: "winget".into(),
-            code: Some(1),
-            summary: "failed".into(),
-            detail: String::new(),
-        }
-        .into();
-        assert_eq!(exit_code_for_error(&cmd_fail), 1);
-
-        let generic = anyhow::anyhow!("unexpected failure");
-        assert_eq!(exit_code_for_error(&generic), 1);
-    }
-
-    #[test]
-    fn parses_prefixed_and_scoped_cli_targets() {
-        assert_eq!(
-            parse_cli_target_spec("npm:@typescript/native-preview").unwrap(),
-            (
-                Some(PackageSourceKind::Npm),
-                "@typescript/native-preview".into()
-            )
-        );
-        assert_eq!(
-            parse_cli_target_spec("@eslint/js").unwrap(),
-            (Some(PackageSourceKind::Npm), "@eslint/js".into())
-        );
-        assert_eq!(
-            parse_cli_target_spec("pipx:black").unwrap(),
-            (Some(PackageSourceKind::Pipx), "black".into())
-        );
-        assert_eq!(
-            parse_cli_target_spec("uv:ruff").unwrap(),
-            (Some(PackageSourceKind::UvTool), "ruff".into())
-        );
-        assert_eq!(
-            parse_cli_target_spec("dotnet:dotnet-ef").unwrap(),
-            (Some(PackageSourceKind::DotNet), "dotnet-ef".into())
-        );
-        assert_eq!(
-            parse_cli_target_spec("extras/lazygit").unwrap(),
-            (Some(PackageSourceKind::Scoop), "extras/lazygit".into())
-        );
-        assert!(parse_cli_target_spec("npm:bad;cmd").is_err());
-        assert!(parse_cli_target_spec("unknown:pkg").is_err());
-    }
-
-    #[test]
-    fn parses_debloat_subcommands() {
-        assert_eq!(
-            parse_cli_args(["altair", "debloat", "status", "--json"]).unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Status { json: true }
-            })
-        );
-        assert_eq!(
-            parse_cli_args(["altair", "debloat", "presets"]).unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Presets
-            })
-        );
-        assert_eq!(
-            parse_cli_args(["altair", "debloat", "plan", "--preset", "privacy-no-ai"]).unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Plan {
-                    preset_id: Some("privacy-no-ai".into()),
-                    profile_path: None,
-                    json: false,
-                }
-            })
-        );
-        assert_eq!(
-            parse_cli_args([
-                "altair",
-                "debloat",
-                "plan",
-                "--profile",
-                "custom.toml",
-                "--json"
-            ])
-            .unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Plan {
-                    preset_id: None,
-                    profile_path: Some(PathBuf::from("custom.toml")),
-                    json: true,
-                }
-            })
-        );
-        assert_eq!(
-            parse_cli_args([
-                "altair",
-                "debloat",
-                "apply",
-                "--preset",
-                "safe-recommended",
-                "--no-restore-point",
-                "--yes"
-            ])
-            .unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Apply {
-                    preset_id: Some("safe-recommended".into()),
-                    profile_path: None,
-                    create_restore_point: false,
-                    yes: true,
-                }
-            })
-        );
-        assert_eq!(
-            parse_cli_args(["altair", "debloat", "import", "profile.toml"]).unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Import {
-                    path: PathBuf::from("profile.toml"),
-                    apply: false,
-                    yes: false,
-                }
-            })
-        );
-        assert_eq!(
-            parse_cli_args([
-                "altair",
-                "debloat",
-                "import",
-                "profile.toml",
-                "--apply",
-                "-y"
-            ])
-            .unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Import {
-                    path: PathBuf::from("profile.toml"),
-                    apply: true,
-                    yes: true,
-                }
-            })
-        );
-        assert_eq!(
-            parse_cli_args(["altair", "debloat", "undo", "--latest"]).unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Undo { snapshot_id: None }
-            })
-        );
-        assert_eq!(
-            parse_cli_args(["altair", "debloat", "export", "profile.toml"]).unwrap(),
-            Some(CliCommand::Debloat {
-                action: DebloatCliAction::Export {
-                    out_path: PathBuf::from("profile.toml")
-                }
-            })
-        );
-        assert!(
-            parse_cli_args([
-                "altair",
-                "debloat",
-                "plan",
-                "--preset",
-                "safe-recommended",
-                "--profile",
-                "a.toml"
-            ])
-            .is_err()
-        );
-        assert!(parse_cli_args(["altair", "debloat", "apply"]).is_err());
-        assert!(parse_cli_args(["altair", "debloat", "import"]).is_err());
-        assert!(parse_cli_args(["altair", "debloat"]).is_err());
-        assert!(parse_cli_args(["altair", "debloat", "unknown"]).is_err());
-    }
-}
+mod tests;

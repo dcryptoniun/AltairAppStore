@@ -360,7 +360,8 @@ pub fn list_restore_points() -> SystemRestoreStatus {
 
     // Constant read-only command with zero user interpolation.
     const SCRIPT: &str = "Get-ComputerRestorePoint | Select-Object SequenceNumber,Description,RestorePointType,EventType,@{n='CreationTime';e={$_.CreationTime}} | ConvertTo-Json -Compress";
-    let output = Command::new("powershell.exe")
+    let ps_exe = crate::powershell::resolve_powershell_exe(false);
+    let output = Command::new(&ps_exe)
         .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -398,7 +399,7 @@ pub fn list_restore_points() -> SystemRestoreStatus {
             requires_admin: false,
             frequency_minutes,
             points: Vec::new(),
-            error: Some(format!("Failed to invoke powershell.exe: {err}")),
+            error: Some(format!("Failed to invoke {ps_exe}: {err}")),
         },
     }
 }

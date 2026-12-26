@@ -492,6 +492,12 @@ pub fn install_downloaded_update_and_relaunch(
         .to_ascii_lowercase();
 
     if is_portable && name_lower.ends_with(".zip") {
+        if dir_requires_elevation(exe_dir) {
+            anyhow::bail!(
+                "Portable folder '{}' is read-only. Extract or move Altair to a writable folder (e.g. D:\\Apps\\Altair or %LOCALAPPDATA%\\Programs\\Altair) and retry.",
+                exe_dir.display()
+            );
+        }
         let staged_new = exe_dir.join("altair.new.exe");
         let staged_old = exe_dir.join("altair.old.exe");
         extract_portable_exe_from_zip(downloaded_path, &staged_new)?;
@@ -504,14 +510,20 @@ pub fn install_downloaded_update_and_relaunch(
             let found =
                 extract_named_exe_from_zip(downloaded_path, companion, &staged_companion)
                     .with_context(|| format!("Failed extracting companion binary {companion}"))?;
-            if found && fs::rename(&staged_companion, &target_path).is_err() && target_path.exists()
-            {
-                fs::rename(&target_path, &old_companion)
-                    .with_context(|| format!("Could not move old companion binary {companion}"))?;
-                if let Err(err) = fs::rename(&staged_companion, &target_path) {
-                    let _ = fs::rename(&old_companion, &target_path);
-                    return Err(err).with_context(|| {
-                        format!("Could not install updated companion binary {companion}")
+            if found && let Err(first_err) = fs::rename(&staged_companion, &target_path) {
+                if target_path.exists() {
+                    fs::rename(&target_path, &old_companion).with_context(|| {
+                        format!("Could not move old companion binary {companion}")
+                    })?;
+                    if let Err(err) = fs::rename(&staged_companion, &target_path) {
+                        let _ = fs::rename(&old_companion, &target_path);
+                        return Err(err).with_context(|| {
+                            format!("Could not install updated companion binary {companion}")
+                        });
+                    }
+                } else {
+                    return Err(first_err).with_context(|| {
+                        format!("Could not install companion binary {companion}")
                     });
                 }
             }

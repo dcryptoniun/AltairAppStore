@@ -309,7 +309,14 @@ fn list_tables(conn: &Connection) -> Result<HashSet<String>> {
 }
 
 fn list_columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    if table.is_empty()
+        || !table
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(anyhow!("Invalid SQLite table identifier: '{table}'"));
+    }
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{table}\")"))?;
     let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
     let mut set = HashSet::new();
     for r in rows {
@@ -353,5 +360,18 @@ mod tests {
         assert!(!db_path.with_extension("db.tmp").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_columns_rejects_invalid_identifiers() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE packages (id TEXT, name TEXT);")
+            .unwrap();
+        let cols = list_columns(&conn, "packages").unwrap();
+        assert!(cols.contains("id"));
+        assert!(cols.contains("name"));
+        assert!(list_columns(&conn, "packages); DROP TABLE packages; --").is_err());
+        assert!(list_columns(&conn, "").is_err());
+        assert!(list_columns(&conn, "packages\"extra").is_err());
     }
 }

@@ -103,7 +103,10 @@ impl BundleAppEntry {
     }
 }
 
-use crate::settings::{AltairSettings, FavoriteAppEntry, PackageInstallOptions};
+use crate::settings::{
+    AltairSettings, CustomAppEntry, CustomScanFolder, DriveScanMode, FavoriteAppEntry,
+    PackageInstallOptions,
+};
 use std::collections::BTreeMap;
 
 /// Optional user preferences snapshot bundled into automated/manual `.toml` backups.
@@ -116,6 +119,20 @@ pub struct BackupPreferencesSnapshot {
     pub custom_github_repos: BTreeMap<String, String>,
     pub package_options: BTreeMap<String, PackageInstallOptions>,
     pub favorite_apps: Vec<FavoriteAppEntry>,
+    #[serde(default)]
+    pub custom_scan_folders: Vec<CustomScanFolder>,
+    #[serde(default)]
+    pub custom_apps: Vec<CustomAppEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portable_custom_root: Option<String>,
+    #[serde(default)]
+    pub drive_scan_mode: Option<DriveScanMode>,
+    #[serde(default)]
+    pub scanned_drives: Vec<String>,
+    #[serde(default)]
+    pub excluded_drives: Vec<String>,
+    #[serde(default)]
+    pub scan_exclude_patterns: Vec<String>,
 }
 
 /// Exportable & importable `.toml` software bundle and user pack format.
@@ -207,7 +224,7 @@ impl AltairBundle {
         }
     }
 
-    /// Attaches pinned, ignored, skipped, custom-GitHub, favorites, and per-app overrides into the snapshot.
+    /// Attaches pinned, ignored, skipped, custom-GitHub, favorites, storage/drive rules, and per-app overrides into the snapshot.
     pub fn with_preferences_snapshot(mut self, settings: &AltairSettings) -> Self {
         self.preferences = Some(BackupPreferencesSnapshot {
             pinned_packages: settings.pinned_packages.clone(),
@@ -216,6 +233,13 @@ impl AltairBundle {
             custom_github_repos: settings.custom_github_repos.clone(),
             package_options: settings.package_options.clone(),
             favorite_apps: settings.favorite_apps.clone(),
+            custom_scan_folders: settings.custom_scan_folders.clone(),
+            custom_apps: settings.custom_apps.clone(),
+            portable_custom_root: settings.portable_custom_root.clone(),
+            drive_scan_mode: Some(settings.drive_scan_mode),
+            scanned_drives: settings.scanned_drives.clone(),
+            excluded_drives: settings.excluded_drives.clone(),
+            scan_exclude_patterns: settings.scan_exclude_patterns.clone(),
         });
         self
     }

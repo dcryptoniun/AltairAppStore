@@ -487,13 +487,18 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                 ),
         )
         // Expandable Release Changelog Section
-        .child(
+        .child({
+            let unread_changelog = state.has_unread_changelog();
             div()
                 .p_4()
                 .rounded(px(14.0))
                 .bg(cx.theme().popover)
                 .border_1()
-                .border_color(border)
+                .border_color(if unread_changelog {
+                    primary.opacity(0.65)
+                } else {
+                    border
+                })
                 .child(
                     v_flex()
                         .gap_3()
@@ -509,10 +514,11 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                     v_toggle_chg.update(cx, |app, cx| {
                                         app.state.about_changelog_expanded =
                                             !app.state.about_changelog_expanded;
-                                        if app.state.about_changelog_expanded
-                                            && app.state.remote_changelog.is_none()
-                                        {
-                                            app.refresh_remote_changelog(cx);
+                                        if app.state.about_changelog_expanded {
+                                            app.mark_current_changelog_read(cx);
+                                            if app.state.remote_changelog.is_none() {
+                                                app.refresh_remote_changelog(cx);
+                                            }
                                         }
                                         cx.notify();
                                     });
@@ -538,6 +544,23 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                                         .text_color(cx.theme().foreground)
                                                         .child(state.t("about-changelog-heading")),
                                                 )
+                                                .when(unread_changelog, |b| {
+                                                    b.child(
+                                                        div()
+                                                            .px_1p5()
+                                                            .py(px(2.0))
+                                                            .rounded_full()
+                                                            .bg(primary)
+                                                            .text_color(Hsla::from(rgb(0xFF_FF_FF)))
+                                                            .text_xs()
+                                                            .font_bold()
+                                                            .line_height(relative(1.0))
+                                                            .child(concat!(
+                                                                "NEW • v",
+                                                                env!("CARGO_PKG_VERSION")
+                                                            )),
+                                                    )
+                                                })
                                                 .child(badge_pill(
                                                     &format!("{} releases", sections.len()),
                                                     primary,
@@ -670,9 +693,8 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
 
                             this.child(release_list)
                         }),
-                ),
-        )
-        // Expandable Third-Party Libraries & SDKs Panel
+                )
+        })
         // Expandable Third-Party Libraries & SDKs Panel
         .child(render_third_party_libraries_section(state, view.clone(), border, cx));
 

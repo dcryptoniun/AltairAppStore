@@ -611,6 +611,66 @@ impl AltairApp {
                 restored += 1;
             }
         }
+        for folder in &prefs.custom_scan_folders {
+            if self.state.settings.add_custom_scan_folder(folder.clone()) {
+                restored += 1;
+            }
+        }
+        for custom_app in &prefs.custom_apps {
+            if self.state.settings.upsert_custom_app(custom_app.clone()) {
+                restored += 1;
+            }
+        }
+        if self.state.settings.portable_custom_root.is_none()
+            && let Some(ref root) = prefs.portable_custom_root
+            && altair_core::AltairSettings::is_valid_custom_path_syntax(root)
+        {
+            self.state.settings.portable_custom_root =
+                altair_core::AltairSettings::normalize_location_path(root);
+            restored += 1;
+        }
+        if let Some(mode) = prefs.drive_scan_mode
+            && self.state.settings.drive_scan_mode != mode
+        {
+            self.state.settings.drive_scan_mode = mode;
+            restored += 1;
+        }
+        for d in &prefs.scanned_drives {
+            if !self
+                .state
+                .settings
+                .scanned_drives
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(d))
+            {
+                self.state.settings.scanned_drives.push(d.clone());
+                restored += 1;
+            }
+        }
+        for d in &prefs.excluded_drives {
+            if !self
+                .state
+                .settings
+                .excluded_drives
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(d))
+            {
+                self.state.settings.excluded_drives.push(d.clone());
+                restored += 1;
+            }
+        }
+        for pat in &prefs.scan_exclude_patterns {
+            if !self
+                .state
+                .settings
+                .scan_exclude_patterns
+                .iter()
+                .any(|x| x.eq_ignore_ascii_case(pat))
+            {
+                self.state.settings.scan_exclude_patterns.push(pat.clone());
+                restored += 1;
+            }
+        }
         if restored > 0 {
             self.state.sync_installed_flags();
             self.state.save_settings();

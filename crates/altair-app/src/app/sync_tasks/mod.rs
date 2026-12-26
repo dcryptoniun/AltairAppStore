@@ -105,35 +105,42 @@ impl AltairApp {
             }
 
             let enable_github = settings_snapshot.enable_github_releases;
+            let settings_for_block = settings_snapshot.clone();
             let blocking_res = tokio::task::spawn_blocking(move || {
+                let drives = altair_pm::list_available_drives();
+                let portable_roots =
+                    altair_pm::resolve_portable_roots(&settings_for_block, &drives);
                 (
                     altair_pm::scan_registry_installed_apps(),
                     altair_pm::scan_registry_github_hints(),
-                    altair_pm::scan_portable_github_apps(),
-                    altair_pm::evaluate_guards(&settings_snapshot),
+                    altair_pm::scan_portable_github_apps_in_roots(&portable_roots),
+                    altair_pm::evaluate_guards(&settings_for_block),
                     altair_pm::running_process_names(),
+                    drives,
                 )
             })
             .await;
 
-            let (reg, reg_hints, portable_gh, guards, procs, reg_error) = match blocking_res {
-                Ok(data) => (data.0, data.1, data.2, data.3, data.4, None),
-                Err(join_err) => {
-                    tracing::error!(error = %join_err, "Registry & system scan task failed");
-                    (
-                        prev_reg_apps,
-                        prev_reg_hints,
-                        Vec::new(),
-                        prev_guards,
-                        prev_procs,
-                        Some(if join_err.is_panic() {
-                            "Windows Registry scan panicked".to_string()
-                        } else {
-                            "Windows Registry scan cancelled".to_string()
-                        }),
-                    )
-                }
-            };
+            let (reg, reg_hints, portable_gh, guards, procs, detected_drives, reg_error) =
+                match blocking_res {
+                    Ok(data) => (data.0, data.1, data.2, data.3, data.4, data.5, None),
+                    Err(join_err) => {
+                        tracing::error!(error = %join_err, "Registry & system scan task failed");
+                        (
+                            prev_reg_apps,
+                            prev_reg_hints,
+                            Vec::new(),
+                            prev_guards,
+                            prev_procs,
+                            Vec::new(),
+                            Some(if join_err.is_panic() {
+                                "Windows Registry scan panicked".to_string()
+                            } else {
+                                "Windows Registry scan cancelled".to_string()
+                            }),
+                        )
+                    }
+                };
 
             partitions.push(ProviderScanPartition {
                 source: PackageSourceKind::GitHub,
@@ -161,13 +168,44 @@ impl AltairApp {
                 updates: Vec::new(),
             });
 
-            let snap = merge_provider_partitions(
+            let mut snap = merge_provider_partitions(
                 &partitions,
                 reg.clone(),
                 &curated,
                 &prev_installed,
                 &prev_updates,
             );
+            let known_for_fs = snap.installed.clone();
+            let drives_for_fs = detected_drives.clone();
+            let settings_for_fs = settings_snapshot.clone();
+            let fs_res = tokio::task::spawn_blocking(move || {
+                altair_pm::scan_custom_and_drive_apps_with_report(
+                    &settings_for_fs,
+                    &drives_for_fs,
+                    &known_for_fs,
+                )
+            })
+            .await
+            .unwrap_or_else(|join_err| {
+                tracing::error!(error = %join_err, "Multi-drive custom-folder scan task failed");
+                altair_pm::DriveScanResult::default()
+            });
+            let fs_apps = fs_res.apps;
+            let drive_scan_summary = fs_res.summary;
+            if !drive_scan_summary.complete {
+                tracing::warn!(
+                    roots_limited = drive_scan_summary.roots_limited,
+                    roots_unavailable = drive_scan_summary.roots_unavailable,
+                    access_errors = drive_scan_summary.access_errors,
+                    dirs_visited = drive_scan_summary.dirs_visited,
+                    "Multi-drive folder scan completed partially"
+                );
+            }
+            let fs_count = fs_apps.len();
+            if fs_count > 0 {
+                snap.installed.extend(fs_apps);
+                snap.installed.sort_by_key(|a| a.name.to_ascii_lowercase());
+            }
             let mut provider_entries = snap.diagnostics;
             provider_entries.push(registry_diagnostic_entry(
                 reg.len(),
@@ -187,12 +225,23 @@ impl AltairApp {
                 procs,
                 scan_report,
                 partition_map,
+                detected_drives,
+                drive_scan_summary,
             ));
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((merged, reg_hints, all_upds, guards, procs, scan_report, partition_map)) =
-                rx.await
+            if let Ok((
+                merged,
+                reg_hints,
+                all_upds,
+                guards,
+                procs,
+                scan_report,
+                partition_map,
+                detected_drives,
+                drive_scan_summary,
+            )) = rx.await
             {
                 let _ = this.update(cx, |app, cx| {
                     if app.state.inventory_scan_gen != scan_gen {
@@ -208,6 +257,8 @@ impl AltairApp {
                     app.state.updates = all_upds;
                     app.state.scan_report = scan_report;
                     app.state.provider_partitions = partition_map;
+                    app.state.detected_drives = detected_drives;
+                    app.state.drive_scan_summary = Some(drive_scan_summary);
                     app.state.guard_status = guards;
                     app.state.set_running_processes(procs);
                     app.state.discover_refresh_seed =

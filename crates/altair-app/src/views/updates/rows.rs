@@ -3,7 +3,7 @@ use crate::components::{
     badge_pill, installed_app_icon_with_cache, overflow_menu_button, selectable_hover_row,
 };
 use crate::state::AltairState;
-use altair_core::{InstallScope, InstalledApp, PackageSourceKind};
+use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -22,6 +22,7 @@ fn build_update_row_menu(
     eff_src: PackageSourceKind,
     is_self_altair: bool,
     expanded_notes: bool,
+    is_location_locked: bool,
     view: &Entity<AltairApp>,
 ) -> PopupMenu {
     let mut menu = menu.min_w(px(210.0));
@@ -83,6 +84,35 @@ fn build_update_row_menu(
                     });
                 }),
         );
+    }
+
+    if let Some(loc) = app.install_location.clone() {
+        let loc_lock = loc.clone();
+        let pkg_lock = pkg_id.to_string();
+        let v_lock = view.clone();
+        menu = menu
+            .item(
+                PopupMenuItem::new("Open Install Folder")
+                    .icon(IconName::FolderOpen)
+                    .on_click(move |_, _, cx| {
+                        cx.open_with_system(std::path::Path::new(&loc));
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(if is_location_locked {
+                    "Unlock Install Location"
+                } else {
+                    "Lock Install Location"
+                })
+                .icon(IconName::Lock)
+                .on_click(move |_, _, cx| {
+                    let p = pkg_lock.clone();
+                    let l = loc_lock.clone();
+                    v_lock.update(cx, |this, cx| {
+                        this.toggle_lock_app_location(&p, Some(l.as_str()), cx);
+                    });
+                }),
+            );
     }
 
     menu = menu.separator();
@@ -164,6 +194,15 @@ pub(super) fn render_update_rows(
             let notes_text = state.update_release_notes.get(&pkg_id).cloned();
             let loading_notes = state.loading_update_notes.as_deref() == Some(&pkg_id);
             let host_change = state.installer_host_change_for(&pkg_id).cloned();
+            let is_location_locked = state
+                .settings
+                .package_options_for(&pkg_id)
+                .or_else(|| {
+                    app.catalog_slug
+                        .as_deref()
+                        .and_then(|s| state.settings.package_options_for(s))
+                })
+                .is_some_and(|o| o.lock_location);
             let is_selected = state.selected_update_ids.contains(&pkg_id);
             let pkg_chk = pkg_id.clone();
             let v_chk = view.clone();
@@ -191,9 +230,14 @@ pub(super) fn render_update_rows(
             let avail_disp_ctx = avail_v.clone();
             let view_menu_ctx = view.clone();
 
+            let row_py = match state.settings.card_density {
+                CardDensity::Compact => px(6.0),
+                CardDensity::Comfortable => px(12.0),
+                CardDensity::Spacious => px(16.0),
+            };
             selectable_hover_row(SharedString::from(format!("upd-row-{pkg_id}")), is_selected, cx)
                 .px_4()
-                .py_3()
+                .py(row_py)
                 .rounded(px(10.0))
                 .child(
                     v_flex()
@@ -338,6 +382,25 @@ pub(super) fn render_update_rows(
                                                         cx.theme().warning,
                                                         cx.theme().warning.opacity(0.16),
                                                     ))
+                                                })
+                                                .when_some(
+                                                    app.is_non_system_drive()
+                                                        .then(|| app.drive_letter())
+                                                        .flatten(),
+                                                    |this, drv| {
+                                                        this.child(badge_pill(
+                                                            &format!("{drv}\\"),
+                                                            cx.theme().accent,
+                                                            cx.theme().accent.opacity(0.14),
+                                                        ))
+                                                    },
+                                                )
+                                                .when(is_location_locked, |this| {
+                                                    this.child(badge_pill(
+                                                        "Locked",
+                                                        cx.theme().success,
+                                                        cx.theme().success.opacity(0.16),
+                                                    ))
                                                 }),
                                         )
                                         .child(
@@ -418,6 +481,7 @@ pub(super) fn render_update_rows(
                                                     eff_src,
                                                     is_self_altair,
                                                     expanded_notes,
+                                                    is_location_locked,
                                                     &view_menu_overflow,
                                                 )
                                             },
@@ -453,6 +517,7 @@ pub(super) fn render_update_rows(
                         eff_src,
                         is_self_altair,
                         expanded_notes,
+                        is_location_locked,
                         &view_menu_ctx,
                     )
                 })

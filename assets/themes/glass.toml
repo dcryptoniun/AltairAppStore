@@ -1,0 +1,20 @@
+name = "Glass"
+mode = "dark"
+backdrop = "acrylic"
+
+# Inspired by RustyFiles frosted HyperGlass: translucent smoked crystal layers
+# with crisp specular hairline borders over Windows Acrylic / Mica blur.
+[colors]
+background = "#11161FBF"
+surface = "#1A222EB8"
+surface_elevated = "#263142CC"
+border = "#FFFFFF2E"
+foreground = "#F8FAFC"
+muted_foreground = "#C7D2E0"
+primary = "#60A5FA"
+primary_foreground = "#07172C"
+accent = "#67E8F9"
+accent_foreground = "#04252E"
+success = "#34D399"
+warning = "#FBBF24"
+danger = "#FB7185"

@@ -8,12 +8,23 @@ impl AltairApp {
         cx.notify();
     }
 
-    pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
-        if matches!(next, Screen::About)
-            && self.state.about_changelog_expanded
-            && self.state.remote_changelog.is_none()
+    pub fn mark_current_changelog_read(&mut self, cx: &mut Context<Self>) {
+        if self
+            .state
+            .settings
+            .mark_changelog_read(env!("CARGO_PKG_VERSION"))
         {
-            self.refresh_remote_changelog(cx);
+            self.state.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
+        if matches!(next, Screen::About) && self.state.about_changelog_expanded {
+            self.mark_current_changelog_read(cx);
+            if self.state.remote_changelog.is_none() {
+                self.refresh_remote_changelog(cx);
+            }
         }
         if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
             self.state.terminal_drawer_open = true;
@@ -123,9 +134,113 @@ impl AltairApp {
         apply_theme(&def, &self.state.settings, window, cx);
     }
 
+    /// Forks the active locked preset into the device-local `Custom` theme if not already on it.
+    /// Returns `Some(base_preset_name)` only when a new fork occurred.
+    fn ensure_local_custom_theme(&mut self) -> Option<String> {
+        let active = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        if altair_core::is_custom_local_theme(&active.name) {
+            return None;
+        }
+        let base_name = active.name.clone();
+        let forked = active.fork_to_local_custom();
+        if let Err(err) = forked.save_atomic(&self.state.paths.local_custom_theme_path()) {
+            tracing::warn!(error = %err, "Failed to persist device-local Custom theme");
+        }
+        if let Some(slot) = self
+            .state
+            .themes
+            .iter_mut()
+            .find(|t| altair_core::is_custom_local_theme(&t.name))
+        {
+            *slot = forked;
+        } else {
+            self.state.themes.push(forked);
+        }
+        self.state.settings.theme_name = altair_core::CUSTOM_LOCAL_THEME_NAME.to_string();
+        // Reset backdrop to the base preset before applying the user's new override so
+        // only the setting the user actually touched changes relative to the preset.
+        self.state.settings.backdrop = active.backdrop;
+        self.state.settings.custom_accent_hex = None;
+        self.state.settings.sync_windows_accent = false;
+        Some(base_name)
+    }
+
+    fn persist_local_custom_theme_backdrop(&mut self) {
+        if let Some(slot) = self
+            .state
+            .themes
+            .iter_mut()
+            .find(|t| altair_core::is_custom_local_theme(&t.name))
+        {
+            slot.backdrop = self.state.settings.backdrop;
+            let _ = slot.save_atomic(&self.state.paths.local_custom_theme_path());
+        }
+    }
+
+    fn notify_forked_to_custom(&mut self, base_name: Option<String>, cx: &mut Context<Self>) {
+        if let Some(base) = base_name {
+            self.push_toast(
+                Some("Switched to Custom Theme"),
+                format!(
+                    "'{base}' is a locked preset. Changes saved to your device-local Custom theme."
+                ),
+                Some(ToastLevel::Info),
+                cx,
+            );
+        }
+    }
+
+    fn resolved_theme_for_export(&self, export_name: &str) -> AltairThemeDef {
+        let active = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        if !altair_core::is_custom_local_theme(&active.name) {
+            return active.with_exported_overrides(export_name, active.backdrop, None);
+        }
+        let dwm_pair = if self.state.settings.sync_windows_accent {
+            crate::theme_loader::read_windows_dwm_accent_hex_pair()
+        } else {
+            None
+        };
+        let custom_pair = self
+            .state
+            .settings
+            .custom_accent_hex
+            .as_deref()
+            .and_then(normalize_hex_color)
+            .map(|hex| {
+                let fg = altair_core::contrast_foreground_hex(&hex).to_string();
+                (hex, fg)
+            });
+        let effective_pair = custom_pair.or(dwm_pair);
+        let pair_refs = effective_pair
+            .as_ref()
+            .map(|(p, pf)| (p.as_str(), pf.as_str()));
+        active.with_exported_overrides(export_name, self.state.settings.backdrop, pair_refs)
+    }
+
     pub fn select_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let def = find_theme(&self.state.themes, name).clone();
+        let is_custom = altair_core::is_custom_local_theme(&def.name);
         self.state.settings.theme_name = def.name.clone();
+        if !is_custom {
+            // Presets (built-in or file-loaded) apply their recommended accent & backdrop locked.
+            self.state.settings.backdrop = def.backdrop;
+            self.state.settings.custom_accent_hex = None;
+            self.state.settings.sync_windows_accent = false;
+            self.accent_hex_input.update(cx, |input, cx| {
+                input.set_value(String::new(), window, cx);
+            });
+        } else {
+            self.state.settings.backdrop = def.backdrop;
+            let accent_val = self
+                .state
+                .settings
+                .custom_accent_hex
+                .clone()
+                .unwrap_or_default();
+            self.accent_hex_input.update(cx, |input, cx| {
+                input.set_value(accent_val, window, cx);
+            });
+        }
         apply_theme(&def, &self.state.settings, Some(window), cx);
         self.state.save_settings();
         self.audit_setting_change("Theme", &def.name);
@@ -138,10 +253,22 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let active = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        let current_effective = if altair_core::is_custom_local_theme(&active.name) {
+            self.state.settings.backdrop
+        } else {
+            active.backdrop
+        };
+        if current_effective == mode {
+            return;
+        }
+        let forked = self.ensure_local_custom_theme();
         self.state.settings.backdrop = mode;
+        self.persist_local_custom_theme_backdrop();
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
         self.audit_setting_change("Window Backdrop", &format!("{mode:?}"));
+        self.notify_forked_to_custom(forked, cx);
         cx.notify();
     }
 
@@ -151,9 +278,18 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let active = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        let is_custom = altair_core::is_custom_local_theme(&active.name);
+        if !is_custom && !enabled {
+            return;
+        }
+        let forked = self.ensure_local_custom_theme();
         self.state.settings.sync_windows_accent = enabled;
         if enabled {
             self.state.settings.custom_accent_hex = None;
+            self.accent_hex_input.update(cx, |input, cx| {
+                input.set_value(String::new(), window, cx);
+            });
         }
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
@@ -161,6 +297,7 @@ impl AltairApp {
             "Sync Windows Accent",
             if enabled { "Enabled" } else { "Disabled" },
         );
+        self.notify_forked_to_custom(forked, cx);
         cx.notify();
     }
 
@@ -170,14 +307,18 @@ impl AltairApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match hex {
+        let active = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        let is_custom = altair_core::is_custom_local_theme(&active.name);
+        let forked = match hex {
             Some(raw) => {
                 if let Some(norm) = normalize_hex_color(&raw) {
+                    let f = self.ensure_local_custom_theme();
                     self.state.settings.custom_accent_hex = Some(norm.clone());
                     self.state.settings.sync_windows_accent = false;
                     self.accent_hex_input.update(cx, |input, cx| {
                         input.set_value(norm, window, cx);
                     });
+                    f
                 } else {
                     self.push_toast(
                         None,
@@ -189,12 +330,18 @@ impl AltairApp {
                 }
             }
             None => {
+                if !is_custom {
+                    // Already using the locked preset's default accent.
+                    return;
+                }
                 self.state.settings.custom_accent_hex = None;
+                self.state.settings.sync_windows_accent = false;
                 self.accent_hex_input.update(cx, |input, cx| {
                     input.set_value(String::new(), window, cx);
                 });
+                None
             }
-        }
+        };
         self.apply_current_theme(Some(window), cx);
         self.state.save_settings();
         let accent_lbl = self
@@ -204,6 +351,7 @@ impl AltairApp {
             .clone()
             .unwrap_or_else(|| "Theme Default".to_string());
         self.audit_setting_change("Accent Color", &accent_lbl);
+        self.notify_forked_to_custom(forked, cx);
         cx.notify();
     }
 
@@ -214,6 +362,160 @@ impl AltairApp {
         } else {
             self.set_custom_accent(Some(raw), window, cx);
         }
+    }
+
+    /// Saves the device-local `Custom` theme as a standalone reusable preset in `themes_dir()`.
+    pub fn save_local_custom_theme_as_preset(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = self
+            .custom_theme_name_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let base_hint = find_theme(&self.state.themes, &self.state.settings.theme_name)
+            .base_theme
+            .clone()
+            .unwrap_or_else(|| "Altair".to_string());
+        let chosen_name = if typed.is_empty() {
+            format!("My {base_hint}")
+        } else {
+            typed
+        };
+        if altair_core::is_custom_local_theme(&chosen_name) {
+            self.push_toast(
+                Some("Reserved Theme Name"),
+                "'Custom' is reserved for your device-local working theme. Pick another name."
+                    .to_string(),
+                Some(ToastLevel::Warning),
+                cx,
+            );
+            return;
+        }
+        let slug = altair_core::sanitize_pack_slug(&chosen_name);
+        let dest = self.state.paths.themes_dir().join(format!("{slug}.toml"));
+        let export_def = self.resolved_theme_for_export(&chosen_name);
+        if let Err(err) = export_def.save_atomic(&dest) {
+            self.push_toast(
+                Some("Save Theme Failed"),
+                format!("Could not save theme preset: {err}"),
+                Some(ToastLevel::Error),
+                cx,
+            );
+            return;
+        }
+        self.custom_theme_name_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
+        self.state.themes = crate::theme_loader::load_all_themes_with_local(
+            &self.state.paths.themes_dir(),
+            &self.state.paths.local_custom_theme_path(),
+        );
+        self.select_theme(&chosen_name, window, cx);
+        self.push_toast(
+            Some("Theme Saved"),
+            format!("Saved '{chosen_name}' to your Themes library and applied it as a preset."),
+            Some(ToastLevel::Success),
+            cx,
+        );
+    }
+
+    /// Opens a native Save dialog to export the active theme (with effective overrides baked in).
+    pub fn export_active_theme_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = find_theme(&self.state.themes, &self.state.settings.theme_name).clone();
+        let typed = self
+            .custom_theme_name_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let export_name = if altair_core::is_custom_local_theme(&active.name) {
+            if !typed.is_empty() && !altair_core::is_custom_local_theme(&typed) {
+                typed
+            } else {
+                let base_hint = active.base_theme.as_deref().unwrap_or("Altair");
+                format!("My {base_hint}")
+            }
+        } else {
+            active.name.clone()
+        };
+        let export_def = self.resolved_theme_for_export(&export_name);
+        let serialized = match export_def.to_toml() {
+            Ok(raw) => raw,
+            Err(err) => {
+                self.push_toast(
+                    Some("Export Theme Failed"),
+                    format!("Could not serialize theme: {err}"),
+                    Some(ToastLevel::Error),
+                    cx,
+                );
+                return;
+            }
+        };
+        let dir = self.state.paths.themes_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let suggested = format!("{}.toml", altair_core::sanitize_pack_slug(&export_name));
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn_in(window, async move |this, window| {
+            let mut path = rx.await.ok()?.ok()??;
+            if path.extension().is_none() {
+                path.set_extension("toml");
+            }
+            let res = std::fs::write(&path, serialized.as_bytes());
+            let _ = this.update_in(window, |app, _, cx| match res {
+                Ok(()) => {
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("theme.toml")
+                        .to_string();
+                    app.audit_setting_change("Theme Exported", &format!("{export_name} → {fname}"));
+                    app.push_toast(
+                        Some("Theme Exported"),
+                        format!("Exported '{export_name}' to {fname}."),
+                        Some(ToastLevel::Success),
+                        cx,
+                    );
+                }
+                Err(err) => {
+                    app.push_toast(
+                        Some("Export Theme Failed"),
+                        format!("Could not write theme file: {err}"),
+                        Some(ToastLevel::Error),
+                        cx,
+                    );
+                }
+            });
+            Some(())
+        })
+        .detach();
+    }
+
+    /// Discards the device-local `Custom` theme and reverts to its base preset.
+    pub fn discard_local_custom_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let local_path = self.state.paths.local_custom_theme_path();
+        let base_target = self
+            .state
+            .themes
+            .iter()
+            .find(|t| altair_core::is_custom_local_theme(&t.name))
+            .and_then(|t| t.base_theme.clone())
+            .unwrap_or_else(|| "Altair Midnight (OLED)".to_string());
+        let _ = std::fs::remove_file(&local_path);
+        self.custom_theme_name_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
+        self.state.themes = crate::theme_loader::load_all_themes(&self.state.paths.themes_dir());
+        self.select_theme(&base_target, window, cx);
+        self.push_toast(
+            Some("Custom Theme Reset"),
+            format!("Discarded local Custom theme and restored preset '{base_target}'."),
+            Some(ToastLevel::Info),
+            cx,
+        );
     }
 
     pub fn set_font_scale(&mut self, scale: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,10 +622,22 @@ impl AltairApp {
             match AltairThemeDef::from_toml(&raw) {
                 Ok(parsed) => {
                     let _ = this.update_in(window, |app, win, cx| {
+                        if altair_core::is_custom_local_theme(&parsed.name) {
+                            app.push_toast(
+                                Some("Reserved Theme Name"),
+                                "'Custom' is reserved for your device-local working theme. Rename the theme in the .toml file and try again."
+                                    .to_string(),
+                                Some(ToastLevel::Warning),
+                                cx,
+                            );
+                            return;
+                        }
                         let dest_name =
                             format!("{}.toml", altair_core::sanitize_pack_slug(&parsed.name));
                         let dest = app.state.paths.themes_dir().join(dest_name);
-                        if let Err(err) = std::fs::write(&dest, &raw) {
+                        let mut clean_def = parsed.clone();
+                        clean_def.base_theme = None;
+                        if let Err(err) = clean_def.save_atomic(&dest) {
                             app.push_toast(
                                 None,
                                 format!("Failed to save theme: {err}"),
@@ -332,12 +646,14 @@ impl AltairApp {
                             );
                             return;
                         }
-                        app.state.themes =
-                            crate::theme_loader::load_all_themes(&app.state.paths.themes_dir());
+                        app.state.themes = crate::theme_loader::load_all_themes_with_local(
+                            &app.state.paths.themes_dir(),
+                            &app.state.paths.local_custom_theme_path(),
+                        );
                         app.select_theme(&parsed.name, win, cx);
                         app.push_toast(
                             None,
-                            format!("Imported and activated theme '{}'", parsed.name),
+                            format!("Imported and locked preset theme '{}'", parsed.name),
                             Some(ToastLevel::Success),
                             cx,
                         );

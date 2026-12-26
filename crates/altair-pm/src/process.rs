@@ -263,6 +263,21 @@ pub async fn run_streaming_provider_command(
     tx: &tokio::sync::mpsc::Sender<crate::provider::ProgressEvent>,
     timeout: std::time::Duration,
 ) -> Result<(std::process::ExitStatus, BoundedOutputTail)> {
+    run_streaming_provider_command_with_env(program, args, fresh_path, &[], log_prefix, tx, timeout)
+        .await
+}
+
+/// Same as `run_streaming_provider_command`, passing extra validated environment variables
+/// to the child process so PowerShell scripts never need string interpolation.
+pub(crate) async fn run_streaming_provider_command_with_env(
+    program: &std::path::Path,
+    args: &[String],
+    fresh_path: Option<&str>,
+    extra_env: &[(&str, &str)],
+    log_prefix: &str,
+    tx: &tokio::sync::mpsc::Sender<crate::provider::ProgressEvent>,
+    timeout: std::time::Duration,
+) -> Result<(std::process::ExitStatus, BoundedOutputTail)> {
     use anyhow::Context as _;
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
@@ -277,6 +292,9 @@ pub async fn run_streaming_provider_command(
         && !p.trim().is_empty()
     {
         cmd.env("PATH", p);
+    }
+    for &(k, v) in extra_env {
+        cmd.env(k, v);
     }
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -362,8 +380,22 @@ pub(crate) async fn run_streaming_checked(
     tx: &tokio::sync::mpsc::Sender<crate::provider::ProgressEvent>,
     timeout: std::time::Duration,
 ) -> Result<()> {
-    let (status, tail) =
-        run_streaming_provider_command(program, args, fresh_path, log_prefix, tx, timeout).await?;
+    run_streaming_checked_with_env(program, args, fresh_path, &[], log_prefix, tx, timeout).await
+}
+
+pub(crate) async fn run_streaming_checked_with_env(
+    program: &std::path::Path,
+    args: &[String],
+    fresh_path: Option<&str>,
+    extra_env: &[(&str, &str)],
+    log_prefix: &str,
+    tx: &tokio::sync::mpsc::Sender<crate::provider::ProgressEvent>,
+    timeout: std::time::Duration,
+) -> Result<()> {
+    let (status, tail) = run_streaming_provider_command_with_env(
+        program, args, fresh_path, extra_env, log_prefix, tx, timeout,
+    )
+    .await?;
     if status.success() {
         return Ok(());
     }

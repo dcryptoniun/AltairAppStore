@@ -2,7 +2,7 @@
 ; Built automatically by .github/workflows/release.yml or packaging/windows/build-installer.ps1
 
 #ifndef AppVersion
-  #define AppVersion "0.6.3"
+  #define AppVersion "0.7.0"
 #endif
 
 #ifndef NumericVersion

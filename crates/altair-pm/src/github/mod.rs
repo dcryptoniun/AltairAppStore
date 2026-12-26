@@ -1186,6 +1186,18 @@ pub async fn download_github_release_asset_with_progress(
 /// Zip Slip (`enclosed_name`), symlinks/reparse points, excessive entry counts, and Zip Bombs
 /// (measuring *actual* decompressed bytes written rather than trusting ZIP header sizes).
 pub fn extract_github_portable_zip(zip_path: &Path, extract_dir: &Path) -> Result<usize> {
+    extract_github_portable_zip_preserving(zip_path, extract_dir, &[])
+        .map(|report| report.extracted_files)
+}
+
+/// Safely extracts a portable GitHub `.zip` archive into `extract_dir` while preserving
+/// any pre-existing user data/config files matching `preserve_patterns` (and always preserving
+/// Altair's own `altair-portable.json` receipt file when present).
+pub fn extract_github_portable_zip_preserving(
+    zip_path: &Path,
+    extract_dir: &Path,
+    preserve_patterns: &[String],
+) -> Result<crate::drive_scanner::PortableExtractReport> {
     use std::io::Read as _;
 
     const MAX_PORTABLE_EXTRACT_BYTES: u64 = 500 * 1024 * 1024;
@@ -1203,6 +1215,7 @@ pub fn extract_github_portable_zip(zip_path: &Path, extract_dir: &Path) -> Resul
     let canon_root = fs::canonicalize(extract_dir)?;
     let mut total_bytes = 0u64;
     let mut extracted = 0usize;
+    let mut preserved = 0usize;
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
         if entry.is_dir() {
@@ -1230,7 +1243,19 @@ pub fn extract_github_portable_zip(zip_path: &Path, extract_dir: &Path) -> Resul
                 "Portable archive exceeds 500 MB safe extraction cap"
             ));
         }
-        let target = canon_root.join(enclosed);
+        let target = canon_root.join(&enclosed);
+        if target.exists() {
+            let is_receipt = enclosed
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(PORTABLE_RECEIPT_FILENAME));
+            if is_receipt
+                || crate::drive_scanner::match_data_preserve_pattern(&enclosed, preserve_patterns)
+            {
+                preserved += 1;
+                continue;
+            }
+        }
         if let Some(parent) = target.parent() {
             // Walk ancestors from canon_root downward to ensure no pre-existing symlink/junction.
             if let Ok(rel_parent) = parent.strip_prefix(&canon_root) {
@@ -1293,7 +1318,11 @@ pub fn extract_github_portable_zip(zip_path: &Path, extract_dir: &Path) -> Resul
         total_bytes = total_bytes.saturating_add(written);
         extracted += 1;
     }
-    Ok(extracted)
+    Ok(crate::drive_scanner::PortableExtractReport {
+        extracted_files: extracted,
+        preserved_files: preserved,
+        total_bytes,
+    })
 }
 
 /// Secret GitHub Gist metadata returned after creating or updating an installed-package backup.

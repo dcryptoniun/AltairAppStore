@@ -1,0 +1,18 @@
+name = "Chai"
+mode = "light"
+backdrop = "solid"
+
+[colors]
+background = "#F6ECE0"
+surface = "#FBF5EC"
+surface_elevated = "#ECDEC9"
+border = "#D2B89A"
+foreground = "#341F14"
+muted_foreground = "#75523C"
+primary = "#B45309"
+primary_foreground = "#FFF8F0"
+accent = "#D97706"
+accent_foreground = "#1E120A"
+success = "#3F7D4C"
+warning = "#CA8A04"
+danger = "#B9382C"

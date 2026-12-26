@@ -1,6 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::app_squircle_icon_with_cache;
 use crate::state::{AltairState, Screen};
+use altair_core::CardDensity;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
@@ -67,7 +68,7 @@ pub fn render_command_palette(
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("QUICK ACTIONS"),
+                                        .child(state.t("palette-quick-actions")),
                                 )
                                 .child(
                                     h_flex()
@@ -78,9 +79,14 @@ pub fn render_command_palette(
                                             Button::new("pal-fav")
                                                 .outline()
                                                 .xsmall()
-                                                .label(format!(
-                                                    "★ Favorites ({})",
-                                                    state.favorite_count()
+                                                .label(state.tf(
+                                                    "palette-favorites",
+                                                    &[(
+                                                        "count",
+                                                        altair_core::FluentValue::from(
+                                                            state.favorite_count() as i64,
+                                                        ),
+                                                    )],
                                                 ))
                                                 .on_click({
                                                     let v_fav = view.clone();
@@ -99,7 +105,7 @@ pub fn render_command_palette(
                                                 .outline()
                                                 .xsmall()
                                                 .icon(IconName::ArrowUp)
-                                                .label("Check / Run Updates")
+                                                .label(state.t("palette-check-updates"))
                                                 .on_click(move |_, _, cx| {
                                                     v_upd.update(cx, |app, cx| {
                                                         app.state.command_palette_open = false;
@@ -112,7 +118,7 @@ pub fn render_command_palette(
                                                 .outline()
                                                 .xsmall()
                                                 .icon(IconName::Package)
-                                                .label("Go to Library")
+                                                .label(state.t("palette-go-library"))
                                                 .on_click(move |_, _, cx| {
                                                     v_lib.update(cx, |app, cx| {
                                                         app.state.command_palette_open = false;
@@ -125,7 +131,7 @@ pub fn render_command_palette(
                                                 .outline()
                                                 .xsmall()
                                                 .icon(IconName::Sparkles)
-                                                .label("Debloater")
+                                                .label(state.t("nav-debloater"))
                                                 .on_click({
                                                     let v_deb = view.clone();
                                                     move |_, _, cx| {
@@ -141,7 +147,7 @@ pub fn render_command_palette(
                                                 .outline()
                                                 .xsmall()
                                                 .icon(IconName::ShieldCheck)
-                                                .label("Restore Points")
+                                                .label(state.t("nav-recovery"))
                                                 .on_click({
                                                     let v_rec = view.clone();
                                                     move |_, _, cx| {
@@ -153,11 +159,69 @@ pub fn render_command_palette(
                                                 }),
                                         )
                                         .child(
+                                            Button::new("pal-ignore")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::EyeOff)
+                                                .label(state.t("palette-ignore-list"))
+                                                .on_click({
+                                                    let v_ign = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_ign.update(cx, |app, cx| {
+                                                            app.state.command_palette_open = false;
+                                                            app.open_ignore_list_in_library(cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("pal-density")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::ListFilter)
+                                                .label(match state.settings.card_density {
+                                                    CardDensity::Compact => {
+                                                        state.t("palette-density-compact")
+                                                    }
+                                                    CardDensity::Comfortable => {
+                                                        state.t("palette-density-comfortable")
+                                                    }
+                                                    CardDensity::Spacious => {
+                                                        state.t("palette-density-spacious")
+                                                    }
+                                                })
+                                                .on_click({
+                                                    let v_den = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_den.update(cx, |app, cx| {
+                                                            app.state.settings.card_density =
+                                                                match app
+                                                                    .state
+                                                                    .settings
+                                                                    .card_density
+                                                                {
+                                                                    CardDensity::Compact => {
+                                                                        CardDensity::Comfortable
+                                                                    }
+                                                                    CardDensity::Comfortable => {
+                                                                        CardDensity::Spacious
+                                                                    }
+                                                                    CardDensity::Spacious => {
+                                                                        CardDensity::Compact
+                                                                    }
+                                                                };
+                                                            app.state.save_settings();
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
                                             Button::new("pal-set")
                                                 .outline()
                                                 .xsmall()
                                                 .icon(IconName::Settings)
-                                                .label("Open Settings")
+                                                .label(state.t("palette-open-settings"))
                                                 .on_click(move |_, _, cx| {
                                                     v_set.update(cx, |app, cx| {
                                                         app.state.command_palette_open = false;
@@ -174,9 +238,9 @@ pub fn render_command_palette(
                                         .font_semibold()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(if state.searching_winget {
-                                            "APPLICATIONS (Searching WinGet live...)"
+                                            state.t("palette-apps-searching")
                                         } else {
-                                            "APPLICATIONS (Curated + Live WinGet)"
+                                            state.t("palette-apps-header")
                                         }),
                                 )
                                 .children(app_matches.into_iter().map(|app| {
@@ -237,7 +301,7 @@ pub fn render_command_palette(
                                         .border_color(cx.theme().border)
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Press Enter to open top match • Esc to close"),
+                                        .child(state.t("palette-footer-hint")),
                                 ),
                         ),
                 ),

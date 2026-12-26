@@ -41,24 +41,28 @@ pub use identity::{
     prefer_higher_version, split_namespaced_id, versions_match_clean,
 };
 pub use models::{
-    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, GitHubAssetHints, InstalledApp,
-    InstallerTech, PackageSourceKind, PackageSources, ProviderCapabilities, QueueTask,
-    QueueTaskKind, QueueTaskStatus, StarterPack, is_altair_package_id, is_altair_target,
+    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, DetectionConfidence,
+    DetectionOrigin, GitHubAssetHints, InstalledApp, InstallerTech, PackageSourceKind,
+    PackageSources, ProviderCapabilities, QueueTask, QueueTaskKind, QueueTaskStatus, StarterPack,
+    is_altair_package_id, is_altair_target,
 };
 pub use settings::{
     AltairSettings, AppPaths, BackdropMode, BackupFormat, BackupSchedule, CardDensity,
-    FavoriteAppEntry, InstallScope, KeyboardShortcuts, NotificationPlacement,
-    PackageInstallOptions, QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch,
-    ToolCustomPaths, UpdateMode, UpdateSchedule, WindowModeState, WindowPlacementState,
-    build_channel_label, is_debug_build,
+    CustomAppEntry, CustomScanFolder, DriveScanMode, FavoriteAppEntry, InstallScope,
+    KeyboardShortcuts, NotificationPlacement, PackageInstallOptions, PortableUpdateBackupMode,
+    QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch, ToolCustomPaths,
+    TrackedExternalApp, UpdateMode, UpdateSchedule, WindowModeState, WindowPlacementState,
+    build_channel_label, default_portable_preserve_patterns, is_debug_build, is_dir_writable,
+    strip_verbatim_prefix,
 };
 pub use taxonomy::{
     CatalogTaxonomy, CategoryLocaleText, CategoryMeta, CollectionLocaleText,
     DiscoverCollectionMeta, StarterPackI18nMap, StarterPackLocaleText,
 };
 pub use theme::{
-    AltairThemeColors, AltairThemeDef, ThemePolarity, contrast_foreground_hex, normalize_hex_color,
-    parse_hex_rgba, parse_hex_u32_rgba,
+    AltairThemeColors, AltairThemeDef, CUSTOM_LOCAL_THEME_NAME, ThemePolarity,
+    contrast_foreground_hex, is_custom_local_theme, normalize_hex_color, parse_hex_rgba,
+    parse_hex_u32_rgba,
 };
 
 #[cfg(test)]

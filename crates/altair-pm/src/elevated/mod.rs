@@ -1,3 +1,9 @@
+mod types;
+mod validation;
+
+pub use types::*;
+pub use validation::*;
+
 use crate::process::CREATE_NO_WINDOW;
 use crate::provider::{ProgressEvent, ProviderError};
 use crate::winget::{
@@ -5,216 +11,8 @@ use crate::winget::{
     format_winget_error_message, is_spinner_noise, is_winget_failure_line, read_msi_failure_detail,
 };
 use anyhow::{Result, anyhow};
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
-
-/// A single CLI command (plus optional step-2 follow-up on success) queued inside a UAC-elevated batch runner.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ElevatedCommandSpec {
-    pub display_cmd: String,
-    pub program: String,
-    pub args: Vec<String>,
-    /// Optional fallback argument list used automatically if `1603` indicates machine scope (`ALLUSERS=1`) is needed.
-    pub machine_fallback_args: Option<Vec<String>>,
-    /// Optional second command step (e.g. `winget install` after `winget uninstall` for Clean Upgrade), executed only if step 1 succeeds (`exit 0`).
-    pub follow_up_args: Option<Vec<String>>,
-    pub note: Option<String>,
-    /// Remove newly created `.lnk`/`.url` shortcuts from User/Public/OneDrive Desktop after step succeeds.
-    #[serde(default)]
-    pub skip_desktop_shortcut: bool,
-    /// Remove newly created `.lnk`/`.url` shortcuts from User/ProgramData Start Menu after step succeeds.
-    #[serde(default)]
-    pub skip_start_menu_shortcuts: bool,
-}
-
-/// Elevated startup-item mutation type executed by `altair-elevator.exe`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ElevatedStartupOp {
-    SetEnabled,
-    Delete,
-}
-
-/// Typed startup action executed natively under UAC inside `altair-elevator.exe` (zero shell strings).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ElevatedStartupSpec {
-    pub location: crate::StartupLocation,
-    pub name: String,
-    pub command: String,
-    pub location_detail: String,
-    pub op: ElevatedStartupOp,
-    pub enabled: bool,
-}
-
-/// Typed elevated leftover cleanup action executed natively inside `altair-elevator.exe`
-/// (zero shell strings; re-validated against immutable denylist inside the elevator).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum ElevatedCleanupOp {
-    RemovePath {
-        path: PathBuf,
-    },
-    DeleteRegistryKey {
-        key_path: String,
-    },
-    DeleteRegistryValue {
-        key_path: String,
-        value_name: String,
-    },
-}
-
-/// Typed elevated debloat mutation executed natively inside `altair-elevator.exe`
-/// (zero shell strings; re-validated against immutable denylists inside the elevator).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum ElevatedDebloatOp {
-    SetRegistryValue {
-        hive: altair_core::RegHive,
-        path: String,
-        name: String,
-        value: altair_core::RegValue,
-    },
-    DeleteRegistryValue {
-        hive: altair_core::RegHive,
-        path: String,
-        name: String,
-    },
-    SetServiceStart {
-        name: String,
-        mode: altair_core::ServiceStartMode,
-    },
-    SetScheduledTaskEnabled {
-        task_path: String,
-        enabled: bool,
-    },
-    SetOptionalFeatureEnabled {
-        feature_name: String,
-        enabled: bool,
-    },
-    RemoveAppxPackage {
-        full_name: String,
-        family_name: String,
-        all_users: bool,
-    },
-}
-
-/// Serialized job manifest passed to the in-house `altair-elevator.exe` helper binary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ElevatedJobManifest {
-    pub version: u32,
-    pub log_path: PathBuf,
-    #[serde(default)]
-    pub specs: Vec<ElevatedCommandSpec>,
-    #[serde(default)]
-    pub startup_ops: Vec<ElevatedStartupSpec>,
-    #[serde(default)]
-    pub restore_point: Option<crate::uninstaller::RestorePointRequest>,
-    #[serde(default)]
-    pub restore_point_ops: Vec<crate::uninstaller::RestorePointBatchOp>,
-    #[serde(default)]
-    pub cleanup_ops: Vec<ElevatedCleanupOp>,
-    #[serde(default)]
-    pub debloat_ops: Vec<ElevatedDebloatOp>,
-}
-
-/// Validates that `program` refers to an allowlisted, absolute `.exe` path for `winget.exe`
-/// or `choco.exe` inside a trusted Windows system/package directory (never `scoop`, never
-/// arbitrary `pwsh`/`powershell`, never unqualified bare names vulnerable to `PATH` hijack).
-pub fn validate_elevated_program(program: &str) -> Result<()> {
-    let trimmed = program.trim();
-    if trimmed.is_empty()
-        || trimmed
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '&' | '|' | ';' | '<' | '>' | '`'))
-    {
-        anyhow::bail!("Invalid elevated program path");
-    }
-    if crate::uninstaller::safety::protected_paths::contains_parent_traversal(trimmed) {
-        anyhow::bail!("Elevated program path must not contain '..'");
-    }
-    let path = Path::new(trimmed);
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    if ext != "exe" {
-        anyhow::bail!("Elevated program must have a .exe extension: '{trimmed}'");
-    }
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    let norm = crate::uninstaller::safety::protected_paths::normalize_path_str(trimmed);
-    let is_abs_win = norm.len() >= 3
-        && norm.as_bytes()[0].is_ascii_alphabetic()
-        && norm.as_bytes()[1] == b':'
-        && norm.as_bytes()[2] == b'\\';
-    if !is_abs_win {
-        anyhow::bail!("Elevated program must be an absolute path: '{trimmed}'");
-    }
-    let allowed = match stem.as_str() {
-        "choco" => {
-            norm.contains(r"\programdata\chocolatey\")
-                || norm.contains(r"\program files\chocolatey\")
-        }
-        "winget" => {
-            norm.contains(r"\program files\windowsapps\microsoft.desktopappinstaller_")
-                || norm.contains(r"\microsoft\windowsapps\winget.exe")
-        }
-        _ => false,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        anyhow::bail!("Program '{trimmed}' is not permitted for elevated execution")
-    }
-}
-
-fn validate_elevated_args(program: &str, args: &[String]) -> Result<()> {
-    let stem = Path::new(program.trim())
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    let Some(first) = args.first().map(|s| s.to_ascii_lowercase()) else {
-        anyhow::bail!("Elevated command requires a subcommand");
-    };
-    let ok = match stem.as_str() {
-        "winget" => matches!(
-            first.as_str(),
-            "install" | "upgrade" | "uninstall" | "source"
-        ),
-        "choco" => matches!(first.as_str(), "install" | "upgrade" | "uninstall"),
-        _ => false,
-    };
-    if !ok {
-        anyhow::bail!("Subcommand '{first}' is not permitted for elevated '{stem}'");
-    }
-    if args.iter().any(|a| a.contains('\0')) {
-        anyhow::bail!("Elevated command argument contains NUL byte");
-    }
-    Ok(())
-}
-
-fn is_symlink_or_reparse(path: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return false;
-    };
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if (meta.file_attributes() & 0x0400) != 0 {
-            return true;
-        }
-    }
-    false
-}
 
 /// Prefix used on all child stdout/stderr lines written to `output.log` so child output
 /// can never spoof `@@ALTAIR_*` control markers.
@@ -327,24 +125,58 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             );
             return (1, None);
         }
-        let mut cmd = Command::new(program);
-        cmd.args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = match cmd.spawn() {
+        let spawn_program = |prog: &str| -> std::io::Result<std::process::Child> {
+            let mut cmd = Command::new(prog);
+            cmd.args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            cmd.spawn()
+        };
+        let mut child = match spawn_program(program) {
             Ok(c) => c,
             Err(err) => {
-                write_log(
-                    &log_file,
-                    &format!("{ELEVATED_DATA_PREFIX}Failed to start {program}: {err}"),
-                );
-                return (1, None);
+                let is_winget = Path::new(program.trim())
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("winget"));
+                let retry_prog = is_winget
+                    .then(crate::tool_paths::resolve_elevated_winget_program)
+                    .flatten()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .filter(|cand| {
+                        !cand.eq_ignore_ascii_case(program)
+                            && validate_elevated_program(cand).is_ok()
+                    });
+                if let Some(alt) = retry_prog {
+                    write_log(
+                        &log_file,
+                        &format!(
+                            "{ELEVATED_DATA_PREFIX}[admin] Retrying with elevated WinGet binary: {alt}"
+                        ),
+                    );
+                    match spawn_program(&alt) {
+                        Ok(c) => c,
+                        Err(err2) => {
+                            write_log(
+                                &log_file,
+                                &format!("{ELEVATED_DATA_PREFIX}Failed to start {alt}: {err2}"),
+                            );
+                            return (1, None);
+                        }
+                    }
+                } else {
+                    write_log(
+                        &log_file,
+                        &format!("{ELEVATED_DATA_PREFIX}Failed to start {program}: {err}"),
+                    );
+                    return (1, None);
+                }
             }
         };
         let msi_log = Arc::new(Mutex::new(None));
@@ -718,16 +550,8 @@ pub async fn run_elevated_debloat_ops(
         return (None, Vec::new());
     }
     let Some(elevator) = find_elevator_executable() else {
-        let errs = (0..ops.len())
-            .map(|i| {
-                (
-                    i,
-                    Err(anyhow!(
-                        "altair-elevator.exe helper binary was not found alongside Altair."
-                    )),
-                )
-            })
-            .collect();
+        let msg = missing_elevator_message();
+        let errs = (0..ops.len()).map(|i| (i, Err(anyhow!("{msg}")))).collect();
         return (None, errs);
     };
     let temp_dir = match create_elevated_job_dir("altair_debloat") {
@@ -813,7 +637,7 @@ pub async fn run_elevated_restore_point_op(
     op: crate::uninstaller::RestorePointBatchOp,
 ) -> Result<String> {
     let Some(elevator) = find_elevator_executable() else {
-        anyhow::bail!("altair-elevator.exe helper binary was not found alongside Altair.");
+        anyhow::bail!("{}", missing_elevator_message());
     };
     let temp_dir = create_elevated_job_dir("altair_rp")?;
     let log_path = temp_dir.join("rp.log");
@@ -1107,9 +931,48 @@ pub(crate) fn build_elevated_script(specs: &[ElevatedCommandSpec], log_path: &Pa
 
 /// Resolves the companion `altair-elevator.exe` binary located next to `current_exe()`.
 pub fn find_elevator_executable() -> Option<PathBuf> {
-    let curr = std::env::current_exe().ok()?;
+    let curr = altair_core::strip_verbatim_prefix(&std::env::current_exe().ok()?);
     let candidate = curr.with_file_name("altair-elevator.exe");
     candidate.is_file().then_some(candidate)
+}
+
+/// Returns an actionable error message when `altair-elevator.exe` is absent next to `altair.exe`.
+pub fn missing_elevator_message() -> String {
+    let dir_hint = std::env::current_exe()
+        .ok()
+        .and_then(|p| {
+            let clean = altair_core::strip_verbatim_prefix(&p);
+            clean.parent().map(|d| d.display().to_string())
+        })
+        .map(|d| format!(" (expected in '{d}')"))
+        .unwrap_or_default();
+    format!(
+        "altair-elevator.exe helper binary was not found alongside Altair{dir_hint}. If you use the portable ZIP, make sure all files were extracted (do not launch altair.exe directly from inside the ZIP) and check that antivirus/Windows Defender did not quarantine altair-elevator.exe."
+    )
+}
+
+/// Formats Win32 `ShellExecuteExW("runas", ...)` failures into clear user guidance.
+pub fn format_shell_execute_error(raw_err: &str, hresult_code: Option<i32>) -> String {
+    let code = hresult_code.map(|c| c as u32).unwrap_or(0);
+    let win32 = if (code & 0xFFFF_0000) == 0x8007_0000 {
+        code & 0xFFFF
+    } else {
+        code
+    };
+    let lower = raw_err.to_ascii_lowercase();
+    if win32 == 1223 || lower.contains("canceled by the user") || lower.contains("cancelled") {
+        "Administrator elevation (UAC) was cancelled by the user.".to_string()
+    } else if win32 == 225 || win32 == 4551 || win32 == 1260 {
+        format!(
+            "Windows Defender / Smart App Control / policy blocked altair-elevator.exe (error {win32}). If you extracted the portable ZIP in Explorer, open File Properties -> Unblock on the extracted executables or add the folder to your antivirus exclusions."
+        )
+    } else if win32 == 5 {
+        "Access denied launching altair-elevator.exe. Windows SmartScreen or antivirus may be blocking the extracted helper binary — check File Properties -> Unblock and antivirus exclusions.".to_string()
+    } else if win32 == 2 || win32 == 3 {
+        missing_elevator_message()
+    } else {
+        format!("Administrator elevation (UAC) was cancelled or failed: {raw_err}")
+    }
 }
 
 #[cfg(windows)]
@@ -1159,7 +1022,12 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     use windows::core::{PCWSTR, w};
 
-    let exe_wide: Vec<u16> = elevator_exe
+    // Win32 ShellExecuteExW does not reliably accept `\\?\` verbatim prefixes.
+    let clean_exe = altair_core::strip_verbatim_prefix(elevator_exe);
+    let clean_manifest = altair_core::strip_verbatim_prefix(manifest_path);
+    let clean_work_dir = clean_manifest.parent().map(Path::to_path_buf);
+
+    let exe_wide: Vec<u16> = clean_exe
         .as_os_str()
         .to_string_lossy()
         .encode_utf16()
@@ -1167,9 +1035,16 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
         .collect();
     let params = format!(
         "--job {}",
-        quote_win32_arg(&manifest_path.to_string_lossy())
+        quote_win32_arg(&clean_manifest.to_string_lossy())
     );
     let params_wide: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
+    let dir_wide: Option<Vec<u16>> = clean_work_dir.as_ref().map(|d| {
+        d.as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect()
+    });
 
     let mut sei = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -1177,14 +1052,21 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
         lpVerb: w!("runas"),
         lpFile: PCWSTR(exe_wide.as_ptr()),
         lpParameters: PCWSTR(params_wide.as_ptr()),
+        lpDirectory: dir_wide
+            .as_ref()
+            .map_or(PCWSTR::null(), |w| PCWSTR(w.as_ptr())),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
 
     // SAFETY: Valid null-terminated UTF-16 strings and properly initialized SHELLEXECUTEINFOW.
     unsafe {
-        ShellExecuteExW(&mut sei)
-            .map_err(|e| anyhow!("Administrator elevation (UAC) was cancelled or failed: {e}"))?;
+        ShellExecuteExW(&mut sei).map_err(|e| {
+            anyhow!(
+                "{}",
+                format_shell_execute_error(&e.to_string(), Some(e.code().0))
+            )
+        })?;
     }
     if sei.hProcess.is_invalid() {
         anyhow::bail!("Elevated runner did not return a process handle.");
@@ -1206,12 +1088,11 @@ pub async fn run_elevated_batch(
     }
 
     let Some(elevator_exe) = find_elevator_executable() else {
+        let msg = missing_elevator_message();
         for index in 0..specs.len() {
             let _ = tx.send(ElevatedBatchEvent::Finished {
                 index,
-                result: Err(anyhow!(
-                    "altair-elevator.exe helper binary was not found alongside Altair. Refusing unverified temp script fallback."
-                )),
+                result: Err(anyhow!("{msg}")),
             });
         }
         return;
@@ -1456,16 +1337,8 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
         return Vec::new();
     }
     let Some(elevator_exe) = find_elevator_executable() else {
-        return (0..ops.len())
-            .map(|i| {
-                (
-                    i,
-                    Err(anyhow!(
-                        "altair-elevator.exe helper binary was not found alongside Altair."
-                    )),
-                )
-            })
-            .collect();
+        let msg = missing_elevator_message();
+        return (0..ops.len()).map(|i| (i, Err(anyhow!("{msg}")))).collect();
     };
     let temp_dir = match create_elevated_job_dir("altair-startup-elev") {
         Ok(d) => d,
@@ -1654,7 +1527,8 @@ pub async fn run_elevated_executable(
         use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
         use windows::core::{PCWSTR, w};
 
-        let exe_wide: Vec<u16> = prog
+        let clean_prog = altair_core::strip_verbatim_prefix(&prog);
+        let exe_wide: Vec<u16> = clean_prog
             .as_os_str()
             .to_string_lossy()
             .encode_utf16()
@@ -1684,9 +1558,12 @@ pub async fn run_elevated_executable(
         // SAFETY: Valid null-terminated UTF-16 strings and properly initialized SHELLEXECUTEINFOW.
         unsafe {
             ShellExecuteExW(&mut sei).map_err(|e| {
-                ProviderError::Cancelled(format!(
-                    "Administrator elevation (UAC) was cancelled or failed: {e}"
-                ))
+                let msg = format_shell_execute_error(&e.to_string(), Some(e.code().0));
+                if matches!(e.code().0 as u32, 0x8007_04C7 | 1223) {
+                    anyhow::Error::new(ProviderError::Cancelled(msg))
+                } else {
+                    anyhow!(msg)
+                }
             })?;
         }
         if sei.hProcess.is_invalid() {
@@ -1714,104 +1591,4 @@ pub async fn run_elevated_executable(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marker_parser_and_script_escaping_handle_quotes() {
-        assert_eq!(
-            parse_elevated_marker("@@ALTAIR_START:2"),
-            Some(ElevatedMarker::Start(2))
-        );
-        assert_eq!(
-            parse_elevated_marker("@@ALTAIR_DONE:1:1603"),
-            Some(ElevatedMarker::Done(1, 1603))
-        );
-        assert_eq!(parse_elevated_marker("Starting package install..."), None);
-
-        let script = build_elevated_script(
-            &[ElevatedCommandSpec {
-                display_cmd: "winget upgrade --id Foo'Bar".to_string(),
-                program: "winget".to_string(),
-                args: vec![
-                    "upgrade".to_string(),
-                    "--id".to_string(),
-                    "Foo'Bar".to_string(),
-                ],
-                machine_fallback_args: None,
-                follow_up_args: Some(vec!["install".to_string(), "Foo'Bar".to_string()]),
-                note: Some("[admin] Preserving user settings".to_string()),
-                skip_desktop_shortcut: false,
-                skip_start_menu_shortcuts: false,
-            }],
-            Path::new(r"C:\Temp\it's\out.log"),
-        );
-        assert!(script.contains("'C:\\Temp\\it''s\\out.log'"));
-        assert!(script.contains("'Foo''Bar'"));
-        assert!(script.contains("$__followArgs = @('install', 'Foo''Bar')"));
-    }
-
-    #[test]
-    fn validates_elevated_program_allowlist_and_manifest_roundtrip() {
-        assert!(validate_elevated_program(r"C:\ProgramData\chocolatey\bin\choco.exe").is_ok());
-        assert!(validate_elevated_program(
-            r"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.24.0_x64__8wekyb3d8bbwe\winget.exe"
-        )
-        .is_ok());
-        assert!(
-            validate_elevated_program(
-                r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\winget.exe"
-            )
-            .is_ok()
-        );
-        // Reject bare unqualified names, scoop, PowerShell hosts, scripts, and arbitrary paths.
-        assert!(validate_elevated_program("winget").is_err());
-        assert!(validate_elevated_program("choco.exe").is_err());
-        assert!(validate_elevated_program(r"C:\Users\Alice\scoop\shims\scoop.exe").is_err());
-        assert!(validate_elevated_program("pwsh.exe").is_err());
-        assert!(validate_elevated_program("powershell.exe").is_err());
-        assert!(validate_elevated_program(r"C:\ProgramData\chocolatey\bin\choco.bat").is_err());
-        assert!(validate_elevated_program(r"C:\Temp\winget.exe").is_err());
-        assert!(validate_elevated_program("cmd.exe").is_err());
-        assert!(validate_elevated_program("winget & calc.exe").is_err());
-        assert!(validate_elevated_program("").is_err());
-        assert_eq!(escape_ps_single("a\u{2019}b"), "a\u{2019}\u{2019}b");
-        assert!(
-            validate_elevated_args(
-                r"C:\ProgramData\chocolatey\bin\choco.exe",
-                &["upgrade".into(), "git".into()]
-            )
-            .is_ok()
-        );
-        assert!(
-            validate_elevated_args(
-                r"C:\ProgramData\chocolatey\bin\choco.exe",
-                &["source".into(), "add".into()]
-            )
-            .is_err()
-        );
-
-        let manifest = ElevatedJobManifest {
-            version: 1,
-            log_path: PathBuf::from(r"C:\Temp\out.log"),
-            specs: vec![ElevatedCommandSpec {
-                display_cmd: "winget upgrade --id Git.Git".into(),
-                program: "winget".into(),
-                args: vec!["upgrade".into(), "--id".into(), "Git.Git".into()],
-                machine_fallback_args: None,
-                follow_up_args: None,
-                note: None,
-                skip_desktop_shortcut: true,
-                skip_start_menu_shortcuts: false,
-            }],
-            startup_ops: Vec::new(),
-            restore_point: None,
-            restore_point_ops: Vec::new(),
-            cleanup_ops: Vec::new(),
-            debloat_ops: Vec::new(),
-        };
-        let json = serde_json::to_string(&manifest).unwrap();
-        let decoded: ElevatedJobManifest = serde_json::from_str(&json).unwrap();
-        assert_eq!(manifest, decoded);
-    }
-}
+mod tests;

@@ -475,6 +475,43 @@ impl AltairApp {
         .detach();
     }
 
+    /// Auto-rotates the Discover hero featured starter pack every 8 seconds when Discover is visible,
+    /// rotation is unpaused, and reduced motion is not active.
+    pub fn start_spotlight_rotation_loop(&mut self, cx: &mut Context<Self>) {
+        if self.spotlight_timer_running {
+            return;
+        }
+        self.spotlight_timer_running = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(8)).await;
+                let alive = this
+                    .update(cx, |app, cx| {
+                        let len = app.state.starter_packs.len();
+                        let recently_interacted = app
+                            .state
+                            .spotlight_manual_interaction_at
+                            .is_some_and(|at| at.elapsed() < Duration::from_secs(16));
+                        if app.state.screen == Screen::Discover
+                            && !app.state.effective_reduced_motion()
+                            && !app.state.spotlight_paused
+                            && !recently_interacted
+                            && len > 1
+                        {
+                            app.state.spotlight_index = (app.state.spotlight_index + 1) % len;
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Sets the active UI language (`None` = follow Windows display locale) and reloads `.ftl` bundles.
     pub fn set_language(&mut self, language: Option<String>, cx: &mut Context<Self>) {
         self.state.settings.language = language.clone();
@@ -502,8 +539,25 @@ impl AltairApp {
     /// Opens the user's local `.ftl` translation folder in File Explorer for live testing.
     pub fn open_locales_folder(&mut self, cx: &mut Context<Self>) {
         let dir = self.state.paths.locales_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            let msg = format!("Could not create locales folder {}: {err}", dir.display());
+            tracing::warn!("{msg}");
+            self.push_toast(Some("Folder Error"), msg, Some(ToastLevel::Error), cx);
+            return;
+        }
+        #[cfg(windows)]
+        let spawn_res = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+        #[cfg(not(windows))]
+        let spawn_res: std::io::Result<std::process::Child> = Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "File Explorer is only available on Windows",
+        ));
+        if let Err(err) = spawn_res {
+            let msg = format!("Could not open locales folder {}: {err}", dir.display());
+            tracing::warn!("{msg}");
+            self.push_toast(Some("Folder Error"), msg, Some(ToastLevel::Error), cx);
+            return;
+        }
         self.push_toast(
             None,
             format!("Opened locales folder: {}", dir.display()),
