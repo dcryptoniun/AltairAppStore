@@ -13,13 +13,9 @@ use altair_pm::{
     UvToolProvider, VcpkgProvider, WingetProvider, apply_github_outcome_to_state,
     check_github_repo_update_with_config, collect_github_check_targets, concise_error,
     export_powershell_bootstrap, export_winget_import_json, merge_installed_inventory,
-    scan_portable_github_apps, scan_registry_installed_apps, validate_cargo_crate_id,
-    validate_dotnet_tool_id, validate_npm_package_id, validate_package_identifier,
-    validate_psgallery_module_id, validate_python_tool_name, validate_scoop_target,
-    validate_vcpkg_port_id,
+    scan_portable_github_apps, scan_registry_installed_apps,
 };
 use std::io::Write as _;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub(super) fn is_altair_protocol_uri(raw: &str) -> bool {
