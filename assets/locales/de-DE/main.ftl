@@ -482,3 +482,7 @@ support-card-feat-cta = Funktionswunsch öffnen
 support-card-feat-desc = Schlage neue Storefront-Features, Tastatur-Workflows oder Starter-Pakete vor.
 support-card-feat-title = Funktion wünschen
 support-header-badge = GITHUB-ISSUES • COMMUNITY-SUPPORT
+about-contributors-heading = Community-Mitwirkende
+about-contributors-subtitle = Vielen Dank an alle, die den Altair App Store durch Code, Übersetzungen und Kuration verbessern.
+about-contributors-empty = Sei die erste Person hier! Erstelle einen PR für einen Bugfix, eine App-Kuration oder eine Übersetzung auf GitHub.
+about-contributors-cta = Mitwirken
