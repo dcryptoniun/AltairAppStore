@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 #[test]
 fn parses_cli_subcommands_and_ignores_gui_flags() {
