@@ -1,8 +1,10 @@
-use altair_core::PackageSourceKind;
+use altair_core::{AltairSettings, PackageSourceKind};
 use altair_pm::{
-    validate_cargo_crate_id, validate_dotnet_tool_id, validate_npm_package_id,
-    validate_package_identifier, validate_psgallery_module_id, validate_python_tool_name,
-    validate_scoop_target, validate_vcpkg_port_id,
+    BunProvider, CargoProvider, ChocoProvider, DotNetToolProvider, MsStoreProvider, NpmProvider,
+    PackageProvider, PipProvider, PipxProvider, PowerShellGalleryProvider, ScoopProvider,
+    UvToolProvider, VcpkgProvider, validate_cargo_crate_id, validate_dotnet_tool_id,
+    validate_npm_package_id, validate_package_identifier, validate_psgallery_module_id,
+    validate_python_tool_name, validate_scoop_target, validate_vcpkg_port_id,
 };
 
 const ACCEPTED_CLI_SOURCES: &str = "winget, msstore (store), scoop, choco (chocolatey), github (gh), npm, pipx, uv (uv-tool), dotnet (dotnet-tool), cargo, psgallery (powershell), bun, pip, vcpkg, unknown (folder, unmanaged)";

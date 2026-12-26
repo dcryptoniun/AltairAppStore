@@ -18,6 +18,7 @@ pub(in crate::views::settings) fn render_logs_queue_tab(
     let state = &app_root.state;
     let s = &state.settings;
     let v_open_logs = view.clone();
+    let v_open_logs_dir = view.clone();
     let v_exp_logs = view.clone();
     let v_clr_logs = view.clone();
     let v_clr_q = view.clone();
@@ -345,7 +346,7 @@ pub(in crate::views::settings) fn render_logs_queue_tab(
                                             logs_dir.display()
                                         );
                                         tracing::warn!("{msg}");
-                                        v_open_logs.update(cx, |app, cx| {
+                                        v_open_logs_dir.update(cx, |app, cx| {
                                             app.push_toast(
                                                 Some("Folder Error"),
                                                 msg,
