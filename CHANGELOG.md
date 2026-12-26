@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Chocolatey Packaging Scaffold (`packaging/chocolatey/altair-app-store/`):** Added `.nuspec`, `chocolateyInstall.ps1`, and `chocolateyUninstall.ps1` using the distinct ID `altair-app-store` (avoiding collision with `altair-graphql`), with optional automatic sync in `.github/scripts/release_helper.py` and `.github/workflows/release.yml`.
+- **Optional Manifest Auto-Merge Support (`.github/workflows/release.yml`, `packaging/SUBMISSION.md`):** Added support for optional `PACKAGING_PR_TOKEN` so automated post-release packaging PRs trigger CI checks and request `gh pr merge --auto --squash --delete-branch`.
+
+### Fixed
+- **Release Pipeline Packaging Sync Failure & v0.7.0 Manifests (`.github/workflows/release.yml`, `packaging/{winget,scoop,windows}/`):** Fixed `fatal: could not read Username for 'https://github.com'` during `chore/packaging-vX.Y.Z` pushes by passing ephemeral `GIT_CONFIG` auth headers (keeping `persist-credentials: false`), kept `dcryptoniun/scoop-bucket` dispatch running even if the PR step errors, and synced `packaging/winget/`, `packaging/scoop/altair.json`, and `packaging/windows/altair-setup.iss` fallback `NumericVersion` to `0.7.0`.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added

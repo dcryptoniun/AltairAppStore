@@ -6,7 +6,7 @@
 #endif
 
 #ifndef NumericVersion
-  #define NumericVersion "0.6.3"
+  #define NumericVersion "0.7.0"
 #endif
 
 #ifndef SourceExe
