@@ -23,6 +23,7 @@ pub struct LocaleInfo {
 fn friendly_locale_name(tag: &str) -> String {
     match tag.to_ascii_lowercase().as_str() {
         "en-us" | "en" => "English (US)".to_string(),
+        "uk-ua" | "uk" => "Українська".to_string(),
         "es-es" | "es" => "Español".to_string(),
         "de-de" | "de" => "Deutsch".to_string(),
         "fr-fr" | "fr" => "Français".to_string(),
@@ -334,7 +335,7 @@ mod tests {
     fn embedded_community_locales_load_with_full_parity() {
         let loc = Localizer::new(Some("en-US"), None, None);
         for tag in [
-            "en-US", "de-DE", "es-ES", "fr-FR", "hi-IN", "ja-JP", "pt-BR", "zh-CN",
+            "en-US", "de-DE", "es-ES", "fr-FR", "hi-IN", "ja-JP", "pt-BR", "uk-UA", "zh-CN",
         ] {
             let info = loc
                 .available_locales()
@@ -357,6 +358,8 @@ mod tests {
         assert_eq!(pt.t("nav-updates"), "Atualizações");
         let ja = Localizer::new(Some("ja-JP"), None, None);
         assert_eq!(ja.t("nav-settings"), "設定");
+        let uk = Localizer::new(Some("uk-UA"), None, None);
+        assert_eq!(uk.t("nav-discover"), "Огляд");
         let zh = Localizer::new(Some("zh-CN"), None, None);
         assert_eq!(zh.t("nav-updates"), "应用更新");
     }
