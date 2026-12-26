@@ -2,7 +2,7 @@
 //! Resolves `altair check`, `altair sync`, `altair update`, `altair export`, and `altair ui`
 //! synchronously in PowerShell/CMD while delegating GUI launches (`altair`, `altair ui`) to `altair.exe`.
 
-#[path = "../cli.rs"]
+#[path = "../cli/mod.rs"]
 mod cli;
 
 fn main() {
