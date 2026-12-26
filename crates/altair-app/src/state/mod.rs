@@ -1280,14 +1280,20 @@ impl AltairState {
             .synced_catalog_version
             .as_deref()
             .unwrap_or("bundled");
+        let elevator_status = if altair_pm::find_elevator_executable().is_some() {
+            "Found"
+        } else {
+            "Missing (re-extract full portable ZIP or check antivirus quarantine)"
+        };
         let raw = format!(
-            "### Altair Diagnostics\n- **App Version:** v{} ({})\n- **OS / Arch:** {} ({})\n- **Catalog Version:** {}\n- **Elevated:** {}\n- **Connectivity:** {} (override={})\n- **Package Managers:** {}\n- **Provider Scan Health:** {}\n- **Installed / Pending Updates:** {} / {}\n\n### Recent Queue Errors\n{}\n",
+            "### Altair Diagnostics\n- **App Version:** v{} ({})\n- **OS / Arch:** {} ({})\n- **Catalog Version:** {}\n- **Elevated:** {}\n- **Elevator Helper:** {}\n- **Connectivity:** {} (override={})\n- **Package Managers:** {}\n- **Provider Scan Health:** {}\n- **Installed / Pending Updates:** {} / {}\n\n### Recent Queue Errors\n{}\n",
             env!("CARGO_PKG_VERSION"),
             mode,
             std::env::consts::OS,
             std::env::consts::ARCH,
             catalog_ver,
             elevated,
+            elevator_status,
             self.guard_status.connectivity.label(),
             self.offline_override,
             pms,

@@ -163,6 +163,8 @@ pub fn validate_elevated_program(program: &str) -> Result<()> {
         "winget" => {
             norm.contains(r"\program files\windowsapps\microsoft.desktopappinstaller_")
                 || norm.contains(r"\microsoft\windowsapps\winget.exe")
+                || (norm.contains(r"\microsoft\windowsapps\microsoft.desktopappinstaller_")
+                    && norm.ends_with(r"\winget.exe"))
         }
         _ => false,
     };
@@ -327,24 +329,58 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             );
             return (1, None);
         }
-        let mut cmd = Command::new(program);
-        cmd.args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = match cmd.spawn() {
+        let spawn_program = |prog: &str| -> std::io::Result<std::process::Child> {
+            let mut cmd = Command::new(prog);
+            cmd.args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            cmd.spawn()
+        };
+        let mut child = match spawn_program(program) {
             Ok(c) => c,
             Err(err) => {
-                write_log(
-                    &log_file,
-                    &format!("{ELEVATED_DATA_PREFIX}Failed to start {program}: {err}"),
-                );
-                return (1, None);
+                let is_winget = Path::new(program.trim())
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("winget"));
+                let retry_prog = is_winget
+                    .then(crate::tool_paths::resolve_elevated_winget_program)
+                    .flatten()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .filter(|cand| {
+                        !cand.eq_ignore_ascii_case(program)
+                            && validate_elevated_program(cand).is_ok()
+                    });
+                if let Some(alt) = retry_prog {
+                    write_log(
+                        &log_file,
+                        &format!(
+                            "{ELEVATED_DATA_PREFIX}[admin] Retrying with elevated WinGet binary: {alt}"
+                        ),
+                    );
+                    match spawn_program(&alt) {
+                        Ok(c) => c,
+                        Err(err2) => {
+                            write_log(
+                                &log_file,
+                                &format!("{ELEVATED_DATA_PREFIX}Failed to start {alt}: {err2}"),
+                            );
+                            return (1, None);
+                        }
+                    }
+                } else {
+                    write_log(
+                        &log_file,
+                        &format!("{ELEVATED_DATA_PREFIX}Failed to start {program}: {err}"),
+                    );
+                    return (1, None);
+                }
             }
         };
         let msi_log = Arc::new(Mutex::new(None));
@@ -718,16 +754,8 @@ pub async fn run_elevated_debloat_ops(
         return (None, Vec::new());
     }
     let Some(elevator) = find_elevator_executable() else {
-        let errs = (0..ops.len())
-            .map(|i| {
-                (
-                    i,
-                    Err(anyhow!(
-                        "altair-elevator.exe helper binary was not found alongside Altair."
-                    )),
-                )
-            })
-            .collect();
+        let msg = missing_elevator_message();
+        let errs = (0..ops.len()).map(|i| (i, Err(anyhow!("{msg}")))).collect();
         return (None, errs);
     };
     let temp_dir = match create_elevated_job_dir("altair_debloat") {
@@ -813,7 +841,7 @@ pub async fn run_elevated_restore_point_op(
     op: crate::uninstaller::RestorePointBatchOp,
 ) -> Result<String> {
     let Some(elevator) = find_elevator_executable() else {
-        anyhow::bail!("altair-elevator.exe helper binary was not found alongside Altair.");
+        anyhow::bail!("{}", missing_elevator_message());
     };
     let temp_dir = create_elevated_job_dir("altair_rp")?;
     let log_path = temp_dir.join("rp.log");
@@ -1107,9 +1135,48 @@ pub(crate) fn build_elevated_script(specs: &[ElevatedCommandSpec], log_path: &Pa
 
 /// Resolves the companion `altair-elevator.exe` binary located next to `current_exe()`.
 pub fn find_elevator_executable() -> Option<PathBuf> {
-    let curr = std::env::current_exe().ok()?;
+    let curr = altair_core::strip_verbatim_prefix(&std::env::current_exe().ok()?);
     let candidate = curr.with_file_name("altair-elevator.exe");
     candidate.is_file().then_some(candidate)
+}
+
+/// Returns an actionable error message when `altair-elevator.exe` is absent next to `altair.exe`.
+pub fn missing_elevator_message() -> String {
+    let dir_hint = std::env::current_exe()
+        .ok()
+        .and_then(|p| {
+            let clean = altair_core::strip_verbatim_prefix(&p);
+            clean.parent().map(|d| d.display().to_string())
+        })
+        .map(|d| format!(" (expected in '{d}')"))
+        .unwrap_or_default();
+    format!(
+        "altair-elevator.exe helper binary was not found alongside Altair{dir_hint}. If you use the portable ZIP, make sure all files were extracted (do not launch altair.exe directly from inside the ZIP) and check that antivirus/Windows Defender did not quarantine altair-elevator.exe."
+    )
+}
+
+/// Formats Win32 `ShellExecuteExW("runas", ...)` failures into clear user guidance.
+pub fn format_shell_execute_error(raw_err: &str, hresult_code: Option<i32>) -> String {
+    let code = hresult_code.map(|c| c as u32).unwrap_or(0);
+    let win32 = if (code & 0xFFFF_0000) == 0x8007_0000 {
+        code & 0xFFFF
+    } else {
+        code
+    };
+    let lower = raw_err.to_ascii_lowercase();
+    if win32 == 1223 || lower.contains("canceled by the user") || lower.contains("cancelled") {
+        "Administrator elevation (UAC) was cancelled by the user.".to_string()
+    } else if win32 == 225 || win32 == 4551 || win32 == 1260 {
+        format!(
+            "Windows Defender / Smart App Control / policy blocked altair-elevator.exe (error {win32}). If you extracted the portable ZIP in Explorer, open File Properties -> Unblock on the extracted executables or add the folder to your antivirus exclusions."
+        )
+    } else if win32 == 5 {
+        "Access denied launching altair-elevator.exe. Windows SmartScreen or antivirus may be blocking the extracted helper binary — check File Properties -> Unblock and antivirus exclusions.".to_string()
+    } else if win32 == 2 || win32 == 3 {
+        missing_elevator_message()
+    } else {
+        format!("Administrator elevation (UAC) was cancelled or failed: {raw_err}")
+    }
 }
 
 #[cfg(windows)]
@@ -1159,7 +1226,12 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     use windows::core::{PCWSTR, w};
 
-    let exe_wide: Vec<u16> = elevator_exe
+    // Win32 ShellExecuteExW does not reliably accept `\\?\` verbatim prefixes.
+    let clean_exe = altair_core::strip_verbatim_prefix(elevator_exe);
+    let clean_manifest = altair_core::strip_verbatim_prefix(manifest_path);
+    let clean_work_dir = clean_manifest.parent().map(Path::to_path_buf);
+
+    let exe_wide: Vec<u16> = clean_exe
         .as_os_str()
         .to_string_lossy()
         .encode_utf16()
@@ -1167,9 +1239,16 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
         .collect();
     let params = format!(
         "--job {}",
-        quote_win32_arg(&manifest_path.to_string_lossy())
+        quote_win32_arg(&clean_manifest.to_string_lossy())
     );
     let params_wide: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
+    let dir_wide: Option<Vec<u16>> = clean_work_dir.as_ref().map(|d| {
+        d.as_os_str()
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect()
+    });
 
     let mut sei = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -1177,14 +1256,21 @@ fn spawn_native_elevator_uac(elevator_exe: &Path, manifest_path: &Path) -> Resul
         lpVerb: w!("runas"),
         lpFile: PCWSTR(exe_wide.as_ptr()),
         lpParameters: PCWSTR(params_wide.as_ptr()),
+        lpDirectory: dir_wide
+            .as_ref()
+            .map_or(PCWSTR::null(), |w| PCWSTR(w.as_ptr())),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
 
     // SAFETY: Valid null-terminated UTF-16 strings and properly initialized SHELLEXECUTEINFOW.
     unsafe {
-        ShellExecuteExW(&mut sei)
-            .map_err(|e| anyhow!("Administrator elevation (UAC) was cancelled or failed: {e}"))?;
+        ShellExecuteExW(&mut sei).map_err(|e| {
+            anyhow!(
+                "{}",
+                format_shell_execute_error(&e.to_string(), Some(e.code().0))
+            )
+        })?;
     }
     if sei.hProcess.is_invalid() {
         anyhow::bail!("Elevated runner did not return a process handle.");
@@ -1206,12 +1292,11 @@ pub async fn run_elevated_batch(
     }
 
     let Some(elevator_exe) = find_elevator_executable() else {
+        let msg = missing_elevator_message();
         for index in 0..specs.len() {
             let _ = tx.send(ElevatedBatchEvent::Finished {
                 index,
-                result: Err(anyhow!(
-                    "altair-elevator.exe helper binary was not found alongside Altair. Refusing unverified temp script fallback."
-                )),
+                result: Err(anyhow!("{msg}")),
             });
         }
         return;
@@ -1456,16 +1541,8 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
         return Vec::new();
     }
     let Some(elevator_exe) = find_elevator_executable() else {
-        return (0..ops.len())
-            .map(|i| {
-                (
-                    i,
-                    Err(anyhow!(
-                        "altair-elevator.exe helper binary was not found alongside Altair."
-                    )),
-                )
-            })
-            .collect();
+        let msg = missing_elevator_message();
+        return (0..ops.len()).map(|i| (i, Err(anyhow!("{msg}")))).collect();
     };
     let temp_dir = match create_elevated_job_dir("altair-startup-elev") {
         Ok(d) => d,
@@ -1654,7 +1731,8 @@ pub async fn run_elevated_executable(
         use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
         use windows::core::{PCWSTR, w};
 
-        let exe_wide: Vec<u16> = prog
+        let clean_prog = altair_core::strip_verbatim_prefix(&prog);
+        let exe_wide: Vec<u16> = clean_prog
             .as_os_str()
             .to_string_lossy()
             .encode_utf16()
@@ -1684,9 +1762,12 @@ pub async fn run_elevated_executable(
         // SAFETY: Valid null-terminated UTF-16 strings and properly initialized SHELLEXECUTEINFOW.
         unsafe {
             ShellExecuteExW(&mut sei).map_err(|e| {
-                ProviderError::Cancelled(format!(
-                    "Administrator elevation (UAC) was cancelled or failed: {e}"
-                ))
+                let msg = format_shell_execute_error(&e.to_string(), Some(e.code().0));
+                if matches!(e.code().0 as u32, 0x8007_04C7 | 1223) {
+                    anyhow::Error::new(ProviderError::Cancelled(msg))
+                } else {
+                    anyhow!(msg)
+                }
             })?;
         }
         if sei.hProcess.is_invalid() {
@@ -1764,6 +1845,12 @@ mod tests {
             )
             .is_ok()
         );
+        assert!(
+            validate_elevated_program(
+                r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\winget.exe"
+            )
+            .is_ok()
+        );
         // Reject bare unqualified names, scoop, PowerShell hosts, scripts, and arbitrary paths.
         assert!(validate_elevated_program("winget").is_err());
         assert!(validate_elevated_program("choco.exe").is_err());
@@ -1813,5 +1900,24 @@ mod tests {
         let json = serde_json::to_string(&manifest).unwrap();
         let decoded: ElevatedJobManifest = serde_json::from_str(&json).unwrap();
         assert_eq!(manifest, decoded);
+    }
+
+    #[test]
+    fn shell_execute_error_and_missing_elevator_messages_are_actionable() {
+        let cancelled = format_shell_execute_error(
+            "The operation was canceled by the user.",
+            Some(0x8007_04C7u32 as i32),
+        );
+        assert!(cancelled.to_ascii_lowercase().contains("cancelled"));
+
+        let blocked = format_shell_execute_error("Application Control blocked", Some(4551));
+        assert!(blocked.contains("Unblock"));
+
+        let denied = format_shell_execute_error("Access is denied.", Some(0x8007_0005u32 as i32));
+        assert!(denied.contains("SmartScreen") || denied.contains("antivirus"));
+
+        let missing = format_shell_execute_error("File not found", Some(2));
+        assert!(missing.contains("altair-elevator.exe"));
+        assert!(missing.contains("portable ZIP"));
     }
 }

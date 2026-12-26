@@ -60,8 +60,9 @@ pub use drive_scanner::{
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{
     ElevatedBatchEvent, ElevatedCleanupOp, ElevatedCommandSpec, ElevatedDebloatOp,
-    ElevatedStartupOp, ElevatedStartupSpec, run_elevated_batch, run_elevated_debloat_ops,
-    run_elevated_executable, run_elevated_startup_ops,
+    ElevatedStartupOp, ElevatedStartupSpec, find_elevator_executable, missing_elevator_message,
+    run_elevated_batch, run_elevated_debloat_ops, run_elevated_executable,
+    run_elevated_startup_ops,
 };
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use external_releases::{

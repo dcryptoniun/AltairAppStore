@@ -83,9 +83,16 @@ async fn run_winget_elevated_install(
     machine_req.scope = altair_core::InstallScope::Machine;
     let args = WingetProvider::build_install_args(&machine_req);
     let unscoped_args = WingetProvider::build_install_args_unscoped(req);
+    let program = altair_pm::resolve_elevated_winget_program()
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Could not locate a trusted WindowsApps winget.exe for elevated install of {package_id}."
+            )
+        })?;
     let spec = ElevatedCommandSpec {
         display_cmd: format!("winget {}", args.join(" ")),
-        program: altair_pm::resolve_winget_program(),
+        program,
         args,
         machine_fallback_args: Some(unscoped_args),
         follow_up_args: None,
@@ -407,7 +414,11 @@ async fn run_winget_upgrade_with_scope_recovery(
         return Ok(());
     }
 
-    if ctx.auto_elevate && !altair_pm::is_running_elevated() {
+    if ctx.auto_elevate
+        && !altair_pm::is_running_elevated()
+        && let Some(program) =
+            altair_pm::resolve_elevated_winget_program().map(|p| p.to_string_lossy().into_owned())
+    {
         let args = WingetProvider::build_upgrade_args_with_location(
             ctx.package_id,
             Some(altair_core::InstallScope::Machine),
@@ -424,7 +435,7 @@ async fn run_winget_upgrade_with_scope_recovery(
         );
         let spec = ElevatedCommandSpec {
             display_cmd: format!("winget {}", args.join(" ")),
-            program: altair_pm::resolve_winget_program(),
+            program,
             args,
             machine_fallback_args: Some(unscoped_args),
             follow_up_args: None,
@@ -1012,7 +1023,21 @@ async fn run_exe_with_optional_elevation(
     {
         cmd.creation_flags(0x0800_0000);
     }
-    let mut child = cmd.spawn()?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err)
+            if matches!(err.raw_os_error(), Some(740 | 5 | 1625))
+                && !altair_pm::is_running_elevated() =>
+        {
+            let _ = prog_tx
+                .send(ProgressEvent::LogLine(format!(
+                    "[github] Installer requested Administrator privileges (spawn error: {err}); prompting UAC elevation..."
+                )))
+                .await;
+            return altair_pm::run_elevated_executable(program, args, interactive).await;
+        }
+        Err(err) => return Err(err.into()),
+    };
     let _job = altair_pm::ChildJobGuard::attach(&child);
     let status = child.wait().await?;
     drop(_job);

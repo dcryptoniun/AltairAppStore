@@ -603,8 +603,9 @@ impl AppPaths {
             && let Some(exe_dir) = exe_path.parent()
             && exe_dir.join("altair.portable").exists()
         {
-            let data_dir = exe_dir.join(if debug_profile { "data-dev" } else { "data" });
-            let cache_dir = exe_dir.join(if debug_profile { "cache-dev" } else { "cache" });
+            let clean_dir = strip_verbatim_prefix(exe_dir);
+            let data_dir = clean_dir.join(if debug_profile { "data-dev" } else { "data" });
+            let cache_dir = clean_dir.join(if debug_profile { "cache-dev" } else { "cache" });
             return Self::ensure_dirs(data_dir, cache_dir, true);
         }
 
@@ -701,6 +702,56 @@ impl AppPaths {
 
     pub fn debloat_snapshots_dir(&self) -> PathBuf {
         self.data_dir.join("Debloat").join("snapshots")
+    }
+
+    /// Resolves a writable staging directory for downloaded GitHub release assets.
+    /// In portable mode on read-only media/folders, falls back to `%TEMP%\altair-github-releases`
+    /// so installs and updates still succeed instead of failing on `Access is denied`.
+    pub fn resolve_github_stage_dir(&self) -> (PathBuf, bool) {
+        let preferred = self.cache_dir.join("github-releases");
+        if is_dir_writable(&preferred) {
+            (preferred, false)
+        } else {
+            (std::env::temp_dir().join("altair-github-releases"), true)
+        }
+    }
+}
+
+/// Strips Windows extended-length verbatim prefixes (`\\?\` and `\\?\UNC\`) from a path.
+pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\\?\unc\"))
+    {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Creates `dir` if missing and probes actual write access with a unique temporary file.
+pub fn is_dir_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let probe = dir.join(format!(".altair_write_{}_{nonce}", std::process::id()));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
     }
 }
 
@@ -2501,5 +2552,34 @@ mod tests {
         assert!(!s.tracked_external_apps[0].has_update());
         assert!(s.remove_tracked_external_app("GITLAB::GITLAB.COM/ORG/APP"));
         assert!(s.tracked_external_apps.is_empty());
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_and_stage_dir_work_cleanly() {
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\D:\Apps\Altair")),
+            PathBuf::from(r"D:\Apps\Altair")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\UNC\server\share\Altair")),
+            PathBuf::from(r"\\server\share\Altair")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"C:\Apps\Altair")),
+            PathBuf::from(r"C:\Apps\Altair")
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "altair_paths_stage_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let paths = AppPaths::from_root(&root).unwrap();
+        let (stage, used_temp) = paths.resolve_github_stage_dir();
+        assert!(!used_temp);
+        assert_eq!(stage, paths.cache_dir.join("github-releases"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

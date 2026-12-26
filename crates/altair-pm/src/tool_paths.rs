@@ -330,33 +330,13 @@ pub fn resolve_tool_candidates(
     match tool {
         ToolId::Winget => {
             if let Some(local) = env.get("LOCALAPPDATA") {
-                push_unique(
-                    &mut out,
-                    &mut seen,
-                    PathBuf::from(local)
-                        .join("Microsoft")
-                        .join("WindowsApps")
-                        .join("winget.exe"),
-                );
+                let user_win_apps = PathBuf::from(local).join("Microsoft").join("WindowsApps");
+                push_unique(&mut out, &mut seen, user_win_apps.join("winget.exe"));
+                push_windowsapps_winget_candidates(&user_win_apps, &mut out, &mut seen);
             }
             if let Some(pf) = env.get("PROGRAMFILES") {
                 let win_apps = PathBuf::from(pf).join("WindowsApps");
-                if let Ok(entries) = std::fs::read_dir(&win_apps) {
-                    let mut app_dirs: Vec<PathBuf> = entries
-                        .flatten()
-                        .map(|e| e.path())
-                        .filter(|p| {
-                            p.file_name()
-                                .and_then(|n| n.to_str())
-                                .is_some_and(|n| n.starts_with("Microsoft.DesktopAppInstaller_"))
-                        })
-                        .collect();
-                    app_dirs.sort();
-                    app_dirs.reverse();
-                    for dir in app_dirs {
-                        push_unique(&mut out, &mut seen, dir.join("winget.exe"));
-                    }
-                }
+                push_windowsapps_winget_candidates(&win_apps, &mut out, &mut seen);
             }
         }
         ToolId::PowerShell7 => {
@@ -737,6 +717,29 @@ pub fn resolve_elevated_choco_program() -> Option<PathBuf> {
     candidates.into_iter().next()
 }
 
+fn push_windowsapps_winget_candidates(
+    win_apps_dir: &Path,
+    out: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+) {
+    if let Ok(entries) = std::fs::read_dir(win_apps_dir) {
+        let mut app_dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("Microsoft.DesktopAppInstaller_"))
+            })
+            .collect();
+        app_dirs.sort();
+        app_dirs.reverse();
+        for dir in app_dirs {
+            push_unique(out, seen, dir.join("winget.exe"));
+        }
+    }
+}
+
 /// Resolves trusted `winget.exe` for privileged/elevated execution, checking `WindowsApps`
 /// before `PATH` and ignoring user-supplied custom overrides.
 pub fn resolve_elevated_winget_program() -> Option<PathBuf> {
@@ -745,32 +748,12 @@ pub fn resolve_elevated_winget_program() -> Option<PathBuf> {
     let env = read_fresh_windows_env();
     if let Some(pf) = env.get("PROGRAMFILES") {
         let win_apps = PathBuf::from(pf).join("WindowsApps");
-        if let Ok(entries) = std::fs::read_dir(&win_apps) {
-            let mut app_dirs: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("Microsoft.DesktopAppInstaller_"))
-                })
-                .collect();
-            app_dirs.sort();
-            app_dirs.reverse();
-            for dir in app_dirs {
-                push_unique(&mut candidates, &mut seen, dir.join("winget.exe"));
-            }
-        }
+        push_windowsapps_winget_candidates(&win_apps, &mut candidates, &mut seen);
     }
     if let Some(local) = env.get("LOCALAPPDATA") {
-        push_unique(
-            &mut candidates,
-            &mut seen,
-            PathBuf::from(local)
-                .join("Microsoft")
-                .join("WindowsApps")
-                .join("winget.exe"),
-        );
+        let user_win_apps = PathBuf::from(local).join("Microsoft").join("WindowsApps");
+        push_unique(&mut candidates, &mut seen, user_win_apps.join("winget.exe"));
+        push_windowsapps_winget_candidates(&user_win_apps, &mut candidates, &mut seen);
     }
     candidates.into_iter().next()
 }

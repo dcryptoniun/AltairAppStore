@@ -313,7 +313,8 @@ impl AltairApp {
         };
         let github_enabled = self.state.settings.enable_github_releases;
         let github_http = self.state.http.clone();
-        let github_stage_dir = self.state.paths.cache_dir.join("github-releases");
+        let (github_stage_dir, github_stage_used_temp) =
+            self.state.paths.resolve_github_stage_dir();
         let app_name_bg = app_name.clone();
         let pkg_id_ui = package_id.clone();
         let app_slug_ui = resolved_slug.clone();
@@ -438,6 +439,14 @@ impl AltairApp {
                                 )))
                                 .await;
                         }
+                    }
+                    if github_stage_used_temp && source == PackageSourceKind::GitHub {
+                        let _ = prog_tx
+                            .send(ProgressEvent::LogLine(format!(
+                                "[portable] Cache folder is not writable; staging GitHub download in {}",
+                                github_stage_dir.display()
+                            )))
+                            .await;
                     }
                     if source == PackageSourceKind::GitHub {
                         run_github_package_op(GitHubOpContext {

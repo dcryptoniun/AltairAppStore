@@ -52,7 +52,8 @@ pub use settings::{
     KeyboardShortcuts, NotificationPlacement, PackageInstallOptions, PortableUpdateBackupMode,
     QueueAutoClearScope, SearchBarWidth, SelfUpdateMode, TargetArch, ToolCustomPaths,
     TrackedExternalApp, UpdateMode, UpdateSchedule, WindowModeState, WindowPlacementState,
-    build_channel_label, default_portable_preserve_patterns, is_debug_build,
+    build_channel_label, default_portable_preserve_patterns, is_debug_build, is_dir_writable,
+    strip_verbatim_prefix,
 };
 pub use taxonomy::{
     CatalogTaxonomy, CategoryLocaleText, CategoryMeta, CollectionLocaleText,

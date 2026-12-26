@@ -609,10 +609,16 @@ impl WingetProvider {
     /// Resets and updates WinGet sources to recover from corrupted `source2.msix` / `msstore` caches.
     pub async fn repair_sources(prefer_pwsh7: bool) -> Result<String> {
         use crate::elevated::{ElevatedBatchEvent, ElevatedCommandSpec, run_elevated_batch};
-        let winget_exe = crate::tool_paths::resolve_winget_program();
         if crate::startup::is_running_elevated() {
             let _ = Self::run_capture(&["source", "reset", "--force"]).await?;
         } else {
+            let winget_exe = crate::tool_paths::resolve_elevated_winget_program()
+                .map(|p| p.to_string_lossy().into_owned())
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Could not locate a trusted WindowsApps winget.exe for elevated source repair."
+                    )
+                })?;
             let spec = ElevatedCommandSpec {
                 display_cmd: "winget source reset --force".to_string(),
                 program: winget_exe,
