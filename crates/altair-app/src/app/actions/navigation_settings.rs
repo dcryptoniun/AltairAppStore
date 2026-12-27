@@ -34,6 +34,16 @@ impl AltairApp {
         if matches!(next, Screen::Cleaner) {
             self.refresh_cleaner_receipts(cx);
         }
+        if matches!(next, Screen::Library) && !self.state.footprint_scanning {
+            let viewport_keys: Vec<String> = self
+                .state
+                .installed
+                .iter()
+                .take(40)
+                .map(|a| a.effective_package_id().to_string())
+                .collect();
+            self.start_footprint_scan(false, viewport_keys, cx);
+        }
         if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
             self.state.terminal_drawer_open = true;
         }

@@ -6,6 +6,7 @@ mod contributors;
 mod debloater;
 mod external_releases;
 mod favorites_hooks;
+mod footprint;
 mod navigation_settings;
 mod packs_bundles;
 mod storage;

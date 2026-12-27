@@ -580,3 +580,27 @@ cleaner-cat-dev-name = Developer Package Caches
 cleaner-cat-dev-desc = Cargo registry tarballs, npm, pnpm, Yarn, pip, NuGet, and Gradle download caches. Packages re-download on demand when building.
 cleaner-cat-media-name = App Media & Download Caches
 cleaner-cat-media-desc = Discord, Slack, VS Code CachedData, Spotify Data, and Steam download caches. Automatically skipped if the app is currently running.
+
+# True App Storage Footprint
+footprint-filter-large-cache = Large Cache
+footprint-sort-name = A–Z
+footprint-sort-size-desc = Size ↓
+footprint-sort-size-asc = Size ↑
+footprint-sort-cache-desc = Cache ↓
+footprint-summary-strip = { $apps } apps · { $total } total · { $cache } cleanable cache
+footprint-scanning-progress = Scanning sizes ({ $done }/{ $total })…
+footprint-rescan-all = Rescan Sizes
+footprint-open-cleaner = Open Cleaner
+footprint-drawer-title = Storage Breakdown
+footprint-partial-admin = Partial — Admin for full size
+footprint-rescan-one = Rescan
+footprint-clean-cache = Clean Cache ({ $size })
+footprint-deep-uninstall = Deep Uninstall
+footprint-bucket-install = App Binaries
+footprint-bucket-data = User Data
+footprint-bucket-cache = Cache & Temp
+footprint-confidence-exact = Exact
+footprint-confidence-matched = Matched
+footprint-access-denied = Access denied
+footprint-possibly-related = Possibly related (excluded from total):
+footprint-scanning-one = Measuring app folders in background…

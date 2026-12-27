@@ -575,3 +575,27 @@ cleaner-cat-dev-name = 开发包缓存
 cleaner-cat-dev-desc = Cargo、npm、pnpm、Yarn、pip、NuGet 与 Gradle 下载缓存，需要时自动重下。
 cleaner-cat-media-name = 应用媒体与下载缓存
 cleaner-cat-media-desc = Discord、Slack、VS Code CachedData、Spotify Data 与 Steam 下载缓存。运行中自动跳过。
+
+# 应用真实存储占用追踪
+footprint-filter-large-cache = 大缓存
+footprint-sort-name = A–Z
+footprint-sort-size-desc = 大小 ↓
+footprint-sort-size-asc = 大小 ↑
+footprint-sort-cache-desc = 缓存 ↓
+footprint-summary-strip = { $apps } 个应用 · 总计 { $total } · 可清理缓存 { $cache }
+footprint-scanning-progress = 正在扫描大小 ({ $done }/{ $total })…
+footprint-rescan-all = 重新扫描大小
+footprint-open-cleaner = 打开清理工具
+footprint-drawer-title = 存储占用明细
+footprint-partial-admin = 部分数据 — 管理员权限可查看完整大小
+footprint-rescan-one = 重新扫描
+footprint-clean-cache = 清理缓存 ({ $size })
+footprint-deep-uninstall = 深度卸载
+footprint-bucket-install = 应用本体
+footprint-bucket-data = 用户数据
+footprint-bucket-cache = 缓存与临时文件
+footprint-confidence-exact = 精确
+footprint-confidence-matched = 匹配
+footprint-access-denied = 拒绝访问
+footprint-possibly-related = 可能相关（未计入总计）：
+footprint-scanning-one = 正在后台统计应用目录大小…

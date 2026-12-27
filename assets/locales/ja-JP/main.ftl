@@ -575,3 +575,27 @@ cleaner-cat-dev-name = 開発パッケージキャッシュ
 cleaner-cat-dev-desc = Cargo・npm・pnpm・Yarn・pip・NuGet・Gradle のダウンロードキャッシュ。
 cleaner-cat-media-name = アプリメディア・ダウンロードキャッシュ
 cleaner-cat-media-desc = Discord・Slack・VS Code CachedData・Spotify Data・Steam ダウンロードキャッシュ。起動中はスキップ。
+
+# アプリの実ストレージ使用量
+footprint-filter-large-cache = 大容量キャッシュ
+footprint-sort-name = A–Z
+footprint-sort-size-desc = サイズ ↓
+footprint-sort-size-asc = サイズ ↑
+footprint-sort-cache-desc = キャッシュ ↓
+footprint-summary-strip = { $apps } アプリ · 合計 { $total } · 削除可能なキャッシュ { $cache }
+footprint-scanning-progress = サイズをスキャン中 ({ $done }/{ $total })…
+footprint-rescan-all = サイズを再スキャン
+footprint-open-cleaner = クリーナーを開く
+footprint-drawer-title = ストレージ内訳
+footprint-partial-admin = 一部のみ — 全サイズ取得には管理者権限が必要
+footprint-rescan-one = 再スキャン
+footprint-clean-cache = キャッシュ削除 ({ $size })
+footprint-deep-uninstall = ディープアンインストール
+footprint-bucket-install = アプリ本体
+footprint-bucket-data = ユーザーデータ
+footprint-bucket-cache = キャッシュと一時ファイル
+footprint-confidence-exact = 完全一致
+footprint-confidence-matched = 一致
+footprint-access-denied = アクセス拒否
+footprint-possibly-related = 関連の可能性あり（合計から除外）:
+footprint-scanning-one = バックグラウンドでフォルダーを計測中…

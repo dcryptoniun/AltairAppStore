@@ -575,3 +575,27 @@ cleaner-cat-dev-name = डेवलपर पैकेज कैश
 cleaner-cat-dev-desc = Cargo, npm, pnpm, Yarn, pip, NuGet और Gradle डाउनलोड कैश।
 cleaner-cat-media-name = ऐप मीडिया और डाउनलोड कैश
 cleaner-cat-media-desc = Discord, Slack, VS Code CachedData, Spotify Data और Steam डाउनलोड कैश। चल रहे ऐप छोड़े जाते हैं।
+
+# वास्तविक ऐप संग्रहण उपयोग
+footprint-filter-large-cache = बड़ा कैश
+footprint-sort-name = A–Z
+footprint-sort-size-desc = आकार ↓
+footprint-sort-size-asc = आकार ↑
+footprint-sort-cache-desc = कैश ↓
+footprint-summary-strip = { $apps } ऐप्स · { $total } कुल · { $cache } साफ़ करने योग्य कैश
+footprint-scanning-progress = आकार स्कैन हो रहा है ({ $done }/{ $total })…
+footprint-rescan-all = आकार फिर से स्कैन करें
+footprint-open-cleaner = क्लीनर खोलें
+footprint-drawer-title = संग्रहण विवरण
+footprint-partial-admin = आंशिक — पूर्ण आकार के लिए व्यवस्थापक
+footprint-rescan-one = फिर से स्कैन करें
+footprint-clean-cache = कैश साफ़ करें ({ $size })
+footprint-deep-uninstall = गहरी अनइंस्टॉल
+footprint-bucket-install = ऐप फ़ाइलें
+footprint-bucket-data = उपयोगकर्ता डेटा
+footprint-bucket-cache = कैश और टेम्प
+footprint-confidence-exact = सटीक
+footprint-confidence-matched = मेल खाया
+footprint-access-denied = पहुँच अस्वीकृत
+footprint-possibly-related = संभावित रूप से संबंधित (कुल से बाहर):
+footprint-scanning-one = पृष्ठभूमि में ऐप फ़ोल्डर मापे जा रहे हैं…

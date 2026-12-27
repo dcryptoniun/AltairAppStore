@@ -7,6 +7,7 @@ pub mod cleaner;
 pub mod contributors;
 pub mod debloat;
 pub mod error;
+pub mod footprint;
 pub mod i18n;
 pub mod identity;
 pub mod models;
@@ -40,6 +41,10 @@ pub use debloat::{
     load_embedded_tweaks, validate_debloat_catalog,
 };
 pub use error::{AltairError, Result};
+pub use footprint::{
+    AppFootprint, AttributedPath, FOOTPRINT_CACHE_TTL_SECS, FootprintBucket, FootprintConfidence,
+    FootprintSummary, LARGE_CACHE_BYTES_THRESHOLD, LARGE_CACHE_PERCENT_THRESHOLD,
+};
 pub use i18n::{
     FluentValue, LocaleInfo, Localizer, available_locales, resolve_effective_locale_tag,
 };

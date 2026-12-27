@@ -273,6 +273,17 @@ pub enum LibraryFilter {
     Ignored,
     SelfUpdating,
     Duplicates,
+    LargeCache,
+}
+
+/// Sort options for the Library (Installed Apps) screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibrarySort {
+    #[default]
+    NameAsc,
+    SizeDesc,
+    SizeAsc,
+    CacheDesc,
 }
 
 /// Ecosystem scope filter separating desktop/Store managers from global developer tools.
@@ -577,6 +588,13 @@ pub struct AltairState {
     pub confirm_delete_rp: Option<u32>,
     pub debloat: DebloatUiState,
     pub cleaner: CleanerUiState,
+    pub library_sort: LibrarySort,
+    pub footprint_cache: HashMap<String, altair_core::AppFootprint>,
+    pub footprint_scanning: bool,
+    pub footprint_progress: (usize, usize),
+    pub footprint_drawer_app_id: Option<String>,
+    pub footprint_cleaning_app_id: Option<String>,
+    pub footprint_auto_started: bool,
 
     // Audit Logs & System Dependencies
     pub audit_logs: Vec<AuditLogEntry>,

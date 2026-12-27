@@ -1,5 +1,6 @@
 //! Package manager providers (`WinGet`, `Scoop`, `GitHub Releases`), Registry ARP scanner, and cleanup assistant.
 
+pub mod app_paths;
 pub mod choco;
 pub mod cleaner;
 pub mod cleanup;
@@ -11,6 +12,7 @@ pub mod duplicates;
 pub mod elevated;
 pub mod export;
 pub mod external_releases;
+pub mod footprint;
 pub mod github;
 pub mod guards;
 pub mod location_verify;
@@ -33,6 +35,10 @@ pub mod update_merge;
 pub mod windows_startup;
 pub mod winget;
 
+pub use app_paths::{
+    AppPathResolution, KNOWN_CACHE_SUBDIRS, ResolvedAppPath, is_shared_root_name,
+    normalize_match_key, resolve_app_paths, subtract_nested_sizes,
+};
 pub use choco::{ChocoProvider, parse_choco_outdated_output};
 pub use cleaner::{
     CleanerEnv, CleanerExecutionOutcome, CleanerTargetRoot, MAX_CLEANER_RECEIPTS,
@@ -78,6 +84,10 @@ pub use external_releases::{
     parse_itchio_page_html, pick_preferred_windows_asset, resolve_dolphin_feed_url,
     resolve_gitea_api_url, resolve_gitlab_api_url, resolve_itchio_page_url,
     sanitize_download_filename, validate_external_https_url,
+};
+pub use footprint::{
+    DirSizeResult, FOOTPRINT_WORKER_THREADS, clean_app_cache_paths, compute_app_footprint,
+    measure_dir_logical_size, scan_footprints_batch,
 };
 pub use github::{
     ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubClientConfig,
