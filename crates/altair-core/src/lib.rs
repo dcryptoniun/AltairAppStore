@@ -49,9 +49,10 @@ pub use i18n::{
     FluentValue, LocaleInfo, Localizer, available_locales, resolve_effective_locale_tag,
 };
 pub use identity::{
-    VersionComparison, compare_versions_clean, installed_aliases, is_placeholder_version,
-    namespaced_package_id, normalize_display_version, normalize_version_clean,
-    prefer_higher_version, split_namespaced_id, versions_match_clean,
+    ALTAIR_WEB_BASE_URL, VersionComparison, build_smart_share_url, compare_versions_clean,
+    installed_aliases, is_placeholder_version, namespaced_package_id, normalize_display_version,
+    normalize_version_clean, prefer_higher_version, split_namespaced_id, url_encode_query,
+    versions_match_clean,
 };
 pub use models::{
     AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, DetectionConfidence,

@@ -604,3 +604,7 @@ footprint-confidence-matched = Matched
 footprint-access-denied = Access denied
 footprint-possibly-related = Possibly related (excluded from total):
 footprint-scanning-one = Measuring app folders in background…
+
+# Smart App Share Links
+share-tooltip-smart = Copy smart link — opens in Altair if installed, or on the web
+share-copied-toast = Copied smart link for { $app } — opens in Altair or on the web

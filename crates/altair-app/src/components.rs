@@ -1000,7 +1000,29 @@ pub fn favorite_star_button(
         })
 }
 
-/// Renders an interactive App Card with an optional multi-select checkbox toggle and favorite star.
+/// Renders a compact icon-only Share Link button that copies a smart HTTPS link
+/// (`altair.gerstudio.com`) without triggering card navigation.
+pub fn share_link_button(
+    id: impl Into<SharedString>,
+    share_url: String,
+    tooltip: impl Into<SharedString>,
+    on_copied: impl Fn(String, &mut Window, &mut App) + 'static,
+) -> Button {
+    let tip = tooltip.into();
+    Button::new(id.into())
+        .ghost()
+        .xsmall()
+        .icon(IconName::Link2)
+        .tooltip(tip)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(share_url.clone()));
+            on_copied(share_url.clone(), window, cx);
+        })
+}
+
+/// Renders an app catalog card with checkbox selection, favorite star, dynamic icon-only
+/// smart Share Link button, primary action button, badges, and version.
 #[allow(clippy::too_many_arguments)]
 pub fn render_app_card_with_selection(
     id_prefix: &str,
@@ -1011,8 +1033,10 @@ pub fn render_app_card_with_selection(
     compact: bool,
     selected: bool,
     favorited: bool,
+    share_tooltip: &str,
     on_toggle_select: impl Fn(&mut Window, &mut App) + 'static,
     on_toggle_favorite: impl Fn(&mut Window, &mut App) + 'static,
+    on_share: impl Fn(String, &mut Window, &mut App) + 'static,
     cx: &App,
     on_open_detail: impl Fn(&mut Window, &mut App) + 'static,
     on_action: impl Fn(CardAction, &mut Window, &mut App) + 'static,
@@ -1194,15 +1218,29 @@ pub fn render_app_card_with_selection(
                         .when(app.sources.winget.is_some(), |this| {
                             this.child(badge_pill("WinGet", muted_fg, elevated))
                         })
-                        .when(!app.version.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .ml_auto()
-                                    .text_xs()
-                                    .text_color(muted_fg)
-                                    .child(format!("v{}", app.version)),
-                            )
-                        }),
+                        .child(
+                            h_flex()
+                                .ml_auto()
+                                .gap_1()
+                                .items_center()
+                                .flex_shrink_0()
+                                .when(!app.version.is_empty(), |r| {
+                                    r.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted_fg)
+                                            .child(format!("v{}", app.version)),
+                                    )
+                                })
+                                .when_some(altair_core::build_smart_share_url(app), |r, url| {
+                                    r.child(share_link_button(
+                                        format!("{id_prefix}-share-{}", app.slug),
+                                        url,
+                                        share_tooltip.to_string(),
+                                        on_share,
+                                    ))
+                                }),
+                        ),
                 ),
         )
 }

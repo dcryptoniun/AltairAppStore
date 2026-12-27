@@ -953,11 +953,14 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                         state.selected_catalog_slugs.contains(&app.slug);
                                     let is_fav = state.is_catalog_app_favorited(app);
                                     let app_fav = app.clone();
+                                    let share_name = app.name.clone();
+                                    let share_tip = state.t("share-tooltip-smart");
                                     let slug_sel = app.slug.clone();
                                     let slug_open = app.slug.clone();
                                     let slug_act = app.slug.clone();
                                     let v_sel = view_ent.clone();
                                     let v_fav = view_ent.clone();
+                                    let v_share = view_ent.clone();
                                     let v_open = view_ent.clone();
                                     let v_act = view_ent.clone();
                                     render_app_card_with_selection(
@@ -969,6 +972,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                         compact_row,
                                         is_selected,
                                         is_fav,
+                                        &share_tip,
                                         move |_, cx| {
                                             let s = slug_sel.clone();
                                             v_sel.update(cx, |this, cx| {
@@ -982,6 +986,21 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                             let a = app_fav.clone();
                                             v_fav.update(cx, |this, cx| {
                                                 this.toggle_favorite_catalog(&a, cx);
+                                            });
+                                        },
+                                        move |_url, _, cx| {
+                                            let nm = share_name.clone();
+                                            v_share.update(cx, |this, cx| {
+                                                let msg = this.state.tf(
+                                                    "share-copied-toast",
+                                                    &[("app", altair_core::FluentValue::from(nm))],
+                                                );
+                                                this.push_toast(
+                                                    None,
+                                                    msg,
+                                                    Some(ToastLevel::Success),
+                                                    cx,
+                                                );
                                             });
                                         },
                                         cx,

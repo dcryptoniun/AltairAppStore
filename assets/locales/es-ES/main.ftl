@@ -599,3 +599,7 @@ footprint-confidence-matched = Coincidente
 footprint-access-denied = Acceso denegado
 footprint-possibly-related = Posiblemente relacionado (excluido del total):
 footprint-scanning-one = Midiendo carpetas de la app en segundo plano…
+
+# Enlaces inteligentes para compartir apps
+share-tooltip-smart = Copiar enlace inteligente — se abre en Altair si está instalado, o en la web
+share-copied-toast = Enlace inteligente copiado para { $app } — se abre en Altair o en la web

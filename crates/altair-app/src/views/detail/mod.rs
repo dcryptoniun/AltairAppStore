@@ -625,35 +625,36 @@ pub fn render_app_detail(
                                                     )
                                                 },
                                             )
-                                            .when(
-                                                !app.slug.is_empty()
-                                                    && !app.slug.contains(':')
-                                                    && !app.slug.contains('/'),
-                                                |this| {
-                                                    let share_url = format!(
-                                                        "https://altair.gerstudio.com/apps/{}?launch=1",
-                                                        app.slug
-                                                    );
+                                            .when_some(
+                                                altair_core::build_smart_share_url(app),
+                                                |this, share_url| {
                                                     let v_share = view.clone();
+                                                    let app_nm = app.name.clone();
                                                     this.child(
                                                         Button::new("detail-copy-share-link")
                                                             .outline()
                                                             .small()
                                                             .icon(IconName::Link2)
                                                             .label("Share Link")
-                                                            .tooltip(
-                                                                "Copy shareable Altair web/deeplink URL",
-                                                            )
+                                                            .tooltip(state.t("share-tooltip-smart"))
                                                             .on_click(move |_, _, cx| {
                                                                 cx.write_to_clipboard(
                                                                     ClipboardItem::new_string(
                                                                         share_url.clone(),
                                                                     ),
                                                                 );
+                                                                let nm = app_nm.clone();
                                                                 v_share.update(cx, |app, cx| {
+                                                                    let msg = app.state.tf(
+                                                                        "share-copied-toast",
+                                                                        &[(
+                                                                            "app",
+                                                                            altair_core::FluentValue::from(nm),
+                                                                        )],
+                                                                    );
                                                                     app.push_toast(
                                                                         None,
-                                                                        "Copied share link to clipboard",
+                                                                        msg,
                                                                         Some(ToastLevel::Success),
                                                                         cx,
                                                                     );

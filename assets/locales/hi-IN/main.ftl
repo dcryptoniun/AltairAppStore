@@ -599,3 +599,7 @@ footprint-confidence-matched = मेल खाया
 footprint-access-denied = पहुँच अस्वीकृत
 footprint-possibly-related = संभावित रूप से संबंधित (कुल से बाहर):
 footprint-scanning-one = पृष्ठभूमि में ऐप फ़ोल्डर मापे जा रहे हैं…
+
+# स्मार्ट ऐप शेयर लिंक
+share-tooltip-smart = स्मार्ट लिंक कॉपी करें — इंस्टॉल होने पर Altair में या वेब पर खुलेगा
+share-copied-toast = { $app } के लिए स्मार्ट लिंक कॉपी हुआ — Altair या वेब पर खुलेगा

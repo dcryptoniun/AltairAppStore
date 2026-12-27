@@ -599,3 +599,7 @@ footprint-confidence-matched = Associé
 footprint-access-denied = Accès refusé
 footprint-possibly-related = Possiblement lié (exclu du total) :
 footprint-scanning-one = Mesure des dossiers en arrière-plan…
+
+# Liens de partage intelligents
+share-tooltip-smart = Copier le lien intelligent — s'ouvre dans Altair s'il est installé, ou sur le web
+share-copied-toast = Lien intelligent copié pour { $app } — s'ouvre dans Altair ou sur le web

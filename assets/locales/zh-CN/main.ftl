@@ -599,3 +599,7 @@ footprint-confidence-matched = 匹配
 footprint-access-denied = 拒绝访问
 footprint-possibly-related = 可能相关（未计入总计）：
 footprint-scanning-one = 正在后台统计应用目录大小…
+
+# 智能应用分享链接
+share-tooltip-smart = 复制智能链接 — 已安装则在 Altair 中打开，否则在网页打开
+share-copied-toast = 已复制 { $app } 的智能链接 — 可在 Altair 或网页打开

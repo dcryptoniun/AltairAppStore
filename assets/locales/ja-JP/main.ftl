@@ -599,3 +599,7 @@ footprint-confidence-matched = 一致
 footprint-access-denied = アクセス拒否
 footprint-possibly-related = 関連の可能性あり（合計から除外）:
 footprint-scanning-one = バックグラウンドでフォルダーを計測中…
+
+# スマート共有リンク
+share-tooltip-smart = スマートリンクをコピー（Altair導入済みならアプリ、未導入ならWebで開きます）
+share-copied-toast = { $app } のスマートリンクをコピーしました（Altair または Web で開きます）
