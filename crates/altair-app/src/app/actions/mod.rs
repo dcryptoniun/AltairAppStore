@@ -1,6 +1,8 @@
 use super::*;
 
 mod audit_extras;
+mod cleaner;
+mod contributors;
 mod debloater;
 mod external_releases;
 mod favorites_hooks;

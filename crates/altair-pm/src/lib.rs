@@ -1,6 +1,7 @@
 //! Package manager providers (`WinGet`, `Scoop`, `GitHub Releases`), Registry ARP scanner, and cleanup assistant.
 
 pub mod choco;
+pub mod cleaner;
 pub mod cleanup;
 pub mod cli_path;
 pub mod debloat;
@@ -33,6 +34,11 @@ pub mod windows_startup;
 pub mod winget;
 
 pub use choco::{ChocoProvider, parse_choco_outdated_output};
+pub use cleaner::{
+    CleanerEnv, CleanerExecutionOutcome, CleanerTargetRoot, MAX_CLEANER_RECEIPTS,
+    cleaner_receipts_dir, clear_cleaner_receipts, execute_cleaner_plan, format_receipt_summary,
+    load_cleaner_receipts, scan_all_cleaner_targets, scan_single_category,
+};
 pub use cleanup::{
     InstalledComponentRef, LeftoverConfidence, LeftoverEntry, LeftoverSafety, LeftoverScanRoot,
     normalize_verbatim_path, revalidate_and_remove_leftover, scan_leftovers,
@@ -59,10 +65,10 @@ pub use drive_scanner::{
 };
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{
-    ElevatedBatchEvent, ElevatedCleanupOp, ElevatedCommandSpec, ElevatedDebloatOp,
-    ElevatedStartupOp, ElevatedStartupSpec, find_elevator_executable, missing_elevator_message,
-    run_elevated_batch, run_elevated_debloat_ops, run_elevated_executable,
-    run_elevated_startup_ops,
+    ElevatedBatchEvent, ElevatedCleanerOp, ElevatedCleanupOp, ElevatedCommandSpec,
+    ElevatedDebloatOp, ElevatedStartupOp, ElevatedStartupSpec, find_elevator_executable,
+    missing_elevator_message, run_elevated_batch, run_elevated_cleaner_ops,
+    run_elevated_debloat_ops, run_elevated_executable, run_elevated_startup_ops,
 };
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use external_releases::{

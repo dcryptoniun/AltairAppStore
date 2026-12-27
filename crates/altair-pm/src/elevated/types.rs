@@ -91,6 +91,22 @@ pub enum ElevatedDebloatOp {
     },
 }
 
+/// Typed elevated cleaner operation executed natively inside `altair-elevator.exe`
+/// (zero shell strings; re-validated against immutable allowlists inside the elevator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ElevatedCleanerOp {
+    RemovePath {
+        category_id: String,
+        path: PathBuf,
+    },
+    CleanWindowsUpdate {
+        download_dir: PathBuf,
+        #[serde(default)]
+        delivery_opt_dirs: Vec<PathBuf>,
+    },
+}
+
 /// Serialized job manifest passed to the in-house `altair-elevator.exe` helper binary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ElevatedJobManifest {
@@ -108,4 +124,8 @@ pub struct ElevatedJobManifest {
     pub cleanup_ops: Vec<ElevatedCleanupOp>,
     #[serde(default)]
     pub debloat_ops: Vec<ElevatedDebloatOp>,
+    #[serde(default)]
+    pub cleaner_ops: Vec<ElevatedCleanerOp>,
+    #[serde(default)]
+    pub cleaner_age_filter_hours: u64,
 }

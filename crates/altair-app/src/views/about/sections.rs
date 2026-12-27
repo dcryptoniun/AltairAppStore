@@ -162,19 +162,16 @@ const THIRD_PARTY_LIBRARIES: &[LibraryCategory] = &[
     },
 ];
 
-struct ContributorCredit {
-    handle: &'static str,
-    contribution: &'static str,
-    profile_url: &'static str,
-}
-
-/// Community contributors recognized in **About → Community Contributors**.
-/// Add entries after PRs are merged (public GitHub handle + contribution summary).
-const COMMUNITY_CONTRIBUTORS: &[ContributorCredit] = &[];
-
-pub(super) fn render_contributors_section(state: &AltairState, border: Hsla, cx: &App) -> Div {
+pub(super) fn render_contributors_section(
+    state: &AltairState,
+    view: Entity<AltairApp>,
+    border: Hsla,
+    cx: &App,
+) -> Div {
     let primary = cx.theme().primary;
-    let count = COMMUNITY_CONTRIBUTORS.len();
+    let contributors = &state.github_contributors;
+    let count = contributors.len();
+    let v_refresh = view;
     div()
         .p_4()
         .rounded(px(14.0))
@@ -225,21 +222,39 @@ pub(super) fn render_contributors_section(state: &AltairState, border: Hsla, cx:
                                 ),
                         )
                         .child(
-                            Button::new("about-contributors-cta")
-                                .outline()
-                                .xsmall()
-                                .icon(IconName::Github)
-                                .label(state.t("about-contributors-cta"))
-                                .tooltip("https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md")
-                                .on_click(|_, _, cx| {
-                                    cx.open_url(
-                                        "https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md",
-                                    );
-                                }),
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    Button::new("about-contributors-refresh")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::RefreshCw)
+                                        .loading(state.loading_contributors)
+                                        .label(state.t("action-refresh"))
+                                        .on_click(move |_, _, cx| {
+                                            v_refresh.update(cx, |app, cx| {
+                                                app.refresh_github_contributors(true, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("about-contributors-cta")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::Github)
+                                        .label(state.t("about-contributors-cta"))
+                                        .tooltip("https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md")
+                                        .on_click(|_, _, cx| {
+                                            cx.open_url(
+                                                "https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md",
+                                            );
+                                        }),
+                                ),
                         ),
                 )
-                .child(match COMMUNITY_CONTRIBUTORS {
-                    [] => div()
+                .child(if contributors.is_empty() && state.loading_contributors {
+                    div()
                         .p_3()
                         .rounded(px(10.0))
                         .bg(cx.theme().secondary)
@@ -247,10 +262,30 @@ pub(super) fn render_contributors_section(state: &AltairState, border: Hsla, cx:
                         .border_color(border.opacity(0.6))
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(state.t("about-contributors-empty")),
-                    contributors => div().grid().grid_cols(2).gap_2().children(
+                        .child(state.t("about-contributors-loading"))
+                } else if contributors.is_empty() {
+                    let msg = if state.contributors_error.is_some() {
+                        state.t("about-contributors-offline")
+                    } else {
+                        state.t("about-contributors-empty")
+                    };
+                    div()
+                        .p_3()
+                        .rounded(px(10.0))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(border.opacity(0.6))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(msg)
+                } else {
+                    div().grid().grid_cols(2).gap_2().children(
                         contributors.iter().enumerate().map(|(idx, person)| {
-                            let url = person.profile_url;
+                            let url = person.html_url.clone();
+                            let commits_lbl = state.tf(
+                                "about-contributors-commits",
+                                &[("count", altair_core::FluentValue::from(person.contributions as i64))],
+                            );
                             div()
                                 .id(SharedString::from(format!("about-contrib-{idx}")))
                                 .p_2p5()
@@ -260,37 +295,47 @@ pub(super) fn render_contributors_section(state: &AltairState, border: Hsla, cx:
                                 .border_color(border.opacity(0.6))
                                 .cursor_pointer()
                                 .hover(move |s| s.border_color(primary.opacity(0.55)))
-                                .on_click(move |_, _, cx| cx.open_url(url))
+                                .on_click(move |_, _, cx| cx.open_url(&url))
                                 .child(
-                                    v_flex()
-                                        .gap_0p5()
+                                    h_flex()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap_2()
                                         .child(
                                             h_flex()
-                                                .justify_between()
-                                                .items_center()
                                                 .gap_2()
+                                                .items_center()
+                                                .child(
+                                                    Icon::new(IconName::Github)
+                                                        .xsmall()
+                                                        .text_color(primary),
+                                                )
                                                 .child(
                                                     div()
                                                         .text_xs()
                                                         .font_semibold()
                                                         .text_color(cx.theme().foreground)
-                                                        .child(person.handle),
-                                                )
+                                                        .child(format!("@{}", person.login)),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .items_center()
+                                                .child(badge_pill(
+                                                    &commits_lbl,
+                                                    cx.theme().muted_foreground,
+                                                    cx.theme().popover,
+                                                ))
                                                 .child(
                                                     Icon::new(IconName::ExternalLink)
                                                         .xsmall()
                                                         .text_color(cx.theme().muted_foreground),
                                                 ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(person.contribution),
                                         ),
                                 )
                         }),
-                    ),
+                    )
                 }),
         )
 }

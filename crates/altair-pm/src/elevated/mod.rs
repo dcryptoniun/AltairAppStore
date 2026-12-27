@@ -501,6 +501,26 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
             }
         }
     }
+
+    for (idx, cop) in manifest.cleaner_ops.iter().enumerate() {
+        match crate::cleaner::execute_elevated_cleaner_op(cop, manifest.cleaner_age_filter_hours) {
+            Ok(stats) => write_log(
+                &log_file,
+                &format!(
+                    "@@ALTAIR_CLEANER_DONE:{idx}:0:{}:{}:{}:",
+                    stats.reclaimed_bytes, stats.deleted_files, stats.skipped_locked
+                ),
+            ),
+            Err(err) => {
+                any_failed = true;
+                let single_line = err.to_string().replace(['\r', '\n'], " ");
+                write_log(
+                    &log_file,
+                    &format!("@@ALTAIR_CLEANER_DONE:{idx}:1:0:0:0:{single_line}"),
+                );
+            }
+        }
+    }
     if any_failed { 1 } else { 0 }
 }
 
@@ -662,6 +682,8 @@ pub async fn run_elevated_debloat_ops(
         restore_point_ops: Vec::new(),
         cleanup_ops: Vec::new(),
         debloat_ops: ops.clone(),
+        cleaner_ops: Vec::new(),
+        cleaner_age_filter_hours: 0,
     };
     if let Err(err) = serde_json::to_string_pretty(&manifest)
         .map_err(anyhow::Error::from)
@@ -719,6 +741,108 @@ pub async fn run_elevated_debloat_ops(
     (rp_msg, results)
 }
 
+/// Runs a batch of typed [`ElevatedCleanerOp`] items under a single UAC prompt via `altair-elevator.exe`.
+pub async fn run_elevated_cleaner_ops(
+    ops: Vec<ElevatedCleanerOp>,
+    age_filter_hours: u64,
+) -> Vec<(usize, Result<crate::cleaner::PathCleanStats>)> {
+    if ops.is_empty() {
+        return Vec::new();
+    }
+    let Some(elevator) = find_elevator_executable() else {
+        let msg = missing_elevator_message();
+        return (0..ops.len()).map(|i| (i, Err(anyhow!("{msg}")))).collect();
+    };
+    let temp_dir = match create_elevated_job_dir("altair_cleaner") {
+        Ok(d) => d,
+        Err(err) => {
+            return (0..ops.len())
+                .map(|i| (i, Err(anyhow!("Could not prepare temp dir: {err}"))))
+                .collect();
+        }
+    };
+    let log_path = temp_dir.join("cleaner.log");
+    let manifest_path = temp_dir.join("cleaner_manifest.json");
+    let manifest = ElevatedJobManifest {
+        version: 1,
+        log_path: log_path.clone(),
+        specs: Vec::new(),
+        startup_ops: Vec::new(),
+        restore_point: None,
+        restore_point_ops: Vec::new(),
+        cleanup_ops: Vec::new(),
+        debloat_ops: Vec::new(),
+        cleaner_ops: ops.clone(),
+        cleaner_age_filter_hours: age_filter_hours,
+    };
+    if let Err(err) = serde_json::to_string_pretty(&manifest)
+        .map_err(anyhow::Error::from)
+        .and_then(|s| {
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&manifest_path)?;
+            f.write_all(s.as_bytes())?;
+            Ok(())
+        })
+    {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        return (0..ops.len())
+            .map(|i| (i, Err(anyhow!("Failed to write cleaner manifest: {err}"))))
+            .collect();
+    }
+
+    let args = vec![
+        "--job".to_string(),
+        manifest_path.to_string_lossy().into_owned(),
+    ];
+    let uac_res = run_elevated_executable(&elevator, &args, false).await;
+    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    if let Err(err) = uac_res {
+        return (0..ops.len()).map(|i| (i, Err(anyhow!("{err}")))).collect();
+    }
+
+    let mut results = Vec::new();
+    for line in log_text.lines() {
+        if let Some(rest) = line.strip_prefix("@@ALTAIR_CLEANER_DONE:") {
+            let mut parts = rest.splitn(6, ':');
+            if let (
+                Some(idx_s),
+                Some(code_s),
+                Some(bytes_s),
+                Some(files_s),
+                Some(locked_s),
+                Some(msg),
+            ) = (
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+            ) && let (Ok(idx), Ok(code)) = (idx_s.parse::<usize>(), code_s.parse::<i32>())
+            {
+                if code == 0 {
+                    results.push((
+                        idx,
+                        Ok(crate::cleaner::PathCleanStats {
+                            reclaimed_bytes: bytes_s.parse().unwrap_or(0),
+                            deleted_files: files_s.parse().unwrap_or(0),
+                            skipped_locked: locked_s.parse().unwrap_or(0),
+                        }),
+                    ));
+                } else {
+                    results.push((idx, Err(anyhow!("{msg}"))));
+                }
+            }
+        }
+    }
+    results
+}
+
 /// Runs a single typed [`crate::uninstaller::RestorePointBatchOp`] under UAC via `altair-elevator.exe`,
 /// returning the raw result marker payload string emitted by the elevator.
 pub async fn run_elevated_restore_point_op(
@@ -739,6 +863,8 @@ pub async fn run_elevated_restore_point_op(
         restore_point_ops: vec![op],
         cleanup_ops: Vec::new(),
         debloat_ops: Vec::new(),
+        cleaner_ops: Vec::new(),
+        cleaner_age_filter_hours: 0,
     };
     {
         use std::io::Write as _;
@@ -1215,6 +1341,8 @@ pub async fn run_elevated_batch(
         restore_point_ops: Vec::new(),
         cleanup_ops: Vec::new(),
         debloat_ops: Vec::new(),
+        cleaner_ops: Vec::new(),
+        cleaner_age_filter_hours: 0,
     };
     let body = match serde_json::to_string_pretty(&manifest) {
         Ok(s) => s,
@@ -1447,6 +1575,8 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
         restore_point_ops: Vec::new(),
         cleanup_ops: Vec::new(),
         debloat_ops: Vec::new(),
+        cleaner_ops: Vec::new(),
+        cleaner_age_filter_hours: 0,
     };
     let Ok(body) = serde_json::to_string_pretty(&manifest) else {
         let _ = std::fs::remove_dir_all(&temp_dir);

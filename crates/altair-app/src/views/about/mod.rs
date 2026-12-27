@@ -693,7 +693,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                 )
         })
         // Community Contributors Panel
-        .child(render_contributors_section(state, border, cx))
+        .child(render_contributors_section(state, view.clone(), border, cx))
         // Expandable Third-Party Libraries & SDKs Panel
         .child(render_third_party_libraries_section(state, view.clone(), border, cx));
 

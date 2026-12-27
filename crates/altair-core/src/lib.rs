@@ -3,6 +3,8 @@
 pub mod audit;
 pub mod backup;
 pub mod bundle;
+pub mod cleaner;
+pub mod contributors;
 pub mod debloat;
 pub mod error;
 pub mod i18n;
@@ -25,6 +27,12 @@ pub use bundle::{
     AltairBundle, BackupPreferencesSnapshot, BundleAppEntry, BundleMeta, delete_custom_pack,
     load_custom_packs, sanitize_pack_slug, save_custom_pack,
 };
+pub use cleaner::{
+    CleanerBadge, CleanerCategoryId, CleanerCategoryScan, CleanerItem, CleanerReceipt,
+    CleanerReceiptEntry, CleanerScanReport, CleanerTier, DEFAULT_CLEANER_AGE_HOURS,
+    MAX_CLEANER_PREVIEW_ITEMS, format_bytes,
+};
+pub use contributors::{GitHubContributor, is_bot_contributor, parse_contributors_json};
 pub use debloat::{
     AppClassification, BloatAppRule, DebloatPreset, DebloatProfile, DebloatTweakDef,
     HardwareWarningTag, RegHive, RegUndoSpec, RegValue, RiskLevel, ServiceStartMode, TweakAction,
