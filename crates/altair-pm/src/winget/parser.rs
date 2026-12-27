@@ -676,7 +676,9 @@ pub fn winget_hresult_hint(code: i32, hint: Option<&str>) -> Option<&'static str
             "network timeout or DNS failure reaching upstream CDN — check your internet connection / proxy and Retry.",
         )
     } else if combined.contains("0x8a15000f") {
-        Some("no compatible installer found for your Windows architecture or OS version.")
+        Some(
+            "WinGet source data is missing or outdated (0x8A15000F) — common when elevating with a separate Administrator account. Altair auto-repairs sources inside the elevated runner, or run `Settings → Dependencies → Repair WinGet Sources`.",
+        )
     } else if combined.contains("0x8a150010") || combined.contains("no applicable installer") {
         Some(
             "no applicable installer matched the requested scope/architecture (package may require Machine scope or Administrator privileges).",

@@ -139,3 +139,49 @@ fn shell_execute_error_and_missing_elevator_messages_are_actionable() {
     assert!(missing.contains("altair-elevator.exe"));
     assert!(missing.contains("portable ZIP"));
 }
+
+#[test]
+fn detects_winget_source_data_missing_without_recursing() {
+    let winget = r"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\winget.exe";
+    let choco = r"C:\ProgramData\chocolatey\bin\choco.exe";
+    let upgrade_args = vec![
+        "upgrade".to_string(),
+        "--id".to_string(),
+        "Git.Git".to_string(),
+    ];
+    let source_args = vec!["source".to_string(), "update".to_string()];
+
+    // Matches exact HRESULT exit code (0x8A15000F / -1978335217)
+    assert!(is_winget_source_data_missing(
+        winget,
+        &upgrade_args,
+        0x8A15_000Fu32 as i32,
+        false
+    ));
+    // Matches output marker even if exit code was wrapped as 1 (localized WinGet output)
+    assert!(is_winget_source_data_missing(
+        winget,
+        &upgrade_args,
+        1,
+        true
+    ));
+    // Never triggers on other exit codes, non-winget tools, or recursive `winget source` calls
+    assert!(!is_winget_source_data_missing(
+        winget,
+        &upgrade_args,
+        0x8A15_0010u32 as i32,
+        false
+    ));
+    assert!(!is_winget_source_data_missing(
+        choco,
+        &upgrade_args,
+        1,
+        true
+    ));
+    assert!(!is_winget_source_data_missing(
+        winget,
+        &source_args,
+        0x8A15_000Fu32 as i32,
+        true
+    ));
+}

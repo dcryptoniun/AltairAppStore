@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Optional Manifest Auto-Merge Support (`.github/workflows/release.yml`, `packaging/SUBMISSION.md`):** Added support for optional `PACKAGING_PR_TOKEN` so automated post-release packaging PRs trigger CI checks and request `gh pr merge --auto --squash --delete-branch`.
 
 ### Fixed
+- **Elevated WinGet `0x8A15000F` Recovery for Separate Administrator Accounts (Issue #79, `crates/altair-pm/src/{elevated/mod,winget/parser}.rs`):** Detected `APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING` (`0x8A15000F`, both by exit code and output marker for localized Windows builds) inside `altair-elevator.exe` and automatically repaired the elevated Administrator profile's WinGet sources once per batch (`winget source update --disable-interactivity`, falling back to `winget source reset --force` + `update`) before retrying the failed command. Also corrected the misleading `0x8A15000F` hint in `winget_hresult_hint`.
 - **Release Pipeline Packaging Sync Failure & v0.7.0 Manifests (`.github/workflows/release.yml`, `packaging/{winget,scoop,windows}/`):** Fixed `fatal: could not read Username for 'https://github.com'` during `chore/packaging-vX.Y.Z` pushes by passing ephemeral `GIT_CONFIG` auth headers (keeping `persist-credentials: false`), kept `dcryptoniun/scoop-bucket` dispatch running even if the PR step errors, and synced `packaging/winget/`, `packaging/scoop/altair.json`, and `packaging/windows/altair-setup.iss` fallback `NumericVersion` to `0.7.0`.
 
 ## [0.7.0] - 2026-12-23

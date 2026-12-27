@@ -22,6 +22,7 @@ fn stream_elevated_pipe<R: std::io::Read>(
     reader: R,
     log: std::sync::Arc<std::sync::Mutex<std::fs::File>>,
     msi_log_out: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    source_missing_out: std::sync::Arc<std::sync::Mutex<bool>>,
 ) {
     use std::io::{BufReader, Read, Write};
     let mut buf = BufReader::new(reader);
@@ -60,6 +61,11 @@ fn stream_elevated_pipe<R: std::io::Read>(
                 {
                     *m = Some(p.to_string());
                 }
+                if clean.to_ascii_lowercase().contains("0x8a15000f")
+                    && let Ok(mut flag) = source_missing_out.lock()
+                {
+                    *flag = true;
+                }
                 if let Ok(mut guard) = log.lock() {
                     let _ = writeln!(guard, "{ELEVATED_DATA_PREFIX}{clean}");
                     let _ = guard.flush();
@@ -70,6 +76,32 @@ fn stream_elevated_pipe<R: std::io::Read>(
             break;
         }
     }
+}
+
+/// Returns `true` when an elevated WinGet command (excluding `winget source ...` itself)
+/// failed due to `APPINSTALLER_CLI_ERROR_SOURCE_DATA_MISSING` (`0x8A15000F`), which commonly
+/// occurs when a standard user elevates via a separate Administrator account whose WinGet
+/// source cache is missing, uninitialized, or stale.
+pub(super) fn is_winget_source_data_missing(
+    program: &str,
+    args: &[String],
+    exit_code: i32,
+    saw_marker: bool,
+) -> bool {
+    let is_winget = Path::new(program.trim())
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("winget"));
+    if !is_winget {
+        return false;
+    }
+    let already_source_cmd = args
+        .first()
+        .is_some_and(|a| a.eq_ignore_ascii_case("source"));
+    if already_source_cmd {
+        return false;
+    }
+    exit_code as u32 == 0x8A15_000F || saw_marker
 }
 
 /// Executes an [`ElevatedJobManifest`] directly inside `altair-elevator.exe` with zero shell interpolation.
@@ -117,13 +149,13 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
     };
     let mut any_failed = false;
 
-    let run_one = |program: &str, args: &[String]| -> (i32, Option<String>) {
+    let run_one = |program: &str, args: &[String]| -> (i32, Option<String>, bool) {
         if let Err(err) = validate_elevated_args(program, args) {
             write_log(
                 &log_file,
                 &format!("{ELEVATED_DATA_PREFIX}[admin] Rejected args: {err}"),
             );
-            return (1, None);
+            return (1, None, false);
         }
         let spawn_program = |prog: &str| -> std::io::Result<std::process::Child> {
             let mut cmd = Command::new(prog);
@@ -167,7 +199,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                                 &log_file,
                                 &format!("{ELEVATED_DATA_PREFIX}Failed to start {alt}: {err2}"),
                             );
-                            return (1, None);
+                            return (1, None, false);
                         }
                     }
                 } else {
@@ -175,18 +207,20 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                         &log_file,
                         &format!("{ELEVATED_DATA_PREFIX}Failed to start {program}: {err}"),
                     );
-                    return (1, None);
+                    return (1, None, false);
                 }
             }
         };
         let msi_log = Arc::new(Mutex::new(None));
+        let source_missing = Arc::new(Mutex::new(false));
         let (out_done_tx, out_done_rx) = std::sync::mpsc::channel();
         let (err_done_tx, err_done_rx) = std::sync::mpsc::channel();
         if let Some(out) = child.stdout.take() {
             let log_c = Arc::clone(&log_file);
             let msi_c = Arc::clone(&msi_log);
+            let src_c = Arc::clone(&source_missing);
             std::thread::spawn(move || {
-                stream_elevated_pipe(out, log_c, msi_c);
+                stream_elevated_pipe(out, log_c, msi_c, src_c);
                 let _ = out_done_tx.send(());
             });
         } else {
@@ -195,8 +229,9 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         if let Some(err_p) = child.stderr.take() {
             let log_c = Arc::clone(&log_file);
             let msi_c = Arc::clone(&msi_log);
+            let src_c = Arc::clone(&source_missing);
             std::thread::spawn(move || {
-                stream_elevated_pipe(err_p, log_c, msi_c);
+                stream_elevated_pipe(err_p, log_c, msi_c, src_c);
                 let _ = err_done_tx.send(());
             });
         } else {
@@ -207,7 +242,8 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         let _ = err_done_rx.recv_timeout(std::time::Duration::from_millis(400));
         let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
         let captured_msi = msi_log.lock().ok().and_then(|g| g.clone());
-        (code, captured_msi)
+        let saw_source_missing = source_missing.lock().ok().is_some_and(|g| *g);
+        (code, captured_msi, saw_source_missing)
     };
 
     if let Some(rp_req) = &manifest.restore_point {
@@ -220,6 +256,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         );
     }
 
+    let mut winget_source_repaired = false;
     for (idx, spec) in manifest.specs.iter().enumerate() {
         write_log(&log_file, &format!("@@ALTAIR_START:{idx}"));
         if let Some(note) = &spec.note {
@@ -243,7 +280,58 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
         let shortcut_snap = (spec.skip_desktop_shortcut || spec.skip_start_menu_shortcuts)
             .then(crate::shortcuts_guard::capture_shortcut_snapshot);
 
-        let (mut code, msi_log) = run_one(&spec.program, &spec.args);
+        let (mut code, mut msi_log, saw_source_missing) = run_one(&spec.program, &spec.args);
+        if code != 0
+            && !winget_source_repaired
+            && is_winget_source_data_missing(&spec.program, &spec.args, code, saw_source_missing)
+        {
+            winget_source_repaired = true;
+            write_log(
+                &log_file,
+                &format!(
+                    "{ELEVATED_DATA_PREFIX}[admin] WinGet source data is missing or outdated in this Administrator profile (0x8A15000F) — updating WinGet sources..."
+                ),
+            );
+            let update_args = vec![
+                "source".to_string(),
+                "update".to_string(),
+                "--disable-interactivity".to_string(),
+            ];
+            let (mut repair_code, _, _) = run_one(&spec.program, &update_args);
+            if repair_code != 0 {
+                write_log(
+                    &log_file,
+                    &format!(
+                        "{ELEVATED_DATA_PREFIX}[admin] Source update exited with {repair_code} — resetting WinGet sources and retrying update..."
+                    ),
+                );
+                let reset_args = vec![
+                    "source".to_string(),
+                    "reset".to_string(),
+                    "--force".to_string(),
+                ];
+                let (reset_code, _, _) = run_one(&spec.program, &reset_args);
+                if reset_code == 0 {
+                    (repair_code, _, _) = run_one(&spec.program, &update_args);
+                }
+            }
+            if repair_code == 0 {
+                write_log(
+                    &log_file,
+                    &format!(
+                        "{ELEVATED_DATA_PREFIX}[admin] WinGet sources updated — retrying command..."
+                    ),
+                );
+                (code, msi_log, _) = run_one(&spec.program, &spec.args);
+            } else {
+                write_log(
+                    &log_file,
+                    &format!(
+                        "{ELEVATED_DATA_PREFIX}[admin] Could not repair WinGet sources (exit {repair_code}). Run 'Settings → Dependencies → Repair WinGet Sources' or 'winget source update' as Administrator."
+                    ),
+                );
+            }
+        }
         if code != 0
             && let Some(fb_args) = &spec.machine_fallback_args
         {
@@ -262,7 +350,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                         "{ELEVATED_DATA_PREFIX}[admin] Retrying with fallback WinGet scope/arguments..."
                     ),
                 );
-                (code, _) = run_one(&spec.program, fb_args);
+                (code, _, _) = run_one(&spec.program, fb_args);
             }
         }
         if code == 0
@@ -276,7 +364,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                     follow_args.join(" ")
                 ),
             );
-            (code, _) = run_one(&spec.program, follow_args);
+            (code, _, _) = run_one(&spec.program, follow_args);
         }
         if code == 0
             && let Some(snap) = &shortcut_snap
