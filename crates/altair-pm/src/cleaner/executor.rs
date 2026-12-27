@@ -480,12 +480,8 @@ fn empty_recycle_bin() -> Result<()> {
 
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
     // SAFETY: Empties the Recycle Bin silently after explicit user confirmation in Altair UI.
-    let hr = unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags) };
-    if hr.is_ok() {
-        Ok(())
-    } else {
-        bail!("SHEmptyRecycleBinW failed (0x{:08X})", hr.0 as u32)
-    }
+    unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags) }
+        .map_err(|err| anyhow::anyhow!("SHEmptyRecycleBinW failed: {err}"))
 }
 
 #[cfg(not(windows))]
