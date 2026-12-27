@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::state::CleanerTab;
 use altair_core::{CleanerCategoryId, CleanerTier, format_bytes};
 use altair_pm::InstalledComponentRef;
 
@@ -17,7 +18,7 @@ impl AltairApp {
         let age_hours = self.state.cleaner.effective_age_hours();
         let installed_refs: Vec<InstalledComponentRef> = self
             .state
-            .installed_apps
+            .installed
             .iter()
             .map(|inst| InstalledComponentRef {
                 name: inst.name.clone(),
