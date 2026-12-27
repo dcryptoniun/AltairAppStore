@@ -626,7 +626,7 @@ pub fn render_app_detail(
                                                 },
                                             )
                                             .when_some(
-                                                altair_core::build_smart_share_url(app),
+                                                altair_core::build_smart_share_url(&app),
                                                 |this, share_url| {
                                                     let v_share = view.clone();
                                                     let app_nm = app.name.clone();
