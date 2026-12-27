@@ -1,6 +1,6 @@
 use crate::app::AltairApp;
 use crate::components::badge_pill;
-use crate::state::SelfUpdateStatus;
+use crate::state::{AltairState, SelfUpdateStatus};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex};
@@ -82,13 +82,14 @@ pub fn parse_changelog_sections(raw: &str) -> Vec<ChangelogReleaseSection> {
 }
 
 pub(crate) fn render_self_update_actions(
-    status: &SelfUpdateStatus,
+    state: &AltairState,
     channel: altair_pm::AltairInstallChannel,
-    pending_after_queue: bool,
-    active_queue_count: usize,
     view: &Entity<AltairApp>,
     cx: &App,
 ) -> Div {
+    let status = &state.self_update;
+    let pending_after_queue = state.pending_self_update_after_queue;
+    let active_queue_count = state.active_queue_count();
     let is_scoop = channel == altair_pm::AltairInstallChannel::Scoop;
     let deferred = pending_after_queue && active_queue_count > 0;
     let v_check = view.clone();
@@ -99,14 +100,22 @@ pub(crate) fn render_self_update_actions(
             Button::new("self-upd-checking")
                 .outline()
                 .loading(true)
-                .label("Checking GitHub..."),
+                .label(state.t("self-upd-checking")),
         ),
         SelfUpdateStatus::Available(rel) => {
             let rel_clone = rel.clone();
+            let avail_label = state.tf(
+                "self-upd-available",
+                &[("tag", altair_core::FluentValue::from(rel.tag_name.as_str()))],
+            );
+            let dl_label = state.tf(
+                "self-upd-download",
+                &[("tag", altair_core::FluentValue::from(rel.tag_name.as_str()))],
+            );
             h_flex()
                 .gap_2()
                 .child(badge_pill(
-                    &format!("Update {} available", rel.tag_name),
+                    &avail_label,
                     cx.theme().accent,
                     cx.theme().accent.opacity(0.16),
                 ))
@@ -125,7 +134,7 @@ pub(crate) fn render_self_update_actions(
                         .label(if active_queue_count > 0 {
                             format!("Queue Scoop Update ({active_queue_count} active)")
                         } else {
-                            "Update via Scoop & Restart".to_string()
+                            state.t("self-upd-scoop-restart")
                         })
                         .tooltip("Exits Altair cleanly after queue finishes, runs `scoop update altair`, and relaunches")
                         .on_click(move |_, window, cx| {
@@ -137,7 +146,7 @@ pub(crate) fn render_self_update_actions(
                     Button::new("self-upd-download")
                         .primary()
                         .icon(IconName::Download)
-                        .label(format!("Download {}", rel.tag_name))
+                        .label(dl_label)
                         .on_click(move |_, _, cx| {
                             let r = rel_clone.clone();
                             v_dl.update(cx, |app, cx| app.start_self_update_download(r, cx));
@@ -184,7 +193,7 @@ pub(crate) fn render_self_update_actions(
         SelfUpdateStatus::UpToDate => h_flex()
             .gap_2()
             .child(badge_pill(
-                "Up to Date",
+                &state.t("self-upd-up-to-date"),
                 cx.theme().success,
                 cx.theme().success.opacity(0.16),
             ))
@@ -193,7 +202,7 @@ pub(crate) fn render_self_update_actions(
                     .outline()
                     .small()
                     .icon(IconName::RefreshCw)
-                    .label("Check for Updates")
+                    .label(state.t("self-upd-check"))
                     .on_click(move |_, _, cx| {
                         v_check.update(cx, |app, cx| app.check_for_self_update(true, cx));
                     }),
@@ -203,7 +212,7 @@ pub(crate) fn render_self_update_actions(
                 .primary()
                 .small()
                 .icon(IconName::RefreshCw)
-                .label("Check for Updates")
+                .label(state.t("self-upd-check"))
                 .on_click(move |_, _, cx| {
                     v_check.update(cx, |app, cx| app.check_for_self_update(true, cx));
                 }),
@@ -227,5 +236,21 @@ mod tests {
             sections[0].groups[0].items[0],
             "Self Updater: Verified SHA-256 updates."
         );
+    }
+
+    #[test]
+    fn parses_highlights_and_contributors_sections() {
+        let md = "# Changelog\n\n## [Unreleased]\n\n## [0.7.1] - 2026-12-28\n\n### Highlights\n- **Ukrainian (`uk-UA`) localization** by @VoronUA1 (#77).\n\n### Contributors\n- @VoronUA1\n";
+        let sections = parse_changelog_sections(md);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].version, "0.7.1");
+        assert_eq!(sections[0].groups.len(), 2);
+        assert_eq!(sections[0].groups[0].title, "Highlights");
+        assert_eq!(
+            sections[0].groups[0].items[0],
+            "Ukrainian (uk-UA) localization by @VoronUA1 (#77)."
+        );
+        assert_eq!(sections[0].groups[1].title, "Contributors");
+        assert_eq!(sections[0].groups[1].items[0], "@VoronUA1");
     }
 }
