@@ -47,7 +47,7 @@ fn strict_child_and_root_allowlist_validation() {
         validate_cleaner_path(
             CleanerCategoryId::UserTemp,
             Path::new(r"C:\Users\Alice\AppData\Local\Temp\foo.tmp"),
-            &[root.clone()]
+            std::slice::from_ref(&root)
         )
         .is_ok()
     );

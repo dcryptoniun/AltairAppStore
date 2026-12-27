@@ -170,10 +170,10 @@ fn scan_root_list(
                 if bytes == 0 && files == 0 {
                     continue;
                 }
-                if let Some(app_name) = running_match {
-                    if !skipped_apps.iter().any(|s| s == app_name) {
-                        skipped_apps.push(app_name.to_string());
-                    }
+                if let Some(app_name) = running_match
+                    && !skipped_apps.iter().any(|s| s == app_name)
+                {
+                    skipped_apps.push(app_name.to_string());
                 }
                 scan.total_bytes += bytes;
                 scan.total_files += files;
@@ -206,10 +206,10 @@ fn scan_root_list(
             if bytes == 0 && files == 0 {
                 continue;
             }
-            if let Some(app_name) = running_match {
-                if !skipped_apps.iter().any(|s| s == app_name) {
-                    skipped_apps.push(app_name.to_string());
-                }
+            if let Some(app_name) = running_match
+                && !skipped_apps.iter().any(|s| s == app_name)
+            {
+                skipped_apps.push(app_name.to_string());
             }
             scan.total_bytes += bytes;
             scan.total_files += files;
@@ -353,7 +353,7 @@ fn scan_orphaned_leftovers(
         })
         .collect();
 
-    items.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+    items.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
     if items.len() > MAX_CLEANER_PREVIEW_ITEMS {
         scan.truncated_items = items.len() - MAX_CLEANER_PREVIEW_ITEMS;
         items.truncate(MAX_CLEANER_PREVIEW_ITEMS);

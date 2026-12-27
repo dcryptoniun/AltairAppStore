@@ -59,7 +59,7 @@ pub fn load_cleaner_receipts(dir: &Path) -> Vec<CleanerReceipt> {
             receipts.push(r);
         }
     }
-    receipts.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    receipts.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
     receipts
 }
 
