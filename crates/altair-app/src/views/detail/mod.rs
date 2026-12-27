@@ -191,7 +191,7 @@ pub fn render_app_detail(
                                         })
                                         .when(installed.is_some_and(|i| i.is_pinned), |this| {
                                             this.child(badge_pill(
-                                                "Pinned",
+                                                "Version Pinned",
                                                 cx.theme().accent,
                                                 cx.theme().accent.opacity(0.16),
                                             ))
@@ -681,11 +681,11 @@ pub fn render_app_detail(
                                                         .outline()
                                                         .small()
                                                         .icon(IconName::Bookmark)
-                                                        .label(if is_pinned { "Unpin" } else { "Pin Version" })
+                                                        .label(if is_pinned { "Unpin Version" } else { "Pin Version" })
                                                         .tooltip(if is_pinned {
-                                                            "Allow future updates for this app"
+                                                            "Release held version so future updates are allowed"
                                                         } else {
-                                                            "Pin installed version so automatic updates are skipped"
+                                                            "Hold installed version so automatic updates are skipped"
                                                         })
                                                         .on_click(move |_, _, cx| {
                                                             let k = key_pin.clone();

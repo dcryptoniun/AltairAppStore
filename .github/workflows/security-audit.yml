@@ -19,11 +19,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install cargo-audit
+      - name: Install cargo-deny
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
-          tool: cargo-audit
+          tool: cargo-deny
           fallback: none
 
-      - name: Audit Cargo.lock for RustSec advisories
-        run: cargo-audit audit
+      - name: Audit Windows dependencies for RustSec advisories
+        run: cargo-deny check advisories

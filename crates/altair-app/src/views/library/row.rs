@@ -483,7 +483,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                 })
                                 .when(app.is_pinned, |this| {
                                     this.child(badge_pill(
-                                        "Pinned",
+                                        "Version Pinned",
                                         cx.theme().accent,
                                         cx.theme().accent.opacity(0.16),
                                     ))

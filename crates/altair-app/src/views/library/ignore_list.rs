@@ -229,8 +229,8 @@ pub(super) fn render_ignore_list_body(
                                                     .outline()
                                                     .xsmall()
                                                     .icon(IconName::Bookmark)
-                                                    .label(format!("Pinned Apps ({pinned_count})"))
-                                                    .tooltip("Switch to Library → Pinned to inspect pinned versions")
+                                                    .label(format!("Version Pinned ({pinned_count})"))
+                                                    .tooltip("Switch to Library → Version Pinned to inspect held versions")
                                                     .on_click(move |_, _, cx| {
                                                         v_pinned.update(cx, |app, cx| {
                                                             app.state.library_filter =
@@ -257,7 +257,7 @@ pub(super) fn render_ignore_list_body(
                                         }),
                                 ),
                         )
-                        // Policy distinction guide (Ignore vs Skip Version vs Pin) — equal-height 3-column grid
+                        // Policy distinction guide (Ignore vs Skip Version vs Pin Version) — equal-height 3-column grid
                         .child(
                             div()
                                 .grid()
@@ -276,8 +276,8 @@ pub(super) fn render_ignore_list_body(
                                         cx.theme().primary,
                                     ),
                                     (
-                                        "Pin",
-                                        "Locks your current version to pause automatic updates (managed in Pinned).",
+                                        "Pin Version",
+                                        "Locks your current version to pause automatic updates (managed in Version Pinned).",
                                         cx.theme().accent,
                                     ),
                                 ].into_iter().map(|(title, desc, color)| {

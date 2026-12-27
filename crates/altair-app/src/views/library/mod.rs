@@ -287,8 +287,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             cx,
                         ))
                         .child(lib_filter_chip(
-                            "Pinned",
-                            "Apps pinned so automatic updates are skipped",
+                            "Version Pinned",
+                            "Apps whose current version is held so automatic updates are skipped",
                             LibraryFilter::Pinned,
                             state,
                             view.clone(),
