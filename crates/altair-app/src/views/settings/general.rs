@@ -86,7 +86,7 @@ fn render_language_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &A
                                     .small()
                                     .icon(IconName::Globe)
                                     .label(format!("{current_lang_label}  ▾"))
-                                    .tooltip("Choose Altair interface language")
+                                    .tooltip(state.t("settings-language-tooltip"))
                                     .dropdown_menu(move |menu, _, _| {
                                         let v_auto = v_lang_menu.clone();
                                         let auto_text = auto_lbl.clone();
@@ -133,7 +133,7 @@ fn render_language_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &A
                                     .small()
                                     .icon(IconName::FolderOpen)
                                     .label(state.t("settings-language-open-folder"))
-                                    .tooltip("Open local .ftl folder to test custom community translations without rebuilding")
+                                    .tooltip(state.t("settings-language-open-tooltip"))
                                     .on_click(move |_, _, cx| {
                                         v_lang_open.update(cx, |app, cx| {
                                             app.open_locales_folder(cx);
@@ -146,7 +146,7 @@ fn render_language_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &A
                                     .small()
                                     .icon(IconName::RefreshCw)
                                     .label(state.t("settings-language-reload"))
-                                    .tooltip("Re-scan embedded and local .ftl translation files")
+                                    .tooltip(state.t("settings-language-reload-tooltip"))
                                     .on_click(move |_, _, cx| {
                                         v_lang_reload.update(cx, |app, cx| {
                                             app.reload_translations(cx);
@@ -168,8 +168,9 @@ fn render_language_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &A
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(format!(
-                                "{} Want to help translate Altair into your language or refine a translation? Contributions are warmly welcome on GitHub!",
-                                state.t("settings-language-hint")
+                                "{} {}",
+                                state.t("settings-language-hint"),
+                                state.t("settings-language-contribute-hint")
                             )),
                     )
                     .child(

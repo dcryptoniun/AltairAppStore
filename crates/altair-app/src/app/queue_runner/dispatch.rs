@@ -796,6 +796,7 @@ impl AltairApp {
                                             app.state.mark_package_completed_for_updates(
                                                 &pkg_id_ui, kind,
                                             );
+                                            app.invalidate_and_rescan_footprint(&pkg_id_ui, cx);
                                             app.set_status_banner(msg.clone(), cx);
                                             toast_msg = Some(msg);
                                             if !app.state.has_active_queue_tasks() {

@@ -286,6 +286,13 @@ impl AltairApp {
             && matches!(self.state.screen, Screen::AppDetail(_))
         {
             self.go_back(cx);
+        } else if key.eq_ignore_ascii_case("escape") && self.state.footprint_drawer_app_id.is_some()
+        {
+            self.close_footprint_drawer(cx);
+        } else if key.eq_ignore_ascii_case("escape")
+            && (self.state.cleaner.confirm_modal_open || self.state.cleaner.show_result_modal)
+        {
+            self.dismiss_cleaner_modals(cx);
         } else if key.eq_ignore_ascii_case("escape") && self.state.shortcut_overlay_active {
             self.state.shortcut_overlay_active = false;
             cx.notify();

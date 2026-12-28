@@ -3,8 +3,10 @@ use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, attach_smooth_scroll,
     badge_pill, filter_chip_with_hint, loading_banner, sticky_page, sticky_page_viewport,
 };
-use crate::state::{AltairState, LibraryFilter, SourceScopeFilter};
-use altair_core::{CardDensity, InstalledApp, PackageSourceKind, QueueTaskStatus};
+use crate::state::{AltairState, LibraryFilter, LibrarySort, SourceScopeFilter};
+use altair_core::{
+    CardDensity, FootprintSummary, InstalledApp, PackageSourceKind, QueueTaskStatus, format_bytes,
+};
 use altair_pm::LeftoverSafety;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -21,6 +23,7 @@ mod deep_cleanup;
 mod duplicates;
 mod external_releases;
 mod folders;
+mod footprint_drawer;
 mod ignore_list;
 mod orphans;
 mod row;
@@ -28,6 +31,7 @@ use deep_cleanup::render_deep_cleanup_panel;
 use duplicates::render_duplicates_body;
 use external_releases::render_external_releases_panel;
 use folders::render_library_folders_panel;
+use footprint_drawer::render_footprint_drawer;
 use ignore_list::render_ignore_list_body;
 use orphans::render_program_files_orphans_panel;
 use row::{LibraryRowProps, render_library_row};
@@ -38,6 +42,23 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
     let dup_group_count = state.duplicate_groups.len();
     let exclusion_count = state.suppressed_updates_count();
     let is_ignore_view = state.library_filter == LibraryFilter::Ignored;
+    let mut fp_summary = FootprintSummary::default();
+    for app in &state.installed {
+        fp_summary.app_count += 1;
+        let key = app.effective_package_id().to_ascii_lowercase();
+        if let Some(fp) = state.footprint_cache.get(&key) {
+            fp_summary.scanned_count += 1;
+            fp_summary.total_bytes = fp_summary.total_bytes.saturating_add(fp.total_bytes());
+            fp_summary.cache_bytes = fp_summary.cache_bytes.saturating_add(fp.cache_bytes);
+            if fp.has_large_cache() {
+                fp_summary.large_cache_count += 1;
+            }
+        } else if let Some(kb) = app.estimated_size_kb {
+            fp_summary.total_bytes = fp_summary
+                .total_bytes
+                .saturating_add(kb.saturating_mul(1024));
+        }
+    }
     let v_rescan = view.clone();
     let v_export = view.clone();
     let v_export_wg = view.clone();
@@ -266,8 +287,8 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             cx,
                         ))
                         .child(lib_filter_chip(
-                            "Pinned",
-                            "Apps pinned so automatic updates are skipped",
+                            "Version Pinned",
+                            "Apps whose current version is held so automatic updates are skipped",
                             LibraryFilter::Pinned,
                             state,
                             view.clone(),
@@ -301,8 +322,51 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             view.clone(),
                             cx,
                         ))
+                        .child(lib_filter_chip(
+                            &if fp_summary.large_cache_count > 0 {
+                                format!(
+                                    "{} ({})",
+                                    state.t("footprint-filter-large-cache"),
+                                    fp_summary.large_cache_count
+                                )
+                            } else {
+                                state.t("footprint-filter-large-cache")
+                            },
+                            "Show apps whose rebuildable cache exceeds 250 MB or 30% of total footprint",
+                            LibraryFilter::LargeCache,
+                            state,
+                            view.clone(),
+                            cx,
+                        ))
                         .when(!is_ignore_view && state.library_filter != LibraryFilter::Duplicates, |this| {
                             this.child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
+                                .children(
+                                    [
+                                        (LibrarySort::NameAsc, state.t("footprint-sort-name")),
+                                        (LibrarySort::SizeDesc, state.t("footprint-sort-size-desc")),
+                                        (LibrarySort::SizeAsc, state.t("footprint-sort-size-asc")),
+                                        (LibrarySort::CacheDesc, state.t("footprint-sort-cache-desc")),
+                                    ]
+                                    .into_iter()
+                                    .map(|(sort_mode, lbl)| {
+                                        let v_sort = view.clone();
+                                        filter_chip_with_hint(
+                                            &format!("lib-sort-{sort_mode:?}"),
+                                            &lbl,
+                                            state.library_sort == sort_mode,
+                                            None,
+                                            Some("Sort Library apps"),
+                                            cx,
+                                            move |_, cx| {
+                                                v_sort.update(cx, |app, cx| {
+                                                    app.state.library_sort = sort_mode;
+                                                    cx.notify();
+                                                });
+                                            },
+                                        )
+                                    }),
+                                )
+                                .child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
                                 .children(
                                     [
                                         (
@@ -1023,6 +1087,9 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             linked_github_repo: linked_gh.as_deref(),
                                             is_pinned_custom,
                                             is_location_locked,
+                                            footprint: state
+                                                .footprint_cache
+                                                .get(&key.to_ascii_lowercase()),
                                             density,
                                             view: view_ent.clone(),
                                         },
@@ -1308,6 +1375,106 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         None
     };
 
+    let v_fp_rescan = view.clone();
+    let v_open_cleaner = view.clone();
+    let footprint_summary_strip = h_flex()
+        .justify_between()
+        .items_center()
+        .flex_wrap()
+        .gap_2()
+        .px_3p5()
+        .py_2()
+        .rounded(px(10.0))
+        .bg(cx.theme().secondary.opacity(0.45))
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
+                        .child(state.tf(
+                            "footprint-summary-strip",
+                            &[
+                                (
+                                    "apps",
+                                    altair_core::FluentValue::from(fp_summary.app_count as i64),
+                                ),
+                                (
+                                    "total",
+                                    altair_core::FluentValue::from(format_bytes(
+                                        fp_summary.total_bytes,
+                                    )),
+                                ),
+                                (
+                                    "cache",
+                                    altair_core::FluentValue::from(format_bytes(
+                                        fp_summary.cache_bytes,
+                                    )),
+                                ),
+                            ],
+                        )),
+                )
+                .when(state.footprint_scanning, |r| {
+                    let (done, total) = state.footprint_progress;
+                    r.child(badge_pill(
+                        &state.tf(
+                            "footprint-scanning-progress",
+                            &[
+                                ("done", altair_core::FluentValue::from(done as i64)),
+                                ("total", altair_core::FluentValue::from(total as i64)),
+                            ],
+                        ),
+                        cx.theme().primary,
+                        cx.theme().primary.opacity(0.14),
+                    ))
+                }),
+        )
+        .child(
+            h_flex()
+                .gap_1p5()
+                .items_center()
+                .child(
+                    Button::new("lib-fp-rescan")
+                        .outline()
+                        .xsmall()
+                        .disabled(state.footprint_scanning)
+                        .icon(IconName::RefreshCw)
+                        .label(state.t("footprint-rescan-all"))
+                        .tooltip("Force a full background rescan of every installed app's 3-bucket disk footprint")
+                        .on_click(move |_, _, cx| {
+                            v_fp_rescan.update(cx, |app, cx| {
+                                let keys: Vec<String> = app
+                                    .state
+                                    .installed
+                                    .iter()
+                                    .take(40)
+                                    .map(|a| a.effective_package_id().to_string())
+                                    .collect();
+                                app.start_footprint_scan(true, keys, cx);
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("lib-fp-open-cleaner")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Trash)
+                        .label(state.t("footprint-open-cleaner"))
+                        .on_click(move |_, _, cx| {
+                            v_open_cleaner.update(cx, |app, cx| {
+                                app.navigate(crate::state::Screen::Cleaner, cx);
+                            });
+                        }),
+                ),
+        );
+
+    let footprint_drawer = render_footprint_drawer(state, view.clone(), cx);
     let deep_cleanup_panel = render_deep_cleanup_panel(state, view.clone(), cx);
     let folders_panel = render_library_folders_panel(state, view.clone(), cx);
     let external_panel = render_external_releases_panel(app_root, state, view.clone(), cx);
@@ -1317,6 +1484,15 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         .size_full()
         .min_h_0()
         .gap_3()
+        .child(
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .child(footprint_summary_strip),
+        )
+        .when_some(footprint_drawer, |this, el| {
+            this.child(div().flex_shrink_0().w_full().child(el))
+        })
         .when_some(folders_panel, |this, el| {
             this.child(div().flex_shrink_0().w_full().child(el))
         })
@@ -1390,7 +1566,7 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
                 .flat_map(|g| g.member_indices.iter().copied())
                 .collect()
         });
-    state
+    let mut list: Vec<&InstalledApp> = state
         .installed
         .iter()
         .enumerate()
@@ -1422,8 +1598,36 @@ fn filtered_installed(state: &AltairState) -> Vec<&InstalledApp> {
                 LibraryFilter::Ignored => app.is_ignored,
                 LibraryFilter::SelfUpdating => app.is_self_updating,
                 LibraryFilter::Duplicates => dup_indices.as_ref().is_some_and(|s| s.contains(idx)),
+                LibraryFilter::LargeCache => state
+                    .footprint_cache
+                    .get(&app.effective_package_id().to_ascii_lowercase())
+                    .is_some_and(|fp| fp.has_large_cache()),
             }
         })
         .map(|(_, app)| app)
-        .collect()
+        .collect();
+
+    let eff_total = |a: &InstalledApp| -> u64 {
+        state
+            .footprint_cache
+            .get(&a.effective_package_id().to_ascii_lowercase())
+            .map(|fp| fp.total_bytes())
+            .or_else(|| a.estimated_size_kb.map(|kb| kb.saturating_mul(1024)))
+            .unwrap_or(0)
+    };
+    let eff_cache = |a: &InstalledApp| -> u64 {
+        state
+            .footprint_cache
+            .get(&a.effective_package_id().to_ascii_lowercase())
+            .map(|fp| fp.cache_bytes)
+            .unwrap_or(0)
+    };
+
+    match state.library_sort {
+        LibrarySort::NameAsc => {}
+        LibrarySort::SizeDesc => list.sort_by_key(|a| std::cmp::Reverse(eff_total(a))),
+        LibrarySort::SizeAsc => list.sort_by_key(|a| eff_total(a)),
+        LibrarySort::CacheDesc => list.sort_by_key(|a| std::cmp::Reverse(eff_cache(a))),
+    }
+    list
 }

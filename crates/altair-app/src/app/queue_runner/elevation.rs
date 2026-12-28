@@ -308,6 +308,7 @@ impl AltairApp {
                                 }
                                 if let Some((pkg_id, kind)) = completed_pkg {
                                     app.state.mark_package_completed_for_updates(&pkg_id, kind);
+                                    app.invalidate_and_rescan_footprint(&pkg_id, cx);
                                 }
                             }
                         }

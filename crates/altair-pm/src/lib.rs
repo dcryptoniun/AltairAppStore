@@ -1,6 +1,8 @@
 //! Package manager providers (`WinGet`, `Scoop`, `GitHub Releases`), Registry ARP scanner, and cleanup assistant.
 
+pub mod app_paths;
 pub mod choco;
+pub mod cleaner;
 pub mod cleanup;
 pub mod cli_path;
 pub mod debloat;
@@ -10,6 +12,7 @@ pub mod duplicates;
 pub mod elevated;
 pub mod export;
 pub mod external_releases;
+pub mod footprint;
 pub mod github;
 pub mod guards;
 pub mod location_verify;
@@ -32,7 +35,16 @@ pub mod update_merge;
 pub mod windows_startup;
 pub mod winget;
 
+pub use app_paths::{
+    AppPathResolution, KNOWN_CACHE_SUBDIRS, ResolvedAppPath, is_shared_root_name,
+    normalize_match_key, resolve_app_paths, subtract_nested_sizes,
+};
 pub use choco::{ChocoProvider, parse_choco_outdated_output};
+pub use cleaner::{
+    CleanerEnv, CleanerExecutionOutcome, CleanerTargetRoot, MAX_CLEANER_RECEIPTS,
+    cleaner_receipts_dir, clear_cleaner_receipts, execute_cleaner_plan, format_receipt_summary,
+    load_cleaner_receipts, scan_all_cleaner_targets, scan_single_category,
+};
 pub use cleanup::{
     InstalledComponentRef, LeftoverConfidence, LeftoverEntry, LeftoverSafety, LeftoverScanRoot,
     normalize_verbatim_path, revalidate_and_remove_leftover, scan_leftovers,
@@ -59,10 +71,10 @@ pub use drive_scanner::{
 };
 pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
 pub use elevated::{
-    ElevatedBatchEvent, ElevatedCleanupOp, ElevatedCommandSpec, ElevatedDebloatOp,
-    ElevatedStartupOp, ElevatedStartupSpec, find_elevator_executable, missing_elevator_message,
-    run_elevated_batch, run_elevated_debloat_ops, run_elevated_executable,
-    run_elevated_startup_ops,
+    ElevatedBatchEvent, ElevatedCleanerOp, ElevatedCleanupOp, ElevatedCommandSpec,
+    ElevatedDebloatOp, ElevatedStartupOp, ElevatedStartupSpec, find_elevator_executable,
+    missing_elevator_message, run_elevated_batch, run_elevated_cleaner_ops,
+    run_elevated_debloat_ops, run_elevated_executable, run_elevated_startup_ops,
 };
 pub use export::{export_powershell_bootstrap, export_winget_import_json};
 pub use external_releases::{
@@ -72,6 +84,10 @@ pub use external_releases::{
     parse_itchio_page_html, pick_preferred_windows_asset, resolve_dolphin_feed_url,
     resolve_gitea_api_url, resolve_gitlab_api_url, resolve_itchio_page_url,
     sanitize_download_filename, validate_external_https_url,
+};
+pub use footprint::{
+    DirSizeResult, FOOTPRINT_WORKER_THREADS, clean_app_cache_paths, compute_app_footprint,
+    measure_dir_logical_size, scan_footprints_batch,
 };
 pub use github::{
     ExeInstallerFlavor, GitHubAssetKind, GitHubCheckOutcome, GitHubClientConfig,

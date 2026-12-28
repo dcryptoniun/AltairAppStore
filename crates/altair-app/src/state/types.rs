@@ -31,6 +31,7 @@ pub enum Screen {
     AppDetail(String),
     Library,
     Startup,
+    Cleaner,
     Debloater,
     Recovery,
     Updates,
@@ -272,6 +273,17 @@ pub enum LibraryFilter {
     Ignored,
     SelfUpdating,
     Duplicates,
+    LargeCache,
+}
+
+/// Sort options for the Library (Installed Apps) screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibrarySort {
+    #[default]
+    NameAsc,
+    SizeDesc,
+    SizeAsc,
+    CacheDesc,
 }
 
 /// Ecosystem scope filter separating desktop/Store managers from global developer tools.
@@ -575,6 +587,14 @@ pub struct AltairState {
     pub deleting_restore_point: Option<u32>,
     pub confirm_delete_rp: Option<u32>,
     pub debloat: DebloatUiState,
+    pub cleaner: CleanerUiState,
+    pub library_sort: LibrarySort,
+    pub footprint_cache: HashMap<String, altair_core::AppFootprint>,
+    pub footprint_scanning: bool,
+    pub footprint_progress: (usize, usize),
+    pub footprint_drawer_app_id: Option<String>,
+    pub footprint_cleaning_app_id: Option<String>,
+    pub footprint_auto_started: bool,
 
     // Audit Logs & System Dependencies
     pub audit_logs: Vec<AuditLogEntry>,
@@ -592,6 +612,9 @@ pub struct AltairState {
     pub self_update: SelfUpdateStatus,
     pub pending_self_update_after_queue: bool,
     pub remote_changelog: Option<String>,
+    pub github_contributors: Vec<altair_core::GitHubContributor>,
+    pub loading_contributors: bool,
+    pub contributors_error: Option<String>,
     pub about_changelog_expanded: bool,
     pub about_libraries_expanded: bool,
     pub syncing_remote_catalog: bool,
@@ -976,5 +999,42 @@ pub struct DebloatUiState {
 impl DebloatUiState {
     pub fn staged_count(&self) -> usize {
         self.staged_tweaks.len() + self.staged_appx_full_names.len()
+    }
+}
+
+/// Active tab inside the Storage & Maintenance Cleaner screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CleanerTab {
+    #[default]
+    Tier1PackageStore,
+    Tier2WindowsJunk,
+    Tier3PowerUser,
+    Receipts,
+}
+
+/// Transient UI state for Altair's manual, preview-first Storage & Maintenance Cleaner.
+#[derive(Debug, Clone, Default)]
+pub struct CleanerUiState {
+    pub active_tab: CleanerTab,
+    pub scanning: bool,
+    pub cleaning: bool,
+    pub scan: Option<altair_core::CleanerScanReport>,
+    pub expanded_categories: std::collections::HashSet<altair_core::CleanerCategoryId>,
+    pub confirm_modal_open: bool,
+    pub last_receipt: Option<altair_core::CleanerReceipt>,
+    pub last_receipt_path: Option<std::path::PathBuf>,
+    pub show_result_modal: bool,
+    pub receipts: Vec<altair_core::CleanerReceipt>,
+    pub expanded_receipt_ids: std::collections::HashSet<String>,
+    pub age_filter_hours: u64,
+}
+
+impl CleanerUiState {
+    pub fn effective_age_hours(&self) -> u64 {
+        if self.age_filter_hours == 0 {
+            altair_core::DEFAULT_CLEANER_AGE_HOURS
+        } else {
+            self.age_filter_hours
+        }
     }
 }

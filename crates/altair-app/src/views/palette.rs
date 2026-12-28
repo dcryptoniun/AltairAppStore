@@ -127,6 +127,22 @@ pub fn render_command_palette(
                                                 }),
                                         )
                                         .child(
+                                            Button::new("pal-cleaner")
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::Trash)
+                                                .label(state.t("nav-cleaner"))
+                                                .on_click({
+                                                    let v_cln = view.clone();
+                                                    move |_, _, cx| {
+                                                        v_cln.update(cx, |app, cx| {
+                                                            app.state.command_palette_open = false;
+                                                            app.navigate(Screen::Cleaner, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(
                                             Button::new("pal-debloater")
                                                 .outline()
                                                 .xsmall()

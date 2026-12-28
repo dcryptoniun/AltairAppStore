@@ -109,8 +109,9 @@ jobs:
             python .github/scripts/release_helper.py test
             python .github/scripts/release_helper.py check
             python .github/scripts/release_helper.py notes --if-present --out dist_notes_ci.md
+            python .github/scripts/release_helper.py notes --compact --if-present --out dist_notes_compact_ci.md
           } finally {
-            Remove-Item dist_notes_ci.md -ErrorAction SilentlyContinue
+            Remove-Item dist_notes_ci.md, dist_notes_compact_ci.md -ErrorAction SilentlyContinue
           }
 
       - name: Read pinned Rust toolchain from rust-toolchain.toml
@@ -163,11 +164,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install cargo-audit
+      - name: Install cargo-deny
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
-          tool: cargo-audit
+          tool: cargo-deny
           fallback: none
 
-      - name: Audit Cargo.lock for known RustSec advisories
-        run: cargo-audit audit
+      - name: Audit Windows dependencies for RustSec advisories
+        run: cargo-deny check advisories

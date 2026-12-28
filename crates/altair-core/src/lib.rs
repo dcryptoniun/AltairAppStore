@@ -3,8 +3,11 @@
 pub mod audit;
 pub mod backup;
 pub mod bundle;
+pub mod cleaner;
+pub mod contributors;
 pub mod debloat;
 pub mod error;
+pub mod footprint;
 pub mod i18n;
 pub mod identity;
 pub mod models;
@@ -25,6 +28,12 @@ pub use bundle::{
     AltairBundle, BackupPreferencesSnapshot, BundleAppEntry, BundleMeta, delete_custom_pack,
     load_custom_packs, sanitize_pack_slug, save_custom_pack,
 };
+pub use cleaner::{
+    CleanerBadge, CleanerCategoryId, CleanerCategoryScan, CleanerItem, CleanerReceipt,
+    CleanerReceiptEntry, CleanerScanReport, CleanerTier, DEFAULT_CLEANER_AGE_HOURS,
+    MAX_CLEANER_PREVIEW_ITEMS, format_bytes,
+};
+pub use contributors::{GitHubContributor, is_bot_contributor, parse_contributors_json};
 pub use debloat::{
     AppClassification, BloatAppRule, DebloatPreset, DebloatProfile, DebloatTweakDef,
     HardwareWarningTag, RegHive, RegUndoSpec, RegValue, RiskLevel, ServiceStartMode, TweakAction,
@@ -32,13 +41,18 @@ pub use debloat::{
     load_embedded_tweaks, validate_debloat_catalog,
 };
 pub use error::{AltairError, Result};
+pub use footprint::{
+    AppFootprint, AttributedPath, FOOTPRINT_CACHE_TTL_SECS, FootprintBucket, FootprintConfidence,
+    FootprintSummary, LARGE_CACHE_BYTES_THRESHOLD, LARGE_CACHE_PERCENT_THRESHOLD,
+};
 pub use i18n::{
     FluentValue, LocaleInfo, Localizer, available_locales, resolve_effective_locale_tag,
 };
 pub use identity::{
-    VersionComparison, compare_versions_clean, installed_aliases, is_placeholder_version,
-    namespaced_package_id, normalize_display_version, normalize_version_clean,
-    prefer_higher_version, split_namespaced_id, versions_match_clean,
+    ALTAIR_WEB_BASE_URL, VersionComparison, build_smart_share_url, compare_versions_clean,
+    installed_aliases, is_placeholder_version, namespaced_package_id, normalize_display_version,
+    normalize_version_clean, prefer_higher_version, split_namespaced_id, url_encode_query,
+    versions_match_clean,
 };
 pub use models::{
     AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, DetectionConfidence,

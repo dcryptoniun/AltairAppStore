@@ -1055,6 +1055,15 @@ impl Render for AltairApp {
                                                 )
                                                 .into_any_element(),
                                             ),
+                                            Screen::Cleaner => (
+                                                format!("scr-cleaner-{anim_gen}"),
+                                                views::cleaner::render_cleaner(
+                                                    self,
+                                                    view.clone(),
+                                                    cx,
+                                                )
+                                                .into_any_element(),
+                                            ),
                                             Screen::Debloater => (
                                                 format!("scr-debloater-{anim_gen}"),
                                                 views::debloater::render_debloater(

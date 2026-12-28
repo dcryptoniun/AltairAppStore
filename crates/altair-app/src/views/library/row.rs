@@ -26,6 +26,7 @@ pub(super) struct LibraryRowProps<'a> {
     pub linked_github_repo: Option<&'a str>,
     pub is_pinned_custom: bool,
     pub is_location_locked: bool,
+    pub footprint: Option<&'a altair_core::AppFootprint>,
     pub density: CardDensity,
     pub view: Entity<AltairApp>,
 }
@@ -62,6 +63,22 @@ fn build_library_row_menu(
                     let inst = inst.clone();
                     v.update(cx, |this, cx| {
                         this.open_installed_app_detail(&inst, cx);
+                    });
+                }),
+        );
+    }
+
+    // Storage Breakdown drawer
+    {
+        let k_fp = key.clone();
+        let v_fp = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Storage Breakdown…")
+                .icon(IconName::HardDrive)
+                .on_click(move |_, _, cx| {
+                    let k = k_fp.clone();
+                    v_fp.update(cx, |this, cx| {
+                        this.open_footprint_drawer(k, cx);
                     });
                 }),
         );
@@ -340,6 +357,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
         linked_github_repo,
         is_pinned_custom,
         is_location_locked,
+        footprint,
         density,
         view,
     } = props;
@@ -350,8 +368,10 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
     let v_upd = view.clone();
     let v_admin = view.clone();
     let v_launch = view.clone();
+    let v_fp = view.clone();
     let key_sel = key.clone();
     let key_upd = key.clone();
+    let key_fp = key.clone();
     let name_upd = app.name.clone();
     let name_launch = app.name.clone();
     let install_loc_launch = app.install_location.clone();
@@ -463,7 +483,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                 })
                                 .when(app.is_pinned, |this| {
                                     this.child(badge_pill(
-                                        "Pinned",
+                                        "Version Pinned",
                                         cx.theme().accent,
                                         cx.theme().accent.opacity(0.16),
                                     ))
@@ -622,6 +642,78 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                         .gap_1p5()
                         .items_center()
                         .flex_shrink_0()
+                        .when_some(
+                            footprint
+                                .filter(|fp| fp.has_large_cache())
+                                .map(|fp| fp.cache_bytes),
+                            |row, cb| {
+                                let amber = Hsla::from(rgb(0xD9_77_06));
+                                row.child(badge_pill(
+                                    &format!("{} cache", altair_core::format_bytes(cb)),
+                                    amber,
+                                    amber.opacity(0.14),
+                                ))
+                            },
+                        )
+                        .child({
+                            let (label, is_muted) = if let Some(fp) = footprint {
+                                if fp.partial_access {
+                                    (format!("{}*", altair_core::format_bytes(fp.total_bytes())), false)
+                                } else {
+                                    (altair_core::format_bytes(fp.total_bytes()), false)
+                                }
+                            } else if let Some(kb) = app.estimated_size_kb {
+                                (
+                                    format!("~{}", altair_core::format_bytes(kb.saturating_mul(1024))),
+                                    true,
+                                )
+                            } else {
+                                ("—".to_string(), true)
+                            };
+                            let tip_text = if let Some(fp) = footprint {
+                                format!(
+                                    "Click for Storage Breakdown — App: {}, Data: {}, Cache: {}{}",
+                                    altair_core::format_bytes(fp.install_bytes),
+                                    altair_core::format_bytes(fp.data_bytes),
+                                    altair_core::format_bytes(fp.cache_bytes),
+                                    if fp.partial_access {
+                                        " (Partial — Admin for full size)"
+                                    } else {
+                                        ""
+                                    }
+                                )
+                            } else {
+                                "Click to inspect true 3-bucket Storage Breakdown (App, Data, Cache)"
+                                    .to_string()
+                            };
+                            let tip = SharedString::from(tip_text);
+                            div()
+                                .id(SharedString::from(format!("lib-fp-{key}")))
+                                .min_w(px(68.0))
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(px(6.0))
+                                .cursor_pointer()
+                                .text_xs()
+                                .font_medium()
+                                .text_right()
+                                .text_color(if is_muted {
+                                    cx.theme().muted_foreground
+                                } else {
+                                    cx.theme().foreground
+                                })
+                                .hover(|s| s.bg(cx.theme().secondary))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(tip.clone()).build(window, cx)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    let k = key_fp.clone();
+                                    v_fp.update(cx, |this, cx| {
+                                        this.open_footprint_drawer(k, cx);
+                                    });
+                                })
+                                .child(label)
+                        })
                         .child(
                             if app.is_altair_app() && app.source == PackageSourceKind::GitHub {
                                 let tip = SharedString::from(

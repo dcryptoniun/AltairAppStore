@@ -20,11 +20,29 @@ impl AltairApp {
     }
 
     pub fn navigate(&mut self, next: Screen, cx: &mut Context<Self>) {
-        if matches!(next, Screen::About) && self.state.about_changelog_expanded {
-            self.mark_current_changelog_read(cx);
-            if self.state.remote_changelog.is_none() {
-                self.refresh_remote_changelog(cx);
+        if matches!(next, Screen::About) {
+            if self.state.github_contributors.is_empty() && !self.state.loading_contributors {
+                self.refresh_github_contributors(false, cx);
             }
+            if self.state.about_changelog_expanded {
+                self.mark_current_changelog_read(cx);
+                if self.state.remote_changelog.is_none() {
+                    self.refresh_remote_changelog(cx);
+                }
+            }
+        }
+        if matches!(next, Screen::Cleaner) {
+            self.refresh_cleaner_receipts(cx);
+        }
+        if matches!(next, Screen::Library) && !self.state.footprint_scanning {
+            let viewport_keys: Vec<String> = self
+                .state
+                .installed
+                .iter()
+                .take(40)
+                .map(|a| a.effective_package_id().to_string())
+                .collect();
+            self.start_footprint_scan(false, viewport_keys, cx);
         }
         if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
             self.state.terminal_drawer_open = true;

@@ -239,6 +239,18 @@ impl AltairApp {
                             Some("Ctrl+5"),
                         ))
                         .child(nav_item(
+                            self.state.t("nav-cleaner"),
+                            IconName::Trash,
+                            Screen::Cleaner,
+                            self.state
+                                .cleaner
+                                .scan
+                                .as_ref()
+                                .map(|s| s.selected_item_count())
+                                .filter(|&n| n > 0),
+                            None,
+                        ))
+                        .child(nav_item(
                             self.state.t("nav-debloater"),
                             IconName::Sparkles,
                             Screen::Debloater,

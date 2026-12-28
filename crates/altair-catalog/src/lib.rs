@@ -200,4 +200,37 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn app_footprint_cache_roundtrip() {
+        let db = CatalogDb::open_in_memory().unwrap();
+        assert!(db.load_all_footprints().unwrap().is_empty());
+        let fp = altair_core::AppFootprint {
+            app_id: "Discord.Discord".into(),
+            provider: "winget".into(),
+            install_bytes: 250 * 1024 * 1024,
+            data_bytes: 120 * 1024 * 1024,
+            cache_bytes: 400 * 1024 * 1024,
+            confidence: altair_core::FootprintConfidence::Exact,
+            partial_access: false,
+            paths: vec![altair_core::AttributedPath {
+                path: r"C:\Users\Alice\AppData\Roaming\discord\Cache".into(),
+                bucket: altair_core::FootprintBucket::Cache,
+                bytes: 400 * 1024 * 1024,
+                confidence: "exact".into(),
+                access_denied: false,
+            }],
+            possibly_related: vec![r"C:\Users\Alice\AppData\Local\DiscordHelper".into()],
+            scanned_at: 1_700_000_000,
+        };
+        db.upsert_footprint(&fp).unwrap();
+        let all = db.load_all_footprints().unwrap();
+        assert_eq!(all.len(), 1);
+        let got = all.get("discord.discord").unwrap();
+        assert_eq!(got.total_bytes(), fp.total_bytes());
+        assert_eq!(got.paths.len(), 1);
+        assert_eq!(got.possibly_related.len(), 1);
+        db.delete_footprint("Discord.Discord").unwrap();
+        assert!(db.load_all_footprints().unwrap().is_empty());
+    }
 }

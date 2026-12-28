@@ -42,6 +42,7 @@ impl AltairState {
         let cached_screenshots = load_cached_screenshots(&paths.screenshots_cache_dir());
         let category_counts = db.category_counts(&taxonomy)?;
         let catalog_stats = db.stats()?;
+        let footprint_cache = db.load_all_footprints().unwrap_or_default();
         let github_token_configured = altair_pm::has_github_token();
         let backup_gist_token_configured = altair_pm::has_backup_gist_token();
         let mut themes = crate::theme_loader::load_all_themes_with_local(
@@ -307,6 +308,14 @@ impl AltairState {
                 create_restore_point: debloat_create_restore_point,
                 ..Default::default()
             },
+            cleaner: CleanerUiState::default(),
+            library_sort: LibrarySort::NameAsc,
+            footprint_cache,
+            footprint_scanning: false,
+            footprint_progress: (0, 0),
+            footprint_drawer_app_id: None,
+            footprint_cleaning_app_id: None,
+            footprint_auto_started: false,
             audit_logs,
             next_audit_id,
             audit_filter: AuditLogFilter::All,
@@ -320,6 +329,9 @@ impl AltairState {
             self_update: SelfUpdateStatus::Idle,
             pending_self_update_after_queue: false,
             remote_changelog: None,
+            github_contributors: Vec::new(),
+            loading_contributors: false,
+            contributors_error: None,
             about_changelog_expanded: false,
             about_libraries_expanded: false,
             syncing_remote_catalog: false,

@@ -1,6 +1,6 @@
 use altair_core::{
-    AppMedia, BadgeKind, CatalogApp, CatalogQuery, CatalogSort, CatalogTaxonomy, PackageSourceKind,
-    PackageSources, StarterPack,
+    AppFootprint, AppMedia, AttributedPath, BadgeKind, CatalogApp, CatalogQuery, CatalogSort,
+    CatalogTaxonomy, FootprintConfidence, PackageSourceKind, PackageSources, StarterPack,
 };
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params, types::Value};
@@ -132,6 +132,19 @@ impl CatalogDb {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS app_footprint_cache (
+                app_id                TEXT PRIMARY KEY,
+                provider              TEXT NOT NULL,
+                install_bytes         INTEGER NOT NULL DEFAULT 0,
+                data_bytes            INTEGER NOT NULL DEFAULT 0,
+                cache_bytes           INTEGER NOT NULL DEFAULT 0,
+                confidence            TEXT NOT NULL,
+                partial_access        INTEGER NOT NULL DEFAULT 0,
+                paths_json            TEXT NOT NULL,
+                possibly_related_json TEXT NOT NULL DEFAULT '[]',
+                scanned_at            INTEGER NOT NULL
+            );
             "#,
         )?;
         for col in [
@@ -145,6 +158,15 @@ impl CatalogDb {
                 if !msg.contains("duplicate column name") {
                     return Err(err.into());
                 }
+            }
+        }
+        if let Err(err) = self.conn.execute(
+            "ALTER TABLE app_footprint_cache ADD COLUMN possibly_related_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        ) {
+            let msg = err.to_string();
+            if !msg.contains("duplicate column name") {
+                return Err(err.into());
             }
         }
         Ok(())
@@ -692,6 +714,99 @@ impl CatalogDb {
             total_count: total_count.max(0) as usize,
             last_winget_sync,
         })
+    }
+
+    /// Loads all persisted `app_footprint_cache` rows keyed by lowercase `app_id`.
+    pub fn load_all_footprints(&self) -> Result<HashMap<String, AppFootprint>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT app_id, provider, install_bytes, data_bytes, cache_bytes, confidence, partial_access, paths_json, possibly_related_json, scanned_at FROM app_footprint_cache",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let app_id: String = row.get(0)?;
+            let provider: String = row.get(1)?;
+            let install_bytes = row.get::<_, i64>(2)?.max(0) as u64;
+            let data_bytes = row.get::<_, i64>(3)?.max(0) as u64;
+            let cache_bytes = row.get::<_, i64>(4)?.max(0) as u64;
+            let confidence_raw: String = row.get(5)?;
+            let partial_access = row.get::<_, i64>(6)? != 0;
+            let paths_json: String = row.get(7)?;
+            let possibly_related_json: String = row.get(8)?;
+            let scanned_at: i64 = row.get(9)?;
+            let paths: Vec<AttributedPath> = serde_json::from_str(&paths_json).unwrap_or_default();
+            let possibly_related: Vec<String> =
+                serde_json::from_str(&possibly_related_json).unwrap_or_default();
+            Ok(AppFootprint {
+                app_id,
+                provider,
+                install_bytes,
+                data_bytes,
+                cache_bytes,
+                confidence: FootprintConfidence::parse(&confidence_raw),
+                partial_access,
+                paths,
+                possibly_related,
+                scanned_at,
+            })
+        })?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let fp = row?;
+            map.insert(fp.app_id.to_ascii_lowercase(), fp);
+        }
+        Ok(map)
+    }
+
+    /// Inserts or replaces a single app's cached footprint snapshot.
+    pub fn upsert_footprint(&self, fp: &AppFootprint) -> Result<()> {
+        let key = fp.app_id.to_ascii_lowercase();
+        let paths_json = serde_json::to_string(&fp.paths)?;
+        let possibly_related_json = serde_json::to_string(&fp.possibly_related)?;
+        self.conn.execute(
+            r#"
+            INSERT INTO app_footprint_cache (
+                app_id, provider, install_bytes, data_bytes, cache_bytes,
+                confidence, partial_access, paths_json, possibly_related_json, scanned_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            ON CONFLICT(app_id) DO UPDATE SET
+                provider = excluded.provider,
+                install_bytes = excluded.install_bytes,
+                data_bytes = excluded.data_bytes,
+                cache_bytes = excluded.cache_bytes,
+                confidence = excluded.confidence,
+                partial_access = excluded.partial_access,
+                paths_json = excluded.paths_json,
+                possibly_related_json = excluded.possibly_related_json,
+                scanned_at = excluded.scanned_at
+            "#,
+            params![
+                key,
+                fp.provider,
+                fp.install_bytes.min(i64::MAX as u64) as i64,
+                fp.data_bytes.min(i64::MAX as u64) as i64,
+                fp.cache_bytes.min(i64::MAX as u64) as i64,
+                fp.confidence.as_str(),
+                fp.partial_access as i64,
+                paths_json,
+                possibly_related_json,
+                fp.scanned_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a single app's cached footprint row (event-driven invalidation).
+    pub fn delete_footprint(&self, app_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM app_footprint_cache WHERE app_id = ?1",
+            params![app_id.to_ascii_lowercase()],
+        )?;
+        Ok(())
+    }
+
+    /// Clears all cached footprint rows (manual full reset).
+    pub fn clear_footprint_cache(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM app_footprint_cache", [])?;
+        Ok(())
     }
 }
 

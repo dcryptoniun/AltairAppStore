@@ -14,7 +14,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod sections;
-use sections::{info_tile, related_repo_card, render_third_party_libraries_section};
+use sections::{
+    info_tile, related_repo_card, render_contributors_section, render_third_party_libraries_section,
+};
 
 pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> AnyElement {
     let primary = cx.theme().primary;
@@ -109,14 +111,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                         ),
                                 ),
                         )
-                        .child(render_self_update_actions(
-                            &state.self_update,
-                            channel,
-                            state.pending_self_update_after_queue,
-                            state.active_queue_count(),
-                            &view,
-                            cx,
-                        )),
+                        .child(render_self_update_actions(state, channel, &view, cx)),
                 )
                 .when_some(
                     match &state.self_update {
@@ -362,7 +357,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("SHA-256 Verified Releases"),
+                                        .child(state.t("about-sha256-verified")),
                                 ),
                         ),
                 )
@@ -655,7 +650,7 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                                         .outline()
                                                         .xsmall()
                                                         .icon(IconName::ExternalLink)
-                                                        .label("GitHub Release")
+                                                        .label(state.t("about-github-release"))
                                                         .on_click({
                                                             let ver = sec.version.clone();
                                                             move |_, _, cx| {
@@ -668,6 +663,8 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                                             )
                                             .children(sec.groups.into_iter().map(|grp| {
                                                 let grp_color = match grp.title.as_str() {
+                                                    "Highlights" => cx.theme().accent,
+                                                    "Contributors" => cx.theme().success,
                                                     "Added" => cx.theme().success,
                                                     "Fixed" => cx.theme().accent,
                                                     "Removed" => cx.theme().warning,
@@ -695,6 +692,8 @@ pub fn render_about(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> A
                         }),
                 )
         })
+        // Community Contributors Panel
+        .child(render_contributors_section(state, view.clone(), border, cx))
         // Expandable Third-Party Libraries & SDKs Panel
         .child(render_third_party_libraries_section(state, view.clone(), border, cx));
 
