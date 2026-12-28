@@ -89,3 +89,39 @@ python .github/scripts/i18n_check.py --strict
 1. Create a descriptive branch (`feat/...`, `fix/...`, `catalog/...`).
 2. Keep PRs focused and include screenshots for UI changes.
 3. Add your change summary under `## [Unreleased]` in `CHANGELOG.md`.
+
+## Contributor Ranks & Stamps
+
+Every merged PR from a community contributor across **`AltairAppStore`**, **`altair-catalog`**, and **`altair-website`** earns a thank-you comment with your Altair crew rank and stamps, and appears live inside **About → Community Contributors** and on [altair.gerstudio.com/contributors](https://altair.gerstudio.com/contributors).
+
+> Bots (e.g. `dependabot[bot]`, `github-actions[bot]`) and maintainers (`@dcryptoniun`) do not receive automated thank-you PR comments.
+
+### Crew Ranks
+
+Your rank is based on your **total merged pull requests** across all three Altair repositories. Embed your badge in your GitHub profile README if you like!
+
+| Rank | Merged PRs | Badge |
+| --- | :---: | --- |
+| **Stargazer** | 1 | <img src="assets/contributors/ranks/stargazer.svg" width="216" alt="Stargazer badge"> |
+| **Navigator** | 3 | <img src="assets/contributors/ranks/navigator.svg" width="216" alt="Navigator badge"> |
+| **Pathfinder** | 10 | <img src="assets/contributors/ranks/pathfinder.svg" width="216" alt="Pathfinder badge"> |
+| **Pilot** | 25 | <img src="assets/contributors/ranks/pilot.svg" width="216" alt="Pilot badge"> |
+| **Commander** | 50 | <img src="assets/contributors/ranks/commander.svg" width="216" alt="Commander badge"> |
+
+### Stamp Collection
+
+You collect each stamp the first time you contribute that kind of work. PR labels, titles, and changed files determine which stamps are awarded:
+
+| Stamp | Earned for |
+| --- | --- |
+| 📦 **Curator** | Adding a new curated app manifest (`catalog/apps/*.toml` or `assets/catalog/curated.toml`) |
+| 🌠 **Supernova** | Adding **50+ new apps** in a single merged PR |
+| 📋 **Catalog** | Improving an existing listed app, category, Discover collection, or Starter Pack |
+| 🌐 **Polyglot** | Adding or improving UI or catalog translations (`assets/locales/`, `i18n` tables) |
+| 🔧 **Fixer** | Fixing a bug in Altair (`fix` label or `fix:` PR title) |
+| ⚙️ **Builder** | Shipping a new feature in Altair (`feat` label or `feat:` PR title) |
+| 🎨 **Stylist** | Working on themes (`assets/themes/`), UI polish, or `altair-website` |
+| 🏗️ **Engineer** | Working on packaging, CI workflows, scripts, or CLI tooling |
+| 🧭 **Scribe** | Improving documentation (`README.md`, `CONTRIBUTING.md`, guides, `/docs`) |
+| 💡 **Spark** | Credited via `Idea by @username` in a merged PR body (awards the stamp & contributor listing without requiring a PR; does not count toward rank) |
+

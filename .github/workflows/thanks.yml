@@ -1,0 +1,70 @@
+name: Thanks
+
+# Thanks external human contributors when their PR merges into main with their
+# Altair crew rank and earned stamps (CONTRIBUTING.md#contributor-ranks--stamps).
+# Maintainers and bots receive no comment.
+#
+# Security: pull_request_target runs with write permission, so we ONLY check out
+# trusted `main` code (persist-credentials: false) and never execute PR code.
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the merged pull request
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: thanks-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  thank:
+    name: Thank the contributor
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true && github.event.pull_request.user.type == 'User')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.pull_request.number || inputs.pr }}
+    steps:
+      - name: Checkout trusted main branch
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Post idempotent thank-you comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          marker='<!-- altair-thanks -->'
+          python3 .github/scripts/contributor_stamps.py comment \
+            --repo "$GITHUB_REPOSITORY" \
+            --pr "$PR" > thanks.md
+          if [ ! -s thanks.md ]; then
+            echo "No comment needed (unmerged, bot, or maintainer)."
+            exit 0
+          fi
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+          if [ -n "$existing" ]; then
+            echo "Already thanked in comment #$existing."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@thanks.md" > /dev/null
+          echo "Posted thank-you comment on PR #$PR."

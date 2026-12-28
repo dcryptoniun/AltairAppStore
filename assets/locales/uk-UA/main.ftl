@@ -489,7 +489,7 @@ support-card-feat-title = Запропонувати функцію
 support-header-badge = ПРОБЛЕМИ НА GITHUB • ПІДТРИМКА СПІЛЬНОТИ
 # v0.7.1 — Contributors, Language Tooltips, Self-Update, Cleaner, Footprint & Smart Share
 about-contributors-heading = Учасники спільноти
-about-contributors-subtitle = Дякуємо всім, хто допомагає вдосконалювати Altair App Store кодом, перекладами та курацією.
+about-contributors-subtitle = Дякуємо всім, хто допомагає розвивати Altair у застосунку, каталозі та на вебсайті.
 about-contributors-empty = Станьте першим, хто з'явиться тут! Відкрийте PR із виправленням помилки, новим додатком або перекладом на GitHub.
 about-contributors-cta = Долучитися
 settings-language-tooltip = Виберіть мову інтерфейсу Altair
@@ -603,3 +603,5 @@ footprint-possibly-related = Можливо пов'язані (не врахов
 footprint-scanning-one = Вимірювання папок програми у фоні…
 share-tooltip-smart = Копіювати розумне посилання — відкриється в Altair або у вебі
 share-copied-toast = Скопійовано посилання для { $app } — відкриється в Altair або у вебі
+about-contributors-maintainer = Супроводжувач
+about-contributors-prs = { $count } PR

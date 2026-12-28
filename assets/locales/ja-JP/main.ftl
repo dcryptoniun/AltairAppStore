@@ -483,7 +483,7 @@ support-card-feat-desc = 新機能、キーボード操作、パッケージ管�
 support-card-feat-title = 機能をリクエスト
 support-header-badge = GITHUB ISSUES • コミュニティサポート
 about-contributors-heading = コミュニティ貢献者
-about-contributors-subtitle = コード・翻訳・キュレーションを通じて Altair App Store の改善に貢献してくださる皆さまに感謝します。
+about-contributors-subtitle = アプリ・カタログ・Web サイト全体で Altair を支えてくださるすべてのコントリビューターに感謝します。
 about-contributors-empty = 最初の貢献者になりませんか？GitHub でバグ修正、アプリ追加、翻訳の PR を送ってみましょう。
 about-contributors-cta = 貢献する
 settings-language-tooltip = Altair の表示言語を選択
@@ -603,3 +603,5 @@ footprint-scanning-one = バックグラウンドでフォルダーを計測中�
 # スマート共有リンク
 share-tooltip-smart = スマートリンクをコピー（Altair導入済みならアプリ、未導入ならWebで開きます）
 share-copied-toast = { $app } のスマートリンクをコピーしました（Altair または Web で開きます）
+about-contributors-maintainer = メンテナー
+about-contributors-prs = { $count } PR

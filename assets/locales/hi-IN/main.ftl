@@ -483,7 +483,7 @@ support-card-feat-desc = नए स्टोरफ़्रंट फ़ीच�
 support-card-feat-title = नए फ़ीचर का अनुरोध करें
 support-header-badge = GITHUB ISSUES • कम्युनिटी सपोर्ट
 about-contributors-heading = समुदाय योगदानकर्ता
-about-contributors-subtitle = कोड, अनुवाद और ऐप चयन के ज़रिए Altair App Store को बेहतर बनाने वाले सभी लोगों का धन्यवाद।
+about-contributors-subtitle = ऐप, कैटलॉग और वेबसाइट में Altair को बनाने में मदद करने वाले सभी लोगों का धन्यवाद।
 about-contributors-empty = यहाँ दिखने वाले पहले व्यक्ति बनें! GitHub पर बग फिक्स, ऐप चयन या अनुवाद के लिए PR खोलें।
 about-contributors-cta = योगदान दें
 settings-language-tooltip = Altair इंटरफ़ेस भाषा चुनें
@@ -603,3 +603,5 @@ footprint-scanning-one = पृष्ठभूमि में ऐप फ़ो�
 # स्मार्ट ऐप शेयर लिंक
 share-tooltip-smart = स्मार्ट लिंक कॉपी करें — इंस्टॉल होने पर Altair में या वेब पर खुलेगा
 share-copied-toast = { $app } के लिए स्मार्ट लिंक कॉपी हुआ — Altair या वेब पर खुलेगा
+about-contributors-maintainer = मेंटेनर
+about-contributors-prs = { $count } PR
