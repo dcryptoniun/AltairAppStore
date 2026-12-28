@@ -181,6 +181,7 @@ impl AltairState {
             checked_host_versions: HashMap::new(),
             lightbox_media: None,
             browse_results: curated_apps.clone(),
+            browse_catalog_failed: false,
             browse_filter_seq: 0,
             taxonomy,
             curated_apps,
@@ -459,6 +460,7 @@ impl AltairState {
 
     /// Re-runs the SQLite FTS5 browse query with current filter state and merges live WinGet/dev-tool hits.
     pub fn refresh_browse_results(&mut self) {
+        self.browse_catalog_failed = false;
         let trimmed = self.search_text.trim();
         let has_query = !trimmed.is_empty();
         if self
@@ -505,11 +507,19 @@ impl AltairState {
             limit: 250,
             offset: 0,
         };
-        if let Ok(guard) = self.db.lock()
-            && let Ok(rows) = guard.query(&query)
-        {
-            self.browse_results = rows;
-        }
+        let result = self
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Catalog lock poisoned"))
+            .and_then(|guard| guard.query(&query));
+        self.browse_results = match result {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!("Browse catalog query failed: {error}");
+                self.browse_catalog_failed = true;
+                Vec::new()
+            }
+        };
         self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
 
         if has_query

@@ -707,7 +707,32 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             ))
         });
 
-    let body = if state.browse_results.is_empty() {
+    let body = if state.browse_catalog_failed && state.browse_results.is_empty() {
+        let retry = view.clone();
+        EmptyState::new(
+            "browse-catalog-error",
+            IconName::TriangleAlert,
+            state.t("browse-catalog-error-title"),
+            state.t("browse-catalog-error-desc"),
+        )
+        .variant(EmptyStateVariant::Page)
+        .tone(EmptyStateTone::Warning)
+        .reduced_motion(state.effective_reduced_motion())
+        .action(
+            Button::new("browse-retry-catalog")
+                .outline()
+                .small()
+                .icon(IconName::RefreshCw)
+                .label(state.t("action-retry"))
+                .on_click(move |_, _, cx| {
+                    retry.update(cx, |app, cx| {
+                        app.state.refresh_browse_results();
+                        cx.notify();
+                    });
+                }),
+        )
+        .render(cx)
+    } else if state.browse_results.is_empty() {
         let v_live = view.clone();
         let v_reset = view.clone();
         let reduced_motion = state.effective_reduced_motion();

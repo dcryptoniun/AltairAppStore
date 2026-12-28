@@ -465,6 +465,7 @@ pub struct AltairState {
     pub taxonomy: CatalogTaxonomy,
     pub curated_apps: Vec<CatalogApp>,
     pub browse_results: Vec<CatalogApp>,
+    pub browse_catalog_failed: bool,
     pub browse_filter_seq: u64,
     pub discover_rails_cache: DiscoverRailsCache,
     pub starter_packs: Vec<StarterPack>,

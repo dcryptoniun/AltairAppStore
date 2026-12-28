@@ -883,3 +883,29 @@ fn altair_self_update_active_or_deferred_hides_from_updates() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn failed_catalog_refresh_discards_stale_results_and_recovers() {
+    let (root, mut state) = bootstrap_isolated_state("browse_catalog_failure");
+    state.search_text = "vlc".into();
+    state.refresh_browse_results();
+    assert!(state.browse_results.iter().any(|app| app.slug == "vlc"));
+
+    let db = state.db.clone();
+    let worker = std::thread::spawn(move || {
+        let _guard = db.lock().unwrap();
+        panic!("simulate catalog worker failure");
+    });
+    assert!(worker.join().is_err());
+    state.search_text = "blender".into();
+    state.refresh_browse_results();
+    assert!(state.browse_catalog_failed);
+    assert!(state.browse_results.is_empty());
+
+    state.db.clear_poison();
+    state.refresh_browse_results();
+    assert!(!state.browse_catalog_failed);
+    assert!(state.browse_results.iter().any(|app| app.slug == "blender"));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
