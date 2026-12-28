@@ -3,8 +3,17 @@
 use altair_core::{AppPaths, CleanerReceipt, atomic_replace_file, format_bytes};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const MAX_CLEANER_RECEIPTS: usize = 50;
+
+static RECEIPT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Generates a collision-free local cleaner receipt ID (`<prefix>-<millis>-<seq>`).
+pub fn next_cleaner_receipt_id(prefix: &str) -> String {
+    let seq = RECEIPT_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{}-{seq}", chrono::Utc::now().timestamp_millis())
+}
 
 pub fn cleaner_receipts_dir(paths: &AppPaths) -> PathBuf {
     paths.data_dir.join("cleaner_receipts")

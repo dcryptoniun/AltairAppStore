@@ -155,6 +155,39 @@ fn receipt_save_load_prune_and_clear_roundtrip() {
     assert_eq!(loaded[0].id, "clean-123");
     assert!(format_receipt_summary(&loaded[0]).contains("2.0 KB"));
 
+    assert!(is_forbidden_cleaner_path(Path::new(
+        r"C:\Users\Alice\Downloads\installer.exe"
+    )));
+    assert!(is_forbidden_cleaner_path(Path::new(
+        r"C:\Users\Alice\AppData\Local\Google\Chrome\User Data\Default\Network\Cookies\data"
+    )));
+    assert!(is_forbidden_cleaner_path(Path::new(
+        r"C:\Users\Alice\AppData\Local\Mozilla\Firefox\Profiles\abc\logins.json"
+    )));
+    assert!(is_forbidden_cleaner_path(Path::new(
+        r"C:\Users\Alice\AppData\Local\Mozilla\Firefox\Profiles\abc\key4.db"
+    )));
+    assert!(is_forbidden_cleaner_path(Path::new(
+        r"C:\Users\Alice\AppData\Local\Google\Chrome\User Data\Default\Sessions\Tabs"
+    )));
+    assert!(
+        validate_elevated_cleaner_path(
+            CleanerCategoryId::OrphanedLeftovers.as_str(),
+            Path::new(r"D:\Fake\Program Files\EvilDir")
+        )
+        .is_err()
+    );
+    assert!(
+        validate_elevated_cleaner_path(
+            CleanerCategoryId::OrphanedLeftovers.as_str(),
+            Path::new(r"C:\Program Files")
+        )
+        .is_err()
+    );
+    let id1 = next_cleaner_receipt_id("clean");
+    let id2 = next_cleaner_receipt_id("clean");
+    assert_ne!(id1, id2);
+
     clear_cleaner_receipts(&r_dir).unwrap();
     assert!(load_cleaner_receipts(&r_dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);

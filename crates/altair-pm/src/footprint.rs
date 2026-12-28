@@ -5,9 +5,9 @@
 use crate::app_paths::{resolve_app_paths, subtract_nested_sizes};
 use crate::cleaner::{
     CleanerEnv, CleanerExecutionOutcome, cleaner_receipts_dir, is_forbidden_cleaner_path,
-    is_symlink_or_reparse, save_cleaner_receipt,
+    is_symlink_or_reparse, next_cleaner_receipt_id, save_cleaner_receipt,
 };
-use crate::uninstaller::safety::protected_paths::normalize_path_str;
+use crate::uninstaller::safety::protected_paths::{is_protected_path, normalize_path_str};
 use altair_core::{
     AppFootprint, AppPaths, AttributedPath, CleanerCategoryId, CleanerReceipt, CleanerReceiptEntry,
     FootprintBucket, FootprintConfidence, InstalledApp,
@@ -158,12 +158,19 @@ pub fn clean_app_cache_paths(
 
     for raw in cache_paths {
         let path = PathBuf::from(raw);
-        if is_forbidden_cleaner_path(&path) || is_symlink_or_reparse(&path) {
+        if !path.is_absolute()
+            || is_protected_path(&path)
+            || is_forbidden_cleaner_path(&path)
+            || is_symlink_or_reparse(&path)
+        {
             failed_count += 1;
             errors.push(format!("Blocked unsafe cache path: {}", path.display()));
             continue;
         }
-        if !path.is_dir() {
+        if !std::fs::symlink_metadata(&path)
+            .ok()
+            .is_some_and(|m| m.is_dir())
+        {
             continue;
         }
         let mut stats = (0u64, 0u64, 0u64);
@@ -194,8 +201,8 @@ pub fn clean_app_cache_paths(
     }
 
     let now = Utc::now();
-    let receipt = CleanerReceipt {
-        id: format!("app-cache-{}", now.timestamp_millis()),
+    let mut receipt = CleanerReceipt {
+        id: next_cleaner_receipt_id("app-cache"),
         timestamp: now,
         age_filter_hours: 0,
         deleted_items,
@@ -208,7 +215,16 @@ pub fn clean_app_cache_paths(
         entries,
         errors,
     };
-    let receipt_path = save_cleaner_receipt(&cleaner_receipts_dir(app_paths), &receipt).ok();
+    let receipt_path = match save_cleaner_receipt(&cleaner_receipts_dir(app_paths), &receipt) {
+        Ok(p) => Some(p),
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to persist app cache cleanup receipt");
+            receipt
+                .errors
+                .push(format!("Could not save cleanup receipt: {err}"));
+            None
+        }
+    };
     CleanerExecutionOutcome {
         receipt,
         receipt_path,
@@ -463,6 +479,37 @@ mod tests {
         let res = measure_dir_logical_size(&tmp);
         assert!(!res.access_denied);
         assert_eq!(res.bytes, 384);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn subtract_nested_handles_three_levels_and_sibling_prefixes() {
+        let mut entries = vec![
+            (r"c:\app".to_string(), 1000),
+            (r"c:\app\cache".to_string(), 400),
+            (r"c:\app\cache\sub".to_string(), 100),
+            (r"c:\app2".to_string(), 250),
+        ];
+        let exclusive = subtract_nested_sizes(&mut entries);
+        assert_eq!(exclusive, vec![600, 300, 100, 250]);
+        assert_eq!(exclusive.iter().sum::<u64>(), 1250);
+    }
+
+    #[test]
+    fn clean_app_cache_blocks_relative_and_forbidden_paths() {
+        let tmp = std::env::temp_dir().join(format!("altair_fp_clean_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = AppPaths::from_root(&tmp).unwrap();
+        let outcome = clean_app_cache_paths(
+            "TestApp",
+            &[
+                "relative/cache".to_string(),
+                r"C:\Windows\System32\drivers".to_string(),
+            ],
+            &paths,
+        );
+        assert_eq!(outcome.receipt.failed_count, 2);
+        assert_eq!(outcome.receipt.deleted_files, 0);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

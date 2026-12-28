@@ -580,10 +580,26 @@ pub fn is_forbidden_cleaner_path(path: &Path) -> bool {
         }
     }
 
+    if without_drive
+        .split('\\')
+        .any(|seg| matches!(seg, "downloads" | "cookies" | "sessions"))
+    {
+        return true;
+    }
     if let Some(name) = norm.trim_end_matches('\\').rsplit('\\').next()
         && matches!(
             name,
-            "cookies" | "login data" | "web data" | "bookmarks" | "history" | "downloads"
+            "cookies"
+                | "login data"
+                | "login data for account"
+                | "web data"
+                | "bookmarks"
+                | "history"
+                | "downloads"
+                | "local state"
+                | "key4.db"
+                | "logins.json"
+                | "places.sqlite"
         )
     {
         return true;
@@ -691,9 +707,17 @@ pub fn validate_elevated_cleaner_path(category_id: &str, candidate: &Path) -> Re
             in_sd || in_do
         }
         CleanerCategoryId::OrphanedLeftovers => {
+            let pf = std::env::var_os("ProgramFiles")
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+            let pf86 = std::env::var_os("ProgramFiles(x86)")
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"));
+            let in_pf = is_strict_child_of(candidate, &pf) || is_strict_child_of(candidate, &pf86);
             // Re-use the uninstaller's shared protected_path check for any Program Files orphan.
-            !is_protected_path(candidate)
-                && (norm.contains(r"\program files\") || norm.contains(r"\program files (x86)\"))
+            in_pf && !is_protected_path(candidate)
         }
         _ => false,
     };

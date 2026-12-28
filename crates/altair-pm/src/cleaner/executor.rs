@@ -1,7 +1,7 @@
 //! Safe manual cleaner execution engine with privilege separation, locked-file handling,
 //! Windows Update service guard, and atomic local receipt recording.
 
-use super::receipt::{cleaner_receipts_dir, save_cleaner_receipt};
+use super::receipt::{cleaner_receipts_dir, next_cleaner_receipt_id, save_cleaner_receipt};
 use super::targets::{
     CleanerEnv, is_forbidden_cleaner_path, is_symlink_or_reparse, resolve_category_roots,
     validate_cleaner_path, validate_elevated_cleaner_path,
@@ -137,7 +137,7 @@ pub async fn execute_cleaner_plan(
         }
         if item.is_recycle_bin {
             match empty_recycle_bin() {
-                Ok(()) => {
+                Ok(true) => {
                     total_reclaimed += item.size_bytes;
                     total_files += item.file_count;
                     total_deleted_items += 1;
@@ -149,6 +149,17 @@ pub async fn execute_cleaner_plan(
                         deleted_files: item.file_count,
                         skipped_locked: 0,
                         status: "cleaned".to_string(),
+                    });
+                }
+                Ok(false) => {
+                    entries.push(CleanerReceiptEntry {
+                        category: item.category,
+                        label: item.label,
+                        path: None,
+                        reclaimed_bytes: 0,
+                        deleted_files: 0,
+                        skipped_locked: 0,
+                        status: "skipped".to_string(),
                     });
                 }
                 Err(err) => {
@@ -228,16 +239,18 @@ pub async fn execute_cleaner_plan(
             .flatten();
         let mut stats = PathCleanStats::default();
         let mut item_errs = Vec::new();
-        if path.is_file() {
-            remove_file_if_eligible(path, item_cutoff, &mut stats, &mut item_errs);
-        } else if path.is_dir() {
-            let remove_self = allowed_roots.iter().any(|r| {
-                r.enumerate_children
-                    && !path
-                        .to_string_lossy()
-                        .eq_ignore_ascii_case(&r.path.to_string_lossy())
-            });
-            remove_tree_contents(path, remove_self, item_cutoff, &mut stats, &mut item_errs);
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.is_file() {
+                remove_file_if_eligible(path, item_cutoff, &mut stats, &mut item_errs);
+            } else if meta.is_dir() {
+                let remove_self = allowed_roots.iter().any(|r| {
+                    r.enumerate_children
+                        && !path
+                            .to_string_lossy()
+                            .eq_ignore_ascii_case(&r.path.to_string_lossy())
+                });
+                remove_tree_contents(path, remove_self, item_cutoff, &mut stats, &mut item_errs);
+            }
         }
         let status = if stats.deleted_files > 0 {
             total_deleted_items += 1;
@@ -268,7 +281,15 @@ pub async fn execute_cleaner_plan(
 
     let used_elevation = !admin_ops.is_empty();
     if !admin_ops.is_empty() {
-        let elev_results = run_elevated_cleaner_ops(admin_ops, age_filter_hours).await;
+        let elev_results: Vec<(usize, Result<PathCleanStats>)> = if crate::is_running_elevated() {
+            admin_ops
+                .iter()
+                .enumerate()
+                .map(|(i, op)| (i, execute_elevated_cleaner_op(op, age_filter_hours)))
+                .collect()
+        } else {
+            run_elevated_cleaner_ops(admin_ops, age_filter_hours).await
+        };
         for (idx, item) in admin_items.into_iter().enumerate() {
             let found = elev_results.iter().find(|(i, _)| *i == idx).map(|(_, r)| r);
             match found {
@@ -334,8 +355,8 @@ pub async fn execute_cleaner_plan(
     }
 
     let now = Utc::now();
-    let receipt = CleanerReceipt {
-        id: format!("clean-{}", now.timestamp_millis()),
+    let mut receipt = CleanerReceipt {
+        id: next_cleaner_receipt_id("clean"),
         timestamp: now,
         age_filter_hours,
         deleted_items: total_deleted_items,
@@ -350,7 +371,16 @@ pub async fn execute_cleaner_plan(
     };
 
     let receipt_dir = cleaner_receipts_dir(app_paths);
-    let receipt_path = save_cleaner_receipt(&receipt_dir, &receipt).ok();
+    let receipt_path = match save_cleaner_receipt(&receipt_dir, &receipt) {
+        Ok(p) => Some(p),
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to persist cleaner receipt");
+            receipt
+                .errors
+                .push(format!("Could not save cleanup receipt: {err}"));
+            None
+        }
+    };
 
     CleanerExecutionOutcome {
         receipt,
@@ -375,13 +405,15 @@ pub fn execute_elevated_cleaner_op(
             let item_cutoff = cat.applies_age_filter().then_some(cutoff).flatten();
             let mut stats = PathCleanStats::default();
             let mut errs = Vec::new();
-            if path.is_file() {
-                remove_file_if_eligible(path, item_cutoff, &mut stats, &mut errs);
-            } else if path.is_dir() {
-                let remove_self = cat == CleanerCategoryId::OrphanedLeftovers
-                    || cat == CleanerCategoryId::SystemTemp
-                    || cat == CleanerCategoryId::CrashDumpsWer;
-                remove_tree_contents(path, remove_self, item_cutoff, &mut stats, &mut errs);
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
+                if meta.is_file() {
+                    remove_file_if_eligible(path, item_cutoff, &mut stats, &mut errs);
+                } else if meta.is_dir() {
+                    let remove_self = cat == CleanerCategoryId::OrphanedLeftovers
+                        || cat == CleanerCategoryId::SystemTemp
+                        || cat == CleanerCategoryId::CrashDumpsWer;
+                    remove_tree_contents(path, remove_self, item_cutoff, &mut stats, &mut errs);
+                }
             }
             if !errs.is_empty() && stats.deleted_files == 0 && stats.skipped_locked == 0 {
                 bail!("{}", errs.join("; "));
@@ -405,11 +437,17 @@ pub fn execute_elevated_cleaner_op(
             let _guard = pause_wuauserv_guard();
             let mut stats = PathCleanStats::default();
             let mut errs = Vec::new();
-            if download_dir.is_dir() {
+            if std::fs::symlink_metadata(download_dir)
+                .ok()
+                .is_some_and(|m| m.is_dir())
+            {
                 remove_tree_contents(download_dir, false, None, &mut stats, &mut errs);
             }
             for dir in delivery_opt_dirs {
-                if dir.is_dir() {
+                if std::fs::symlink_metadata(dir)
+                    .ok()
+                    .is_some_and(|m| m.is_dir())
+                {
                     remove_tree_contents(dir, false, None, &mut stats, &mut errs);
                 }
             }
@@ -472,19 +510,34 @@ fn run_sc_command(args: &[&str]) -> bool {
 }
 
 #[cfg(windows)]
-fn empty_recycle_bin() -> Result<()> {
+fn empty_recycle_bin() -> Result<bool> {
     use windows::Win32::UI::Shell::{
-        SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW,
+        SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW, SHQUERYRBINFO,
+        SHQueryRecycleBinW,
     };
     use windows::core::PCWSTR;
+
+    let mut info = SHQUERYRBINFO {
+        cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+        i64Size: 0,
+        i64NumItems: 0,
+    };
+    // SAFETY: `info.cbSize` is initialized and `PCWSTR::null()` queries all drives.
+    if unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut info) }.is_ok()
+        && info.i64Size <= 0
+        && info.i64NumItems <= 0
+    {
+        return Ok(false);
+    }
 
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
     // SAFETY: Empties the Recycle Bin silently after explicit user confirmation in Altair UI.
     unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags) }
-        .map_err(|err| anyhow::anyhow!("SHEmptyRecycleBinW failed: {err}"))
+        .map_err(|err| anyhow::anyhow!("SHEmptyRecycleBinW failed: {err}"))?;
+    Ok(true)
 }
 
 #[cfg(not(windows))]
-fn empty_recycle_bin() -> Result<()> {
+fn empty_recycle_bin() -> Result<bool> {
     bail!("Recycle Bin cleanup is Windows-only.")
 }

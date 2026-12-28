@@ -239,7 +239,15 @@ pub fn render_cleaner(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                     (
                         CleanerTab::Receipts,
                         "cln-tab-rec",
-                        state.t("cleaner-tab-receipts"),
+                        if cln.receipts.is_empty() {
+                            state.t("cleaner-tab-receipts")
+                        } else {
+                            format!(
+                                "{} ({})",
+                                state.t("cleaner-tab-receipts"),
+                                cln.receipts.len()
+                            )
+                        },
                     ),
                 ]
                 .into_iter()

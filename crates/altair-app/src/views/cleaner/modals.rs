@@ -143,6 +143,13 @@ pub(super) fn render_result_banner(
         return None;
     }
     let receipt = state.cleaner.last_receipt.as_ref()?;
+    let has_warning =
+        receipt.failed_count > 0 || (receipt.deleted_files == 0 && receipt.skipped_locked > 0);
+    let accent = if has_warning {
+        Hsla::from(rgb(0xD9_77_06))
+    } else {
+        cx.theme().success
+    };
     let v_open = view.clone();
     let v_close = view;
     Some(
@@ -151,7 +158,7 @@ pub(super) fn render_result_banner(
             .rounded(px(12.0))
             .bg(cx.theme().popover)
             .border_1()
-            .border_color(cx.theme().success.opacity(0.6))
+            .border_color(accent.opacity(0.6))
             .child(
                 v_flex()
                     .gap_2p5()
@@ -165,9 +172,13 @@ pub(super) fn render_result_banner(
                                     .gap_2()
                                     .items_center()
                                     .child(
-                                        Icon::new(IconName::CircleCheck)
-                                            .small()
-                                            .text_color(cx.theme().success),
+                                        Icon::new(if has_warning {
+                                            IconName::TriangleAlert
+                                        } else {
+                                            IconName::CircleCheck
+                                        })
+                                        .small()
+                                        .text_color(accent),
                                     )
                                     .child(
                                         div()
@@ -179,8 +190,8 @@ pub(super) fn render_result_banner(
                             )
                             .child(badge_pill(
                                 &format_bytes(receipt.reclaimed_bytes),
-                                cx.theme().success,
-                                cx.theme().success.opacity(0.14),
+                                accent,
+                                accent.opacity(0.14),
                             )),
                     )
                     .child(
@@ -209,6 +220,32 @@ pub(super) fn render_result_banner(
                                 ],
                             )),
                     )
+                    .when(!receipt.errors.is_empty(), |col| {
+                        col.child(
+                            v_flex()
+                                .gap_0p5()
+                                .p_2()
+                                .rounded(px(8.0))
+                                .bg(cx.theme().danger.opacity(0.08))
+                                .children(receipt.errors.iter().take(3).map(|err| {
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().danger)
+                                        .child(err.clone())
+                                }))
+                                .when(receipt.errors.len() > 3, |e_col| {
+                                    e_col.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "+{} more error(s) — see receipt log.",
+                                                receipt.errors.len() - 3
+                                            )),
+                                    )
+                                }),
+                        )
+                    })
                     .when_some(state.cleaner.last_receipt_path.as_ref(), |col, p| {
                         col.child(
                             div()

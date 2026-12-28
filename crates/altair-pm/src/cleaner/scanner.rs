@@ -10,7 +10,7 @@ use crate::uninstaller::safety::OwnershipGraph;
 use crate::uninstaller::scanners::program_files_orphans::scan_program_files_orphans;
 use altair_core::{
     AppPaths, CleanerCategoryId, CleanerCategoryScan, CleanerItem, CleanerScanReport,
-    DEFAULT_CLEANER_AGE_HOURS, MAX_CLEANER_PREVIEW_ITEMS,
+    MAX_CLEANER_PREVIEW_ITEMS,
 };
 use chrono::Utc;
 use std::collections::HashSet;
@@ -23,7 +23,8 @@ const MAX_SCAN_DEPTH: usize = 12;
 /// Scans all 13 Cleaner categories concurrently across Tiers 1, 2, and 3.
 ///
 /// Purely read-only: **never** deletes or modifies any files. Applies the age filter
-/// (`age_filter_hours`, default `24`) and skips symlinks/reparse points everywhere.
+/// (`age_filter_hours`, `0` = no age filter; UI defaults to `DEFAULT_CLEANER_AGE_HOURS`)
+/// and skips symlinks/reparse points everywhere.
 pub fn scan_all_cleaner_targets(
     app_paths: &AppPaths,
     installed_refs: &[InstalledComponentRef],
@@ -32,12 +33,9 @@ pub fn scan_all_cleaner_targets(
     let started = Instant::now();
     let env = CleanerEnv::from_system();
     let running = running_process_names();
-    let effective_age = if age_filter_hours == 0 {
-        DEFAULT_CLEANER_AGE_HOURS
-    } else {
-        age_filter_hours
-    };
-    let cutoff = SystemTime::now().checked_sub(Duration::from_secs(effective_age * 3600));
+    let cutoff = (age_filter_hours > 0)
+        .then(|| SystemTime::now().checked_sub(Duration::from_secs(age_filter_hours * 3600)))
+        .flatten();
 
     let categories: Vec<CleanerCategoryScan> = std::thread::scope(|scope| {
         let handles: Vec<_> = CleanerCategoryId::ALL
@@ -70,7 +68,7 @@ pub fn scan_all_cleaner_targets(
 
     CleanerScanReport {
         scanned_at: Utc::now(),
-        age_filter_hours: effective_age,
+        age_filter_hours,
         categories,
         scan_duration_ms: started.elapsed().as_millis() as u64,
     }

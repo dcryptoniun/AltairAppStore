@@ -13,7 +13,7 @@ pub use executor::{
 };
 pub use receipt::{
     MAX_CLEANER_RECEIPTS, cleaner_receipts_dir, clear_cleaner_receipts, format_receipt_summary,
-    load_cleaner_receipts, save_cleaner_receipt,
+    load_cleaner_receipts, next_cleaner_receipt_id, save_cleaner_receipt,
 };
 pub use scanner::{scan_all_cleaner_targets, scan_single_category};
 pub use targets::{

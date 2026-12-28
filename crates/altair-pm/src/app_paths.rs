@@ -118,7 +118,8 @@ fn validated_uninstall_parent(cmd: &str) -> Option<PathBuf> {
         return None;
     }
     let norm = normalize_path_str(&parent.to_string_lossy());
-    if norm.ends_with(r"\windows\system32")
+    if norm.ends_with(r"\windows")
+        || norm.ends_with(r"\windows\system32")
         || norm.ends_with(r"\windows\syswow64")
         || norm.ends_with(r"\program files")
         || norm.ends_with(r"\program files (x86)")
@@ -252,13 +253,14 @@ pub fn resolve_app_paths(app: &InstalledApp, env: &CleanerEnv) -> AppPathResolut
                     for entry in entries.flatten() {
                         let pfn = entry.file_name().to_string_lossy().into_owned();
                         let pfn_low = pfn.to_ascii_lowercase();
-                        let matches_id = !id_low.is_empty()
-                            && (pfn_low == id_low
-                                || pfn_low.starts_with(&format!("{id_low}_"))
-                                || pfn_low.contains(&id_low));
+                        let matches_id = id_low.len() >= 6
+                            && (pfn_low == id_low || pfn_low.starts_with(&format!("{id_low}_")));
+                        let pfn_pkg = pfn.split('_').next().unwrap_or(&pfn);
                         let matches_name = app_key.len() >= 5
-                            && normalize_match_key(pfn.split('_').next().unwrap_or(&pfn))
-                                .contains(&app_key);
+                            && (normalize_match_key(pfn_pkg) == app_key
+                                || pfn_pkg
+                                    .split('.')
+                                    .any(|seg| normalize_match_key(seg) == app_key));
                         if matches_id || matches_name {
                             let pkg_dir = entry.path();
                             for sub in ["LocalState", "RoamingState"] {

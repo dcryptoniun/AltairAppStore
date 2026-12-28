@@ -222,12 +222,32 @@ impl AltairApp {
                             r.deleted_files, r.skipped_locked
                         ),
                     );
-                    app.push_toast(
-                        Some("App Cache Cleaned"),
-                        format!("{app_name}: reclaimed {reclaimed_str}."),
-                        Some(ToastLevel::Success),
-                        cx,
-                    );
+                    let (toast_title, toast_msg, toast_level) = if r.failed_count > 0 {
+                        (
+                            "Cache Cleanup Finished with Issues",
+                            format!(
+                                "{app_name}: reclaimed {reclaimed_str} ({} failed, {} locked).",
+                                r.failed_count, r.skipped_locked
+                            ),
+                            ToastLevel::Warning,
+                        )
+                    } else if r.deleted_files == 0 && r.skipped_locked > 0 {
+                        (
+                            "Cache Files In Use",
+                            format!(
+                                "{app_name}: {} file(s) locked — close the app and retry.",
+                                r.skipped_locked
+                            ),
+                            ToastLevel::Warning,
+                        )
+                    } else {
+                        (
+                            "App Cache Cleaned",
+                            format!("{app_name}: reclaimed {reclaimed_str}."),
+                            ToastLevel::Success,
+                        )
+                    };
+                    app.push_toast(Some(toast_title), toast_msg, Some(toast_level), cx);
                     app.refresh_cleaner_receipts(cx);
                     app.invalidate_and_rescan_footprint(&key, cx);
                 } else {

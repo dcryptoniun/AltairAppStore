@@ -219,11 +219,85 @@ impl AltairApp {
                     app.state.cleaner.cleaning = false;
                     app.state.cleaner.show_result_modal = true;
                     app.state.cleaner.scan = None; // Clear stale sizes so next run requires fresh review
+                    // Invalidate cached footprints whose cache paths were touched by Storage Cleaner.
+                    if let Some(ref receipt) = app.state.cleaner.last_receipt {
+                        let cleaned_media_or_browser = receipt.entries.iter().any(|e| {
+                            e.deleted_files > 0
+                                && matches!(
+                                    e.category,
+                                    CleanerCategoryId::AppMediaCaches
+                                        | CleanerCategoryId::BrowserCaches
+                                )
+                        });
+                        if cleaned_media_or_browser {
+                            let touched_paths: Vec<String> = receipt
+                                .entries
+                                .iter()
+                                .filter(|e| e.deleted_files > 0)
+                                .filter_map(|e| e.path.as_ref())
+                                .map(|p| p.to_string_lossy().to_ascii_lowercase())
+                                .collect();
+                            let stale_keys: Vec<String> = app
+                                .state
+                                .footprint_cache
+                                .iter()
+                                .filter(|(_, fp)| {
+                                    fp.cache_paths().iter().any(|cp| {
+                                        let cp_low = cp.to_ascii_lowercase();
+                                        touched_paths.iter().any(|tp| {
+                                            cp_low.starts_with(tp) || tp.starts_with(&cp_low)
+                                        })
+                                    })
+                                })
+                                .map(|(k, _)| k.clone())
+                                .collect();
+                            for k in &stale_keys {
+                                app.state.footprint_cache.remove(k);
+                                if let Ok(guard) = app.state.db.lock() {
+                                    let _ = guard.delete_footprint(k);
+                                }
+                            }
+                        }
+                    }
                     app.refresh_cleaner_receipts(cx);
+                    let (toast_title, toast_msg, toast_level) =
+                        if let Some(ref r) = app.state.cleaner.last_receipt {
+                            if r.failed_count > 0 {
+                                (
+                                    "Cleanup Finished with Issues",
+                                    format!(
+                                        "Reclaimed {reclaimed_str} ({} failed, {} locked skipped).",
+                                        r.failed_count, r.skipped_locked
+                                    ),
+                                    ToastLevel::Warning,
+                                )
+                            } else if r.deleted_files == 0 && r.skipped_locked > 0 {
+                                (
+                                    "Files In Use",
+                                    format!(
+                                        "No files deleted — {} file(s) were locked or in use.",
+                                        r.skipped_locked
+                                    ),
+                                    ToastLevel::Warning,
+                                )
+                            } else {
+                                (
+                                    "Cleanup Complete",
+                                    format!("Reclaimed {reclaimed_str}."),
+                                    ToastLevel::Success,
+                                )
+                            }
+                        } else {
+                            (
+                                "Cleanup Complete",
+                                format!("Reclaimed {reclaimed_str}."),
+                                ToastLevel::Success,
+                            )
+                        };
                     app.push_toast(
-                        Some("Cleanup Complete"),
-                        format!("Reclaimed {reclaimed_str}."),
-                        Some(ToastLevel::Success),
+                        Some(toast_title),
+                        toast_msg,
+                        Some(toast_level),
                         cx,
                     );
                     cx.notify();
@@ -259,7 +333,15 @@ impl AltairApp {
 
     pub fn clear_all_cleaner_receipts(&mut self, cx: &mut Context<Self>) {
         let dir = altair_pm::cleaner_receipts_dir(&self.state.paths);
-        let _ = altair_pm::clear_cleaner_receipts(&dir);
+        if let Err(err) = altair_pm::clear_cleaner_receipts(&dir) {
+            self.push_toast(
+                Some("Receipt Clear Failed"),
+                format!("{err}"),
+                Some(ToastLevel::Error),
+                cx,
+            );
+            return;
+        }
         self.state.cleaner.receipts.clear();
         self.state.cleaner.expanded_receipt_ids.clear();
         self.set_status_banner("Cleared saved cleaner receipts.", cx);

@@ -108,11 +108,18 @@ pub(super) fn render_receipts_tab(state: &AltairState, view: Entity<AltairApp>, 
                                                         .text_color(cx.theme().foreground)
                                                         .child(ts),
                                                 )
-                                                .child(badge_pill(
-                                                    &format_bytes(r.reclaimed_bytes),
-                                                    cx.theme().success,
-                                                    cx.theme().success.opacity(0.14),
-                                                ))
+                                                .child({
+                                                    let badge_col = if r.failed_count > 0 {
+                                                        Hsla::from(rgb(0xD9_77_06))
+                                                    } else {
+                                                        cx.theme().success
+                                                    };
+                                                    badge_pill(
+                                                        &format_bytes(r.reclaimed_bytes),
+                                                        badge_col,
+                                                        badge_col.opacity(0.14),
+                                                    )
+                                                })
                                                 .when(r.used_elevation, |row| {
                                                     row.child(badge_pill(
                                                         &state.t("cleaner-badge-admin"),
@@ -198,9 +205,24 @@ pub(super) fn render_receipts_tab(state: &AltairState, view: Entity<AltairApp>, 
                                                     .child(
                                                         div()
                                                             .text_color(cx.theme().muted_foreground)
-                                                            .child(format_bytes(e.reclaimed_bytes)),
+                                                            .child(format!(
+                                                                "{} ({} files, {} locked)",
+                                                                format_bytes(e.reclaimed_bytes),
+                                                                e.deleted_files,
+                                                                e.skipped_locked
+                                                            )),
                                                     )
-                                            })),
+                                            }))
+                                            .when(!r.errors.is_empty(), |e_col| {
+                                                e_col.child(v_flex().gap_0p5().pt_1p5().children(
+                                                    r.errors.iter().take(5).map(|err| {
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().danger)
+                                                            .child(format!("! {err}"))
+                                                    }),
+                                                ))
+                                            }),
                                     )
                                 }),
                         )
