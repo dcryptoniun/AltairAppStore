@@ -4,37 +4,34 @@ name: Thanks
 # Altair crew rank and earned stamps (CONTRIBUTING.md#contributor-ranks--stamps).
 # Maintainers and bots receive no comment.
 #
-# Security: pull_request_target runs with write permission, so we ONLY check out
-# trusted `main` code (persist-credentials: false) and never execute PR code.
+# Uses `push` on `main` instead of `pull_request_target` so it runs only on
+# trusted merged commits without requiring a pull_request_target event policy
+# (GitHub blocks pull_request_target by default on public repositories).
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
       pr:
         description: Number of the merged pull request
         required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: thanks-${{ github.event.pull_request.number || inputs.pr }}
+  group: thanks-${{ github.sha || inputs.pr }}
   cancel-in-progress: false
 
 jobs:
   thank:
     name: Thank the contributor
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true && github.event.pull_request.user.type == 'User')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
-    env:
-      PR: ${{ github.event.pull_request.number || inputs.pr }}
     steps:
       - name: Checkout trusted main branch
         uses: actions/checkout@v7
@@ -50,21 +47,44 @@ jobs:
       - name: Post idempotent thank-you comment
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_PR: ${{ inputs.pr }}
         run: |
           set -euo pipefail
           marker='<!-- altair-thanks -->'
-          python3 .github/scripts/contributor_stamps.py comment \
-            --repo "$GITHUB_REPOSITORY" \
-            --pr "$PR" > thanks.md
-          if [ ! -s thanks.md ]; then
-            echo "No comment needed (unmerged, bot, or maintainer)."
+
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            prs="$INPUT_PR"
+          else
+            shas=$(jq -r '([.after] + [.commits[]?.id]) | map(select(. != null and . != "")) | unique | .[]' "$GITHUB_EVENT_PATH")
+            prs=""
+            for sha in $shas; do
+              found=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
+                --jq '[.[] | select(.merged_at != null and .base.ref == "main") | .number] | .[]' 2>/dev/null || true)
+              prs="$prs $found"
+            done
+          fi
+
+          prs=$(printf '%s\n' $prs | grep -E '^[0-9]+$' | sort -un || true)
+          if [ -z "$prs" ]; then
+            echo "No merged PRs found for this event."
             exit 0
           fi
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
-          if [ -n "$existing" ]; then
-            echo "Already thanked in comment #$existing."
-            exit 0
-          fi
-          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@thanks.md" > /dev/null
-          echo "Posted thank-you comment on PR #$PR."
+
+          for pr in $prs; do
+            : > thanks.md
+            python3 .github/scripts/contributor_stamps.py comment \
+              --repo "$GITHUB_REPOSITORY" \
+              --pr "$pr" > thanks.md
+            if [ ! -s thanks.md ]; then
+              echo "PR #$pr: no comment needed (unmerged, bot, or maintainer)."
+              continue
+            fi
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate \
+              --jq ".[] | select((.body // \"\") | startswith(\"$marker\")) | .id" | head -n 1 || true)
+            if [ -n "$existing" ]; then
+              echo "PR #$pr: already thanked in comment #$existing."
+              continue
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -F "body=@thanks.md" > /dev/null
+            echo "PR #$pr: posted thank-you comment."
+          done
