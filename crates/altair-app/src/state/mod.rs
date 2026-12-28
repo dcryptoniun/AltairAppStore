@@ -475,13 +475,7 @@ impl AltairState {
                 .filter(|app| !has_query || catalog_app_matches_query(app, trimmed))
                 .cloned()
                 .collect();
-            self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
-            apply_browse_install_filter(
-                &mut self.browse_results,
-                &self.installed,
-                self.browse_install_filter,
-                self.settings.show_installed_on_browse,
-            );
+            self.finish_browse_refresh();
             return;
         }
 
@@ -510,7 +504,6 @@ impl AltairState {
         {
             self.browse_results = rows;
         }
-        self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
 
         if has_query
             && allow_winget_raw
@@ -579,6 +572,11 @@ impl AltairState {
             }
         }
 
+        self.finish_browse_refresh();
+    }
+
+    fn finish_browse_refresh(&mut self) {
+        self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
         apply_browse_install_filter(
             &mut self.browse_results,
             &self.installed,

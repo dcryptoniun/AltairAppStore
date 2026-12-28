@@ -474,6 +474,42 @@ fn diagnostic_summary_redacts_secrets_and_username() {
     assert!(redacted.contains("https://<redacted>@proxy.corp:8080/"));
 }
 
+#[test]
+fn live_npm_results_respect_favorite_filters_and_order() {
+    let (root, mut state) = bootstrap_isolated_state("live_favorites");
+    let package = |name: &str| {
+        npm_hit_to_catalog_app(altair_pm::NpmPackageHit {
+            name: name.into(),
+            version: "1.0.0".into(),
+            description: String::new(),
+            publisher: String::new(),
+            homepage: None,
+        })
+    };
+    state.browse_source = Some(PackageSourceKind::Npm);
+    state.live_dev_tool_results = vec![package("alpha"), package("beta"), package("gamma")];
+    let key = catalog_favorite_key(&state.live_dev_tool_results[1]);
+    state.favorite_keys.insert(key);
+    state.favorites_first = true;
+    state.refresh_browse_results();
+    let names = state
+        .browse_results
+        .iter()
+        .map(|app| app.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["beta", "alpha", "gamma"]);
+
+    state.browse_favorites_only = true;
+    state.refresh_browse_results();
+    assert_eq!(state.browse_results.len(), 1);
+    assert_eq!(state.browse_results[0].name, "beta");
+    state.favorite_keys.clear();
+    state.refresh_browse_results();
+    assert!(state.browse_results.is_empty());
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn bootstrap_isolated_state(label: &str) -> (std::path::PathBuf, AltairState) {
     static NEXT_TEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let seq = NEXT_TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

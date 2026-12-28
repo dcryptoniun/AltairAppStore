@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Browse now applies Favorites and Favorites First to Microsoft Store and developer tool results.
+
 ## [0.7.1] - 2026-12-28
 
 ### Highlights
