@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Batch WinGet search index updates to avoid scanning the full index for every imported package.
+
 ## [0.7.1] - 2026-12-28
 
 ### Highlights
