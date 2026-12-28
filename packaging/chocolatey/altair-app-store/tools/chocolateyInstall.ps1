@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
 $packageName  = 'altair-app-store'
-$version      = '0.7.0'
+$version      = '0.7.1'
 $url64        = "https://github.com/dcryptoniun/AltairAppStore/releases/download/v$version/altair-v$version-windows-x64-setup.exe"
-$checksum64   = '7dba52cbb33af16e9c746a02cdd555d4b95bd9fa85bebd7f6f6418f2ee35416b'
+$checksum64   = '7901c01ee4f3ed3e3a274bcdece1c8a41a710aab81d5b50e7cffa2500badbaba'
 
 $packageArgs = @{
   packageName    = $packageName

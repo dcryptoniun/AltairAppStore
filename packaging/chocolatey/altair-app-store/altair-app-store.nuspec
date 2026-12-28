@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>altair-app-store</id>
-    <version>0.7.0</version>
+    <version>0.7.1</version>
     <packageSourceUrl>https://github.com/dcryptoniun/AltairAppStore/tree/main/packaging/chocolatey/altair-app-store</packageSourceUrl>
     <owners>dcryptoniun</owners>
     <title>Altair App Store</title>
@@ -22,7 +22,7 @@
 It integrates WinGet, Scoop, Chocolatey, and GitHub Releases with Smart Guards, single-UAC batch elevation (`altair-elevator.exe`), deep leftover uninstaller, multi-drive portable detection, and SHA-256 verified catalog sync.
 
 Note: This package uses the distinct ID `altair-app-store` to avoid confusion with `altair-graphql` (Altair GraphQL Client).</description>
-    <releaseNotes>https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.7.0</releaseNotes>
+    <releaseNotes>https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.7.1</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />
