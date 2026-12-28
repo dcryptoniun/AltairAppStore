@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
+### Highlights
+- **Storage & Maintenance Cleaner:** Manual-only, preview-first 3-tier cleanup screen (Package/Store caches, Safe Windows Junk, Opt-in Browser/Dev/App caches) with per-item checkboxes, trust/elevation badges, strict protected-path validation inside `altair-elevator.exe`, single-UAC execution, and atomic JSON cleanup receipts.
+- **True App Storage Footprint Tracker:** Non-blocking 3-bucket (**App Binaries** · **User Data** · **Cache & Temp**) disk usage tracking inside **Library** with SQLite caching, `Size`/`Cache` sorting, `Large Cache` filter, bloat pills, clickable **Storage Breakdown** drawer, and scoped **Clean Cache**.
+- **Smart Share Links & Full Deeplink Parity:** Compact icon-only share links across **Discover**, **Browse**, and **App Detail** (routing seamlessly through `altair.gerstudio.com` with `altair://install` support across all 14 package sources including scoped `@scope/pkg` npm IDs).
+- **Upgraded CLI & Live Contributors:** Added `altair --version`, `doctor`, `search`, read-only `clean scan|receipts`, and `check [--source] [--json]`, plus a live bot-filtered **Community Contributors** card on **About**.
+- **Reliability, Security & Windows CI Fixes:** Fixed elevated WinGet `0x8A15000F` auto-repair (Issue #79), scoped RustSec audits to Windows targets (`cargo-deny` with zero CVE ignores), hardened cleaner/footprint validators & feedback, clarified **Version Pinned** labels, and updated `gpui-kit 1.1.0`, `zip 9.10.1`, `zstd 0.14.6`, and `thiserror 2.0.24`.
+
+### Contributors
+- Thanks to [@dcryptoniun](https://github.com/dcryptoniun) for the v0.7.1 release engineering, fixes, and security hardening.
+
 ### Added
 - **Smart Icon-Only Share Links in Discover, Browse & App Detail (`crates/altair-core/src/identity.rs`, `crates/altair-app/src/{components,views/{browse,discover/rails,detail/mod}}.rs`, `dcryptoniun/altair-website`):** Added a dynamic, compact icon-only share button (`IconName::Link2`) to every app card in **Discover** and **Browse** (reusing the same `build_smart_share_url` helper in **App Detail**). Curated apps copy `https://altair.gerstudio.com/apps/<slug>?launch=1`, while non-curated live-search apps (WinGet, Scoop, Chocolatey, GitHub, and dev tools) copy `https://altair.gerstudio.com/apps/open?launch=1&id=<id>&source=<src>&name=<name>` — automatically opening **Altair App Store** if installed, or gracefully displaying the web app page / safe CLI install fallback on `altair.gerstudio.com`. Dynamically hides when an app has no valid shareable ID.
 - **True App Storage Footprint Tracker (`crates/altair-core/src/footprint.rs`, `crates/altair-catalog/src/db.rs`, `crates/altair-pm/src/{app_paths,footprint}.rs`, `crates/altair-app/src/{app/actions/footprint.rs,views/library/{mod,row,footprint_drawer}.rs}`):** Added non-blocking 3-bucket (**App Binaries** · **User Data** · **Cache & Temp**) disk footprint tracking directly inside **Library**. Uses a shared `app_paths` resolver (WinGet/Win32, Scoop skipping `current` junctions, Chocolatey, GitHub Portable, and AppX/MSIX), direct Win32 `FindFirstFileExW` logical-size walking with reparse-point/cloud-placeholder/shared-root guards, `THREAD_MODE_BACKGROUND_BEGIN` bounded worker pool, parent-child subtraction for zero double-counting, SQLite `app_footprint_cache` persistence (24h TTL + instant first paint + `~EstimatedSize` fallback + event-driven invalidation on Install/Update/Uninstall/Clean Cache), viewport-first background scanning, Library summary strip (`apps · total · cleanable cache` + **Rescan Sizes** + **Open Cleaner**), `Size ↓` / `Size ↑` / `Cache ↓` sort controls, `Large Cache` filter (`> 250 MB` or `> 30%`), amber bloat pills, and a clickable **Storage Breakdown** drawer with a 3-segment stacked bar, confidence pills (`Exact` / `Matched`), excluded *"Possibly related"* paths, `Partial — Admin for full size` indicators, **Open in Explorer**, scoped **Clean Cache** (auto-refreshing footprint & recording a receipt), and **Deep Uninstall** wiring.
@@ -21,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Version-Pin UI Clarity (`crates/altair-app/src/views/{library/{mod,row,ignore_list},detail/mod}.rs`):** Renamed ambiguous `"Pinned"` / `"Pinned Apps"` / `"Unpin"` labels for update-holding pins to **`"Version Pinned"`** / **`"Pin Version"`** / **`"Unpin Version"`** so users do not confuse them with pinning an app to the top of a list or pinned custom folders.
 - **Compact GitHub Release Notes (`.github/scripts/release_helper.py`, `.github/workflows/{ci,release}.yml`):** Added `--compact` mode to `release_helper.py notes` so GitHub Releases stay scannable (rendering `### Highlights` + `### Contributors` when present, or automatically summarizing top-level bullets otherwise) with direct links to the full `CHANGELOG.md` section and GitHub compare diff, plus a Windows CI `--compact` smoke check, while preserving full notes inside `CHANGELOG.md` and the in-app changelog viewer.
 - **In-App Changelog & Localization Polish (`crates/altair-app/src/views/{about/mod,changelog,settings/general}.rs`, `assets/locales/*/main.ftl`):** Styled `### Highlights` and `### Contributors` release badges distinctly inside **About → Release History** (with unit tests), and localized remaining hardcoded English labels/tooltips across Language settings, About, Self-Update, Cleaner, and live Contributors controls (100% Fluent parity across all 8 locales).
+- **Dependency Updates (`Cargo.lock`, `.github/workflows/`):** Updated `gpui-kit 1.0.0 → 1.1.0` (#83), `zip 9.9.0 → 9.10.1` (#85), `thiserror 2.0.21 → 2.0.24` (#84), `zstd 0.14.5 → 0.14.6` (#86), `taiki-e/install-action 2.91.3 → 2.91.8` (#81), and `softprops/action-gh-release 3.0.6 → 3.1.0` (#82).
 - **PR Template (`.github/PULL_REQUEST_TEMPLATE.md`):** Added a **Localization / Translation (`assets/locales/`)** change-type checkbox and `python .github/scripts/i18n_check.py --strict` checklist item.
 
 ### Fixed
@@ -569,7 +582,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package task matching across installed/catalog rows now matches `slug`, `winget`, `scoop`, and `choco` IDs uniformly, surfacing completion/failure notifications, status banners, and automatic inventory refreshes.
 - Embedded executable `FileDescription` in `build.rs` updated to `Altair App Store` for clean Task Manager and Windows notification headers.
 
-[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/dcryptoniun/AltairAppStore/compare/v0.6.1...v0.6.2

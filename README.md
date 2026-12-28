@@ -94,9 +94,14 @@ The Windows CLI (`altair.com` / `altair.exe`) supports scripting and scheduled b
 
 ```powershell
 altair ui                                       # Launch or focus the GUI
+altair --version                                # Print Altair version
+altair doctor [--json]                          # Inspect paths, elevation, catalog & provider health
 altair sync                                     # Sync remote catalog & Scoop buckets
-altair check                                    # Check pending updates across enabled sources
+altair check [--source <p>] [--json]            # Check pending updates across enabled sources
 altair list [--updates] [--source <p>] [--json] # Unified local inventory or pending updates
+altair search <query> [--source <p>] [--limit <n>] [--json] # Search local catalog (offline)
+altair clean scan [--age-hours <n>] [--json]    # Read-only preview of reclaimable junk & caches
+altair clean receipts [--limit <n>] [--json]    # View saved local Storage Cleaner receipts
 altair favorites [--json] [--export f.toml] [--force] # View or export unified favorites
 altair release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--json] # Check external release hosts
 altair update --all                             # Run all actionable updates headlessly
