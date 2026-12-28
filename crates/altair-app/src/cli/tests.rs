@@ -19,7 +19,10 @@ fn parses_cli_subcommands_and_ignores_gui_flags() {
     );
     assert_eq!(
         parse_cli_args(["altair.exe", "check"]).unwrap(),
-        Some(CliCommand::Check)
+        Some(CliCommand::Check {
+            source: None,
+            json: false
+        })
     );
     assert_eq!(
         parse_cli_args(["altair.com", "ui"]).unwrap(),

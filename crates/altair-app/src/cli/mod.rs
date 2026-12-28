@@ -206,18 +206,23 @@ where
         flush_stdio();
         return Some(0);
     }
+    if matches!(parsed, CliCommand::Version) {
+        println!("Altair App Store v{}", env!("CARGO_PKG_VERSION"));
+        flush_stdio();
+        return Some(0);
+    }
 
     let Ok(paths) = AppPaths::resolve() else {
         eprintln!("Failed to resolve Altair application paths.");
         flush_stdio();
         return Some(1);
     };
-    let settings = {
+    let (settings, recovery_warning) = {
         let outcome = AltairSettings::load_with_recovery(&paths.config_path());
         if let Some(warn) = &outcome.recovery_warning {
             eprintln!("[altair warn] {warn}");
         }
-        outcome.settings
+        (outcome.settings, outcome.recovery_warning)
     };
     altair_pm::set_tool_custom_paths(settings.tool_custom_paths.clone());
     let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -234,7 +239,7 @@ where
 
     let code = rt.block_on(async move {
         match parsed {
-            CliCommand::Help | CliCommand::LaunchUi => 0,
+            CliCommand::Help | CliCommand::Version | CliCommand::LaunchUi => 0,
             CliCommand::Sync { manifest_url } => {
                 let db = match CatalogDb::open(&paths.catalog_db_path()) {
                     Ok(mut db) => {
@@ -254,7 +259,7 @@ where
                     DEFAULT_CATALOG_MANIFEST_URL.to_string()
                 } else {
                     eprintln!(
-                        "Official Altair Catalog is disabled in settings and no custom --manifest URL was provided."
+                        "Official Altair Catalog is disabled in settings and no custom --url <manifest_url> was provided."
                     );
                     return 1;
                 };
