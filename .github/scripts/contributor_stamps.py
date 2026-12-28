@@ -86,6 +86,21 @@ RANK_BADGE_BASE_URL = "https://altair.gerstudio.com/ranks"
 THANKS_MARKER = "<!-- altair-thanks -->"
 
 IDEA_RE = re.compile(r"\bidea\s+by\s+@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b", re.IGNORECASE)
+FENCED_CODE_RE = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+PLACEHOLDER_LOGINS: set[str] = {
+    "username",
+    "user",
+    "login",
+    "handle",
+    "someone",
+    "example",
+    "author",
+    "contributor",
+    "you",
+    "your-username",
+    "name",
+}
 SAFE_URL_RE = re.compile(r"^https://[^\s\x00-\x1f\x7f]+$")
 
 
@@ -119,12 +134,15 @@ def next_rank_for_prs(merged_prs: int) -> tuple[int, str] | None:
 def extract_idea_credits(body: str | None) -> list[str]:
     if not body:
         return []
+    # Strip fenced and inline code so doc examples like `Idea by @username` are ignored.
+    cleaned = FENCED_CODE_RE.sub(" ", body)
+    cleaned = INLINE_CODE_RE.sub(" ", cleaned)
     seen: set[str] = set()
     credits: list[str] = []
-    for m in IDEA_RE.finditer(body):
+    for m in IDEA_RE.finditer(cleaned):
         login = m.group(1)
         lower = login.lower()
-        if is_bot(lower) or lower in seen:
+        if is_bot(lower) or lower in PLACEHOLDER_LOGINS or lower in seen:
             continue
         seen.add(lower)
         credits.append(login)
@@ -445,7 +463,7 @@ def aggregate_contributors(token: str | None = None) -> dict[str, Any]:
     out_list: list[dict[str, Any]] = []
     for entry in people.values():
         merged_count = entry["merged_prs"]
-        rank_info = None if entry["is_maintainer"] else rank_for_prs(merged_count)
+        rank_info = rank_for_prs(merged_count)
         out_list.append(
             {
                 "login": entry["login"],
@@ -587,8 +605,17 @@ class ContributorStampsTests(unittest.TestCase):
         self.assertIn("polyglot", stamps)
         self.assertNotIn("builder", stamps)
 
-        credits = extract_idea_credits("Idea by @alice\nAlso idea by @ALICE and idea by @dependabot[bot] and @bob")
+        credits = extract_idea_credits(
+            "Idea by @alice\n"
+            "Also idea by @ALICE and idea by @dependabot[bot] and @bob\n"
+            "Doc example `Idea by @username` and `Idea by @quoted-user`\n"
+            "```\nIdea by @fenced-user\n```\n"
+            "Idea by @username and idea by @handle"
+        )
         self.assertEqual(credits, ["alice"])
+
+        # Real users are credited even when near inline code.
+        self.assertEqual(extract_idea_credits("(`spark`) Idea by @carol-dev!"), ["carol-dev"])
 
     def test_website_and_docs_stamps(self) -> None:
         stamps = infer_stamps(

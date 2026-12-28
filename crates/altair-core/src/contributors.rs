@@ -314,14 +314,11 @@ pub fn parse_contributors_feed_json(
                 String::new()
             };
             let is_maintainer = c.is_maintainer || is_maintainer_login(&login);
-            let rank = if is_maintainer {
-                None
-            } else {
-                c.rank
-                    .as_deref()
-                    .map(|r| r.trim().to_ascii_lowercase())
-                    .filter(|r| rank_display_label(r).is_some())
-            };
+            let rank = c
+                .rank
+                .as_deref()
+                .map(|r| r.trim().to_ascii_lowercase())
+                .filter(|r| rank_display_label(r).is_some());
             Some(GitHubContributor {
                 login,
                 html_url: c.html_url.trim().to_string(),
@@ -424,7 +421,7 @@ mod tests {
         assert_eq!(parsed.len(), 3);
         assert_eq!(parsed[0].login, "dcryptoniun");
         assert!(parsed[0].is_maintainer);
-        assert!(parsed[0].rank.is_none());
+        assert_eq!(parsed[0].rank.as_deref(), Some("commander"));
         assert_eq!(parsed[0].repos, vec!["app", "catalog", "website"]);
         assert_eq!(parsed[1].login, "BlueSkyID666");
         assert_eq!(parsed[1].repos, vec!["catalog"]);
