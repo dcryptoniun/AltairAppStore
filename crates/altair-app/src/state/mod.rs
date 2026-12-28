@@ -457,6 +457,19 @@ impl AltairState {
         };
     }
 
+    pub fn clear_browse_filters(&mut self) {
+        self.browse_category = None;
+        self.browse_favorites_only = false;
+        self.filter_foss = false;
+        self.filter_portable = false;
+        self.filter_no_admin = false;
+        self.filter_verified = false;
+        self.filter_no_telemetry = false;
+        self.filter_self_updating = false;
+        self.browse_install_filter = BrowseInstallFilter::All;
+        self.browse_source = None;
+    }
+
     /// Re-runs the SQLite FTS5 browse query with current filter state and merges live WinGet/dev-tool hits.
     pub fn refresh_browse_results(&mut self) {
         let trimmed = self.search_text.trim();

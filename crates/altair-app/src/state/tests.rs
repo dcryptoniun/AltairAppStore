@@ -510,6 +510,26 @@ fn live_npm_results_respect_favorite_filters_and_order() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn clearing_browse_filters_exits_favorites_without_changing_query_or_sort() {
+    let (root, mut state) = bootstrap_isolated_state("clear_favorites");
+    state.search_text = "vlc".into();
+    state.favorites_first = true;
+    state.browse_favorites_only = true;
+    state.favorite_keys.clear();
+    state.refresh_browse_results();
+    assert!(state.browse_results.is_empty());
+
+    state.clear_browse_filters();
+    state.refresh_browse_results();
+    assert!(!state.browse_favorites_only);
+    assert!(state.favorites_first);
+    assert_eq!(state.search_text, "vlc");
+    assert!(state.browse_results.iter().any(|app| app.slug == "vlc"));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn bootstrap_isolated_state(label: &str) -> (std::path::PathBuf, AltairState) {
     static NEXT_TEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let seq = NEXT_TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

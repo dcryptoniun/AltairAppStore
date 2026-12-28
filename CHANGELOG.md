@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Browse now applies Favorites and Favorites First to Microsoft Store and developer tool results.
+- Clearing Browse filters now exits Favorites while preserving the Favorites First sort preference.
 
 ## [0.7.1] - 2026-12-28
 
