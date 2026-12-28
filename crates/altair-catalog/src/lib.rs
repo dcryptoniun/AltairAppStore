@@ -232,5 +232,41 @@ mod tests {
         assert_eq!(got.possibly_related.len(), 1);
         db.delete_footprint("Discord.Discord").unwrap();
         assert!(db.load_all_footprints().unwrap().is_empty());
+
+        // Overwrite + clear_footprint_cache
+        db.upsert_footprint(&fp).unwrap();
+        let mut updated = fp.clone();
+        updated.cache_bytes = 50;
+        db.upsert_footprint(&updated).unwrap();
+        let after = db.load_all_footprints().unwrap();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after.get("discord.discord").unwrap().cache_bytes, 50);
+        db.clear_footprint_cache().unwrap();
+        assert!(db.load_all_footprints().unwrap().is_empty());
+    }
+
+    #[test]
+    fn fts_query_and_winget_lookup_handle_edge_cases() {
+        let mut db = CatalogDb::open_in_memory().unwrap();
+        db.seed_bundled_if_needed().unwrap();
+        let q = altair_core::CatalogQuery {
+            text: "  \"7-zip\"  ".into(),
+            limit: 10,
+            ..Default::default()
+        };
+        let _ = db.query(&q).unwrap();
+
+        let punct = altair_core::CatalogQuery {
+            text: "***()\"".into(),
+            limit: 10,
+            ..Default::default()
+        };
+        let _ = db.query(&punct).unwrap();
+
+        assert!(
+            db.find_by_winget_id("NO.SUCH.PACKAGE.XYZ")
+                .unwrap()
+                .is_none()
+        );
     }
 }

@@ -111,12 +111,25 @@ impl NotificationTarget {
                 } else if k.eq_ignore_ascii_case("source")
                     && let Some(decoded) = percent_decode_uri_component(v)
                 {
-                    let s = decoded.trim().to_ascii_lowercase();
-                    if matches!(
-                        s.as_str(),
-                        "winget" | "scoop" | "choco" | "chocolatey" | "github" | "msstore"
-                    ) {
-                        source = Some(s);
+                    let canonical = match decoded.trim().to_ascii_lowercase().as_str() {
+                        "winget" => Some("winget"),
+                        "scoop" => Some("scoop"),
+                        "choco" | "chocolatey" => Some("choco"),
+                        "github" | "gh" => Some("github"),
+                        "msstore" | "store" => Some("msstore"),
+                        "npm" => Some("npm"),
+                        "pipx" => Some("pipx"),
+                        "uv" | "uv-tool" => Some("uv"),
+                        "dotnet" | "dotnet-tool" => Some("dotnet"),
+                        "cargo" => Some("cargo"),
+                        "psgallery" | "powershell" => Some("psgallery"),
+                        "bun" => Some("bun"),
+                        "pip" => Some("pip"),
+                        "vcpkg" => Some("vcpkg"),
+                        _ => None,
+                    };
+                    if let Some(canon) = canonical {
+                        source = Some(canon.to_string());
                     }
                 }
             }
@@ -187,9 +200,14 @@ fn validate_deeplink_id(raw: &str) -> Option<String> {
     if slash_count > 1 || trimmed.starts_with('/') || trimmed.ends_with('/') {
         return None;
     }
+    if trimmed.starts_with('@') && slash_count != 1 {
+        return None;
+    }
     if trimmed
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '+'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '+' | '@'))
+        && trimmed.chars().filter(|&c| c == '@').count() <= 1
+        && (!trimmed.contains('@') || trimmed.starts_with('@'))
     {
         Some(trimmed.to_string())
     } else {
@@ -377,6 +395,36 @@ mod tests {
         );
         assert_eq!(
             NotificationTarget::from_uri("altair://install?id=foo;whoami&source=winget"),
+            Some(NotificationTarget::Home)
+        );
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?id=%40scope%2Fpkg&source=npm"),
+            Some(NotificationTarget::App {
+                id: "@scope/pkg".to_string(),
+                source: Some("npm".to_string()),
+            })
+        );
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?id=ripgrep&source=cargo"),
+            Some(NotificationTarget::App {
+                id: "ripgrep".to_string(),
+                source: Some("cargo".to_string()),
+            })
+        );
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?id=vlc&source=chocolatey"),
+            Some(NotificationTarget::App {
+                id: "vlc".to_string(),
+                source: Some("choco".to_string()),
+            })
+        );
+        // Reject malformed @ IDs (missing scope slash or embedded @)
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?id=%40evil&source=npm"),
+            Some(NotificationTarget::Home)
+        );
+        assert_eq!(
+            NotificationTarget::from_uri("altair://install?id=foo%40bar&source=npm"),
             Some(NotificationTarget::Home)
         );
     }

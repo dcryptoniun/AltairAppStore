@@ -188,11 +188,27 @@ pub fn compare_versions_clean(installed: &str, candidate: &str) -> VersionCompar
             },
             other => other,
         },
-        (ParsedVersion::Semver(i), ParsedVersion::Tuple4(c, _)) => {
-            c.cmp(&[i.major, i.minor, i.patch, 0])
+        (ParsedVersion::Semver(i), ParsedVersion::Tuple4(c, cp)) => {
+            match c.cmp(&[i.major, i.minor, i.patch, 0]) {
+                Ordering::Equal => match (!i.pre.is_empty(), cp) {
+                    (false, None) => Ordering::Equal,
+                    (true, None) => Ordering::Greater,
+                    (false, Some(_)) => Ordering::Less,
+                    (true, Some(b)) => b.as_str().cmp(i.pre.as_str()),
+                },
+                other => other,
+            }
         }
-        (ParsedVersion::Tuple4(i, _), ParsedVersion::Semver(c)) => {
-            [c.major, c.minor, c.patch, 0].cmp(&i)
+        (ParsedVersion::Tuple4(i, ip), ParsedVersion::Semver(c)) => {
+            match [c.major, c.minor, c.patch, 0].cmp(&i) {
+                Ordering::Equal => match (ip, !c.pre.is_empty()) {
+                    (None, false) => Ordering::Equal,
+                    (Some(_), false) => Ordering::Greater,
+                    (None, true) => Ordering::Less,
+                    (Some(a), true) => c.pre.as_str().cmp(a.as_str()),
+                },
+                other => other,
+            }
         }
     };
 
@@ -282,6 +298,8 @@ fn is_safe_share_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug.len() <= 128
         && !slug.starts_with('-')
+        && !slug.starts_with('.')
+        && !slug.ends_with('.')
         && !slug.contains("..")
         && !slug.eq_ignore_ascii_case("open")
         && slug
@@ -349,7 +367,7 @@ fn primary_share_source_and_id(app: &crate::models::CatalogApp) -> Option<(&'sta
 /// - **Curated catalog apps:** `https://altair.gerstudio.com/apps/<slug>?launch=1`
 /// - **Live/non-curated apps:** `https://altair.gerstudio.com/apps/open?launch=1&id=<id>&source=<src>&name=<name>`
 ///
-/// Returns `None` if the app lacks both a valid catalog slug and a valid package source ID.
+/// Returns `None` if a curated app lacks a safe slug, or a non-curated app lacks a valid package source ID.
 pub fn build_smart_share_url(app: &crate::models::CatalogApp) -> Option<String> {
     if app.is_curated && is_safe_share_slug(&app.slug) {
         return Some(format!("{ALTAIR_WEB_BASE_URL}/apps/{}?launch=1", app.slug));
@@ -360,15 +378,12 @@ pub fn build_smart_share_url(app: &crate::models::CatalogApp) -> Option<String> 
             url_encode_query(id),
             url_encode_query(src)
         );
-        let name = app.name.trim();
+        let name: String = app.name.trim().chars().take(100).collect();
         if !name.is_empty() {
             url.push_str("&name=");
-            url.push_str(&url_encode_query(name));
+            url.push_str(&url_encode_query(&name));
         }
         return Some(url);
-    }
-    if is_safe_share_slug(&app.slug) {
-        return Some(format!("{ALTAIR_WEB_BASE_URL}/apps/{}?launch=1", app.slug));
     }
     None
 }
@@ -503,5 +518,28 @@ mod tests {
 
         curated.slug = "invalid/slug".into();
         assert_eq!(build_smart_share_url(&curated), None);
+
+        curated.is_curated = false;
+        curated.slug = "orphan-noncurated".into();
+        assert_eq!(build_smart_share_url(&curated), None);
+
+        curated.is_curated = true;
+        curated.slug = ".hidden".into();
+        assert_eq!(build_smart_share_url(&curated), None);
+        curated.slug = "trailing.".into();
+        assert_eq!(build_smart_share_url(&curated), None);
+
+        assert_eq!(
+            compare_versions_clean("1.2.3-rc.1", "1.2.3.0"),
+            VersionComparison::Newer
+        );
+        assert_eq!(
+            compare_versions_clean("1.2.3.0", "1.2.3-rc.1"),
+            VersionComparison::Older
+        );
+        assert_eq!(
+            compare_versions_clean("1.2.3.0-alpha", "1.2.3-beta"),
+            VersionComparison::Newer
+        );
     }
 }
