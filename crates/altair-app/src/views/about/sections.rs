@@ -244,10 +244,10 @@ pub(super) fn render_contributors_section(
                                         .xsmall()
                                         .icon(IconName::Github)
                                         .label(state.t("about-contributors-cta"))
-                                        .tooltip("https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md")
+                                        .tooltip("https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md#contributor-ranks--stamps")
                                         .on_click(|_, _, cx| {
                                             cx.open_url(
-                                                "https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md",
+                                                "https://github.com/dcryptoniun/AltairAppStore/blob/main/CONTRIBUTING.md#contributor-ranks--stamps",
                                             );
                                         }),
                                 ),
@@ -286,54 +286,135 @@ pub(super) fn render_contributors_section(
                                 "about-contributors-commits",
                                 &[("count", altair_core::FluentValue::from(person.contributions as i64))],
                             );
-                            div()
+                            let prs_lbl = if person.merged_prs > 0 {
+                                Some(state.tf(
+                                    "about-contributors-prs",
+                                    &[("count", altair_core::FluentValue::from(person.merged_prs as i64))],
+                                ))
+                            } else {
+                                None
+                            };
+                            let count_badge = prs_lbl.unwrap_or(commits_lbl);
+                            let maintainer_lbl = state.t("about-contributors-maintainer");
+                            let rank_lbl = person
+                                .rank
+                                .as_deref()
+                                .and_then(altair_core::rank_display_label);
+                            let accent = cx.theme().accent;
+                            let success = cx.theme().success;
+                            let mut stamps_tip = String::new();
+                            for sid in &person.stamps {
+                                if let Some(meta) = altair_core::stamp_meta(sid) {
+                                    if !stamps_tip.is_empty() {
+                                        stamps_tip.push_str(" • ");
+                                    }
+                                    stamps_tip.push_str(meta.label);
+                                    stamps_tip.push_str(": ");
+                                    stamps_tip.push_str(meta.tooltip);
+                                }
+                            }
+                            let card = div()
                                 .id(SharedString::from(format!("about-contrib-{idx}")))
                                 .p_2p5()
                                 .rounded(px(8.0))
                                 .bg(cx.theme().secondary)
                                 .border_1()
-                                .border_color(border.opacity(0.6))
+                                .border_color(if person.is_maintainer {
+                                    primary.opacity(0.45)
+                                } else {
+                                    border.opacity(0.6)
+                                })
                                 .cursor_pointer()
-                                .hover(move |s| s.border_color(primary.opacity(0.55)))
-                                .on_click(move |_, _, cx| cx.open_url(&url))
-                                .child(
-                                    h_flex()
-                                        .justify_between()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
+                                .hover(move |s| s.border_color(primary.opacity(0.65)))
+                                .on_click(move |_, _, cx| cx.open_url(&url));
+                            let card = if !stamps_tip.is_empty() {
+                                card.tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(stamps_tip.clone())
+                                        .build(window, cx)
+                                })
+                            } else {
+                                card
+                            };
+                            card.child(
+                                v_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_center()
+                                            .flex_wrap()
+                                            .gap_1p5()
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .flex_wrap()
+                                                    .child(
+                                                        Icon::new(IconName::Github)
+                                                            .xsmall()
+                                                            .text_color(primary),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(format!("@{}", person.login)),
+                                                    )
+                                                    .when(person.is_maintainer, |r| {
+                                                        r.child(badge_pill(
+                                                            &maintainer_lbl,
+                                                            primary,
+                                                            primary.opacity(0.16),
+                                                        ))
+                                                    })
+                                                    .when_some(rank_lbl, |r, title| {
+                                                        r.child(badge_pill(
+                                                            title,
+                                                            accent,
+                                                            accent.opacity(0.14),
+                                                        ))
+                                                    }),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_1p5()
+                                                    .items_center()
+                                                    .child(badge_pill(
+                                                        &count_badge,
+                                                        cx.theme().muted_foreground,
+                                                        cx.theme().popover,
+                                                    ))
+                                                    .child(
+                                                        Icon::new(IconName::ExternalLink)
+                                                            .xsmall()
+                                                            .text_color(cx.theme().muted_foreground),
+                                                    ),
+                                            ),
+                                    )
+                                    .when(!person.repos.is_empty() || !person.stamps.is_empty(), |col| {
+                                        col.child(
                                             h_flex()
-                                                .gap_2()
+                                                .flex_wrap()
+                                                .gap_1()
                                                 .items_center()
-                                                .child(
-                                                    Icon::new(IconName::Github)
-                                                        .xsmall()
-                                                        .text_color(primary),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_semibold()
-                                                        .text_color(cx.theme().foreground)
-                                                        .child(format!("@{}", person.login)),
-                                                ),
+                                                .children(person.repos.iter().filter_map(|r| {
+                                                    altair_core::repo_badge_label(r).map(|lbl| {
+                                                        badge_pill(lbl, success, success.opacity(0.12))
+                                                    })
+                                                }))
+                                                .children(person.stamps.iter().filter_map(|sid| {
+                                                    altair_core::stamp_meta(sid).map(|meta| {
+                                                        badge_pill(
+                                                            &format!("{} {}", meta.emoji, meta.label),
+                                                            cx.theme().foreground,
+                                                            cx.theme().popover,
+                                                        )
+                                                    })
+                                                })),
                                         )
-                                        .child(
-                                            h_flex()
-                                                .gap_1p5()
-                                                .items_center()
-                                                .child(badge_pill(
-                                                    &commits_lbl,
-                                                    cx.theme().muted_foreground,
-                                                    cx.theme().popover,
-                                                ))
-                                                .child(
-                                                    Icon::new(IconName::ExternalLink)
-                                                        .xsmall()
-                                                        .text_color(cx.theme().muted_foreground),
-                                                ),
-                                        ),
-                                )
+                                    }),
+                            )
                         }),
                     )
                 }),

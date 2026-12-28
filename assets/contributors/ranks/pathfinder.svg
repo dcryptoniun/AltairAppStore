@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="36" viewBox="0 0 216 36" role="img" aria-label="Altair Pathfinder rank badge (10+ merged PRs)">
+  <title>Altair Pathfinder</title>
+  <desc>10+ merged PRs across Altair repositories</desc>
+  <defs>
+    <linearGradient id="bg-pathfinder" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.75" y="0.75" width="214.5" height="34.5" rx="8" fill="url(#bg-pathfinder)" stroke="#34d399" stroke-opacity="0.55" stroke-width="1.5"/>
+  <g transform="translate(11, 6)" fill="#34d399">
+    <path d="M12 2l7 18-7-4-7 4z"/>
+  </g>
+  <text x="44" y="17" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#f8fafc" letter-spacing="0.2">Pathfinder</text>
+  <text x="44" y="29" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#34d399">ALTAIR CREW · 10+ MERGED PRS</text>
+</svg>

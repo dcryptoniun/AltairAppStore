@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="36" viewBox="0 0 216 36" role="img" aria-label="Altair Pilot rank badge (25+ merged PRs)">
+  <title>Altair Pilot</title>
+  <desc>25+ merged PRs across Altair repositories</desc>
+  <defs>
+    <linearGradient id="bg-pilot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#78350f"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.75" y="0.75" width="214.5" height="34.5" rx="8" fill="url(#bg-pilot)" stroke="#fbbf24" stroke-opacity="0.55" stroke-width="1.5"/>
+  <g transform="translate(11, 6)" fill="#fbbf24">
+    <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/>
+  </g>
+  <text x="44" y="17" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#f8fafc" letter-spacing="0.2">Pilot</text>
+  <text x="44" y="29" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#fbbf24">ALTAIR CREW · 25+ MERGED PRS</text>
+</svg>

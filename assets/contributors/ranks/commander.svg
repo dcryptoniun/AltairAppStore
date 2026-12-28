@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="36" viewBox="0 0 216 36" role="img" aria-label="Altair Commander rank badge (50+ merged PRs)">
+  <title>Altair Commander</title>
+  <desc>50+ merged PRs across Altair repositories</desc>
+  <defs>
+    <linearGradient id="bg-commander" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#881337"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.75" y="0.75" width="214.5" height="34.5" rx="8" fill="url(#bg-commander)" stroke="#fb7185" stroke-opacity="0.55" stroke-width="1.5"/>
+  <g transform="translate(11, 6)" fill="#fb7185">
+    <path d="M12 2l2.9 6.3L22 9.2l-5 4.8 1.2 7L12 17.7 5.8 21l1.2-7-5-4.8 7.1-.9z"/>
+  </g>
+  <text x="44" y="17" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="12.5" font-weight="700" fill="#f8fafc" letter-spacing="0.2">Commander</text>
+  <text x="44" y="29" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#fb7185">ALTAIR CREW · 50+ MERGED PRS</text>
+</svg>

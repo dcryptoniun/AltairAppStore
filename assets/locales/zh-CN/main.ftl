@@ -483,7 +483,7 @@ support-card-feat-desc = 提出新的商店功能、键盘工作流、包管理�
 support-card-feat-title = 请求新功能
 support-header-badge = GITHUB ISSUES • 社区支持
 about-contributors-heading = 社区贡献者
-about-contributors-subtitle = 感谢每一位通过代码、翻译和应用精选帮助改进 Altair App Store 的贡献者。
+about-contributors-subtitle = 感谢所有在应用、软件目录与网站上共同建设 Altair 的贡献者。
 about-contributors-empty = 成为第一位出现在这里的人！欢迎在 GitHub 上提交修复、应用收录或翻译 PR。
 about-contributors-cta = 参与贡献
 settings-language-tooltip = 选择 Altair 界面语言
@@ -603,3 +603,5 @@ footprint-scanning-one = 正在后台统计应用目录大小…
 # 智能应用分享链接
 share-tooltip-smart = 复制智能链接 — 已安装则在 Altair 中打开，否则在网页打开
 share-copied-toast = 已复制 { $app } 的智能链接 — 可在 Altair 或网页打开
+about-contributors-maintainer = 维护者
+about-contributors-prs = { $count } 个 PR

@@ -33,7 +33,11 @@ pub use cleaner::{
     CleanerReceiptEntry, CleanerScanReport, CleanerTier, DEFAULT_CLEANER_AGE_HOURS,
     MAX_CLEANER_PREVIEW_ITEMS, format_bytes,
 };
-pub use contributors::{GitHubContributor, is_bot_contributor, parse_contributors_json};
+pub use contributors::{
+    ContributorStampMeta, GitHubContributor, is_bot_contributor, is_maintainer_login,
+    merge_repo_contributors, parse_contributors_feed_json, parse_contributors_json,
+    rank_display_label, repo_badge_label, stamp_meta,
+};
 pub use debloat::{
     AppClassification, BloatAppRule, DebloatPreset, DebloatProfile, DebloatTweakDef,
     HardwareWarningTag, RegHive, RegUndoSpec, RegValue, RiskLevel, ServiceStartMode, TweakAction,

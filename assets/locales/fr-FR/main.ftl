@@ -483,7 +483,7 @@ support-card-feat-desc = Suggérez de nouvelles fonctionnalités, raccourcis cla
 support-card-feat-title = Demander une fonctionnalité
 support-header-badge = ISSUES GITHUB • SUPPORT COMMUNAUTAIRE
 about-contributors-heading = Contributeurs de la communauté
-about-contributors-subtitle = Merci à toutes celles et ceux qui améliorent Altair App Store par du code, des traductions et la curation.
+about-contributors-subtitle = Merci à toutes celles et ceux qui font vivre Altair sur l'app, le catalogue et le site web.
 about-contributors-empty = Soyez le premier ici ! Ouvrez une PR pour un correctif, une fiche d’app ou une traduction sur GitHub.
 about-contributors-cta = Contribuer
 settings-language-tooltip = Choisir la langue de l’interface Altair
@@ -603,3 +603,5 @@ footprint-scanning-one = Mesure des dossiers en arrière-plan…
 # Liens de partage intelligents
 share-tooltip-smart = Copier le lien intelligent — s'ouvre dans Altair s'il est installé, ou sur le web
 share-copied-toast = Lien intelligent copié pour { $app } — s'ouvre dans Altair ou sur le web
+about-contributors-maintainer = Mainteneur
+about-contributors-prs = { $count } PR
