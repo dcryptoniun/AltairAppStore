@@ -93,7 +93,7 @@ fn parse_cached_contributors(
 
 async fn fetch_cross_repo_contributors(
     http: &reqwest::Client,
-    cache_path: &Path,
+    cache_path: &std::path::Path,
 ) -> std::result::Result<Vec<altair_core::GitHubContributor>, String> {
     // 1. Primary path: single CDN-cached aggregated feed with crew ranks & stamps.
     //    Never attach a GitHub PAT to non-GitHub hosts.
