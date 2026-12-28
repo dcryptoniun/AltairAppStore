@@ -5,7 +5,10 @@ pub use args::*;
 use sources::*;
 
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
-use altair_core::{AltairBundle, AltairSettings, AppPaths, PackageSourceKind};
+use altair_core::{
+    AltairBundle, AltairSettings, AppPaths, CatalogQuery, PackageSourceKind, build_channel_label,
+    build_smart_share_url, format_bytes,
+};
 use altair_pm::{
     BunProvider, CargoProvider, ChocoProvider, DotNetToolProvider, GitHubCheckOutcome,
     GitHubClientConfig, MsStoreProvider, NpmProvider, PackageProvider, PackageUpdateInfo,
@@ -60,8 +63,13 @@ fn print_help() {
          \n\
          COMMANDS:\n\
            ui, launch                               Launch or foreground the Altair GUI window\n\
-           check                                    Check for pending updates across enabled providers (network)\n\
+           doctor [--json]                          Inspect paths, elevation, catalog & provider health\n\
+           check [--source <p>] [--json]            Check pending updates across enabled providers (network)\n\
            list [--updates] [--source <p>] [--json] List unified local installed apps (or remote updates)\n\
+           search <query> [--source <p>] [--limit <n>] [--json]\n\
+                                                    Search the local curated/synced catalog (offline)\n\
+           clean scan [--age-hours <n>] [--json]    Read-only preview of reclaimable junk & caches\n\
+           clean receipts [--limit <n>] [--json]    View saved local Storage Cleaner receipts\n\
            favorites [--json] [--export <file.toml>] [--force]\n\
                                                     List or export unified favorites bundle\n\
            release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--asset <pat>] [--json]\n\
@@ -80,7 +88,8 @@ fn print_help() {
                                                     Validate/preview (or apply) a saved profile\n\
            debloat undo [--latest | <snapshot_id>]  Roll back a saved debloat snapshot (Admin)\n\
            debloat export <file.toml>               Export applied tweaks as portable profile\n\
-           help, --help                             Show this help output\n\
+           version, --version, -V                   Print Altair version and exit\n\
+           help, --help, -h                         Show this help output\n\
          \n\
          ACCEPTED --source VALUES:\n\
            winget, msstore (store), scoop, choco (chocolatey), github (gh),\n\
@@ -91,17 +100,17 @@ fn print_help() {
            --json writes ONLY machine-readable JSON to stdout; warnings & errors go to stderr.\n\
            `altair list` runs a local unified scan (Registry, GitHub portable receipts,\n\
            multi-drive & custom folders, and pinned apps). Pass --updates to query providers.\n\
+           `altair clean scan` is strictly read-only — it never deletes files automatically.\n\
            `release-check --source itchio` tracks version/date only (browser download required).\n\
          \n\
          EXAMPLES:\n\
+           altair doctor\n\
+           altair check --source winget --json\n\
+           altair search vlc --json\n\
+           altair clean scan --age-hours 24\n\
            altair list --json\n\
-           altair list --source github --json\n\
-           altair list --updates --source winget\n\
-           altair favorites --json\n\
            altair favorites --export favs.toml --force\n\
            altair release-check --source gitlab --id group/project --json\n\
-           altair release-check --source gitea --id codeberg.org/owner/repo --json\n\
-           altair release-check --source dolphin --id beta --json\n\
          \n\
          EXIT CODES:\n\
            0  Success / up to date (including empty results)\n\
@@ -289,10 +298,25 @@ where
                     }
                 }
             }
-            CliCommand::Check => match query_all_enabled_updates(&settings).await {
+            CliCommand::Check { source, json } => match query_all_enabled_updates(&settings).await {
                 Ok(updates) => {
-                    let actionable: Vec<_> = filter_actionable_updates(&settings, updates);
-                    if actionable.is_empty() {
+                    let actionable: Vec<_> = filter_actionable_updates(&settings, updates)
+                        .into_iter()
+                        .filter(|u| {
+                            source
+                                .as_deref()
+                                .is_none_or(|s| source_matches_cli_filter(u.source, s))
+                        })
+                        .collect();
+                    if json {
+                        match serialize_updates_json(&actionable) {
+                            Ok(text) => println!("{text}"),
+                            Err(err) => {
+                                eprintln!("JSON serialization failed: {err}");
+                                return 1;
+                            }
+                        }
+                    } else if actionable.is_empty() {
                         println!("All packages are up to date.");
                     } else {
                         println!("{} update(s) available:", actionable.len());
@@ -314,6 +338,16 @@ where
                     exit_code_for_error(&err)
                 }
             },
+            CliCommand::Doctor { json } => {
+                run_doctor_cli(&paths, &settings, recovery_warning.as_deref(), json).await
+            }
+            CliCommand::Search {
+                query,
+                source,
+                limit,
+                json,
+            } => run_search_cli(&paths, &query, source, limit, json),
+            CliCommand::Clean { action } => run_clean_cli(action, &paths, &settings).await,
             CliCommand::List {
                 updates_only,
                 source,
@@ -331,20 +365,7 @@ where
                                 })
                                 .collect();
                             if json {
-                                let rows: Vec<serde_json::Value> = filtered
-                                    .iter()
-                                    .map(|u| {
-                                        serde_json::json!({
-                                            "source": canonical_source_slug(u.source),
-                                            "source_label": u.source.display_name(),
-                                            "name": u.name,
-                                            "id": u.package_id,
-                                            "current_version": u.current_version,
-                                            "available_version": u.available_version,
-                                        })
-                                    })
-                                    .collect();
-                                match serde_json::to_string_pretty(&rows) {
+                                match serialize_updates_json(&filtered) {
                                     Ok(text) => println!("{text}"),
                                     Err(err) => {
                                         eprintln!("JSON serialization failed: {err}");
@@ -1880,6 +1901,406 @@ async fn query_all_enabled_updates(
         }
     }
     Ok(updates)
+}
+
+fn serialize_updates_json(
+    updates: &[PackageUpdateInfo],
+) -> std::result::Result<String, serde_json::Error> {
+    let rows: Vec<serde_json::Value> = updates
+        .iter()
+        .map(|u| {
+            serde_json::json!({
+                "source": canonical_source_slug(u.source),
+                "source_label": u.source.display_name(),
+                "name": u.name,
+                "id": u.package_id,
+                "current_version": u.current_version,
+                "available_version": u.available_version,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&rows)
+}
+
+async fn run_doctor_cli(
+    paths: &AppPaths,
+    settings: &AltairSettings,
+    recovery_warning: Option<&str>,
+    json: bool,
+) -> i32 {
+    let elevator_path = altair_pm::find_elevator_executable();
+    let elevated = altair_pm::is_running_elevated();
+    let catalog_stats = CatalogDb::open(&paths.catalog_db_path())
+        .ok()
+        .and_then(|mut db| {
+            let _ = db.seed_bundled_if_needed();
+            db.stats().ok()
+        });
+    let receipts_count =
+        altair_pm::load_cleaner_receipts(&altair_pm::cleaner_receipts_dir(paths)).len();
+
+    let providers: Vec<(&'static str, bool, bool)> = vec![
+        (
+            "winget",
+            settings.enable_winget,
+            if settings.enable_winget {
+                WingetProvider.is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "msstore",
+            settings.enable_msstore,
+            if settings.enable_msstore {
+                MsStoreProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "scoop",
+            settings.enable_scoop,
+            if settings.enable_scoop {
+                ScoopProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "choco",
+            settings.enable_chocolatey,
+            if settings.enable_chocolatey {
+                ChocoProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "npm",
+            settings.enable_npm,
+            if settings.enable_npm {
+                NpmProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "pipx",
+            settings.enable_pipx,
+            if settings.enable_pipx {
+                PipxProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "uv",
+            settings.enable_uv_tool,
+            if settings.enable_uv_tool {
+                UvToolProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "dotnet",
+            settings.enable_dotnet_tools,
+            if settings.enable_dotnet_tools {
+                DotNetToolProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "cargo",
+            settings.enable_cargo,
+            if settings.enable_cargo {
+                CargoProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "psgallery",
+            settings.enable_psgallery,
+            if settings.enable_psgallery {
+                PowerShellGalleryProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "bun",
+            settings.enable_bun,
+            if settings.enable_bun {
+                BunProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "pip",
+            settings.enable_pip,
+            if settings.enable_pip {
+                PipProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+        (
+            "vcpkg",
+            settings.enable_vcpkg,
+            if settings.enable_vcpkg {
+                VcpkgProvider::new().is_available().await
+            } else {
+                false
+            },
+        ),
+    ];
+
+    if json {
+        let provider_rows: Vec<serde_json::Value> = providers
+            .iter()
+            .map(|(name, enabled, available)| {
+                serde_json::json!({
+                    "name": name,
+                    "enabled": enabled,
+                    "available": available,
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "channel": build_channel_label(),
+            "portable": paths.is_portable,
+            "data_dir": paths.data_dir.display().to_string(),
+            "cache_dir": paths.cache_dir.display().to_string(),
+            "elevated": elevated,
+            "elevator_found": elevator_path.is_some(),
+            "elevator_path": elevator_path.as_ref().map(|p| p.display().to_string()),
+            "settings_warning": recovery_warning,
+            "catalog_curated": catalog_stats.as_ref().map(|s| s.curated_count),
+            "catalog_total": catalog_stats.as_ref().map(|s| s.total_count),
+            "cleaner_receipts": receipts_count,
+            "providers": provider_rows,
+        });
+        match serde_json::to_string_pretty(&payload) {
+            Ok(text) => println!("{text}"),
+            Err(err) => {
+                eprintln!("JSON serialization failed: {err}");
+                return 1;
+            }
+        }
+    } else {
+        println!(
+            "Altair App Store v{} ({}, {})",
+            env!("CARGO_PKG_VERSION"),
+            build_channel_label(),
+            if paths.is_portable {
+                "Portable"
+            } else {
+                "Installed"
+            }
+        );
+        println!("Data Dir:        {}", paths.data_dir.display());
+        println!("Cache Dir:       {}", paths.cache_dir.display());
+        println!("Running Admin:   {}", if elevated { "yes" } else { "no" });
+        println!(
+            "Elevator Helper: {}",
+            elevator_path
+                .as_ref()
+                .map(|p| format!("found ({})", p.display()))
+                .unwrap_or_else(|| "missing".into())
+        );
+        if let Some(stats) = &catalog_stats {
+            println!(
+                "Catalog DB:      {} curated / {} total",
+                stats.curated_count, stats.total_count
+            );
+        } else {
+            println!("Catalog DB:      unavailable");
+        }
+        println!("Cleaner Receipts: {receipts_count}");
+        if let Some(warn) = recovery_warning {
+            println!("Settings Notice: {warn}");
+        }
+        println!("Providers:");
+        for (name, enabled, available) in &providers {
+            let status = if !enabled {
+                "disabled"
+            } else if *available {
+                "ready"
+            } else {
+                "missing"
+            };
+            println!("  - {name:<10} {status}");
+        }
+    }
+    0
+}
+
+fn run_search_cli(
+    paths: &AppPaths,
+    query: &str,
+    source: Option<PackageSourceKind>,
+    limit: usize,
+    json: bool,
+) -> i32 {
+    let mut db = match CatalogDb::open(&paths.catalog_db_path()) {
+        Ok(db) => db,
+        Err(err) => {
+            eprintln!("Failed to open local catalog database: {err}");
+            return 1;
+        }
+    };
+    let _ = db.seed_bundled_if_needed();
+    let results = match db.query(&CatalogQuery {
+        text: query.to_string(),
+        source_filter: source,
+        limit,
+        ..Default::default()
+    }) {
+        Ok(rows) => rows,
+        Err(err) => {
+            eprintln!("Catalog search failed: {err}");
+            return 1;
+        }
+    };
+    if json {
+        let rows: Vec<serde_json::Value> = results
+            .iter()
+            .map(|a| {
+                serde_json::json!({
+                    "slug": a.slug,
+                    "name": a.name,
+                    "publisher": a.publisher,
+                    "version": a.version,
+                    "license": a.license,
+                    "winget": a.sources.winget,
+                    "scoop": a.sources.scoop,
+                    "choco": a.sources.choco,
+                    "github_repo": a.sources.github_repo,
+                    "share_url": build_smart_share_url(a),
+                })
+            })
+            .collect();
+        match serde_json::to_string_pretty(&rows) {
+            Ok(text) => println!("{text}"),
+            Err(err) => {
+                eprintln!("JSON serialization failed: {err}");
+                return 1;
+            }
+        }
+    } else if results.is_empty() {
+        println!("No matching catalog apps for '{query}'.");
+    } else {
+        for a in results {
+            let src = a
+                .sources
+                .winget
+                .as_deref()
+                .map(|id| format!("winget:{id}"))
+                .or_else(|| a.sources.scoop.as_deref().map(|id| format!("scoop:{id}")))
+                .or_else(|| a.sources.choco.as_deref().map(|id| format!("choco:{id}")))
+                .or_else(|| {
+                    a.sources
+                        .github_repo
+                        .as_deref()
+                        .map(|id| format!("github:{id}"))
+                })
+                .unwrap_or_else(|| a.slug.clone());
+            println!("{} ({}) — {} [{src}]", a.name, a.slug, a.publisher);
+        }
+    }
+    0
+}
+
+async fn run_clean_cli(action: CleanCliAction, paths: &AppPaths, settings: &AltairSettings) -> i32 {
+    match action {
+        CleanCliAction::Scan { age_hours, json } => {
+            let paths_bg = paths.clone();
+            let inventory = collect_unified_local_inventory(settings).await.ok();
+            let installed_refs: Vec<altair_pm::InstalledComponentRef> = inventory
+                .map(|res| {
+                    res.apps
+                        .into_iter()
+                        .map(|inst| altair_pm::InstalledComponentRef {
+                            name: inst.name,
+                            publisher: inst.publisher,
+                            install_location: inst.install_location,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let report = match tokio::task::spawn_blocking(move || {
+                altair_pm::scan_all_cleaner_targets(&paths_bg, &installed_refs, age_hours)
+            })
+            .await
+            {
+                Ok(r) => r,
+                Err(err) => {
+                    eprintln!("Cleaner scan failed: {err}");
+                    return 1;
+                }
+            };
+            if json {
+                match serde_json::to_string_pretty(&report) {
+                    Ok(text) => println!("{text}"),
+                    Err(err) => {
+                        eprintln!("JSON serialization failed: {err}");
+                        return 1;
+                    }
+                }
+            } else {
+                println!(
+                    "Storage Cleaner Preview (read-only, age >= {}h, {} ms):",
+                    report.age_filter_hours, report.scan_duration_ms
+                );
+                println!(
+                    "Total reclaimable: {}",
+                    format_bytes(report.total_reclaimable_bytes())
+                );
+                for cat in &report.categories {
+                    if cat.total_bytes == 0 && cat.total_files == 0 {
+                        continue;
+                    }
+                    println!(
+                        "  - {:<24} {} ({} files, {} item(s))",
+                        cat.id.as_str(),
+                        format_bytes(cat.total_bytes),
+                        cat.total_files,
+                        cat.items.len()
+                    );
+                }
+                println!(
+                    "Note: Read-only preview. Review and clean selected items inside Altair GUI."
+                );
+            }
+            0
+        }
+        CleanCliAction::Receipts { limit, json } => {
+            let dir = altair_pm::cleaner_receipts_dir(paths);
+            let mut receipts = altair_pm::load_cleaner_receipts(&dir);
+            receipts.truncate(limit);
+            if json {
+                match serde_json::to_string_pretty(&receipts) {
+                    Ok(text) => println!("{text}"),
+                    Err(err) => {
+                        eprintln!("JSON serialization failed: {err}");
+                        return 1;
+                    }
+                }
+            } else if receipts.is_empty() {
+                println!("No saved cleaner receipts found.");
+            } else {
+                for r in &receipts {
+                    print!("{}", altair_pm::format_receipt_summary(r));
+                }
+            }
+            0
+        }
+    }
 }
 
 #[cfg(test)]

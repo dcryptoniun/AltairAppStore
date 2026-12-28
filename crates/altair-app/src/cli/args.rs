@@ -1,15 +1,20 @@
 use super::{canonical_source_slug, is_altair_protocol_uri, parse_cli_source_filter};
+use altair_core::{DEFAULT_CLEANER_AGE_HOURS, PackageSourceKind};
 use std::path::PathBuf;
 
 /// Subcommands supported by Altair's headless terminal automation interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
     Help,
+    Version,
     LaunchUi,
     Sync {
         manifest_url: Option<String>,
     },
-    Check,
+    Check {
+        source: Option<String>,
+        json: bool,
+    },
     Update {
         package_id: Option<String>,
         all: bool,
@@ -26,6 +31,18 @@ pub enum CliCommand {
         source: Option<String>,
         json: bool,
     },
+    Search {
+        query: String,
+        source: Option<PackageSourceKind>,
+        limit: usize,
+        json: bool,
+    },
+    Doctor {
+        json: bool,
+    },
+    Clean {
+        action: CleanCliAction,
+    },
     Favorites {
         export_path: Option<PathBuf>,
         json: bool,
@@ -37,6 +54,13 @@ pub enum CliCommand {
         asset: Option<String>,
         json: bool,
     },
+}
+
+/// Read-only Storage Cleaner CLI subcommands (Altair never auto-deletes files headlessly).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanCliAction {
+    Scan { age_hours: u64, json: bool },
+    Receipts { limit: usize, json: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,7 +100,8 @@ pub enum ExportFormat {
     PowerShell,
 }
 
-/// Parses optional headless CLI subcommands (`sync`, `check`, `update`, `export`, `--help`).
+/// Parses optional headless CLI subcommands (`sync`, `check`, `update`, `export`, `search`,
+/// `doctor`, `clean`, `favorites`, `release-check`, `debloat`, `--version`, `--help`).
 /// Returns `None` for standard GUI or `--background-check` / `--open-window` invocations.
 pub fn parse_cli_args<I, S>(args: I) -> std::result::Result<Option<CliCommand>, String>
 where
@@ -94,12 +119,18 @@ where
     if first.eq_ignore_ascii_case("--open-uri") || is_altair_protocol_uri(first) {
         return Ok(None);
     }
-    if first.starts_with("--") && !matches!(first.as_str(), "--help" | "-h") {
+    if first.starts_with("--") && !matches!(first.as_str(), "--help" | "-h" | "--version") {
         return Ok(None);
     }
 
     match first.to_ascii_lowercase().as_str() {
         "--help" | "-h" | "help" => Ok(Some(CliCommand::Help)),
+        "--version" | "-v" | "version" => {
+            if raw.len() > 1 {
+                return Err(format!("Unexpected argument for `{first}`: {}", raw[1]));
+            }
+            Ok(Some(CliCommand::Version))
+        }
         "ui" | "launch" => {
             if raw.len() > 1 {
                 return Err(format!("Unexpected argument for `{first}`: {}", raw[1]));
@@ -121,10 +152,165 @@ where
             Ok(Some(CliCommand::Sync { manifest_url }))
         }
         "check" => {
-            if raw.len() > 1 {
-                return Err(format!("Unexpected argument for `check`: {}", raw[1]));
+            let mut source = None;
+            let mut json = false;
+            let mut idx = 1;
+            while idx < raw.len() {
+                match raw[idx].as_str() {
+                    "--source" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--source requires a provider name")?;
+                        let canonical = parse_cli_source_filter(val)?;
+                        source = Some(canonical_source_slug(canonical).to_string());
+                        idx += 2;
+                    }
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
+                    other => return Err(format!("Unknown argument for `check`: {other}")),
+                }
             }
-            Ok(Some(CliCommand::Check))
+            Ok(Some(CliCommand::Check { source, json }))
+        }
+        "doctor" => {
+            let mut json = false;
+            for arg in raw.iter().skip(1) {
+                match arg.as_str() {
+                    "--json" => json = true,
+                    other => return Err(format!("Unknown argument for `doctor`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::Doctor { json }))
+        }
+        "search" => {
+            let mut query_parts = Vec::new();
+            let mut source = None;
+            let mut limit = 25usize;
+            let mut json = false;
+            let mut idx = 1;
+            while idx < raw.len() {
+                match raw[idx].as_str() {
+                    "--source" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--source requires a provider name")?;
+                        source = Some(parse_cli_source_filter(val)?);
+                        idx += 2;
+                    }
+                    "--limit" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--limit requires a number between 1 and 500")?;
+                        let parsed = val
+                            .parse::<usize>()
+                            .map_err(|_| format!("Invalid --limit value: {val}"))?;
+                        if parsed == 0 || parsed > 500 {
+                            return Err("--limit must be between 1 and 500".into());
+                        }
+                        limit = parsed;
+                        idx += 2;
+                    }
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
+                    other if other.starts_with('-') => {
+                        return Err(format!("Unknown argument for `search`: {other}"));
+                    }
+                    word => {
+                        query_parts.push(word.to_string());
+                        idx += 1;
+                    }
+                }
+            }
+            let query = query_parts.join(" ").trim().to_string();
+            if query.is_empty() {
+                return Err("`search` requires a search query (e.g. `altair search 7zip`)".into());
+            }
+            Ok(Some(CliCommand::Search {
+                query,
+                source,
+                limit,
+                json,
+            }))
+        }
+        "clean" => {
+            let Some(sub) = raw.get(1) else {
+                return Err("Missing subcommand for `clean` (expected: scan, receipts)".into());
+            };
+            match sub.to_ascii_lowercase().as_str() {
+                "scan" | "preview" => {
+                    let mut age_hours = DEFAULT_CLEANER_AGE_HOURS;
+                    let mut json = false;
+                    let mut idx = 2;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--age-hours" => {
+                                let val = raw
+                                    .get(idx + 1)
+                                    .ok_or("--age-hours requires a number (0-8760)")?;
+                                let parsed = val
+                                    .parse::<u64>()
+                                    .map_err(|_| format!("Invalid --age-hours value: {val}"))?;
+                                if parsed > 8760 {
+                                    return Err("--age-hours must be between 0 and 8760".into());
+                                }
+                                age_hours = parsed;
+                                idx += 2;
+                            }
+                            "--json" => {
+                                json = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!("Unknown argument for `clean scan`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Clean {
+                        action: CleanCliAction::Scan { age_hours, json },
+                    }))
+                }
+                "receipts" | "history" => {
+                    let mut limit = 20usize;
+                    let mut json = false;
+                    let mut idx = 2;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--limit" => {
+                                let val = raw
+                                    .get(idx + 1)
+                                    .ok_or("--limit requires a number between 1 and 200")?;
+                                let parsed = val
+                                    .parse::<usize>()
+                                    .map_err(|_| format!("Invalid --limit value: {val}"))?;
+                                if parsed == 0 || parsed > 200 {
+                                    return Err("--limit must be between 1 and 200".into());
+                                }
+                                limit = parsed;
+                                idx += 2;
+                            }
+                            "--json" => {
+                                json = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `clean receipts`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Clean {
+                        action: CleanCliAction::Receipts { limit, json },
+                    }))
+                }
+                other => Err(format!(
+                    "Unknown `clean` subcommand: {other} (expected: scan, receipts)"
+                )),
+            }
         }
         "update" => {
             let mut package_id = None;
@@ -143,6 +329,9 @@ where
                     }
                     other => return Err(format!("Unknown argument for `update`: {other}")),
                 }
+            }
+            if all && package_id.is_some() {
+                return Err("Pass either --all or --id <package_id>, not both.".into());
             }
             if !all && package_id.is_none() {
                 all = true;
@@ -312,14 +501,31 @@ where
             };
             match sub.to_ascii_lowercase().as_str() {
                 "status" => {
-                    let json = raw.get(2).is_some_and(|a| a == "--json");
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `debloat status`: {other}"
+                                ));
+                            }
+                        }
+                    }
                     Ok(Some(CliCommand::Debloat {
                         action: DebloatCliAction::Status { json },
                     }))
                 }
-                "presets" => Ok(Some(CliCommand::Debloat {
-                    action: DebloatCliAction::Presets,
-                })),
+                "presets" => {
+                    if let Some(extra) = raw.get(2) {
+                        return Err(format!(
+                            "Unexpected argument for `debloat presets`: {extra}"
+                        ));
+                    }
+                    Ok(Some(CliCommand::Debloat {
+                        action: DebloatCliAction::Presets,
+                    }))
+                }
                 "plan" => {
                     let mut preset_id = None;
                     let mut profile_path = None;
@@ -460,6 +666,9 @@ where
                     }))
                 }
                 "undo" => {
+                    if let Some(extra) = raw.get(3) {
+                        return Err(format!("Unexpected argument for `debloat undo`: {extra}"));
+                    }
                     let snapshot_id = match raw.get(2).map(String::as_str) {
                         None | Some("--latest") => None,
                         Some(id) => Some(id.to_string()),
@@ -472,6 +681,9 @@ where
                     let path = raw
                         .get(2)
                         .ok_or("`debloat export` requires an output .toml path")?;
+                    if let Some(extra) = raw.get(3) {
+                        return Err(format!("Unexpected argument for `debloat export`: {extra}"));
+                    }
                     Ok(Some(CliCommand::Debloat {
                         action: DebloatCliAction::Export {
                             out_path: PathBuf::from(path),

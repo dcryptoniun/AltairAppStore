@@ -372,3 +372,86 @@ fn parses_release_check_args() {
         .is_err()
     );
 }
+
+#[test]
+fn parses_version_check_doctor_search_and_clean_commands() {
+    assert_eq!(
+        parse_cli_args(["altair", "--version"]).unwrap(),
+        Some(CliCommand::Version)
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "-V"]).unwrap(),
+        Some(CliCommand::Version)
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "version"]).unwrap(),
+        Some(CliCommand::Version)
+    );
+    assert!(parse_cli_args(["altair", "--version", "extra"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "check"]).unwrap(),
+        Some(CliCommand::Check {
+            source: None,
+            json: false
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "check", "--source", "winget", "--json"]).unwrap(),
+        Some(CliCommand::Check {
+            source: Some("winget".into()),
+            json: true
+        })
+    );
+    assert!(parse_cli_args(["altair", "check", "--bogus"]).is_err());
+    assert!(parse_cli_args(["altair", "update", "--all", "--id", "Git.Git"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "doctor", "--json"]).unwrap(),
+        Some(CliCommand::Doctor { json: true })
+    );
+    assert!(parse_cli_args(["altair", "doctor", "extra"]).is_err());
+
+    assert_eq!(
+        parse_cli_args([
+            "altair", "search", "cherry", "studio", "--source", "github", "--limit", "10", "--json"
+        ])
+        .unwrap(),
+        Some(CliCommand::Search {
+            query: "cherry studio".into(),
+            source: Some(PackageSourceKind::GitHub),
+            limit: 10,
+            json: true,
+        })
+    );
+    assert!(parse_cli_args(["altair", "search"]).is_err());
+    assert!(parse_cli_args(["altair", "search", "vlc", "--limit", "0"]).is_err());
+    assert!(parse_cli_args(["altair", "search", "vlc", "--limit", "999"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "clean", "scan", "--age-hours", "48", "--json"]).unwrap(),
+        Some(CliCommand::Clean {
+            action: CleanCliAction::Scan {
+                age_hours: 48,
+                json: true,
+            }
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "clean", "receipts", "--limit", "5"]).unwrap(),
+        Some(CliCommand::Clean {
+            action: CleanCliAction::Receipts {
+                limit: 5,
+                json: false,
+            }
+        })
+    );
+    assert!(parse_cli_args(["altair", "clean"]).is_err());
+    assert!(parse_cli_args(["altair", "clean", "delete"]).is_err());
+    assert!(parse_cli_args(["altair", "clean", "scan", "--age-hours", "99999"]).is_err());
+
+    assert!(parse_cli_args(["altair", "debloat", "status", "--bogus"]).is_err());
+    assert!(parse_cli_args(["altair", "debloat", "presets", "extra"]).is_err());
+    assert!(parse_cli_args(["altair", "debloat", "undo", "snap1", "extra"]).is_err());
+    assert!(parse_cli_args(["altair", "debloat", "export", "a.toml", "extra"]).is_err());
+}

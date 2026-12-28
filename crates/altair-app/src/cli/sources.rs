@@ -64,12 +64,20 @@ pub(super) async fn collect_unified_local_inventory(
 ) -> anyhow::Result<altair_pm::DriveScanResult> {
     let settings_bg = settings.clone();
     let scoop_res = if settings.enable_scoop {
-        match altair_pm::ScoopProvider::new().list_installed().await {
-            Ok(list) => list,
-            Err(err) => {
-                tracing::warn!(error = %err, "CLI Scoop local inventory scan unavailable");
-                Vec::new()
+        let scoop = altair_pm::ScoopProvider::new();
+        if scoop.is_available().await {
+            match scoop.list_installed().await {
+                Ok(list) => list,
+                Err(err) => {
+                    eprintln!(
+                        "[altair warn] Scoop local inventory scan failed: {}",
+                        altair_pm::concise_error(&err)
+                    );
+                    Vec::new()
+                }
             }
+        } else {
+            Vec::new()
         }
     } else {
         Vec::new()
