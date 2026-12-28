@@ -2225,19 +2225,25 @@ async fn run_clean_cli(action: CleanCliAction, paths: &AppPaths, settings: &Alta
     match action {
         CleanCliAction::Scan { age_hours, json } => {
             let paths_bg = paths.clone();
-            let inventory = collect_unified_local_inventory(settings).await.ok();
-            let installed_refs: Vec<altair_pm::InstalledComponentRef> = inventory
-                .map(|res| {
-                    res.apps
+            let installed_refs: Vec<altair_pm::InstalledComponentRef> =
+                match collect_unified_local_inventory(settings).await {
+                    Ok(res) => res
+                        .apps
                         .into_iter()
                         .map(|inst| altair_pm::InstalledComponentRef {
                             name: inst.name,
                             publisher: inst.publisher,
                             install_location: inst.install_location,
                         })
-                        .collect()
-                })
-                .unwrap_or_default();
+                        .collect(),
+                    Err(err) => {
+                        eprintln!(
+                            "[altair warn] Local inventory scan failed ({}); skipping orphaned folder check.",
+                            altair_pm::concise_error(&err)
+                        );
+                        Vec::new()
+                    }
+                };
             let report = match tokio::task::spawn_blocking(move || {
                 altair_pm::scan_all_cleaner_targets(&paths_bg, &installed_refs, age_hours)
             })

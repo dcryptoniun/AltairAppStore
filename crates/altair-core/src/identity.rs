@@ -167,6 +167,35 @@ fn parse_comparable_version(raw: &str) -> Option<ParsedVersion> {
     None
 }
 
+fn compare_prerelease(candidate: &str, installed: &str) -> Ordering {
+    if let (Ok(c_pre), Ok(i_pre)) = (
+        semver::Prerelease::new(candidate),
+        semver::Prerelease::new(installed),
+    ) {
+        return c_pre.cmp(&i_pre);
+    }
+    let mut c_parts = candidate.split('.');
+    let mut i_parts = installed.split('.');
+    loop {
+        match (c_parts.next(), i_parts.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(i)) => {
+                let ord = match (c.parse::<u64>(), i.parse::<u64>()) {
+                    (Ok(cn), Ok(in_)) => cn.cmp(&in_),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => c.cmp(i),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
+}
+
 /// Compares `candidate` against `installed` cleanly without treating incomparable non-SemVer
 /// strings as newer updates.
 pub fn compare_versions_clean(installed: &str, candidate: &str) -> VersionComparison {
@@ -184,7 +213,7 @@ pub fn compare_versions_clean(installed: &str, candidate: &str) -> VersionCompar
                 (None, None) => Ordering::Equal,
                 (Some(_), None) => Ordering::Greater,
                 (None, Some(_)) => Ordering::Less,
-                (Some(a), Some(b)) => b.cmp(&a),
+                (Some(a), Some(b)) => compare_prerelease(&b, &a),
             },
             other => other,
         },
@@ -194,7 +223,7 @@ pub fn compare_versions_clean(installed: &str, candidate: &str) -> VersionCompar
                     (false, None) => Ordering::Equal,
                     (true, None) => Ordering::Greater,
                     (false, Some(_)) => Ordering::Less,
-                    (true, Some(b)) => b.as_str().cmp(i.pre.as_str()),
+                    (true, Some(b)) => compare_prerelease(&b, i.pre.as_str()),
                 },
                 other => other,
             }
@@ -205,7 +234,7 @@ pub fn compare_versions_clean(installed: &str, candidate: &str) -> VersionCompar
                     (None, false) => Ordering::Equal,
                     (Some(_), false) => Ordering::Greater,
                     (None, true) => Ordering::Less,
-                    (Some(a), true) => c.pre.as_str().cmp(a.as_str()),
+                    (Some(a), true) => compare_prerelease(c.pre.as_str(), &a),
                 },
                 other => other,
             }
@@ -540,6 +569,18 @@ mod tests {
         assert_eq!(
             compare_versions_clean("1.2.3.0-alpha", "1.2.3-beta"),
             VersionComparison::Newer
+        );
+        assert_eq!(
+            compare_versions_clean("1.2.3-rc.2", "1.2.3.0-rc.10"),
+            VersionComparison::Newer
+        );
+        assert_eq!(
+            compare_versions_clean("1.2.3.0-rc.2", "1.2.3.0-rc.10"),
+            VersionComparison::Newer
+        );
+        assert_eq!(
+            compare_versions_clean("1.2.3.0-rc.10", "1.2.3-rc.2"),
+            VersionComparison::Older
         );
     }
 }

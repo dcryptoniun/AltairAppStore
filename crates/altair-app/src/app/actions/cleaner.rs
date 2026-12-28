@@ -230,12 +230,22 @@ impl AltairApp {
                                 )
                         });
                         if cleaned_media_or_browser {
+                            let norm_key = |raw: &str| -> String {
+                                raw.replace('/', "\\")
+                                    .trim_end_matches('\\')
+                                    .to_ascii_lowercase()
+                            };
+                            let same_or_under = |a: &str, b: &str| -> bool {
+                                a == b
+                                    || a.strip_prefix(b).is_some_and(|rest| rest.starts_with('\\'))
+                            };
                             let touched_paths: Vec<String> = receipt
                                 .entries
                                 .iter()
                                 .filter(|e| e.deleted_files > 0)
                                 .filter_map(|e| e.path.as_ref())
-                                .map(|p| p.to_string_lossy().to_ascii_lowercase())
+                                .map(|p| norm_key(&p.to_string_lossy()))
+                                .filter(|p| !p.is_empty())
                                 .collect();
                             let stale_keys: Vec<String> = app
                                 .state
@@ -243,10 +253,12 @@ impl AltairApp {
                                 .iter()
                                 .filter(|(_, fp)| {
                                     fp.cache_paths().iter().any(|cp| {
-                                        let cp_low = cp.to_ascii_lowercase();
-                                        touched_paths.iter().any(|tp| {
-                                            cp_low.starts_with(tp) || tp.starts_with(&cp_low)
-                                        })
+                                        let cp_key = norm_key(cp);
+                                        !cp_key.is_empty()
+                                            && touched_paths.iter().any(|tp| {
+                                                same_or_under(&cp_key, tp)
+                                                    || same_or_under(tp, &cp_key)
+                                            })
                                     })
                                 })
                                 .map(|(k, _)| k.clone())
