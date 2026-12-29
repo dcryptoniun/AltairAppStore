@@ -12,11 +12,10 @@ use gpui_kit::*;
 pub fn render_command_palette(
     state: &AltairState,
     palette_input: &Entity<InputState>,
-    palette_query: &str,
     view: Entity<AltairApp>,
     cx: &App,
 ) -> Stateful<Div> {
-    let app_matches = state.matching_palette_apps(palette_query);
+    let app_matches = state.matching_palette_apps(palette_input.read(cx).value().as_ref());
 
     let v_backdrop = view.clone();
     let v_upd = view.clone();
@@ -32,11 +31,9 @@ pub fn render_command_palette(
         .items_start()
         .justify_center()
         .pt(px(84.0))
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             v_backdrop.update(cx, |app, cx| {
-                app.state.command_palette_open = false;
-                app.palette_query.clear();
-                cx.notify();
+                app.close_command_palette(window, cx);
             });
         })
         .child(
