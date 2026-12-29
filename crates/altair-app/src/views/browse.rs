@@ -1030,26 +1030,6 @@ fn active_search_source(
     }
 }
 
-#[cfg(test)]
-mod search_feedback_tests {
-    use super::{PackageSourceKind, active_search_source};
-
-    #[test]
-    fn unrelated_background_searches_do_not_hide_empty_state_actions() {
-        use PackageSourceKind::{GitHub, Npm, Scoop, Winget};
-        assert_eq!(
-            active_search_source(Some(GitHub), true, true, false),
-            Some(GitHub)
-        );
-        assert_eq!(
-            active_search_source(Some(Npm), true, false, true),
-            Some(Npm)
-        );
-        assert_eq!(active_search_source(Some(Scoop), true, true, true), None);
-        assert_eq!(active_search_source(None, true, false, false), Some(Winget));
-    }
-}
-
 fn clear_browse_filters_keeping_search(app: &mut AltairApp, cx: &mut Context<AltairApp>) {
     app.state.browse_category = None;
     app.state.filter_foss = false;
@@ -1176,4 +1156,24 @@ fn render_source_cycle_chip(
             });
         },
     )
+}
+
+#[cfg(test)]
+mod search_feedback_tests {
+    use super::{PackageSourceKind, active_search_source};
+
+    #[test]
+    fn unrelated_background_searches_do_not_hide_empty_state_actions() {
+        use PackageSourceKind::{GitHub, Npm, Scoop, Winget};
+        assert_eq!(
+            active_search_source(Some(GitHub), true, true, false),
+            Some(GitHub)
+        );
+        assert_eq!(
+            active_search_source(Some(Npm), true, false, true),
+            Some(Npm)
+        );
+        assert_eq!(active_search_source(Some(Scoop), true, true, true), None);
+        assert_eq!(active_search_source(None, true, false, false), Some(Winget));
+    }
 }
