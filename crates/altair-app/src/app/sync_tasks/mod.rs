@@ -644,45 +644,47 @@ impl AltairApp {
 
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.await {
-                let _ = this.update(cx, |app, cx| {
-                    app.state.syncing_index = false;
-                    match res {
-                        Ok(count) => {
-                            if let Ok(guard) = app.state.db.lock()
-                                && let Ok(stats) = guard.stats()
-                            {
-                                app.state.catalog_stats = stats;
-                            }
-                            app.state.browse_raw_sources = true;
-                            app.state.refresh_browse_results();
-                            app.state.refresh_discover_cache();
-                            let msg = format!("Imported {count} packages from WinGet source2.msix");
-                            app.log_audit(
-                                AuditCategory::System,
-                                AuditLevel::Success,
-                                "WinGet Index Synced",
-                                Some("source2.msix"),
-                                &msg,
-                            );
-                            app.set_status_banner(msg, cx);
+            let res = rx.await.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("WinGet index worker stopped unexpectedly"))
+            });
+            let _ = this.update(cx, |app, cx| {
+                app.state.syncing_index = false;
+                match res {
+                    Ok(count) => {
+                        if let Ok(guard) = app.state.db.lock()
+                            && let Ok(stats) = guard.stats()
+                        {
+                            app.state.catalog_stats = stats;
                         }
-                        Err(err) => {
-                            let msg = format!("WinGet index sync failed: {err}");
-                            app.log_audit(
-                                AuditCategory::Errors,
-                                AuditLevel::Error,
-                                "WinGet Index Sync Failed",
-                                Some("source2.msix"),
-                                &err.to_string(),
-                            );
-                            app.set_status_banner(msg, cx);
-                        }
+                        app.state.browse_raw_sources = true;
+                        app.state.refresh_browse_results();
+                        app.state.refresh_discover_cache();
+                        let msg = format!("Imported {count} packages from WinGet source2.msix");
+                        app.log_audit(
+                            AuditCategory::System,
+                            AuditLevel::Success,
+                            "WinGet Index Synced",
+                            Some("source2.msix"),
+                            &msg,
+                        );
+                        app.set_status_banner(msg, cx);
                     }
-                    cx.notify();
-                });
-                let _ = window_handle;
-            }
+                    Err(err) => {
+                        app.state.refresh_browse_results();
+                        let msg = format!("WinGet index sync failed: {err}");
+                        app.log_audit(
+                            AuditCategory::Errors,
+                            AuditLevel::Error,
+                            "WinGet Index Sync Failed",
+                            Some("source2.msix"),
+                            &err.to_string(),
+                        );
+                        app.set_status_banner(msg, cx);
+                    }
+                }
+                cx.notify();
+            });
+            let _ = window_handle;
         })
         .detach();
     }

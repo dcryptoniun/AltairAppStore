@@ -28,6 +28,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
         || state.filter_portable
         || state.filter_no_admin
         || state.filter_verified
+        || state.browse_favorites_only
         || state.filter_no_telemetry
         || state.filter_self_updating
         || state.browse_install_filter != BrowseInstallFilter::All;
@@ -681,7 +682,32 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             ))
         });
 
-    let body = if state.browse_results.is_empty() {
+    let body = if state.browse_catalog_failed && state.browse_results.is_empty() {
+        let retry = view.clone();
+        EmptyState::new(
+            "browse-catalog-error",
+            IconName::TriangleAlert,
+            state.t("browse-catalog-error-title"),
+            state.t("browse-catalog-error-desc"),
+        )
+        .variant(EmptyStateVariant::Page)
+        .tone(EmptyStateTone::Warning)
+        .reduced_motion(state.effective_reduced_motion())
+        .action(
+            Button::new("browse-retry-catalog")
+                .outline()
+                .small()
+                .icon(IconName::RefreshCw)
+                .label(state.t("action-retry"))
+                .on_click(move |_, _, cx| {
+                    retry.update(cx, |app, cx| {
+                        app.state.refresh_browse_results();
+                        cx.notify();
+                    });
+                }),
+        )
+        .render(cx)
+    } else if state.browse_results.is_empty() {
         let v_live = view.clone();
         let v_reset = view.clone();
         let reduced_motion = state.effective_reduced_motion();
@@ -1051,15 +1077,7 @@ fn active_search_source(
 }
 
 fn clear_browse_filters_keeping_search(app: &mut AltairApp, cx: &mut Context<AltairApp>) {
-    app.state.browse_category = None;
-    app.state.filter_foss = false;
-    app.state.filter_portable = false;
-    app.state.filter_no_admin = false;
-    app.state.filter_verified = false;
-    app.state.filter_no_telemetry = false;
-    app.state.filter_self_updating = false;
-    app.state.browse_install_filter = BrowseInstallFilter::All;
-    app.state.browse_source = None;
+    app.state.clear_browse_filters();
     app.state.refresh_browse_results();
     cx.notify();
 }
