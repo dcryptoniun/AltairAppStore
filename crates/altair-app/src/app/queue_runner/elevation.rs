@@ -514,7 +514,7 @@ pub(super) fn build_elevated_command_spec(
 
 /// Applies a streamed provider progress event onto a queued task without mislabeling uninstalls.
 pub(super) fn apply_progress_event_to_task(task: &mut QueueTask, ev: ProgressEvent) {
-    if task.status == QueueTaskStatus::Cancelled {
+    if !task.status.is_active() {
         return;
     }
     match ev {
