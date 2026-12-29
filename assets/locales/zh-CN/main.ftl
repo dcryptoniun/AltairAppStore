@@ -18,7 +18,7 @@ nav-support = 帮助与支持
 nav-about = 关于
 
 ## TitleBar & Common Actions
-tb-search-placeholder = 搜索应用名称、工具或 WinGet ID...
+tb-search-placeholder = 搜索应用、WinGet/Store/GitHub ID 或 npm/Cargo/PSGallery 软件包…
 tb-commands = 快捷指令 ({ $shortcut })
 tb-sponsor = 赞助支持
 tb-star-github = 在 GitHub 点赞

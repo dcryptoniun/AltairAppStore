@@ -18,7 +18,7 @@ nav-support = Soporte
 nav-about = Acerca de
 
 ## TitleBar & Common Actions
-tb-search-placeholder = Buscar apps, herramientas o IDs de WinGet...
+tb-search-placeholder = Buscar apps, IDs de WinGet/Store/GitHub o paquetes de npm/Cargo/PSGallery…
 tb-commands = Comandos ({ $shortcut })
 tb-sponsor = Patrocinar
 tb-star-github = Estrella en GitHub

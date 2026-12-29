@@ -337,8 +337,9 @@ impl AltairApp {
         let v_sup = cx.entity();
         let shortcut_txt =
             KeyboardShortcuts::format_display(&self.state.settings.shortcuts.command_palette);
-        let palette_tooltip =
-            format!("Command Palette ({shortcut_txt}) — jump to apps, screens, or actions");
+        let palette_tooltip = self
+            .state
+            .tf("tb-commands", &[("shortcut", shortcut_txt.as_str().into())]);
         let refresh_tooltip = format!(
             "Rescan Windows installed apps and check pending updates ({})",
             KeyboardShortcuts::format_display(&self.state.settings.shortcuts.refresh)

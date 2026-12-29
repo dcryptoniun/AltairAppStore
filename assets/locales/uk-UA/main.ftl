@@ -23,7 +23,7 @@ nav-support = Підтримка
 nav-about = Про програму
 
 ## Заголовна панель та загальні дії
-tb-search-placeholder = Пошук додатків, інструментів або ідентифікаторів winget...
+tb-search-placeholder = Пошук програм, ID WinGet/Store/GitHub або пакетів npm/Cargo/PSGallery…
 tb-commands = Команди ({ $shortcut })
 tb-sponsor = Спонсор
 tb-star-github = Додати до обраного на GitHub

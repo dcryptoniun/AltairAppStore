@@ -18,7 +18,7 @@ nav-support = Support
 nav-about = Über Altair
 
 ## TitleBar & Common Actions
-tb-search-placeholder = Apps, Tools oder WinGet-IDs suchen...
+tb-search-placeholder = Apps, WinGet-/Store-/GitHub-IDs oder Pakete aus npm, Cargo und PSGallery suchen…
 tb-commands = Befehle ({ $shortcut })
 tb-sponsor = Unterstützen
 tb-star-github = Stern auf GitHub
