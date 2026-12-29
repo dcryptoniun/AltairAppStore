@@ -763,6 +763,7 @@ pub fn load_cached_icon_paths(icons_dir: &std::path::Path) -> HashMap<String, st
     for entry in entries.flatten() {
         let p = entry.path();
         if p.extension().and_then(|e| e.to_str()) == Some("png")
+            && entry.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
             && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
         {
             map.insert(stem.to_string(), p);
@@ -894,7 +895,7 @@ pub fn load_cached_screenshots(
     };
     for dir_entry in slug_dirs.flatten() {
         let dir = dir_entry.path();
-        if !dir.is_dir() {
+        if !dir_entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         let Some(slug) = dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
@@ -905,8 +906,8 @@ pub fn load_cached_screenshots(
             .into_iter()
             .flatten()
             .flatten()
+            .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() >= 4096))
             .map(|e| e.path())
-            .filter(|p| p.is_file() && p.metadata().is_ok_and(|m| m.len() >= 4096))
             .collect();
         files.sort();
         if !files.is_empty() {

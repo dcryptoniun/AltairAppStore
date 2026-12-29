@@ -12,9 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Medium & Large Developer Badge Variants (`README.md`, `dcryptoniun/altair-website`, `dcryptoniun/altair-catalog`):** Added documentation and previews for the new `36px` (`-md.svg`) and `54px` (`-lg.svg`) button-style Altair badges across all 7 colors.
 
 ### Fixed
-- Browse shows one localized progress message for the selected source and keeps unrelated searches from hiding empty-state actions.
+- Ignore empty icon files and folders named like PNGs so missing icons can be downloaded again. Reuse directory metadata when calculating media cache sizes.
 - Recognize empty Bun 1.5 global inventories without treating a count of 10 packages as zero.
 - Browse now switches sources for WinGet retries, hides unavailable search actions, and offers Clear search when a query alone returns no results.
+- Browse shows one localized progress message for the selected source and keeps unrelated searches from hiding empty-state actions.
 
 ## [0.7.1] - 2026-12-28
 
