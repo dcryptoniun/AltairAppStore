@@ -772,7 +772,7 @@ impl Render for AltairApp {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.handle_key_down(ev, window, cx);
             }))
-            .child(self.render_titlebar(cx))
+            .child(self.render_titlebar(window.viewport_size().width.as_f32(), cx))
             .child(
                 h_flex()
                     .flex_1()
@@ -989,19 +989,17 @@ impl Render for AltairApp {
                                     .child({
                                         let reduced = self.state.effective_reduced_motion();
                                         let anim_gen = self.state.screen_anim_gen;
+                                        let sidebar_w = if self.state.settings.sidebar_collapsed {
+                                            48.0
+                                        } else {
+                                            220.0
+                                        };
+                                        let content_w = (window.viewport_size().width.as_f32()
+                                            - sidebar_w
+                                            - 64.0)
+                                            .max(320.0);
                                         let (anim_id, content) = match &self.state.screen {
                                             Screen::Discover => {
-                                                let sidebar_w =
-                                                    if self.state.settings.sidebar_collapsed {
-                                                        48.0
-                                                    } else {
-                                                        220.0
-                                                    };
-                                                let content_w =
-                                                    (window.viewport_size().width.as_f32()
-                                                        - sidebar_w
-                                                        - 64.0)
-                                                        .max(320.0);
                                                 (
                                                     format!("scr-discover-{anim_gen}"),
                                                     views::discover::render_discover(
@@ -1018,6 +1016,7 @@ impl Render for AltairApp {
                                                 views::browse::render_browse(
                                                     self,
                                                     view.clone(),
+                                                    content_w,
                                                     cx,
                                                 )
                                                 .into_any_element(),

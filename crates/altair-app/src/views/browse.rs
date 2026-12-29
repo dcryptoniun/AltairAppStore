@@ -18,8 +18,18 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
+fn browse_row(row: usize, columns: usize, count: usize) -> std::ops::Range<usize> {
+    let start = (row * columns).min(count);
+    start..(start + columns).min(count)
+}
+
 /// Screen 2: Categories & Browse with FTS5 search, multi-filter chips, and WinGet raw index toggle.
-pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_browse(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    content_width: f32,
+    cx: &App,
+) -> impl IntoElement {
     let state = &app_root.state;
     let compact = state.settings.card_density == CardDensity::Compact;
     let live_q = state.search_text.trim().to_string();
@@ -895,13 +905,14 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             .render(cx)
     } else {
         let base_row_h: f32 = if compact { 156.0 } else { 174.0 };
-        let row_count = state.browse_results.len().div_ceil(3);
+        let columns = super::discover::compute_discover_grid_cols(content_width, 3);
+        let stride = usize::from(columns);
+        let row_count = state.browse_results.len().div_ceil(stride);
         let item_sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
             (0..row_count)
                 .map(|row_idx| {
-                    let start = row_idx * 3;
-                    let end = (start + 3).min(state.browse_results.len());
-                    let has_active = state.browse_results[start..end]
+                    let range = browse_row(row_idx, stride, state.browse_results.len());
+                    let has_active = state.browse_results[range]
                         .iter()
                         .any(|app| state.active_task_for_app(app).is_some());
                     let h = if has_active {
@@ -939,12 +950,11 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                         let mut rows = Vec::with_capacity(range.len());
 
                         for row_idx in range {
-                            let start = row_idx * 3;
-                            if start >= results.len() {
+                            let range = browse_row(row_idx, stride, results.len());
+                            if range.is_empty() {
                                 break;
                             }
-                            let end = (start + 3).min(results.len());
-                            let cards: Vec<AnyElement> = results[start..end]
+                            let cards: Vec<AnyElement> = results[range]
                                 .iter()
                                 .map(|app| {
                                     let installed = state.find_installed_for_app(app);
@@ -1034,7 +1044,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                 .id(SharedString::from(format!("browse-row-{row_idx}")))
                                 .w_full()
                                 .pb_3()
-                                .child(div().grid().grid_cols(3).gap_3().children(cards));
+                                .child(div().grid().grid_cols(columns).gap_3().children(cards));
 
                             rows.push(attach_smooth_scroll(
                                 row_el,
@@ -1183,4 +1193,19 @@ fn render_source_cycle_chip(
             });
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn responsive_rows_cover_each_card_once_even_after_a_resize() {
+        for columns in 1..=3 {
+            for count in 0_usize..=250 {
+                let rows = count.div_ceil(columns);
+                let indices = (0..rows).flat_map(|i| super::browse_row(i, columns, count));
+                assert!(indices.eq(0..count));
+                assert!(super::browse_row(rows, columns, count).is_empty());
+            }
+        }
+    }
 }

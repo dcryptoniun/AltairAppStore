@@ -331,7 +331,7 @@ impl AltairApp {
             .into_any_element()
     }
 
-    pub(super) fn render_titlebar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_titlebar(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let v_pal = cx.entity();
         let v_ref = cx.entity();
         let v_sup = cx.entity();
@@ -345,7 +345,8 @@ impl AltairApp {
         );
 
         let search_width = self.state.settings.search_bar_width;
-        let full_search = search_width == SearchBarWidth::FullWidth;
+        let compact_titlebar = width < 1280.0;
+        let full_search = compact_titlebar || search_width == SearchBarWidth::FullWidth;
 
         let overlay_visible = self.shortcut_overlay_visible();
         let search_shortcut_txt =
@@ -364,8 +365,7 @@ impl AltairApp {
                     // Left wing: logo + app name + DEV indicator (in debug) + Sponsor button
                     .child(
                         h_flex()
-                            .when(!full_search, |this| this.flex_1().min_w_0())
-                            .when(full_search, |this| this.flex_shrink_0())
+                            .flex_shrink_0()
                             .gap_2p5()
                             .items_center()
                             .child(altair_logo(22.0))
@@ -385,7 +385,7 @@ impl AltairApp {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Heart)
-                                        .label(self.state.t("tb-sponsor"))
+                                        .when(!compact_titlebar, |b| b.label(self.state.t("tb-sponsor")))
                                         .tooltip("Support open-source Altair App Store development")
                                         .on_click(move |_, _, cx| {
                                             v_sup.update(cx, |app, cx| {
@@ -400,7 +400,7 @@ impl AltairApp {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Star)
-                                        .label(self.state.t("tb-star-github"))
+                                        .when(!compact_titlebar, |b| b.label(self.state.t("tb-star-github")))
                                         .tooltip("Star Altair App Store on GitHub")
                                         .on_click(|_, _, cx| {
                                             cx.open_url(
@@ -414,6 +414,7 @@ impl AltairApp {
                     .child(
                         h_flex()
                             .map(|d| match search_width {
+                                _ if compact_titlebar => d.flex_1().min_w_0(),
                                 SearchBarWidth::Compact => d.w(px(380.0)).max_w(px(460.0)).flex_shrink(1.0),
                                 SearchBarWidth::Comfortable => {
                                     d.w(px(540.0)).max_w(px(620.0)).flex_shrink(1.0)
