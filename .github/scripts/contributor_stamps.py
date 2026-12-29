@@ -149,6 +149,29 @@ def extract_idea_credits(body: str | None) -> list[str]:
     return credits
 
 
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,127}$")
+
+
+def extract_new_catalog_slugs(repo_full: str, files: list[dict[str, Any]]) -> list[str]:
+    """Return newly added app slugs strictly for dcryptoniun/altair-catalog submission PRs."""
+    if repo_full.strip().lower() != "dcryptoniun/altair-catalog":
+        return []
+    slugs: list[str] = []
+    seen: set[str] = set()
+    for f in files:
+        filename = str(f.get("filename") or "")
+        status = str(f.get("status") or "")
+        if status != "added" or not filename.startswith("catalog/apps/") or not filename.endswith(".toml"):
+            continue
+        rel = filename[len("catalog/apps/") : -len(".toml")]
+        slug = rel.strip().lower()
+        if "/" in rel or "\\" in rel or not SLUG_RE.match(slug) or slug in seen:
+            continue
+        seen.add(slug)
+        slugs.append(slug)
+    return slugs
+
+
 def count_new_app_entries(files: list[dict[str, Any]]) -> int:
     """Count newly added app manifests in a PR (catalog/apps/*.toml or curated.toml [[apps]])."""
     total = 0
@@ -323,6 +346,7 @@ def build_thanks_comment(
     merged_prs_total: int,
     pr_stamps: set[str],
     idea_credits: list[str],
+    new_app_slugs: list[str] | None = None,
 ) -> str:
     rank_info = rank_for_prs(merged_prs_total)
     lines = [THANKS_MARKER, f"### Thank you for contributing to Altair, @{author}! 🚀", ""]
@@ -361,6 +385,43 @@ def build_thanks_comment(
         mentions = ", ".join(f"@{u}" for u in idea_credits)
         lines.append(f"💡 **Spark stamp awarded to:** {mentions} for the idea!")
         lines.append("")
+
+    if new_app_slugs and repo_full.strip().lower() == "dcryptoniun/altair-catalog":
+        primary = new_app_slugs[0]
+        extra = len(new_app_slugs) - 1
+        app_url = f"https://altair.gerstudio.com/apps/{primary}?launch=1"
+        more_note = (
+            f" (and **{extra}** more — replace `{primary}` with any submitted slug)"
+            if extra > 0
+            else ""
+        )
+        lines.extend([
+            "<details>",
+            "<summary><strong>Optional: Add an Altair badge to your README</strong></summary>",
+            "",
+            f"Once the next nightly catalog publish completes, your app will be live at `https://altair.gerstudio.com/apps/{primary}`{more_note}.",
+            "",
+            "**Large button badge (`54px`):**",
+            "",
+            f"[![Install with Altair](https://altair.gerstudio.com/badges/install-indigo-lg.svg)]({app_url})",
+            "",
+            "```markdown",
+            f"[![Install with Altair](https://altair.gerstudio.com/badges/install-indigo-lg.svg)]({app_url})",
+            "```",
+            "",
+            "**Compact badge (`20px`):**",
+            "",
+            f"[![Listed on Altair](https://altair.gerstudio.com/badge.svg)]({app_url})",
+            "",
+            "```markdown",
+            f"[![Listed on Altair](https://altair.gerstudio.com/badge.svg)]({app_url})",
+            "```",
+            "",
+            "Customize colors (`sky`, `indigo`, `emerald`, `slate`, `violet`, `amber`, `rose`), sizes (`compact`, `medium`, `large`), and formats (Markdown, HTML, RST, AsciiDoc, BBCode) at [altair.gerstudio.com/docs#badges](https://altair.gerstudio.com/docs#badges).",
+            "",
+            "</details>",
+            "",
+        ])
 
     lines.append(
         f"<sub>PR #{pr_number} in `{repo_full}` · "
@@ -514,6 +575,7 @@ def cmd_comment(args: argparse.Namespace) -> int:
     labels = [str(lbl.get("name") or "") for lbl in (pr.get("labels") or [])]
     pr_stamps = infer_stamps(args.repo, str(pr.get("title") or ""), labels, files)
     idea_credits = extract_idea_credits(pr.get("body"))
+    new_app_slugs = extract_new_catalog_slugs(args.repo, files)
 
     # Count author's total merged PRs across all ALT_REPOS
     total_merged = 0
@@ -539,6 +601,7 @@ def cmd_comment(args: argparse.Namespace) -> int:
             merged_prs_total=total_merged,
             pr_stamps=pr_stamps,
             idea_credits=idea_credits,
+            new_app_slugs=new_app_slugs,
         ),
         end="",
     )
@@ -640,6 +703,70 @@ class ContributorStampsTests(unittest.TestCase):
         self.assertIn("Stargazer badge", md)
         self.assertIn("Polyglot", md)
         self.assertIn("@helper-user", md)
+        self.assertNotIn("Add an Altair badge", md)
+
+    def test_catalog_submission_badge_snippet(self) -> None:
+        files_added = [
+            {"filename": "catalog/apps/my-app.toml", "status": "added"},
+            {"filename": "catalog/apps/existing.toml", "status": "modified"},
+            {"filename": "catalog/apps/nested/bad.toml", "status": "added"},
+        ]
+        # Only new top-level manifests in dcryptoniun/altair-catalog match.
+        self.assertEqual(
+            extract_new_catalog_slugs("dcryptoniun/altair-catalog", files_added),
+            ["my-app"],
+        )
+        self.assertEqual(
+            extract_new_catalog_slugs("dcryptoniun/AltairAppStore", files_added),
+            [],
+        )
+        self.assertEqual(
+            extract_new_catalog_slugs(
+                "dcryptoniun/altair-catalog",
+                [{"filename": "catalog/apps/existing.toml", "status": "modified"}],
+            ),
+            [],
+        )
+
+        # Single new app submission includes optional badge section.
+        single_md = build_thanks_comment(
+            author="community-dev",
+            pr_number=21,
+            repo_full="dcryptoniun/altair-catalog",
+            merged_prs_total=1,
+            pr_stamps={"curator"},
+            idea_credits=[],
+            new_app_slugs=["my-app"],
+        )
+        self.assertIn("Optional: Add an Altair badge to your README", single_md)
+        self.assertIn("https://altair.gerstudio.com/apps/my-app?launch=1", single_md)
+        self.assertIn("install-indigo-lg.svg", single_md)
+        self.assertNotIn("replace `my-app`", single_md)
+
+        # Multi-app submission notes the extra count.
+        multi_md = build_thanks_comment(
+            author="community-dev",
+            pr_number=22,
+            repo_full="dcryptoniun/altair-catalog",
+            merged_prs_total=2,
+            pr_stamps={"curator"},
+            idea_credits=[],
+            new_app_slugs=["first-app", "second-app", "third-app"],
+        )
+        self.assertIn("and **2** more", multi_md)
+        self.assertIn("replace `first-app`", multi_md)
+
+        # Guard against passing slugs for non-catalog repos.
+        other_md = build_thanks_comment(
+            author="community-dev",
+            pr_number=99,
+            repo_full="dcryptoniun/altair-website",
+            merged_prs_total=1,
+            pr_stamps={"stylist"},
+            idea_credits=[],
+            new_app_slugs=["my-app"],
+        )
+        self.assertNotIn("Optional: Add an Altair badge", other_md)
 
 
 def main(argv: list[str] | None = None) -> int:
