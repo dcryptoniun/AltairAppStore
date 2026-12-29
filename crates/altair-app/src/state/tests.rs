@@ -909,3 +909,31 @@ fn failed_catalog_refresh_discards_stale_results_and_recovers() {
     drop(state);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn browse_defers_a_busy_index_and_uses_the_latest_search() {
+    let (root, mut state) = bootstrap_isolated_state("busy_index");
+    state.syncing_index = true;
+    let db = state.db.clone();
+    let (locked, ready) = std::sync::mpsc::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _guard = db.lock().unwrap();
+        locked.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(5)).is_ok()
+    });
+    ready.recv().unwrap();
+    state.search_text = "vlc".into();
+    state.refresh_browse_results();
+    let _ = resume.send(());
+    assert!(worker.join().unwrap(), "Browse waited for the index lock");
+    assert!(!state.browse_catalog_failed);
+    assert!(state.browse_results.is_empty());
+
+    state.syncing_index = false;
+    state.search_text = "blender".into();
+    state.refresh_browse_results();
+    assert!(state.browse_results.iter().any(|app| app.slug == "blender"));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}

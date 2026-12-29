@@ -507,11 +507,22 @@ impl AltairState {
             limit: 250,
             offset: 0,
         };
-        let result = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Catalog lock poisoned"))
-            .and_then(|guard| guard.query(&query));
+        // WinGet holds the catalog mutex during its import transaction.
+        // Its completion callback replays the latest filters, even on failure.
+        let result = if self.syncing_index {
+            match self.db.try_lock() {
+                Ok(guard) => guard.query(&query),
+                Err(std::sync::TryLockError::WouldBlock) => Ok(Vec::new()),
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    Err(anyhow::anyhow!("Catalog lock poisoned"))
+                }
+            }
+        } else {
+            self.db
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Catalog lock poisoned"))
+                .and_then(|guard| guard.query(&query))
+        };
         self.browse_results = match result {
             Ok(rows) => rows,
             Err(error) => {

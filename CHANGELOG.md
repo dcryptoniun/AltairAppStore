@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Browse no longer waits for the catalog lock while WinGet imports its index.
 - Browse now clears stale results when a local catalog query fails and offers a retry without resetting the search or filters.
 
 ## [0.7.1] - 2026-12-28
