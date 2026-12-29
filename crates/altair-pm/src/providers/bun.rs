@@ -47,7 +47,15 @@ fn is_bun_header_or_empty_marker(line: &str) -> bool {
         || lower.ends_with("node_modules\\")
         || lower.ends_with("node_modules/")
         || lower.contains("no packages")
-        || lower.contains("0 packages")
+        || lower
+            .split_whitespace()
+            .zip(lower.split_whitespace().skip(1))
+            .any(|pair| pair == ("0", "packages"))
+        || lower
+            .split_whitespace()
+            .rev()
+            .take(3)
+            .eq(["installed)", "(0", "node_modules"])
 }
 
 /// Parses and classifies `bun pm ls -g` output so unrecognized formats fail closed
@@ -388,6 +396,25 @@ async fn try_read_bun_global_package_json() -> Option<Result<Vec<InstalledApp>>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_bun_15_empty_inventory_without_hiding_missing_rows() {
+        let header = r"C:\Users\Demo User\.bun\install\global node_modules";
+        assert_eq!(
+            classify_bun_pm_ls_output(&format!("{header} (0 installed)\r\n")),
+            BunParseOutcome::ValidEmpty
+        );
+        for line in [
+            "node_modules (1 installed)",
+            "10 packages",
+            "error (0 installed)",
+        ] {
+            assert!(matches!(
+                classify_bun_pm_ls_output(line),
+                BunParseOutcome::Unrecognized(_)
+            ));
+        }
+    }
 
     #[test]
     fn parses_bun_pm_ls_tree_and_package_json() {
