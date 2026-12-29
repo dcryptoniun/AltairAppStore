@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add Italian (it-IT) and Traditional Chinese for Taiwan (zh-TW) to the interface language selector.
 - **Optional Badge Reminder on `altair-catalog` App Submissions (`.github/scripts/contributor_stamps.py`):** Merged external new-app submission PRs in `dcryptoniun/altair-catalog` (strictly excluding bots, maintainers, and non-submission PRs) now include a collapsible optional README badge snippet linking directly to the submitted app.
 - **Medium & Large Developer Badge Variants (`README.md`, `dcryptoniun/altair-website`, `dcryptoniun/altair-catalog`):** Added documentation and previews for the new `36px` (`-md.svg`) and `54px` (`-lg.svg`) button-style Altair badges across all 7 colors.
 
