@@ -701,10 +701,10 @@ pub(super) async fn read_bounded_bytes(
     let initial_cap = resp
         .content_length()
         .and_then(|l| usize::try_from(l).ok())
-        .map(|l| l.min(max_bytes))
+        .map(|l| l.min(max_bytes).min(64 * 1024))
         .unwrap_or(0);
     let mut buf = Vec::with_capacity(initial_cap);
-    while let Ok(Some(chunk)) = resp.chunk().await {
+    while let Some(chunk) = resp.chunk().await.ok()? {
         if buf.len().saturating_add(chunk.len()) > max_bytes {
             return None;
         }
@@ -716,7 +716,10 @@ pub(super) async fn read_bounded_bytes(
 /// Streams a UTF-8 HTTP response body up to `max_bytes` cleanly.
 pub(super) async fn read_bounded_text(resp: reqwest::Response, max_bytes: usize) -> Option<String> {
     let bytes = read_bounded_bytes(resp, max_bytes).await?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some(
+        String::from_utf8(bytes)
+            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()),
+    )
 }
 
 async fn scan_single_provider_partition(
@@ -973,5 +976,43 @@ pub(crate) fn registry_diagnostic_entry(
         update_count: 0,
         error_summary,
         last_checked_hms: Some(checked_hms.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod response_tests {
+    use super::read_bounded_bytes;
+    use std::io::{Read, Write};
+
+    async fn read_body(declared: usize, limit: usize) -> Option<Vec<u8>> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = socket.read(&mut request).unwrap();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\nabc"
+            )
+            .unwrap();
+        });
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap();
+        server.join().unwrap();
+        read_bounded_bytes(response, limit).await
+    }
+
+    #[tokio::test]
+    async fn reject_truncated_and_oversized_media() {
+        assert_eq!(read_body(3, 3).await.as_deref(), Some(&b"abc"[..]));
+        assert!(read_body(4, 4).await.is_none());
+        assert!(read_body(3, 2).await.is_none());
     }
 }
