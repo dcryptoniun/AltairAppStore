@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Keep the command palette results in sync with its visible query when reopening it and restore keyboard focus on dismissal.
+
 ## [0.7.1] - 2026-12-28
 
 ### Highlights

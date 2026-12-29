@@ -450,14 +450,7 @@ impl AltairApp {
                                     .tooltip(palette_tooltip)
                                     .on_click(move |_, window, cx| {
                                         v_pal.update(cx, |app, cx| {
-                                            app.state.command_palette_open =
-                                                !app.state.command_palette_open;
-                                            if app.state.command_palette_open {
-                                                app.palette_input
-                                                    .focus_handle(cx)
-                                                    .focus(window, cx);
-                                            }
-                                            cx.notify();
+                                            app.toggle_command_palette(window, cx);
                                         });
                                     }),
                             ),

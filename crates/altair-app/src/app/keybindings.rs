@@ -1,6 +1,22 @@
 use super::*;
 
 impl AltairApp {
+    pub(crate) fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.command_palette_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.command_palette_open {
+            self.close_command_palette(window, cx);
+        } else {
+            self.state.command_palette_open = true;
+            self.palette_input.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn handle_modifiers_changed(
         &mut self,
         ev: &ModifiersChangedEvent,
@@ -190,11 +206,7 @@ impl AltairApp {
             function,
             key,
         ) {
-            self.state.command_palette_open = !self.state.command_palette_open;
-            if self.state.command_palette_open {
-                self.palette_input.focus_handle(cx).focus(window, cx);
-            }
-            cx.notify();
+            self.toggle_command_palette(window, cx);
         } else if KeyboardShortcuts::matches_unreserved(
             &shortcuts.toggle_sidebar,
             ctrl,
@@ -278,10 +290,7 @@ impl AltairApp {
             self.state.uninstall_confirm_prompt = None;
             cx.notify();
         } else if key.eq_ignore_ascii_case("escape") && self.state.command_palette_open {
-            self.state.command_palette_open = false;
-            self.palette_query.clear();
-            self.focus_handle.focus(window, cx);
-            cx.notify();
+            self.close_command_palette(window, cx);
         } else if key.eq_ignore_ascii_case("escape")
             && matches!(self.state.screen, Screen::AppDetail(_))
         {

@@ -72,7 +72,6 @@ pub struct AltairApp {
     pub state: AltairState,
     pub search_input: Entity<InputState>,
     pub palette_input: Entity<InputState>,
-    pub palette_query: String,
     pub pack_name_input: Entity<InputState>,
     pub pack_desc_input: Entity<InputState>,
     pub pack_search_input: Entity<InputState>,
@@ -521,10 +520,9 @@ impl AltairApp {
         subscriptions.push(cx.subscribe_in(
             &palette_input,
             window,
-            |this, state_entity, event, _, cx| match event {
+            |this, state_entity, event, window, cx| match event {
                 InputEvent::Change => {
                     let q = state_entity.read(cx).value().to_string();
-                    this.palette_query = q.clone();
                     this.trigger_live_winget_search(&q, 350, cx);
                     cx.notify();
                 }
@@ -532,7 +530,7 @@ impl AltairApp {
                     let q = state_entity.read(cx).value().trim().to_string();
                     if let Some(first) = this.state.matching_palette_apps(&q).first().copied() {
                         let slug = first.slug.clone();
-                        this.state.command_palette_open = false;
+                        this.close_command_palette(window, cx);
                         this.open_app_detail(&slug, cx);
                     } else if q.len() >= 2 {
                         this.trigger_live_winget_search(&q, 0, cx);
@@ -643,7 +641,6 @@ impl AltairApp {
             state,
             search_input,
             palette_input,
-            palette_query: String::new(),
             pack_name_input,
             pack_desc_input,
             pack_search_input,
@@ -1199,7 +1196,6 @@ impl Render for AltairApp {
                 let overlay = views::palette::render_command_palette(
                     &self.state,
                     &self.palette_input,
-                    &self.palette_query,
                     view.clone(),
                     cx,
                 );
