@@ -359,9 +359,15 @@ impl CatalogDb {
                 WHERE apps.is_curated = 0
                 "#,
             )?;
-            let mut fts_del = tx.prepare("DELETE FROM apps_fts WHERE slug = ?1")?;
-            let mut fts_ins = tx.prepare(
-                "INSERT INTO apps_fts (slug, name, publisher, summary, tags, winget_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            // The FTS slug is UNINDEXED. Stage only successful raw upserts so a
+            // refresh scans the search index once instead of once per package.
+            tx.execute_batch(
+                "CREATE TEMP TABLE winget_search (
+                    slug TEXT PRIMARY KEY, name, publisher, summary, tags, winget_id
+                )",
+            )?;
+            let mut stage = tx.prepare(
+                "INSERT OR REPLACE INTO temp.winget_search VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
 
             for pkg in packages {
@@ -398,8 +404,7 @@ impl CatalogDb {
                     now,
                 ])?;
                 if inserted > 0 {
-                    fts_del.execute(params![slug])?;
-                    fts_ins.execute(params![
+                    stage.execute(params![
                         slug,
                         pkg.name,
                         publisher,
@@ -411,6 +416,13 @@ impl CatalogDb {
                 }
             }
         }
+
+        tx.execute_batch(
+            "DELETE FROM apps_fts WHERE slug IN (SELECT slug FROM temp.winget_search);
+             INSERT INTO apps_fts (slug, name, publisher, summary, tags, winget_id)
+                SELECT slug, name, publisher, summary, tags, winget_id FROM temp.winget_search;
+             DROP TABLE temp.winget_search;",
+        )?;
 
         tx.execute(
             "INSERT INTO meta (key, value) VALUES ('last_winget_sync', ?1)
@@ -879,4 +891,47 @@ fn chrono_like_now() -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     format!("{secs}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn winget_refresh_replaces_only_changed_search_rows() {
+        let mut db = CatalogDb::open_in_memory().unwrap();
+        let package = |id: &str, name: &str| WingetIndexPackage {
+            id: id.into(),
+            name: name.into(),
+            publisher: "Example".into(),
+            version: "1".into(),
+            moniker: String::new(),
+            tags: vec![],
+        };
+        db.upsert_winget_packages(&[
+            package("Example.One", "Original"),
+            package("Example.Two", "Untouched"),
+        ])
+        .unwrap();
+        db.upsert_winget_packages(&[
+            package("Example.One", "Intermediate"),
+            package("Example.One", "Replacement"),
+        ])
+        .unwrap();
+
+        // Query FTS directly so the LIKE fallback cannot hide stale or missing rows.
+        let hits = |term: &str| {
+            db.conn
+                .query_row(
+                    "SELECT count(*) FROM apps_fts WHERE apps_fts MATCH ?1",
+                    [term],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(hits("Original"), 0);
+        assert_eq!(hits("Intermediate"), 0);
+        assert_eq!(hits("Replacement"), 1);
+        assert_eq!(hits("Untouched"), 1);
+    }
 }
