@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Browse now applies Favorites and Favorites First to Microsoft Store and developer tool results.
 - Clearing Browse filters now exits Favorites while preserving the Favorites First sort preference.
+- Clear pending cancellation when a package worker disconnects and keep late progress updates from reactivating finished tasks.
 - Ignore empty icon files and folders named like PNGs so missing icons can be downloaded again. Reuse directory metadata when calculating media cache sizes.
 - Recognize empty Bun 1.5 global inventories without treating a count of 10 packages as zero.
 - Browse now switches sources for WinGet retries, hides unavailable search actions, and offers Clear search when a query alone returns no results.
