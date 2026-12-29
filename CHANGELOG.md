@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Browse no longer waits for the catalog lock while WinGet imports its index.
 - Browse now clears stale results when a local catalog query fails and offers a retry without resetting the search or filters.
+- Ignore empty icon files and folders named like PNGs so missing icons can be downloaded again. Reuse directory metadata when calculating media cache sizes.
 - Recognize empty Bun 1.5 global inventories without treating a count of 10 packages as zero.
 - Browse now switches sources for WinGet retries, hides unavailable search actions, and offers Clear search when a query alone returns no results.
 
