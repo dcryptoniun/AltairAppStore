@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Batch WinGet search index updates to avoid scanning the full index for every imported package.
 
 ### Fixed
+- Reject interrupted media downloads and check icon and screenshot cache sizes off the UI thread.
 - Browse cards now use one, two or three columns depending on the available width, matching Discover. The title bar keeps its search field clear of neighboring buttons on narrow windows.
 - Clear pending cancellation when a package worker disconnects and keep late progress updates from reactivating finished tasks.
 - Ignore empty icon files and folders named like PNGs so missing icons can be downloaded again. Reuse directory metadata when calculating media cache sizes.
