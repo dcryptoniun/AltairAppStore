@@ -7,12 +7,17 @@ pub fn dir_size_bytes(dir: &Path) -> u64 {
     };
     entries
         .flatten()
-        .map(|e| {
-            let p = e.path();
-            if p.is_dir() {
-                dir_size_bytes(&p)
+        .map(|entry| {
+            // On Windows DirEntry already has the metadata from directory enumeration.
+            let Ok(meta) = entry.metadata() else {
+                return 0;
+            };
+            if meta.is_file() {
+                meta.len()
+            } else if meta.is_dir() {
+                dir_size_bytes(&entry.path())
             } else {
-                e.metadata().map(|m| m.len()).unwrap_or(0)
+                0
             }
         })
         .sum()

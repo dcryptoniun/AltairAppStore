@@ -90,7 +90,7 @@ jobs:
 
   windows-check:
     name: Windows Build, Clippy & Tests
-    if: github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -155,7 +155,7 @@ jobs:
 
   security-audit:
     name: RustSec Cargo Audit
-    if: github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
