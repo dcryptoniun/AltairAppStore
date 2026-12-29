@@ -871,12 +871,9 @@ impl AltairApp {
                                     app.state.queue.iter_mut().find(|q| q.id == task_id)
                                     && t.status.is_active()
                                 {
-                                    t.finished_at = Some(Utc::now());
-                                    t.status = QueueTaskStatus::Failed;
-                                    t.error = Some(
-                                        "Background operation terminated unexpectedly.".to_string(),
-                                    );
-                                    t.speed_mbps = None;
+                                    finish_interrupted_task(t);
+                                    app.sync_tray_status();
+                                    app.maybe_finish_deferred_self_update(cx);
                                     cx.notify();
                                 }
                             });
@@ -891,5 +888,63 @@ impl AltairApp {
         })
         .detach();
         true
+    }
+}
+
+fn finish_interrupted_task(task: &mut QueueTask) {
+    // A dropped worker does not confirm that an installer stopped successfully.
+    task.status = QueueTaskStatus::Failed;
+    task.cancelling = false;
+    task.speed_mbps = None;
+    task.finished_at = Some(Utc::now());
+    task.error = Some("Background operation terminated unexpectedly.".to_string());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        PackageSourceKind, ProgressEvent, QueueTask, QueueTaskKind, QueueTaskStatus, Utc,
+        apply_progress_event_to_task, finish_interrupted_task,
+    };
+    #[test]
+    fn disconnected_worker_clears_cancellation_and_ignores_late_progress() {
+        let mut task = QueueTask {
+            id: 1,
+            app_slug: None,
+            app_name: "Example".into(),
+            package_id: "Example.Tool".into(),
+            source: PackageSourceKind::Winget,
+            kind: QueueTaskKind::Install,
+            status: QueueTaskStatus::Downloading,
+            cancelling: true,
+            progress: 18.0,
+            speed_mbps: Some(5.0),
+            previous_version: None,
+            logs: Vec::new(),
+            error: None,
+            created_at: Utc::now(),
+            finished_at: None,
+        };
+        finish_interrupted_task(&mut task);
+        assert!(!task.cancelling);
+        assert!(task.speed_mbps.is_none());
+        assert!(task.finished_at.is_some());
+        assert!(task.error.is_some());
+        for status in [
+            QueueTaskStatus::Failed,
+            QueueTaskStatus::Completed,
+            QueueTaskStatus::Cancelled,
+        ] {
+            task.status = status;
+            apply_progress_event_to_task(
+                &mut task,
+                ProgressEvent::Progress {
+                    percent: 45.0,
+                    speed_mbps: Some(1.0),
+                },
+            );
+            assert_eq!(task.status, status);
+            assert_eq!(task.progress, 18.0);
+        }
     }
 }
