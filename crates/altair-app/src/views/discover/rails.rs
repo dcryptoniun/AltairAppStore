@@ -294,7 +294,6 @@ fn render_card_grid(
             let is_fav = state.is_catalog_app_favorited(app);
             let app_fav = app.clone();
             let share_name = app.name.clone();
-            let share_tip = state.t("share-tooltip-smart");
             let slug_sel = app.slug.clone();
             let slug_open = app.slug.clone();
             let slug_act = app.slug.clone();
@@ -312,7 +311,7 @@ fn render_card_grid(
                 compact,
                 is_selected,
                 is_fav,
-                &share_tip,
+                &state.localizer,
                 move |_, cx| {
                     let s = slug_sel.clone();
                     v_sel.update(cx, |this, cx| {

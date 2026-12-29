@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Use the selected language for the top search hint, favorite filters and application card actions in Browse and Discover.
+
 ## [0.7.1] - 2026-12-28
 
 ### Highlights

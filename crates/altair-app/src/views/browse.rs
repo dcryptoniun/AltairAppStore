@@ -306,7 +306,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 .border_color(cx.theme().border)
                 .child(filter_chip_with_hint(
                     "flt-favorites",
-                    &format!("★ Favorites ({})", state.favorite_count()),
+                    &state.tf("palette-favorites", &[("count", (state.favorite_count() as i64).into())]),
                     state.browse_favorites_only,
                     None,
                     Some("Show only your starred favorite apps"),
@@ -324,7 +324,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 ))
                 .child(filter_chip_with_hint(
                     "flt-fav-first",
-                    "Favorites First",
+                    &state.t("browse-favorites-first"),
                     state.favorites_first,
                     None,
                     Some("Keep starred favorite apps sorted to the top of results"),
@@ -954,7 +954,6 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                     let is_fav = state.is_catalog_app_favorited(app);
                                     let app_fav = app.clone();
                                     let share_name = app.name.clone();
-                                    let share_tip = state.t("share-tooltip-smart");
                                     let slug_sel = app.slug.clone();
                                     let slug_open = app.slug.clone();
                                     let slug_act = app.slug.clone();
@@ -972,7 +971,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                         compact_row,
                                         is_selected,
                                         is_fav,
-                                        &share_tip,
+                                        &state.localizer,
                                         move |_, cx| {
                                             let s = slug_sel.clone();
                                             v_sel.update(cx, |this, cx| {
