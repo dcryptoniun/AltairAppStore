@@ -891,6 +891,9 @@ fn empty_icons_and_directories_do_not_block_refetch() {
     std::fs::create_dir_all(icons.join("folder.png")).unwrap();
     std::fs::write(icons.join("empty.png"), []).unwrap();
     std::fs::write(icons.join("existing.png"), [1; 128]).unwrap();
+    std::fs::write(icons.join("folder.png/nested"), [2; 32]).unwrap();
+    assert_eq!(crate::media::dir_size_bytes(&icons), 160);
+    assert_eq!(crate::media::dir_size_bytes(&root.join("missing")), 0);
     let found = load_cached_icon_paths(&icons);
     assert_eq!(found.len(), 1);
     assert!(found.contains_key("existing"));
