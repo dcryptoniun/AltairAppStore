@@ -143,8 +143,24 @@ If your app is listed in [`dcryptoniun/altair-catalog`](https://github.com/dcryp
   <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-rose.svg" alt="Install with Altair (rose)" height="20" /></a>
 </p>
 
+<p>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-sky-md.svg" alt="Install with Altair (medium, sky)" height="36" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-indigo-md.svg" alt="Install with Altair (medium, indigo)" height="36" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-emerald-md.svg" alt="Install with Altair (medium, emerald)" height="36" /></a>
+</p>
+<p>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/listed-sky-lg.svg" alt="Listed on Altair App Store (large, sky)" height="54" /></a>
+  <a href="https://altair.gerstudio.com/docs#badges"><img src="https://altair.gerstudio.com/badges/install-indigo-lg.svg" alt="Install with Altair App Store (large, indigo)" height="54" /></a>
+</p>
+
 ```markdown
-<!-- Listed on Altair (default sky blue) -->
+<!-- Large button badge (54px) -->
+[![Install with Altair](https://altair.gerstudio.com/badges/install-indigo-lg.svg)](https://altair.gerstudio.com/apps/<slug>?launch=1)
+
+<!-- Medium button badge (36px) -->
+[![Listed on Altair](https://altair.gerstudio.com/badges/listed-sky-md.svg)](https://altair.gerstudio.com/apps/<slug>?launch=1)
+
+<!-- Listed on Altair (default sky blue, compact 20px) -->
 [![Listed on Altair](https://altair.gerstudio.com/badge.svg)](https://altair.gerstudio.com/apps/<slug>?launch=1)
 
 <!-- Install with Altair (pick any color: sky | indigo | emerald | slate | violet | amber | rose) -->
@@ -152,7 +168,8 @@ If your app is listed in [`dcryptoniun/altair-catalog`](https://github.com/dcryp
 ```
 
 - Linking with `?launch=1` stays HTTPS-safe on GitHub/GitLab/PyPI, attempts to open your app directly in Altair (`altair://app/<slug>` on v0.6.3+), and falls back cleanly to your app's web page if Altair is not installed.
-- Static SVG URLs: `/badge.svg` (default sky blue), `/badges/listed-<color>.svg` (`102×20`), and `/badges/install-<color>.svg` (`114×20`).
+- Static SVG URLs: `/badge.svg` (default sky compact, `102×20`), `/badges/listed-<color>.svg` (`102×20`), `/badges/install-<color>.svg` (`114×20`), `/badges/listed-<color>-md.svg` (`152×36`), `/badges/install-<color>-md.svg` (`164×36`), `/badges/listed-<color>-lg.svg` (`220×54`), and `/badges/install-<color>-lg.svg` (`236×54`).
+- External app submission PRs in [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog) also receive an optional collapsible README badge snippet automatically after merge.
 - Not listed yet? [Submit a PR](https://github.com/dcryptoniun/altair-catalog/blob/main/CONTRIBUTING.md) or [suggest your app](https://github.com/dcryptoniun/altair-catalog/issues/new/choose) in [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog).
 
 ## Building from source
