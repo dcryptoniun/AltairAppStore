@@ -458,6 +458,19 @@ impl AltairState {
         };
     }
 
+    pub fn clear_browse_filters(&mut self) {
+        self.browse_category = None;
+        self.browse_favorites_only = false;
+        self.filter_foss = false;
+        self.filter_portable = false;
+        self.filter_no_admin = false;
+        self.filter_verified = false;
+        self.filter_no_telemetry = false;
+        self.filter_self_updating = false;
+        self.browse_install_filter = BrowseInstallFilter::All;
+        self.browse_source = None;
+    }
+
     /// Re-runs the SQLite FTS5 browse query with current filter state and merges live WinGet/dev-tool hits.
     pub fn refresh_browse_results(&mut self) {
         self.browse_catalog_failed = false;
@@ -477,13 +490,7 @@ impl AltairState {
                 .filter(|app| !has_query || catalog_app_matches_query(app, trimmed))
                 .cloned()
                 .collect();
-            self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
-            apply_browse_install_filter(
-                &mut self.browse_results,
-                &self.installed,
-                self.browse_install_filter,
-                self.settings.show_installed_on_browse,
-            );
+            self.finish_browse_refresh();
             return;
         }
 
@@ -531,7 +538,6 @@ impl AltairState {
                 Vec::new()
             }
         };
-        self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
 
         if has_query
             && allow_winget_raw
@@ -600,6 +606,11 @@ impl AltairState {
             }
         }
 
+        self.finish_browse_refresh();
+    }
+
+    fn finish_browse_refresh(&mut self) {
+        self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
         apply_browse_install_filter(
             &mut self.browse_results,
             &self.installed,

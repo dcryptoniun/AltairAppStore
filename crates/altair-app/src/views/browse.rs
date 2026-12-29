@@ -28,6 +28,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
         || state.filter_portable
         || state.filter_no_admin
         || state.filter_verified
+        || state.browse_favorites_only
         || state.filter_no_telemetry
         || state.filter_self_updating
         || state.browse_install_filter != BrowseInstallFilter::All;
@@ -1098,15 +1099,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
 }
 
 fn clear_browse_filters_keeping_search(app: &mut AltairApp, cx: &mut Context<AltairApp>) {
-    app.state.browse_category = None;
-    app.state.filter_foss = false;
-    app.state.filter_portable = false;
-    app.state.filter_no_admin = false;
-    app.state.filter_verified = false;
-    app.state.filter_no_telemetry = false;
-    app.state.filter_self_updating = false;
-    app.state.browse_install_filter = BrowseInstallFilter::All;
-    app.state.browse_source = None;
+    app.state.clear_browse_filters();
     app.state.refresh_browse_results();
     cx.notify();
 }
