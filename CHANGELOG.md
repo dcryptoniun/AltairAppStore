@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Browse shows one localized progress message for the selected source and keeps unrelated searches from hiding empty-state actions.
+
 ## [0.7.1] - 2026-12-28
 
 ### Highlights
