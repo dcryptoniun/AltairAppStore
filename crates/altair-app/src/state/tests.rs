@@ -883,3 +883,30 @@ fn altair_self_update_active_or_deferred_hides_from_updates() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn empty_icons_and_directories_do_not_block_refetch() {
+    let (root, state) = bootstrap_isolated_state("cache_entries");
+    let icons = root.join("sample-icons");
+    std::fs::create_dir_all(icons.join("folder.png")).unwrap();
+    std::fs::write(icons.join("empty.png"), []).unwrap();
+    std::fs::write(icons.join("existing.png"), [1; 128]).unwrap();
+    std::fs::write(icons.join("folder.png/nested"), [2; 32]).unwrap();
+    assert_eq!(crate::media::dir_size_bytes(&icons), 160);
+    assert_eq!(crate::media::dir_size_bytes(&root.join("missing")), 0);
+    let found = load_cached_icon_paths(&icons);
+    assert_eq!(found.len(), 1);
+    assert!(found.contains_key("existing"));
+    let shots = root.join("sample-shots");
+    let dir = shots.join("demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, size) in [("b", 4097), ("a", 4096), ("short", 4095)] {
+        std::fs::write(dir.join(name), vec![0; size]).unwrap();
+    }
+    assert_eq!(
+        load_cached_screenshots(&shots)["demo"],
+        vec![dir.join("a"), dir.join("b")]
+    );
+    drop(state);
+    let _ = std::fs::remove_dir_all(root);
+}
