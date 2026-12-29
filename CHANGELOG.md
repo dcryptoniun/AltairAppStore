@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Skip superseded live searches before contacting providers and stop the loading indicator when returning to cached WinGet or GitHub results.
+- Reject interrupted media downloads and check icon and screenshot cache sizes off the UI thread.
 - Clear pending cancellation when a package worker disconnects and keep late progress updates from reactivating finished tasks.
 - Ignore empty icon files and folders named like PNGs so missing icons can be downloaded again. Reuse directory metadata when calculating media cache sizes.
 - Recognize empty Bun 1.5 global inventories without treating a count of 10 packages as zero.

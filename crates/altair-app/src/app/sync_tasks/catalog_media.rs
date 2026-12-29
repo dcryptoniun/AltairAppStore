@@ -392,11 +392,6 @@ impl AltairApp {
         }
         let icons_dir = self.state.paths.icons_cache_dir();
         let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
-        let current_bytes = dir_size_bytes(&icons_dir);
-        if current_bytes >= max_bytes {
-            return;
-        }
-
         let targets: Vec<(String, String)> = self
             .state
             .curated_apps
@@ -437,6 +432,9 @@ impl AltairApp {
         let (tx, mut rx) = mpsc::unbounded_channel::<(String, std::path::PathBuf)>();
 
         rt.spawn(async move {
+            if !cache_has_space(icons_dir.clone(), max_bytes).await {
+                return;
+            }
             let _ = std::fs::create_dir_all(&icons_dir);
             let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
             let mut handles = Vec::with_capacity(targets.len());
@@ -553,11 +551,10 @@ impl AltairApp {
 
         let shots_root = self.state.paths.screenshots_cache_dir();
         let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
-        let allow_shot_write =
-            fetch_images && (!shots_fresh) && dir_size_bytes(&shots_root) < max_bytes;
+        let request_shots = fetch_images && !shots_fresh;
 
         let slug = app.slug.clone();
-        if allow_shot_write {
+        if request_shots {
             self.state.loading_screenshots = Some(slug.clone());
         }
         self.state.loading_descriptions.insert(slug.clone());
@@ -580,6 +577,8 @@ impl AltairApp {
         )>();
 
         rt.spawn(async move {
+            let allow_shot_write =
+                request_shots && cache_has_space(shots_root.clone(), max_bytes).await;
             let mut urls: Vec<String> = seeded_urls
                 .into_iter()
                 .filter(|u| u.starts_with("http"))
@@ -694,4 +693,10 @@ impl AltairApp {
         })
         .detach();
     }
+}
+
+async fn cache_has_space(dir: std::path::PathBuf, limit: u64) -> bool {
+    tokio::task::spawn_blocking(move || dir_size_bytes(&dir) < limit)
+        .await
+        .unwrap_or(false)
 }
