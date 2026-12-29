@@ -1,5 +1,12 @@
 use super::super::*;
 
+// The UI owns the only strong reference. Superseded timers and responses
+// must not keep an old generation alive.
+fn begin_search(generation: &mut std::sync::Arc<()>) -> std::sync::Weak<()> {
+    *generation = std::sync::Arc::default();
+    std::sync::Arc::downgrade(generation)
+}
+
 impl AltairApp {
     pub fn fetch_release_notes_if_needed(
         &mut self,
@@ -110,8 +117,7 @@ impl AltairApp {
         debounce_ms: u64,
         cx: &mut Context<Self>,
     ) {
-        self.state.live_search_seq = self.state.live_search_seq.wrapping_add(1);
-        let seq = self.state.live_search_seq;
+        let current = begin_search(&mut self.state.live_search_generation);
         let trimmed = query.trim().to_string();
 
         if trimmed.len() < 2 || !self.state.settings.enable_winget {
@@ -125,6 +131,9 @@ impl AltairApp {
         if self.state.live_winget_query.eq_ignore_ascii_case(&trimmed)
             && !self.state.live_winget_results.is_empty()
         {
+            self.state.searching_winget = false;
+            self.state.refresh_browse_results();
+            cx.notify();
             return;
         }
 
@@ -132,9 +141,13 @@ impl AltairApp {
         let rt = self.state.runtime.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
 
+        let pending = current.clone();
         rt.spawn(async move {
             if debounce_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
+            }
+            if pending.upgrade().is_none() {
+                return;
             }
             let hits = WingetProvider::new()
                 .search_packages(&trimmed, 36)
@@ -146,7 +159,7 @@ impl AltairApp {
         cx.spawn(async move |this, cx| {
             if let Ok((searched_q, hits)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
-                    if app.state.live_search_seq != seq {
+                    if current.upgrade().is_none() {
                         return;
                     }
                     app.state.searching_winget = false;
@@ -409,8 +422,7 @@ impl AltairApp {
         debounce_ms: u64,
         cx: &mut Context<Self>,
     ) {
-        self.state.dev_tool_search_seq = self.state.dev_tool_search_seq.wrapping_add(1);
-        let seq = self.state.dev_tool_search_seq;
+        let current = begin_search(&mut self.state.dev_tool_search_generation);
         let trimmed = query.trim().to_string();
 
         if !matches!(
@@ -442,9 +454,13 @@ impl AltairApp {
         let http = self.state.http.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
 
+        let pending = current.clone();
         rt.spawn(async move {
             if debounce_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
+            }
+            if pending.upgrade().is_none() {
+                return;
             }
             let res: anyhow::Result<Vec<CatalogApp>> = match source {
                 PackageSourceKind::MsStore => altair_pm::MsStoreProvider::new()
@@ -514,7 +530,7 @@ impl AltairApp {
         cx.spawn(async move |this, cx| {
             if let Ok((searched_q, res)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
-                    if app.state.dev_tool_search_seq != seq {
+                    if current.upgrade().is_none() {
                         return;
                     }
                     app.state.searching_dev_tools = false;
@@ -543,8 +559,7 @@ impl AltairApp {
         debounce_ms: u64,
         cx: &mut Context<Self>,
     ) {
-        self.state.github_search_seq = self.state.github_search_seq.wrapping_add(1);
-        let seq = self.state.github_search_seq;
+        let current = begin_search(&mut self.state.github_search_generation);
         let trimmed = query.trim().to_string();
 
         if !self.state.settings.enable_github_releases {
@@ -573,6 +588,10 @@ impl AltairApp {
         if self.state.live_github_query.eq_ignore_ascii_case(&trimmed)
             && !self.state.live_github_results.is_empty()
         {
+            self.state.searching_github = false;
+            self.state.live_github_error = None;
+            self.state.refresh_browse_results();
+            cx.notify();
             return;
         }
 
@@ -582,9 +601,13 @@ impl AltairApp {
         let http = self.state.http.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
 
+        let pending = current.clone();
         rt.spawn(async move {
             if debounce_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
+            }
+            if pending.upgrade().is_none() {
+                return;
             }
             let res = altair_pm::search_github_repositories(&http, &trimmed).await;
             let _ = tx.send((trimmed, res));
@@ -593,7 +616,7 @@ impl AltairApp {
         cx.spawn(async move |this, cx| {
             if let Ok((searched_q, res)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
-                    if app.state.github_search_seq != seq {
+                    if current.upgrade().is_none() {
                         return;
                     }
                     app.state.searching_github = false;
@@ -660,4 +683,21 @@ fn apply_github_check_outcome(
     state
         .github_repo_statuses
         .insert(pkg_key.to_string(), status_msg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::begin_search;
+    #[test]
+    fn superseded_searches_expire_before_dispatch_and_on_response() {
+        let mut generation = std::sync::Arc::default();
+        let first = begin_search(&mut generation);
+        let response = first.clone();
+        let second = begin_search(&mut generation);
+        assert!(first.upgrade().is_none());
+        assert!(response.upgrade().is_none());
+        assert!(second.upgrade().is_some());
+        drop(generation);
+        assert!(second.upgrade().is_none());
+    }
 }

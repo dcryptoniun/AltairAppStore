@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Skip superseded live searches before contacting providers and stop the loading indicator when returning to cached WinGet or GitHub results.
+
 ## [0.7.1] - 2026-12-28
 
 ### Highlights
