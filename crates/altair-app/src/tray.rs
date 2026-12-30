@@ -542,6 +542,21 @@ mod win32 {
 
             let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
+            let pipe_tx = tx.clone();
+            crate::single_instance::start_uri_pipe_server(move |uri| {
+                use crate::notifications::NotificationTarget;
+                let ev = match NotificationTarget::from_uri(&uri) {
+                    Some(NotificationTarget::App { id, source }) => {
+                        TrayEvent::OpenApp { id, source }
+                    }
+                    Some(NotificationTarget::Updates) => TrayEvent::OpenUpdates,
+                    Some(NotificationTarget::Queue) => TrayEvent::OpenQueue,
+                    Some(NotificationTarget::Home) | None => TrayEvent::ShowWindow,
+                    Some(route) => TrayEvent::OpenRoute(route),
+                };
+                let _ = pipe_tx.send(ev);
+            });
+
             TRAY_STATE.with(|slot| {
                 *slot.borrow_mut() = Some(TrayWinState {
                     hwnd,
@@ -603,25 +618,11 @@ mod win32 {
                 return Action::ReAdd(state.nid);
             }
             if state.show_window_msg != 0 && msg == state.show_window_msg {
-                use crate::notifications::{NotificationTarget, PENDING_URI_WPARAM};
-                let ev = if wparam.0 == PENDING_URI_WPARAM {
-                    match crate::single_instance::take_pending_uri_file()
-                        .and_then(|uri| NotificationTarget::from_uri(&uri))
-                    {
-                        Some(NotificationTarget::App { id, source }) => {
-                            TrayEvent::OpenApp { id, source }
-                        }
-                        Some(NotificationTarget::Updates) => TrayEvent::OpenUpdates,
-                        Some(NotificationTarget::Queue) => TrayEvent::OpenQueue,
-                        Some(NotificationTarget::Home) | None => TrayEvent::ShowWindow,
-                        Some(route) => TrayEvent::OpenRoute(route),
-                    }
-                } else {
-                    match NotificationTarget::from_wparam(wparam.0) {
-                        NotificationTarget::Updates => TrayEvent::OpenUpdates,
-                        NotificationTarget::Queue => TrayEvent::OpenQueue,
-                        _ => TrayEvent::ShowWindow,
-                    }
+                use crate::notifications::NotificationTarget;
+                let ev = match NotificationTarget::from_wparam(wparam.0) {
+                    NotificationTarget::Updates => TrayEvent::OpenUpdates,
+                    NotificationTarget::Queue => TrayEvent::OpenQueue,
+                    _ => TrayEvent::ShowWindow,
                 };
                 let _ = state.tx.send(ev);
                 return Action::Handled;

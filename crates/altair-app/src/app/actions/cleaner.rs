@@ -183,6 +183,7 @@ impl AltairApp {
             return;
         }
         let age_hours = scan.age_filter_hours;
+        let use_recycle_bin = self.state.settings.cleaner_use_recycle_bin;
         let paths = self.state.paths.clone();
         self.state.cleaner.confirm_modal_open = false;
         self.state.cleaner.cleaning = true;
@@ -191,7 +192,8 @@ impl AltairApp {
         let rt = self.state.runtime.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         rt.spawn(async move {
-            let outcome = altair_pm::execute_cleaner_plan(selected, &paths, age_hours).await;
+            let outcome =
+                altair_pm::execute_cleaner_plan(selected, &paths, age_hours, use_recycle_bin).await;
             let _ = tx.send(outcome);
         });
 
@@ -200,9 +202,18 @@ impl AltairApp {
                 let _ = this.update(cx, |app, cx| {
                     let r = &outcome.receipt;
                     let reclaimed_str = format_bytes(r.reclaimed_bytes);
+                    let mode = if r.used_recycle_bin {
+                        "Recycle Bin"
+                    } else {
+                        "Permanent"
+                    };
                     app.log_audit(
                         AuditCategory::System,
-                        if r.failed_count > 0 {
+                        if r.failed_count > 0
+                            || r.failed_access_denied > 0
+                            || r.failed_io > 0
+                            || r.blocked_safety > 0
+                        {
                             AuditLevel::Warning
                         } else {
                             AuditLevel::Success
@@ -210,8 +221,13 @@ impl AltairApp {
                         "Storage Cleaner Run",
                         None,
                         &format!(
-                            "Reclaimed {reclaimed_str} ({} files deleted, {} locked skipped, {} failed)",
-                            r.deleted_files, r.skipped_locked, r.failed_count
+                            "Reclaimed {reclaimed_str} [{mode}] ({} files, {} locked, {} recent, {} denied, {} blocked, {} failed)",
+                            r.deleted_files,
+                            r.skipped_locked,
+                            r.skipped_recent,
+                            r.failed_access_denied,
+                            r.blocked_safety,
+                            r.failed_count
                         ),
                     );
                     app.state.cleaner.last_receipt = Some(outcome.receipt);

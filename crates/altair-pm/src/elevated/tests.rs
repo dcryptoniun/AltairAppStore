@@ -120,6 +120,7 @@ fn validates_elevated_program_allowlist_and_manifest_roundtrip() {
             path: PathBuf::from(r"C:\Windows\Temp\old.tmp"),
         }],
         cleaner_age_filter_hours: 24,
+        cleaner_use_recycle_bin: true,
     };
     let json = serde_json::to_string(&manifest).unwrap();
     let decoded: ElevatedJobManifest = serde_json::from_str(&json).unwrap();

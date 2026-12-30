@@ -43,7 +43,7 @@ jobs:
       scan_tag: ${{ steps.eval.outputs.scan_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -153,7 +153,7 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -331,7 +331,7 @@ jobs:
           Write-Host "Verified all packaged release artifacts, checksums, and portable ZIP layout."
 
       - name: Upload release artifacts for security scanning & provenance attestation
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: |
@@ -369,13 +369,13 @@ jobs:
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Download built release artifacts
         if: needs.build-and-publish-release.result == 'success'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: release-artifacts
@@ -392,7 +392,7 @@ jobs:
           (cd release-artifacts && tr -d '\r' < SHA256SUMS.txt | sed '1s/^\xEF\xBB\xBF//' | sha256sum -c -)
 
       - name: Cache ClamAV signature database
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/clamav
           key: clamav-db-${{ runner.os }}-${{ github.run_id }}
@@ -455,7 +455,7 @@ jobs:
 
       - name: Generate GitHub Build Provenance Attestations (new releases only)
         if: needs.build-and-publish-release.result == 'success'
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: release-artifacts/altair-*
 

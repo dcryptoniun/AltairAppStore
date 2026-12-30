@@ -1265,6 +1265,13 @@ impl Render for AltairApp {
                 );
                 this.child(animate_fade("cmd-palette-anim", reduced, overlay))
             })
+            // 3-step First-Run Onboarding Wizard overlay
+            .when(self.state.onboarding_open, |this| {
+                let reduced = self.state.effective_reduced_motion();
+                let overlay =
+                    views::onboarding::render_onboarding_wizard(&self.state, view.clone(), cx);
+                this.child(animate_fade("onboarding-anim", reduced, overlay))
+            })
 ;
         self.attach_global_modals(root, view, cx)
     }

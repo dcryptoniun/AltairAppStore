@@ -79,23 +79,43 @@ pub fn render_settings(
                                 .child(stored_text)
                         }),
                 )
-                .child(badge_pill(
-                    &if is_debug_build() {
-                        state.t("settings-profile-debug")
-                    } else {
-                        state.t("settings-profile-release")
-                    },
-                    if is_debug_build() {
-                        cx.theme().warning
-                    } else {
-                        cx.theme().accent
-                    },
-                    if is_debug_build() {
-                        cx.theme().warning.opacity(0.16)
-                    } else {
-                        cx.theme().accent.opacity(0.14)
-                    },
-                )),
+                .child({
+                    let v_wiz = view.clone();
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("set-replay-onboarding")
+                                .outline()
+                                .xsmall()
+                                .icon(IconName::Sparkles)
+                                .label(state.t("onboarding-replay"))
+                                .on_click(move |_, _, cx| {
+                                    v_wiz.update(cx, |app, cx| {
+                                        app.state.onboarding_step = 0;
+                                        app.state.onboarding_open = true;
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(badge_pill(
+                            &if is_debug_build() {
+                                state.t("settings-profile-debug")
+                            } else {
+                                state.t("settings-profile-release")
+                            },
+                            if is_debug_build() {
+                                cx.theme().warning
+                            } else {
+                                cx.theme().accent
+                            },
+                            if is_debug_build() {
+                                cx.theme().warning.opacity(0.16)
+                            } else {
+                                cx.theme().accent.opacity(0.14)
+                            },
+                        ))
+                }),
         )
         .child(
             h_flex()

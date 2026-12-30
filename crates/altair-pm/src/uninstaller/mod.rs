@@ -31,8 +31,9 @@ pub use process_closer::{
     close_processes_gracefully_then_force, find_locking_processes, inspect_app_running_and_locks,
 };
 pub use restore_point::{
-    RestorePointBatchOp, RestorePointEntry, RestorePointOutcome, RestorePointRequest,
-    SystemRestoreStatus, create_restore_point, delete_restore_point, format_wmi_datetime,
+    RestorePointBatchOp, RestorePointEntry, RestorePointOutcome, RestorePointPreflight,
+    RestorePointRequest, SystemRestoreStatus, check_restore_point_preflight, create_restore_point,
+    delete_restore_point, evaluate_restore_point_preflight, format_wmi_datetime,
     launch_system_restore_wizard, list_restore_points, open_system_protection_settings,
     parse_restore_points_json, sanitize_restore_point_description,
 };

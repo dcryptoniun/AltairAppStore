@@ -279,6 +279,34 @@ pub(super) fn render_preview_modal(
                                     }),
                             ),
                     )
+                    .when(deb.create_restore_point, |inner| {
+                        let preflight = altair_pm::uninstaller::check_restore_point_preflight(
+                            state.restore_points_status.as_ref(),
+                        );
+                        inner.when_some(preflight.warning, |c, warn_msg| {
+                            c.child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .p_2()
+                                    .rounded(px(8.0))
+                                    .bg(Hsla::from(rgb(0xD9_77_06)).opacity(0.10))
+                                    .border_1()
+                                    .border_color(Hsla::from(rgb(0xD9_77_06)).opacity(0.35))
+                                    .child(
+                                        Icon::new(IconName::TriangleAlert)
+                                            .xsmall()
+                                            .text_color(Hsla::from(rgb(0xD9_77_06))),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().foreground)
+                                            .child(warn_msg),
+                                    ),
+                            )
+                        })
+                    })
                 })
                 .when(plan.requires_advanced_confirm, |this| {
                     this.child(
