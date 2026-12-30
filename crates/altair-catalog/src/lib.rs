@@ -1,12 +1,10 @@
 //! Local SQLite FTS5 catalog engine, `source2.msix` parser, and catalog sync for Altair App Store.
 
 pub mod db;
-pub mod seed;
 pub mod sync;
 pub mod winget_index;
 
 pub use db::{CatalogDb, CatalogStats};
-pub use seed::{load_bundled_curated_apps, load_bundled_starter_packs};
 pub use sync::{
     CatalogManifest, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db,
     sync_from_manifest, validate_sync_url, verify_and_install_zst,
@@ -18,18 +16,119 @@ pub use winget_index::{
 };
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use altair_core::CatalogQuery;
+    use altair_core::{BadgeKind, CatalogApp, CatalogQuery, PackageSources, StarterPack};
     use rusqlite::Connection;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
+    fn sample_app(
+        slug: &str,
+        name: &str,
+        categories: &[&str],
+        badges: Vec<BadgeKind>,
+        winget: &str,
+        version: &str,
+    ) -> CatalogApp {
+        CatalogApp {
+            slug: slug.into(),
+            name: name.into(),
+            publisher: "Sample Publisher".into(),
+            summary: format!("{name} sample summary"),
+            description: format!("{name} test fixture description"),
+            categories: categories.iter().map(|s| (*s).into()).collect(),
+            tags: vec![slug.into()],
+            badges,
+            license: "MIT".into(),
+            homepage: "https://example.com".into(),
+            repository: None,
+            version: version.into(),
+            size_mb: Some(10.0),
+            installer_type: "exe".into(),
+            self_updating: false,
+            no_admin_required: true,
+            popularity_score: 50,
+            sources: PackageSources {
+                winget: Some(winget.into()),
+                ..Default::default()
+            },
+            media: altair_core::AppMedia::default(),
+            is_curated: true,
+            updated_at: None,
+        }
+    }
+
+    pub(crate) fn seed_test_catalog(db: &mut CatalogDb) -> usize {
+        let apps = vec![
+            sample_app(
+                "vlc",
+                "VLC Media Player",
+                &["media"],
+                vec![BadgeKind::Foss, BadgeKind::NoTelemetry],
+                "VideoLAN.VLC",
+                "3.0.22",
+            ),
+            sample_app(
+                "zed",
+                "Zed",
+                &["developer"],
+                vec![BadgeKind::Foss, BadgeKind::NoTelemetry],
+                "ZedIndustries.Zed",
+                "0.180.0",
+            ),
+            sample_app(
+                "docker-desktop",
+                "Docker Desktop",
+                &["developer"],
+                vec![BadgeKind::Verified],
+                "Docker.DockerDesktop",
+                "4.40.0",
+            ),
+            sample_app(
+                "powertoys",
+                "Microsoft PowerToys",
+                &["customization", "utilities"],
+                vec![BadgeKind::Foss],
+                "Microsoft.PowerToys",
+                "0.90.0",
+            ),
+            sample_app(
+                "7-zip",
+                "7-Zip",
+                &["utilities"],
+                vec![BadgeKind::Foss, BadgeKind::NoTelemetry],
+                "7zip.7zip",
+                "25.00",
+            ),
+        ];
+        let packs = vec![StarterPack {
+            slug: "essentials".into(),
+            name: "Essentials".into(),
+            tagline: "Core tools".into(),
+            description: "Starter test fixture".into(),
+            accent_hex: "#0284c7".into(),
+            app_slugs: vec!["vlc".into(), "7-zip".into()],
+        }];
+        db.upsert_curated(&apps, &packs).unwrap();
+        db.set_meta(
+            "categories_json",
+            r#"[
+                {"slug":"media","aliases":[],"icon":"film","order":1,"quick_discover":true,"display_name":"Media","short_name":"Media","description":"","i18n":{}},
+                {"slug":"developer","aliases":[],"icon":"code","order":2,"quick_discover":true,"display_name":"Developer","short_name":"Dev","description":"","i18n":{}},
+                {"slug":"customization","aliases":[],"icon":"palette","order":3,"quick_discover":false,"display_name":"Customization","short_name":"Themes","description":"","i18n":{}},
+                {"slug":"utilities","aliases":[],"icon":"wrench","order":4,"quick_discover":true,"display_name":"Utilities","short_name":"Utils","description":"","i18n":{}}
+            ]"#,
+        )
+        .unwrap();
+        apps.len()
+    }
+
     #[test]
     fn seed_and_fts5_search() {
         let mut db = CatalogDb::open_in_memory().unwrap();
-        let seeded = db.seed_bundled_if_needed().unwrap();
-        assert!(seeded >= 40);
+        let seeded = seed_test_catalog(&mut db);
+        assert_eq!(seeded, 5);
 
         let vlc = db
             .query(&CatalogQuery {
@@ -74,7 +173,7 @@ mod tests {
         );
 
         let tax = db.load_taxonomy().unwrap();
-        assert_eq!(tax.categories.len(), 16);
+        assert_eq!(tax.categories.len(), 4);
         let counts = db.category_counts(&tax).unwrap();
         assert!(counts.get("developer").copied().unwrap_or(0) > 0);
 
@@ -118,7 +217,7 @@ mod tests {
         assert_eq!(parsed.len(), 2);
 
         let mut catalog = CatalogDb::open_in_memory().unwrap();
-        catalog.seed_bundled_if_needed().unwrap();
+        seed_test_catalog(&mut catalog);
         catalog
             .upsert_winget_packages(&[
                 parsed[0].clone(),
@@ -178,30 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn starter_packs_reference_valid_curated_slugs() {
-        let apps = load_bundled_curated_apps().unwrap();
-        let packs = load_bundled_starter_packs().unwrap();
-        assert!(
-            apps.len() >= 120,
-            "Expected 120+ curated apps, got {}",
-            apps.len()
-        );
-        assert_eq!(packs.len(), 7);
-        let slugs: std::collections::HashSet<&str> = apps.iter().map(|a| a.slug.as_str()).collect();
-        for pack in &packs {
-            assert!(!pack.app_slugs.is_empty());
-            for s in &pack.app_slugs {
-                assert!(
-                    slugs.contains(s.as_str()),
-                    "Starter pack '{}' references missing app slug '{}'",
-                    pack.slug,
-                    s
-                );
-            }
-        }
-    }
-
-    #[test]
     fn app_footprint_cache_roundtrip() {
         let db = CatalogDb::open_in_memory().unwrap();
         assert!(db.load_all_footprints().unwrap().is_empty());
@@ -248,7 +323,7 @@ mod tests {
     #[test]
     fn fts_query_and_winget_lookup_handle_edge_cases() {
         let mut db = CatalogDb::open_in_memory().unwrap();
-        db.seed_bundled_if_needed().unwrap();
+        seed_test_catalog(&mut db);
         let q = altair_core::CatalogQuery {
             text: "  \"7-zip\"  ".into(),
             limit: 10,

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Medium & Large Developer Badge Variants (`README.md`, `dcryptoniun/altair-website`, `dcryptoniun/altair-catalog`):** Added documentation and previews for the new `36px` (`-md.svg`) and `54px` (`-lg.svg`) button-style Altair badges across all 7 colors.
 
 ### Changed
+- **External Catalog Only (`assets/catalog/` removed):** Removed the bundled `assets/catalog/` TOML snapshot and compiled taxonomy fallback; Altair now loads curated apps, categories, Discover collections, and Starter Packs exclusively from the SHA-256-verified remote [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog) feed. First-run offline startup shows a loading state during sync and a **Check Catalog Updates** button on Discover alongside **Browse apps**.
 - Batch WinGet search index updates to avoid scanning the full index for every imported package.
 
 ### Fixed

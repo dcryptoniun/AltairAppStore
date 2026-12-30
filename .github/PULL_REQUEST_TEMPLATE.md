@@ -7,7 +7,7 @@
 - [ ] Bug fix
 - [ ] New feature
 - [ ] Localization / Translation (`assets/locales/`)
-- [ ] Catalog curation (`assets/catalog/curated.toml`)
+- [ ] Catalog sync / schema update (app manifests live in `dcryptoniun/altair-catalog`)
 - [ ] Documentation / UI polish
 - [ ] Authorized maintainer release / version bump (requires maintainer approval)
 

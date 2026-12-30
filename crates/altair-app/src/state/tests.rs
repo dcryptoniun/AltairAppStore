@@ -542,7 +542,50 @@ fn bootstrap_isolated_state(label: &str) -> (std::path::PathBuf, AltairState) {
         std::process::id()
     ));
     let paths = AppPaths::from_root(&root).expect("isolated test paths");
-    let state = AltairState::bootstrap_with_paths(paths).expect("isolated bootstrap");
+    let mut state = AltairState::bootstrap_with_paths(paths).expect("isolated bootstrap");
+    let fixture_app = |slug: &str, name: &str, winget: &str, github: Option<&str>| CatalogApp {
+        slug: slug.into(),
+        name: name.into(),
+        publisher: "Fixture".into(),
+        summary: format!("{name} test fixture"),
+        description: format!("{name} test fixture description"),
+        categories: vec!["utilities".into()],
+        tags: vec![slug.into()],
+        badges: vec![altair_core::BadgeKind::Foss],
+        license: "MIT".into(),
+        homepage: "https://example.com".into(),
+        repository: None,
+        version: "1.0.0".into(),
+        size_mb: Some(10.0),
+        installer_type: "exe".into(),
+        self_updating: false,
+        no_admin_required: true,
+        popularity_score: 50,
+        sources: altair_core::PackageSources {
+            winget: Some(winget.into()),
+            github_repo: github.map(str::to_string),
+            ..Default::default()
+        },
+        media: altair_core::AppMedia::default(),
+        is_curated: true,
+        updated_at: None,
+    };
+    let fixtures = vec![
+        fixture_app("vlc", "VLC Media Player", "VideoLAN.VLC", None),
+        fixture_app("blender", "Blender", "BlenderFoundation.Blender", None),
+        fixture_app(
+            "altair",
+            "Altair App Store",
+            "dcryptoniun.AltairAppStore",
+            Some("dcryptoniun/AltairAppStore"),
+        ),
+    ];
+    if let Ok(mut db) = state.db.lock() {
+        db.upsert_curated(&fixtures, &[])
+            .expect("seed fixture catalog");
+    }
+    state.curated_apps = fixtures;
+    state.refresh_browse_results();
     (root, state)
 }
 

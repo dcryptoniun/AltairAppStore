@@ -373,8 +373,9 @@ pub fn render_discover(
         || !daily_featured.is_empty()
         || !state.discover_rails_cache.collections.is_empty();
     let v_browse_empty = view.clone();
+    let v_sync_empty = view.clone();
     let body: AnyElement = if !has_discover_content {
-        if state.curated_apps.is_empty() && state.syncing_index {
+        if state.curated_apps.is_empty() && (state.syncing_index || state.syncing_remote_catalog) {
             EmptyState::new(
                 "disc-loading-catalog",
                 IconName::Database,
@@ -386,7 +387,7 @@ pub fn render_discover(
             .reduced_motion(state.effective_reduced_motion())
             .render(cx)
         } else {
-            EmptyState::new(
+            let mut empty = EmptyState::new(
                 "disc-empty-welcome",
                 IconName::Rocket,
                 state.t("empty-discover-title"),
@@ -396,8 +397,20 @@ pub fn render_discover(
             .tone(EmptyStateTone::Primary)
             .reduced_motion(state.effective_reduced_motion())
             .action(
-                Button::new("disc-empty-browse")
+                Button::new("disc-empty-sync")
                     .primary()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .label(state.t("settings-btn-check-catalog"))
+                    .on_click(move |_, _, cx| {
+                        v_sync_empty.update(cx, |app, cx| {
+                            app.sync_remote_catalog_with_mode(false, cx);
+                        });
+                    }),
+            );
+            empty = empty.secondary_actions(vec![
+                Button::new("disc-empty-browse")
+                    .outline()
                     .small()
                     .icon(IconName::LayoutGrid)
                     .label(state.t("empty-discover-cta"))
@@ -407,9 +420,10 @@ pub fn render_discover(
                             app.state.refresh_browse_results();
                             app.navigate(Screen::Browse, cx);
                         });
-                    }),
-            )
-            .render(cx)
+                    })
+                    .into_any_element(),
+            ]);
+            empty.render(cx)
         }
     } else {
         v_flex()
@@ -542,7 +556,17 @@ mod tests {
             catalog.push(mock_app(&format!("extra-{i}"), cat, true));
         }
         let installed: HashSet<&str> = ["powertoys", "everything", "nanazip"].into_iter().collect();
-        let taxonomy = CatalogTaxonomy::bundled_default();
+        let taxonomy = CatalogTaxonomy::from_meta_json(
+            None,
+            Some(
+                r#"[
+                    {"id":"col-1","order":1,"max_items":6,"icon":"sparkles","title":"Essentials","subtitle":"","priority_slugs":[],"category_slugs":["system-utilities"],"required_badges":[],"backfill_from_curated":true,"i18n":{}},
+                    {"id":"col-2","order":2,"max_items":6,"icon":"code","title":"Dev","subtitle":"","priority_slugs":[],"category_slugs":["developer-terminal"],"required_badges":[],"backfill_from_curated":true,"i18n":{}},
+                    {"id":"col-3","order":3,"max_items":6,"icon":"wrench","title":"Tools","subtitle":"","priority_slugs":[],"category_slugs":[],"required_badges":[],"backfill_from_curated":true,"i18n":{}}
+                ]"#,
+            ),
+            None,
+        );
 
         let rails = select_discover_collections(
             &catalog,
@@ -619,7 +643,15 @@ mod tests {
         assert!(!featured_slugs.contains("bad-name"));
         assert!(!featured_slugs.contains("bad-source"));
 
-        let taxonomy = CatalogTaxonomy::bundled_default();
+        let taxonomy = CatalogTaxonomy::from_meta_json(
+            None,
+            Some(
+                r#"[
+                    {"id":"col-1","order":1,"max_items":6,"icon":"sparkles","title":"Essentials","subtitle":"","priority_slugs":[],"category_slugs":["system-utilities"],"required_badges":[],"backfill_from_curated":true,"i18n":{}}
+                ]"#,
+            ),
+            None,
+        );
         let rails = select_discover_collections_excluding(
             &catalog,
             &taxonomy.discover_collections,

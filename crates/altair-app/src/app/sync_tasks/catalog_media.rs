@@ -143,10 +143,7 @@ impl AltairApp {
                             if !quiet {
                                 app.push_toast(
                                     Some("Catalog Sync"),
-                                    format!(
-                                        "Using built-in curated catalog ({} apps) — no remote feed published at URL yet.",
-                                        app.state.curated_apps.len()
-                                    ),
+                                    "No remote catalog feed published at URL yet.",
                                     Some(ToastLevel::Info),
                                     cx,
                                 );

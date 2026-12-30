@@ -28,8 +28,7 @@ impl AltairState {
         let mut settings = outcome.settings;
         let debloat_create_restore_point = settings.debloat_create_restore_point;
         let settings_recovery_warning = outcome.recovery_warning;
-        let mut db = CatalogDb::open(&paths.catalog_db_path())?;
-        db.seed_bundled_if_needed()?;
+        let db = CatalogDb::open(&paths.catalog_db_path())?;
 
         let curated_apps = db.query(&altair_core::CatalogQuery {
             limit: 5000,
