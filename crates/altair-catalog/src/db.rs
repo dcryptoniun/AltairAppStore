@@ -7,7 +7,6 @@ use rusqlite::{Connection, OptionalExtension, params, types::Value};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::seed::{load_bundled_curated_apps, load_bundled_starter_packs};
 use crate::winget_index::WingetIndexPackage;
 
 /// Aggregate counts exposed to the UI shell.
@@ -170,22 +169,6 @@ impl CatalogDb {
             }
         }
         Ok(())
-    }
-
-    /// Seeds the bundled curated apps and starter packs if no curated entries exist yet.
-    pub fn seed_bundled_if_needed(&mut self) -> Result<usize> {
-        let curated_count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM apps WHERE is_curated = 1",
-            [],
-            |row| row.get(0),
-        )?;
-        let bundled_apps = load_bundled_curated_apps()?;
-        let bundled_packs = load_bundled_starter_packs()?;
-
-        if curated_count == 0 || (curated_count as usize) < bundled_apps.len() {
-            self.upsert_curated(&bundled_apps, &bundled_packs)?;
-        }
-        Ok(bundled_apps.len())
     }
 
     /// Upserts curated applications and starter packs inside a single transaction.

@@ -89,8 +89,19 @@ mod tests {
 
     #[test]
     fn taxonomy_and_dev_tool_bundle_roundtrip() {
-        let tax = CatalogTaxonomy::bundled_default();
-        assert_eq!(tax.categories.len(), 16);
+        let tax = CatalogTaxonomy::from_meta_json(
+            Some(
+                r#"[
+                    {"slug":"customization","aliases":["themes"],"icon":"palette","order":1,"quick_discover":true,"display_name":"Customization","short_name":"Themes","description":"","i18n":{}},
+                    {"slug":"hardware","aliases":["diagnostics"],"icon":"cpu","order":2,"quick_discover":false,"display_name":"Hardware","short_name":"Hardware","description":"","i18n":{}},
+                    {"slug":"education","aliases":["science"],"icon":"graduation-cap","order":3,"quick_discover":false,"display_name":"Education","short_name":"Education","description":"","i18n":{}},
+                    {"slug":"finance","aliases":["budgeting"],"icon":"wallet","order":4,"quick_discover":false,"display_name":"Finance","short_name":"Finance","description":"","i18n":{}}
+                ]"#,
+            ),
+            None,
+            None,
+        );
+        assert_eq!(tax.categories.len(), 4);
         assert_eq!(tax.canonical_category_slug("themes"), "customization");
         assert_eq!(tax.canonical_category_slug("diagnostics"), "hardware");
         assert_eq!(tax.canonical_category_slug("science"), "education");

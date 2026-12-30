@@ -242,10 +242,7 @@ where
             CliCommand::Help | CliCommand::Version | CliCommand::LaunchUi => 0,
             CliCommand::Sync { manifest_url } => {
                 let db = match CatalogDb::open(&paths.catalog_db_path()) {
-                    Ok(mut db) => {
-                        let _ = db.seed_bundled_if_needed();
-                        Arc::new(Mutex::new(db))
-                    }
+                    Ok(db) => Arc::new(Mutex::new(db)),
                     Err(err) => {
                         eprintln!("Failed to open local catalog database: {err}");
                         return 1;
@@ -1937,10 +1934,7 @@ async fn run_doctor_cli(
     let elevated = altair_pm::is_running_elevated();
     let catalog_stats = CatalogDb::open(&paths.catalog_db_path())
         .ok()
-        .and_then(|mut db| {
-            let _ = db.seed_bundled_if_needed();
-            db.stats().ok()
-        });
+        .and_then(|db| db.stats().ok());
     let receipts_count =
         altair_pm::load_cleaner_receipts(&altair_pm::cleaner_receipts_dir(paths)).len();
 
@@ -2152,14 +2146,13 @@ fn run_search_cli(
     limit: usize,
     json: bool,
 ) -> i32 {
-    let mut db = match CatalogDb::open(&paths.catalog_db_path()) {
+    let db = match CatalogDb::open(&paths.catalog_db_path()) {
         Ok(db) => db,
         Err(err) => {
             eprintln!("Failed to open local catalog database: {err}");
             return 1;
         }
     };
-    let _ = db.seed_bundled_if_needed();
     let results = match db.query(&CatalogQuery {
         text: query.to_string(),
         source_filter: source,

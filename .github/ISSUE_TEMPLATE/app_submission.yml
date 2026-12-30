@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        **Preferred destination:** Altair's curated catalog now lives exclusively in [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) — please [open your app request there](https://github.com/dcryptoniun/altair-catalog/issues/new/choose) (or [submit a 1-PR manifest](https://github.com/dcryptoniun/altair-catalog/blob/main/CONTRIBUTING.md)).
+
         Please verify exact package identifiers and install behavior before submitting. Low-effort stubs, adware/PUP installers, unattributed third-party repacks, or broken links will be declined.
   - type: input
     id: app-name
@@ -47,6 +49,12 @@ body:
       label: Other Package Sources (Scoop `bucket/pkg`, Chocolatey ID, GitHub `owner/repo`)
       description: Include bucket prefix for Scoop (`extras/sharex`, `main/git`, `games/steam`). For GitHub, specify `owner/repo` with native Windows `.exe`/`.msi`/`.zip` releases.
       placeholder: "scoop: extras/sharex | github_repo: ShareX/ShareX"
+  - type: input
+    id: github-assets
+    attributes:
+      label: GitHub Release Asset Filenames / Patterns (Optional, for `github_repo` apps)
+      description: Exact filename or glob pattern (`{version}`, `{tag}`, `*`) for Setup vs Portable (and optional ARM64) Windows release assets so Altair selects the exact download without guessing.
+      placeholder: "setup: ShareX-{version}-setup.exe | portable: ShareX-*-portable.zip"
   - type: input
     id: homepage
     attributes:

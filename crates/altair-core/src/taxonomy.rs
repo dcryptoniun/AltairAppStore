@@ -2,11 +2,6 @@ use crate::models::{BadgeKind, StarterPack};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-const BUNDLED_CATEGORIES_TOML: &str = include_str!("../../../assets/catalog/categories.toml");
-const BUNDLED_COLLECTIONS_TOML: &str =
-    include_str!("../../../assets/catalog/discover_collections.toml");
-const BUNDLED_STARTER_PACKS_TOML: &str = include_str!("../../../assets/catalog/starter_packs.toml");
-
 /// Localized text fields for an externalized category.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,8 +11,7 @@ pub struct CategoryLocaleText {
     pub description: Option<String>,
 }
 
-/// Externalizable category definition loaded from `catalog.sqlite` `meta.categories_json`
-/// with compiled fallback in `assets/catalog/categories.toml`.
+/// Externalizable category definition loaded from remote `catalog.sqlite` `meta.categories_json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CategoryMeta {
     pub slug: String,
@@ -98,91 +92,24 @@ pub struct StarterPackLocaleText {
 
 pub type StarterPackI18nMap = BTreeMap<String, BTreeMap<String, StarterPackLocaleText>>;
 
-#[derive(Debug, Deserialize)]
-struct CategoriesTomlFile {
-    #[serde(default)]
-    categories: Vec<CategoryMeta>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CollectionsTomlFile {
-    #[serde(default)]
-    collections: Vec<DiscoverCollectionMeta>,
-}
-
-#[derive(Debug, Deserialize)]
-struct StarterPacksWithI18nFile {
-    #[serde(default)]
-    packs: Vec<StarterPackWithI18n>,
-}
-
-#[derive(Debug, Deserialize)]
-struct StarterPackWithI18n {
-    slug: String,
-    #[serde(default)]
-    i18n: BTreeMap<String, StarterPackLocaleText>,
-}
-
-/// Active catalog taxonomy combining externalized remote metadata with compiled defaults.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Active catalog taxonomy loaded from remote `catalog.sqlite` `meta.*` metadata.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CatalogTaxonomy {
     pub categories: Vec<CategoryMeta>,
     pub discover_collections: Vec<DiscoverCollectionMeta>,
     pub starter_packs_i18n: StarterPackI18nMap,
     alias_to_canonical: HashMap<String, String>,
-    bundled_categories: Vec<CategoryMeta>,
-    bundled_packs_i18n: StarterPackI18nMap,
-}
-
-impl Default for CatalogTaxonomy {
-    fn default() -> Self {
-        Self::bundled_default()
-    }
 }
 
 impl CatalogTaxonomy {
-    /// Parses the compiled fallback taxonomy bundled inside `assets/catalog/`.
-    pub fn bundled_default() -> Self {
-        let mut categories = toml::from_str::<CategoriesTomlFile>(BUNDLED_CATEGORIES_TOML)
-            .map(|f| f.categories)
-            .unwrap_or_default();
-        categories.sort_by_key(|c| c.order);
-
-        let mut discover_collections =
-            toml::from_str::<CollectionsTomlFile>(BUNDLED_COLLECTIONS_TOML)
-                .map(|f| f.collections)
-                .unwrap_or_default();
-        discover_collections.sort_by_key(|c| c.order);
-
-        let mut starter_packs_i18n: StarterPackI18nMap = BTreeMap::new();
-        if let Ok(parsed) = toml::from_str::<StarterPacksWithI18nFile>(BUNDLED_STARTER_PACKS_TOML) {
-            for p in parsed.packs {
-                if !p.i18n.is_empty() {
-                    starter_packs_i18n.insert(p.slug, p.i18n);
-                }
-            }
-        }
-
-        let mut out = Self {
-            bundled_categories: categories.clone(),
-            bundled_packs_i18n: starter_packs_i18n.clone(),
-            categories,
-            discover_collections,
-            starter_packs_i18n,
-            alias_to_canonical: HashMap::new(),
-        };
-        out.rebuild_alias_index();
-        out
-    }
-
-    /// Builds a taxonomy from remote SQLite `meta.*` JSON strings, falling back per section
-    /// to the compiled default whenever remote metadata is missing or invalid.
+    /// Builds a taxonomy from remote SQLite `meta.*` JSON strings.
+    /// Sections that are missing or invalid stay empty so the UI can prompt for a catalog sync.
     pub fn from_meta_json(
         categories_json: Option<&str>,
         collections_json: Option<&str>,
         packs_i18n_json: Option<&str>,
     ) -> Self {
-        let mut taxonomy = Self::bundled_default();
+        let mut taxonomy = Self::default();
 
         if let Some(raw) = categories_json.map(str::trim).filter(|s| !s.is_empty())
             && let Ok(mut parsed) = serde_json::from_str::<Vec<CategoryMeta>>(raw)
@@ -213,14 +140,6 @@ impl CatalogTaxonomy {
 
     fn rebuild_alias_index(&mut self) {
         self.alias_to_canonical.clear();
-        for cat in &self.bundled_categories {
-            let canon = cat.slug.trim().to_ascii_lowercase();
-            self.alias_to_canonical.insert(canon.clone(), canon.clone());
-            for alias in &cat.aliases {
-                self.alias_to_canonical
-                    .insert(alias.trim().to_ascii_lowercase(), canon.clone());
-            }
-        }
         for cat in &self.categories {
             let canon = cat.slug.trim().to_ascii_lowercase();
             self.alias_to_canonical.insert(canon.clone(), canon.clone());
@@ -246,11 +165,6 @@ impl CatalogTaxonomy {
         self.categories
             .iter()
             .find(|c| c.slug.eq_ignore_ascii_case(&canon))
-            .or_else(|| {
-                self.bundled_categories
-                    .iter()
-                    .find(|c| c.slug.eq_ignore_ascii_case(&canon))
-            })
     }
 
     /// Returns categories flagged for Discover quick chips in canonical order.
@@ -266,8 +180,8 @@ impl CatalogTaxonomy {
         quick
     }
 
-    /// Resolves localized category display name with 3-tier fallback:
-    /// active locale -> catalog `en-US` -> compiled fallback -> humanized slug.
+    /// Resolves localized category display name with fallback:
+    /// active locale -> catalog `en-US` -> humanized slug.
     pub fn localized_category_display(&self, slug_or_alias: &str, locale: &str) -> String {
         let canon = self.canonical_category_slug(slug_or_alias);
         if let Some(cat) = self.category(&canon) {
@@ -279,18 +193,6 @@ impl CatalogTaxonomy {
             if !cat.display_name.trim().is_empty() {
                 return cat.display_name.clone();
             }
-        }
-        if let Some(bundled) = self
-            .bundled_categories
-            .iter()
-            .find(|c| c.slug.eq_ignore_ascii_case(&canon))
-        {
-            if let Some(t) = pick_locale_entry(&bundled.i18n, locale)
-                .and_then(|e| non_empty(e.display_name.as_deref()))
-            {
-                return t.to_string();
-            }
-            return bundled.display_name.clone();
         }
         humanize_slug(&canon)
     }
@@ -307,18 +209,6 @@ impl CatalogTaxonomy {
             if !cat.short_name.trim().is_empty() {
                 return cat.short_name.clone();
             }
-        }
-        if let Some(bundled) = self
-            .bundled_categories
-            .iter()
-            .find(|c| c.slug.eq_ignore_ascii_case(&canon))
-        {
-            if let Some(t) = pick_locale_entry(&bundled.i18n, locale)
-                .and_then(|e| non_empty(e.short_name.as_deref()))
-            {
-                return t.to_string();
-            }
-            return bundled.short_name.clone();
         }
         humanize_slug(&canon)
     }
@@ -363,18 +253,12 @@ impl CatalogTaxonomy {
         col.subtitle.clone()
     }
 
-    /// Resolves localized Starter Pack name with fallback to catalog/bundled English.
+    /// Resolves localized Starter Pack name with fallback to catalog English.
     pub fn localized_pack_name(&self, pack: &StarterPack, locale: &str) -> String {
         self.starter_packs_i18n
             .get(&pack.slug)
             .and_then(|m| pick_locale_entry(m, locale))
             .and_then(|e| non_empty(e.name.as_deref()))
-            .or_else(|| {
-                self.bundled_packs_i18n
-                    .get(&pack.slug)
-                    .and_then(|m| pick_locale_entry(m, locale))
-                    .and_then(|e| non_empty(e.name.as_deref()))
-            })
             .map(str::to_string)
             .unwrap_or_else(|| pack.name.clone())
     }
@@ -385,12 +269,6 @@ impl CatalogTaxonomy {
             .get(&pack.slug)
             .and_then(|m| pick_locale_entry(m, locale))
             .and_then(|e| non_empty(e.tagline.as_deref()))
-            .or_else(|| {
-                self.bundled_packs_i18n
-                    .get(&pack.slug)
-                    .and_then(|m| pick_locale_entry(m, locale))
-                    .and_then(|e| non_empty(e.tagline.as_deref()))
-            })
             .map(str::to_string)
             .unwrap_or_else(|| pack.tagline.clone())
     }
@@ -401,12 +279,6 @@ impl CatalogTaxonomy {
             .get(&pack.slug)
             .and_then(|m| pick_locale_entry(m, locale))
             .and_then(|e| non_empty(e.description.as_deref()))
-            .or_else(|| {
-                self.bundled_packs_i18n
-                    .get(&pack.slug)
-                    .and_then(|m| pick_locale_entry(m, locale))
-                    .and_then(|e| non_empty(e.description.as_deref()))
-            })
             .map(str::to_string)
             .unwrap_or_else(|| pack.description.clone())
     }
@@ -461,32 +333,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_taxonomy_has_16_categories_and_3_collections() {
-        let tax = CatalogTaxonomy::bundled_default();
-        assert_eq!(tax.categories.len(), 16);
-        assert_eq!(tax.discover_collections.len(), 3);
-        assert_eq!(tax.canonical_category_slug("themes"), "customization");
-        assert_eq!(tax.canonical_category_slug("diagnostics"), "hardware");
-        assert_eq!(tax.canonical_category_slug("science"), "education");
-        assert_eq!(tax.canonical_category_slug("budgeting"), "finance");
+    fn default_taxonomy_is_empty_until_remote_catalog_sync() {
+        let tax = CatalogTaxonomy::default();
+        assert!(tax.categories.is_empty());
+        assert!(tax.discover_collections.is_empty());
+        assert!(tax.starter_packs_i18n.is_empty());
+        assert_eq!(tax.canonical_category_slug("Browsers"), "browsers");
+        assert_eq!(
+            tax.localized_category_display("brand-new-slug", "fr-FR"),
+            "Brand New Slug"
+        );
     }
 
     #[test]
-    fn taxonomy_three_tier_locale_fallback() {
-        let remote_cats = r#"[{
-            "slug": "retro-tools",
-            "aliases": [],
-            "icon": "wrench",
-            "order": 200,
-            "quick_discover": true,
-            "display_name": "Retro Utilities",
-            "short_name": "Retro",
-            "description": "Classic tools",
-            "i18n": {
-                "es-ES": { "display_name": "Utilidades Retro", "short_name": "Retro" }
+    fn taxonomy_remote_metadata_and_locale_fallback() {
+        let remote_cats = r#"[
+            {
+                "slug": "retro-tools",
+                "aliases": ["classic-tools"],
+                "icon": "wrench",
+                "order": 200,
+                "quick_discover": true,
+                "display_name": "Retro Utilities",
+                "short_name": "Retro",
+                "description": "Classic tools",
+                "i18n": {
+                    "es-ES": { "display_name": "Utilidades Retro", "short_name": "Retro" }
+                }
+            },
+            {
+                "slug": "browsers",
+                "aliases": [],
+                "icon": "globe",
+                "order": 1,
+                "quick_discover": true,
+                "display_name": "Browsers & Privacy",
+                "short_name": "Browsers",
+                "description": "",
+                "i18n": {
+                    "de-DE": { "display_name": "Browser & Datenschutz" }
+                }
             }
-        }]"#;
+        ]"#;
         let tax = CatalogTaxonomy::from_meta_json(Some(remote_cats), None, None);
+        assert_eq!(tax.categories[0].slug, "browsers");
+        assert_eq!(tax.canonical_category_slug("classic-tools"), "retro-tools");
         assert_eq!(
             tax.localized_category_display("retro-tools", "es-ES"),
             "Utilidades Retro"
@@ -500,7 +391,6 @@ mod tests {
             tax.localized_category_display("retro-tools", "de-DE"),
             "Retro Utilities"
         );
-        // Legacy bundled categories remain resolvable for existing installed/curated slugs
         assert_eq!(
             tax.localized_category_display("browsers", "de-DE"),
             "Browser & Datenschutz"
