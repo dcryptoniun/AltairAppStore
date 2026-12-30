@@ -8,15 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Automated Windows Screenshot Workflow & Full `altair://` Screen Routes (`.github/workflows/screenshots.yml`, `notifications.rs`, `tray.rs`, `main.rs`, `app/mod.rs`):** Extended `altair://` deeplinks across all screens (`browse`, `packs`, `library`, `startup`, `cleaner`, `debloater`, `recovery`, `logs`, `settings`, `support`, `about`) via the existing single-instance handoff, and added a manual `workflow_dispatch` Windows workflow that captures deterministic `1440×900` window screenshots without hardcoded mouse clicks.
 - **Catalog Localization Reminders for New Locales (`.github/scripts/{contributor_stamps,i18n_check}.py`, `.github/PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`):** Added a collapsible optional `dcryptoniun/altair-catalog` taxonomy translation reminder to merged `AltairAppStore` locale PR thank-you comments, a non-blocking GitHub Actions `::notice::` when a PR adds a new locale folder, and matching PR template / contributor guide instructions.
 - **Optional Badge Reminder on `altair-catalog` App Submissions (`.github/scripts/contributor_stamps.py`):** Merged external new-app submission PRs in `dcryptoniun/altair-catalog` (strictly excluding bots, maintainers, and non-submission PRs) now include a collapsible optional README badge snippet linking directly to the submitted app.
 - **Medium & Large Developer Badge Variants (`README.md`, `dcryptoniun/altair-website`, `dcryptoniun/altair-catalog`):** Added documentation and previews for the new `36px` (`-md.svg`) and `54px` (`-lg.svg`) button-style Altair badges across all 7 colors.
 
 ### Changed
+- **Snappier Overscroll Bounce (`crates/altair-app/src/components.rs`):** Tuned desktop `ScrollBounceMotion` to `190ms` response, `18px` max stretch, and `0.05` tracking (down from `gpui-base`'s `~503ms` / `36px` default).
+- **Prioritized Icon Fallback Chain (`crates/altair-app/src/app/sync_tasks/catalog_media.rs`):** Icon prefetch now tries deduplicated fallback candidates (`media.icon` → GitHub owner avatar incl. homepage-inferred repos → favicon) with atomic PNG writes, a `prefetching_icons` re-entrancy guard, a session negative cache (`failed_icon_slugs`, cleared on cache reset), and favorites-first batching (`120` per pass).
 - **External Catalog Only (`assets/catalog/` removed):** Removed the bundled `assets/catalog/` TOML snapshot and compiled taxonomy fallback; Altair now loads curated apps, categories, Discover collections, and Starter Packs exclusively from the SHA-256-verified remote [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog) feed. First-run offline startup shows a loading state during sync and a **Check Catalog Updates** button on Discover alongside **Browse apps**.
 - Batch WinGet search index updates to avoid scanning the full index for every imported package.
 
 ### Fixed
+- **App Detail Release Notes Errors & Discovered Repos (`github_search.rs`, `views/detail/{mod,tabs}.rs`, `audit_extras.rs`):** Surfaced user-friendly GitHub release-notes errors with a **Retry** button in **What's New** (instead of failing silently) and reused a shared `effective_github_repo_for` helper across App Detail so repos inferred from `homepage` work consistently.
 - Skip superseded live searches before contacting providers and stop the loading indicator when returning to cached WinGet or GitHub results.
 - Reject interrupted media downloads and check icon and screenshot cache sizes off the UI thread.
 - Browse cards now use one, two or three columns depending on the available width, matching Discover. The title bar keeps its search field clear of neighboring buttons on narrow windows.

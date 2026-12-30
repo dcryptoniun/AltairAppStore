@@ -11,6 +11,7 @@ pub enum TrayEvent {
     ShowWindow,
     OpenUpdates,
     OpenQueue,
+    OpenRoute(crate::notifications::NotificationTarget),
     OpenApp { id: String, source: Option<String> },
     CheckUpdates,
     UpdateAll,
@@ -613,14 +614,13 @@ mod win32 {
                         Some(NotificationTarget::Updates) => TrayEvent::OpenUpdates,
                         Some(NotificationTarget::Queue) => TrayEvent::OpenQueue,
                         Some(NotificationTarget::Home) | None => TrayEvent::ShowWindow,
+                        Some(route) => TrayEvent::OpenRoute(route),
                     }
                 } else {
                     match NotificationTarget::from_wparam(wparam.0) {
                         NotificationTarget::Updates => TrayEvent::OpenUpdates,
                         NotificationTarget::Queue => TrayEvent::OpenQueue,
-                        NotificationTarget::Home | NotificationTarget::App { .. } => {
-                            TrayEvent::ShowWindow
-                        }
+                        _ => TrayEvent::ShowWindow,
                     }
                 };
                 let _ = state.tx.send(ev);

@@ -163,6 +163,7 @@ impl AltairState {
             update_scope_filter: SourceScopeFilter::All,
             detail_tab: AppDetailTab::Overview,
             release_notes: HashMap::new(),
+            release_notes_errors: HashMap::new(),
             release_sha256: HashMap::new(),
             loading_release: None,
             available_versions: HashMap::new(),
@@ -195,6 +196,8 @@ impl AltairState {
             pack_builder_query: String::new(),
             gist_loading: false,
             icon_paths,
+            prefetching_icons: false,
+            failed_icon_slugs: HashSet::new(),
             cached_screenshots,
             loading_screenshots: None,
             fetched_descriptions: HashMap::new(),
@@ -732,6 +735,15 @@ impl AltairState {
                     .ok()
                     .and_then(|db| db.get_by_slug(slug).ok().flatten())
             })
+    }
+
+    /// Returns an effective GitHub `owner/repo` for a catalog app (catalog source, discovered repo, or homepage URL).
+    pub fn effective_github_repo_for(&self, app: &CatalogApp) -> Option<String> {
+        app.sources
+            .github_repo
+            .clone()
+            .or_else(|| self.discovered_github_repos.get(&app.slug).cloned())
+            .or_else(|| altair_pm::extract_github_owner_repo(&app.homepage))
     }
 
     /// Returns an effective GitHub `owner/repo` linked to `inst` (user custom override, then catalog).

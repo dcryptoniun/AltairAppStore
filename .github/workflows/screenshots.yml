@@ -1,0 +1,160 @@
+name: Automated Screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_from_source:
+        description: Build altair-app from this ref instead of downloading the latest release
+        required: false
+        type: boolean
+        default: true
+      app_slug:
+        description: Optional catalog app slug to capture (e.g. powertoys)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture Windows Screenshots
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read pinned Rust toolchain from rust-toolchain.toml
+        if: inputs.build_from_source
+        id: toolchain
+        run: |
+          $raw = Get-Content -Path "rust-toolchain.toml" -Raw
+          if ($raw -match 'channel\s*=\s*"([^"]+)"') {
+            "channel=$($Matches[1])" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          } else {
+            throw "Failed to read Rust channel from rust-toolchain.toml"
+          }
+
+      - name: Install pinned Rust toolchain
+        if: inputs.build_from_source
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      - name: Cache Cargo registry & build
+        if: inputs.build_from_source
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build release binary
+        if: inputs.build_from_source
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release --locked -p altair-app
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/altair.exe dist/altair.exe
+
+      - name: Download latest release binary
+        if: ${{ !inputs.build_from_source }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force dist | Out-Null
+          gh release download --repo "${{ github.repository }}" --pattern "*windows*x64*.zip" --dir dist --clobber
+          $zip = Get-ChildItem dist -Filter "*.zip" | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath dist -Force
+
+      - name: Capture screens via altair:// routes
+        env:
+          APP_SLUG: ${{ inputs.app_slug }}
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+          public static class WinCap {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int h2, bool repaint);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+          }
+          "@
+
+          function Save-WindowShot([IntPtr]$hwnd, [string]$outPath) {
+            [WinCap]::SetForegroundWindow($hwnd) | Out-Null
+            Start-Sleep -Milliseconds 600
+            $r = New-Object RECT
+            if (-not [WinCap]::GetWindowRect($hwnd, [ref]$r)) {
+              throw "GetWindowRect failed for $outPath"
+            }
+            $w = [Math]::Max(1, $r.Right - $r.Left)
+            $h = [Math]::Max(1, $r.Bottom - $r.Top)
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+            $gfx.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+            $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $gfx.Dispose()
+            $bmp.Dispose()
+            Write-Host "Captured $outPath (${w}x${h})"
+          }
+
+          $exe = (Get-ChildItem -Recurse dist -Filter "altair.exe" | Select-Object -First 1).FullName
+          if (-not $exe) { throw "altair.exe not found in dist/" }
+          New-Item -ItemType Directory -Force shots | Out-Null
+
+          $proc = Start-Process -FilePath $exe -ArgumentList "--open-uri", "altair://home" -PassThru
+          $deadline = (Get-Date).AddSeconds(45)
+          $hwnd = [IntPtr]::Zero
+          while ((Get-Date) -lt $deadline) {
+            $proc.Refresh()
+            if ($proc.HasExited) { throw "altair.exe exited prematurely with code $($proc.ExitCode)" }
+            if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+              $hwnd = $proc.MainWindowHandle
+              break
+            }
+            Start-Sleep -Milliseconds 500
+          }
+          if ($hwnd -eq [IntPtr]::Zero) { throw "Timed out waiting for Altair main window handle" }
+
+          # Deterministic window geometry so captures stay consistent across runs.
+          [WinCap]::ShowWindow($hwnd, 9) | Out-Null
+          [WinCap]::MoveWindow($hwnd, 40, 30, 1440, 900, $true) | Out-Null
+          [WinCap]::SetForegroundWindow($hwnd) | Out-Null
+          # Allow initial remote catalog sync, icons, and layout to settle.
+          Start-Sleep -Seconds 18
+
+          $routes = @(
+            @{ uri = "altair://home"; name = "home.png"; wait = 4 },
+            @{ uri = "altair://browse"; name = "browse.png"; wait = 5 },
+            @{ uri = "altair://packs"; name = "starter-packs.png"; wait = 4 },
+            @{ uri = "altair://library"; name = "library.png"; wait = 8 },
+            @{ uri = "altair://updates"; name = "updates.png"; wait = 8 },
+            @{ uri = "altair://startup"; name = "startup-apps.png"; wait = 6 },
+            @{ uri = "altair://settings"; name = "settings.png"; wait = 4 }
+          )
+          if ($env:APP_SLUG -and $env:APP_SLUG -match '^[a-zA-Z0-9._-]+$') {
+            $routes += @{ uri = "altair://app/$($env:APP_SLUG)"; name = "app-detail.png"; wait = 6 }
+          }
+
+          foreach ($rt in $routes) {
+            Start-Process -FilePath $exe -ArgumentList "--open-uri", $rt.uri -Wait | Out-Null
+            Start-Sleep -Seconds $rt.wait
+            Save-WindowShot -hwnd $hwnd -outPath "shots/$($rt.name)"
+          }
+
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Upload captured screenshots artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: altair-screenshots
+          path: shots/*.png
+          if-no-files-found: error

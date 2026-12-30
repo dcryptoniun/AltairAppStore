@@ -1,6 +1,58 @@
 use super::super::*;
 use super::{read_bounded_bytes, read_bounded_text};
 
+const MAX_ICON_PREFETCH_PER_PASS: usize = 120;
+
+enum IconPrefetchEvent {
+    Cached(String, std::path::PathBuf),
+    Failed(String),
+}
+
+/// Builds deduplicated icon candidate URLs in priority order:
+/// catalog icon URL -> GitHub owner avatar -> homepage favicon.
+pub(crate) fn build_icon_candidate_urls(
+    app: &CatalogApp,
+    discovered_repo: Option<&str>,
+) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::with_capacity(3);
+    let mut push_unique = |candidate: String| {
+        if !urls.iter().any(|u| u == &candidate) {
+            urls.push(candidate);
+        }
+    };
+    if let Some(url) = app
+        .media
+        .icon
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+    {
+        push_unique(url.to_string());
+    }
+    let repo_candidate = app
+        .sources
+        .github_repo
+        .clone()
+        .or_else(|| discovered_repo.map(str::to_string))
+        .or_else(|| altair_pm::extract_github_owner_repo(&app.homepage));
+    if let Some(owner) = repo_candidate
+        .as_deref()
+        .and_then(|repo| repo.split('/').next())
+        .filter(|o| !o.is_empty())
+    {
+        push_unique(format!("https://github.com/{owner}.png?size=128"));
+    }
+    if let Some(host) = reqwest::Url::parse(&app.homepage)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+    {
+        push_unique(format!(
+            "https://www.google.com/s2/favicons?domain={host}&sz=128"
+        ));
+    }
+    urls
+}
+
 impl AltairApp {
     pub fn sync_official_catalog(&mut self, cx: &mut Context<Self>) {
         self.sync_catalog_from_url(
@@ -384,49 +436,52 @@ impl AltairApp {
     }
 
     pub fn prefetch_catalog_icons(&mut self, cx: &mut Context<Self>) {
-        if !self.state.settings.auto_fetch_icons || !self.state.is_effective_online() {
+        if self.state.prefetching_icons
+            || !self.state.settings.auto_fetch_icons
+            || !self.state.is_effective_online()
+        {
             return;
         }
         let icons_dir = self.state.paths.icons_cache_dir();
         let max_bytes = u64::from(self.state.settings.cache_limit_mb.max(64)) * 1024 * 1024;
-        let targets: Vec<(String, String)> = self
+        let mut ordered_apps: Vec<&CatalogApp> = Vec::with_capacity(self.state.curated_apps.len());
+        let mut seen_slugs: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for app in self
             .state
             .curated_apps
             .iter()
-            .filter(|a| !self.state.icon_paths.contains_key(&a.slug))
-            .filter_map(|app| {
-                let url = app
-                    .media
-                    .icon
-                    .clone()
-                    .filter(|u| u.starts_with("http"))
-                    .or_else(|| {
-                        app.sources.github_repo.as_deref().and_then(|repo| {
-                            repo.split('/')
-                                .next()
-                                .filter(|o| !o.is_empty())
-                                .map(|owner| format!("https://github.com/{owner}.png?size=128"))
-                        })
-                    })
-                    .or_else(|| {
-                        reqwest::Url::parse(&app.homepage)
-                            .ok()
-                            .and_then(|u| u.host_str().map(str::to_string))
-                            .map(|host| {
-                                format!("https://www.google.com/s2/favicons?domain={host}&sz=128")
-                            })
-                    })?;
-                Some((app.slug.clone(), url))
+            .filter(|a| self.state.is_catalog_app_favorited(a))
+            .chain(self.state.curated_apps.iter())
+        {
+            if seen_slugs.insert(app.slug.as_str()) {
+                ordered_apps.push(app);
+            }
+        }
+        let targets: Vec<(String, Vec<String>)> = ordered_apps
+            .into_iter()
+            .filter(|a| {
+                !self.state.icon_paths.contains_key(&a.slug)
+                    && !self.state.failed_icon_slugs.contains(&a.slug)
             })
-            .take(40)
+            .filter_map(|app| {
+                let discovered = self
+                    .state
+                    .discovered_github_repos
+                    .get(&app.slug)
+                    .map(String::as_str);
+                let urls = build_icon_candidate_urls(app, discovered);
+                (!urls.is_empty()).then(|| (app.slug.clone(), urls))
+            })
+            .take(MAX_ICON_PREFETCH_PER_PASS)
             .collect();
 
         if targets.is_empty() {
             return;
         }
+        self.state.prefetching_icons = true;
         let rt = self.state.runtime.clone();
         let http = self.state.http.clone();
-        let (tx, mut rx) = mpsc::unbounded_channel::<(String, std::path::PathBuf)>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<IconPrefetchEvent>();
 
         rt.spawn(async move {
             if !cache_has_space(icons_dir.clone(), max_bytes).await {
@@ -435,7 +490,7 @@ impl AltairApp {
             let _ = std::fs::create_dir_all(&icons_dir);
             let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
             let mut handles = Vec::with_capacity(targets.len());
-            for (slug, url) in targets {
+            for (slug, urls) in targets {
                 let permit = sem.clone();
                 let http = http.clone();
                 let icons_dir = icons_dir.clone();
@@ -444,40 +499,49 @@ impl AltairApp {
                     let Ok(_guard) = permit.acquire().await else {
                         return;
                     };
-                    let Some(safe_url) = crate::media::validate_remote_fetch_url(&url, false)
-                    else {
-                        return;
-                    };
-                    let Ok(resp) = http.get(&safe_url).send().await else {
-                        return;
-                    };
-                    if !resp.status().is_success() {
+                    if slug.is_empty()
+                        || slug == "."
+                        || slug == ".."
+                        || slug.contains(['/', '\\', '\0'])
+                        || slug.contains("..")
+                    {
                         return;
                     }
-                    let Some(bytes) = read_bounded_bytes(resp, 512 * 1024).await else {
-                        return;
-                    };
-                    // Validate PNG magic header + pixel bounds before persisting for safe GPUI rendering.
-                    let dims_ok =
-                        crate::media::image_dimensions_from_bytes(&bytes).is_some_and(|(w, h)| {
-                            w > 0
-                                && h > 0
-                                && w <= crate::media::MAX_REMOTE_IMAGE_DIM
-                                && h <= crate::media::MAX_REMOTE_IMAGE_DIM
-                        });
-                    if bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-                        && dims_ok
-                        && !slug.is_empty()
-                        && slug != "."
-                        && slug != ".."
-                        && !slug.contains(['/', '\\', '\0'])
-                        && !slug.contains("..")
-                    {
-                        let dest = icons_dir.join(format!("{slug}.png"));
-                        if std::fs::write(&dest, &bytes).is_ok() {
-                            let _ = tx.send((slug, dest));
+                    for url in urls {
+                        let Some(safe_url) = crate::media::validate_remote_fetch_url(&url, false)
+                        else {
+                            continue;
+                        };
+                        let Ok(resp) = http.get(&safe_url).send().await else {
+                            continue;
+                        };
+                        if !resp.status().is_success() {
+                            continue;
+                        }
+                        let Some(bytes) = read_bounded_bytes(resp, 512 * 1024).await else {
+                            continue;
+                        };
+                        // Validate PNG magic header + pixel bounds before persisting for safe GPUI rendering.
+                        let dims_ok = crate::media::image_dimensions_from_bytes(&bytes)
+                            .is_some_and(|(w, h)| {
+                                w > 0
+                                    && h > 0
+                                    && w <= crate::media::MAX_REMOTE_IMAGE_DIM
+                                    && h <= crate::media::MAX_REMOTE_IMAGE_DIM
+                            });
+                        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && dims_ok {
+                            let dest = icons_dir.join(format!("{slug}.png"));
+                            let tmp = icons_dir.join(format!("{slug}.png.tmp"));
+                            if std::fs::write(&tmp, &bytes).is_ok()
+                                && std::fs::rename(&tmp, &dest).is_ok()
+                            {
+                                let _ = tx.send(IconPrefetchEvent::Cached(slug, dest));
+                                return;
+                            }
+                            let _ = std::fs::remove_file(&tmp);
                         }
                     }
+                    let _ = tx.send(IconPrefetchEvent::Failed(slug));
                 }));
             }
             for h in handles {
@@ -492,12 +556,27 @@ impl AltairApp {
                     batch.push(more);
                 }
                 let _ = this.update(cx, |app, cx| {
-                    for (slug, path) in batch {
-                        app.state.icon_paths.insert(slug, path);
+                    let mut changed = false;
+                    for ev in batch {
+                        match ev {
+                            IconPrefetchEvent::Cached(slug, path) => {
+                                app.state.failed_icon_slugs.remove(&slug);
+                                app.state.icon_paths.insert(slug, path);
+                                changed = true;
+                            }
+                            IconPrefetchEvent::Failed(slug) => {
+                                app.state.failed_icon_slugs.insert(slug);
+                            }
+                        }
                     }
-                    cx.notify();
+                    if changed {
+                        cx.notify();
+                    }
                 });
             }
+            let _ = this.update(cx, |app, _cx| {
+                app.state.prefetching_icons = false;
+            });
         })
         .detach();
     }
@@ -696,4 +775,75 @@ async fn cache_has_space(dir: std::path::PathBuf, limit: u64) -> bool {
     tokio::task::spawn_blocking(move || dir_size_bytes(&dir) < limit)
         .await
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod icon_prefetch_tests {
+    use super::build_icon_candidate_urls;
+    use altair_core::{AppMedia, CatalogApp, PackageSources};
+
+    fn sample_app(icon: Option<&str>, github_repo: Option<&str>, homepage: &str) -> CatalogApp {
+        CatalogApp {
+            slug: "demo".to_string(),
+            name: "Demo".to_string(),
+            publisher: "Acme".to_string(),
+            summary: "Demo app for icon fallback tests".to_string(),
+            description: String::new(),
+            categories: vec!["utilities".to_string()],
+            tags: Vec::new(),
+            badges: Vec::new(),
+            license: "MIT".to_string(),
+            homepage: homepage.to_string(),
+            repository: None,
+            version: "1.0.0".to_string(),
+            size_mb: None,
+            installer_type: String::new(),
+            self_updating: false,
+            no_admin_required: false,
+            sources: PackageSources {
+                github_repo: github_repo.map(str::to_string),
+                ..PackageSources::default()
+            },
+            media: AppMedia {
+                icon: icon.map(str::to_string),
+                screenshots: Vec::new(),
+            },
+            is_curated: true,
+            popularity_score: 0,
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn orders_icon_candidates_with_github_and_favicon_fallbacks() {
+        let app = sample_app(
+            Some("https://cdn.example.com/demo.png"),
+            Some("acme/demo"),
+            "https://demo.example.com",
+        );
+        assert_eq!(
+            build_icon_candidate_urls(&app, None),
+            vec![
+                "https://cdn.example.com/demo.png",
+                "https://github.com/acme.png?size=128",
+                "https://www.google.com/s2/favicons?domain=demo.example.com&sz=128",
+            ]
+        );
+    }
+
+    #[test]
+    fn infers_github_owner_from_homepage_and_ignores_non_http_icon() {
+        let app = sample_app(
+            Some("file:///C:/icon.png"),
+            None,
+            "https://github.com/denoland/deno",
+        );
+        assert_eq!(
+            build_icon_candidate_urls(&app, None),
+            vec![
+                "https://github.com/denoland.png?size=128",
+                "https://www.google.com/s2/favicons?domain=github.com&sz=128",
+            ]
+        );
+    }
 }

@@ -180,12 +180,56 @@ impl AltairApp {
             }
         };
         let initial_app_target = match initial_target {
+            Some(NotificationTarget::Browse) => {
+                state.screen = Screen::Browse;
+                None
+            }
+            Some(NotificationTarget::Packs) => {
+                state.screen = Screen::Packs;
+                None
+            }
+            Some(NotificationTarget::Library) => {
+                state.screen = Screen::Library;
+                None
+            }
+            Some(NotificationTarget::Startup) => {
+                state.screen = Screen::Startup;
+                None
+            }
+            Some(NotificationTarget::Cleaner) => {
+                state.screen = Screen::Cleaner;
+                None
+            }
+            Some(NotificationTarget::Debloater) => {
+                state.screen = Screen::Debloater;
+                None
+            }
+            Some(NotificationTarget::Recovery) => {
+                state.screen = Screen::Recovery;
+                None
+            }
             Some(NotificationTarget::Updates) => {
                 state.screen = Screen::Updates;
                 None
             }
             Some(NotificationTarget::Queue) => {
                 state.screen = Screen::Queue;
+                None
+            }
+            Some(NotificationTarget::Logs) => {
+                state.screen = Screen::Logs;
+                None
+            }
+            Some(NotificationTarget::Settings) => {
+                state.screen = Screen::Settings;
+                None
+            }
+            Some(NotificationTarget::Support) => {
+                state.screen = Screen::Support;
+                None
+            }
+            Some(NotificationTarget::About) => {
+                state.screen = Screen::About;
                 None
             }
             Some(NotificationTarget::App { id, source }) => Some((id, source)),
@@ -603,6 +647,27 @@ impl AltairApp {
                     TrayEvent::OpenQueue => {
                         app.restore_from_tray(cx);
                         app.navigate(Screen::Queue, cx);
+                    }
+                    TrayEvent::OpenRoute(target) => {
+                        app.restore_from_tray(cx);
+                        let screen = match target {
+                            NotificationTarget::Home => Screen::Discover,
+                            NotificationTarget::Browse => Screen::Browse,
+                            NotificationTarget::Packs => Screen::Packs,
+                            NotificationTarget::Library => Screen::Library,
+                            NotificationTarget::Startup => Screen::Startup,
+                            NotificationTarget::Cleaner => Screen::Cleaner,
+                            NotificationTarget::Debloater => Screen::Debloater,
+                            NotificationTarget::Recovery => Screen::Recovery,
+                            NotificationTarget::Updates => Screen::Updates,
+                            NotificationTarget::Queue => Screen::Queue,
+                            NotificationTarget::Logs => Screen::Logs,
+                            NotificationTarget::Settings => Screen::Settings,
+                            NotificationTarget::Support => Screen::Support,
+                            NotificationTarget::About => Screen::About,
+                            NotificationTarget::App { .. } => Screen::Discover,
+                        };
+                        app.navigate(screen, cx);
                     }
                     TrayEvent::OpenApp { id, source } => {
                         app.restore_from_tray(cx);

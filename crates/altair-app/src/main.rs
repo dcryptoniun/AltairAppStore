@@ -712,8 +712,8 @@ fn main() {
             single_instance::AcquireOutcome::Primary(guard) => Some(guard),
             single_instance::AcquireOutcome::DuplicateRunning => {
                 if !force_minimized {
-                    if let Some((raw_uri, notifications::NotificationTarget::App { .. })) =
-                        &open_uri_pair
+                    if let Some((raw_uri, target)) = &open_uri_pair
+                        && target.to_wparam() == notifications::PENDING_URI_WPARAM
                     {
                         let _ = single_instance::signal_existing_instance_with_uri(raw_uri);
                     } else {
