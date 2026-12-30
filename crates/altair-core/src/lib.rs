@@ -31,7 +31,7 @@ pub use bundle::{
 pub use cleaner::{
     CleanerBadge, CleanerCategoryId, CleanerCategoryScan, CleanerItem, CleanerReceipt,
     CleanerReceiptEntry, CleanerScanReport, CleanerTier, DEFAULT_CLEANER_AGE_HOURS,
-    MAX_CLEANER_PREVIEW_ITEMS, format_bytes,
+    MAX_CLEANER_AGE_HOURS, MAX_CLEANER_PREVIEW_ITEMS, format_bytes,
 };
 pub use contributors::{
     ContributorStampMeta, GitHubContributor, is_bot_contributor, is_maintainer_login,

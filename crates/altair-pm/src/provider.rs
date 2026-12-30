@@ -181,7 +181,7 @@ impl ProviderDiagnosticEntry {
         } else if let Some(ts) = self.last_checked_hms.as_deref() {
             format!("Checked {ts}")
         } else {
-            self.update_state.badge_label().to_string()
+            self.update_state.label().to_string()
         }
     }
 }
