@@ -83,6 +83,7 @@ python .github/scripts/i18n_check.py --strict
 ```
 
 4. You can also test translations live without recompiling by dropping `<tag>/main.ftl` inside Altair's data `locales/` folder (**Settings → General → Open Locales Folder** → **Reload Translations**).
+5. **(Optional) Catalog taxonomy:** Category, Discover collection, and Starter Pack translations live in [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) (`catalog/categories.toml`, `catalog/discover_collections.toml`, and `catalog/starter_packs.toml`). Add matching `[*.i18n.<tag>]` tables and validate with `python3 scripts/build_catalog.py --check` — catalog translations also earn the 🌐 **Polyglot** stamp.
 
 ## Pull Request Process
 

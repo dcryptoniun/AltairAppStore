@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Catalog Localization Reminders for New Locales (`.github/scripts/{contributor_stamps,i18n_check}.py`, `.github/PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`):** Added a collapsible optional `dcryptoniun/altair-catalog` taxonomy translation reminder to merged `AltairAppStore` locale PR thank-you comments, a non-blocking GitHub Actions `::notice::` when a PR adds a new locale folder, and matching PR template / contributor guide instructions.
 - **Optional Badge Reminder on `altair-catalog` App Submissions (`.github/scripts/contributor_stamps.py`):** Merged external new-app submission PRs in `dcryptoniun/altair-catalog` (strictly excluding bots, maintainers, and non-submission PRs) now include a collapsible optional README badge snippet linking directly to the submitted app.
 - **Medium & Large Developer Badge Variants (`README.md`, `dcryptoniun/altair-website`, `dcryptoniun/altair-catalog`):** Added documentation and previews for the new `36px` (`-md.svg`) and `54px` (`-lg.svg`) button-style Altair badges across all 7 colors.
 

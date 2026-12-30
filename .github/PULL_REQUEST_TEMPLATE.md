@@ -17,6 +17,7 @@
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes
 - [ ] `cargo test --workspace` passes
 - [ ] `python .github/scripts/i18n_check.py --strict` passes (if adding or editing locales)
+- [ ] *(Optional)* Updated matching taxonomy translations in [dcryptoniun/altair-catalog](https://github.com/dcryptoniun/altair-catalog) (`catalog/{categories,discover_collections,starter_packs}.toml`) if adding a new locale
 - [ ] `python .github/scripts/release_helper.py check` passes
 - [ ] Updated `CHANGELOG.md` under `## [Unreleased]` (unless trivial/docs-only)
 - [ ] I did **not** modify `[workspace.package].version` in `Cargo.toml` without explicit maintainer authorization
