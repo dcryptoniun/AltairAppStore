@@ -172,6 +172,29 @@ def extract_new_catalog_slugs(repo_full: str, files: list[dict[str, Any]]) -> li
     return slugs
 
 
+LOCALE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+
+
+def extract_new_appstore_locales(repo_full: str, files: list[dict[str, Any]]) -> list[str]:
+    """Return newly added locale tags strictly for dcryptoniun/AltairAppStore PRs."""
+    if repo_full.strip().lower() != "dcryptoniun/altairappstore":
+        return []
+    locales: list[str] = []
+    seen: set[str] = set()
+    for f in files:
+        filename = str(f.get("filename") or "")
+        status = str(f.get("status") or "")
+        if status != "added" or not filename.startswith("assets/locales/") or not filename.endswith("/main.ftl"):
+            continue
+        rel = filename[len("assets/locales/") : -len("/main.ftl")]
+        if "/" in rel or "\\" in rel or rel.lower() == "en-us" or not LOCALE_TAG_RE.match(rel):
+            continue
+        if rel not in seen:
+            seen.add(rel)
+            locales.append(rel)
+    return locales
+
+
 def count_new_app_entries(files: list[dict[str, Any]]) -> int:
     """Count newly added app manifests in a PR (catalog/apps/*.toml or curated.toml [[apps]])."""
     total = 0
@@ -347,6 +370,7 @@ def build_thanks_comment(
     pr_stamps: set[str],
     idea_credits: list[str],
     new_app_slugs: list[str] | None = None,
+    new_locales: list[str] | None = None,
 ) -> str:
     rank_info = rank_for_prs(merged_prs_total)
     lines = [THANKS_MARKER, f"### Thank you for contributing to Altair, @{author}! 🚀", ""]
@@ -418,6 +442,24 @@ def build_thanks_comment(
             "```",
             "",
             "Customize colors (`sky`, `indigo`, `emerald`, `slate`, `violet`, `amber`, `rose`), sizes (`compact`, `medium`, `large`), and formats (Markdown, HTML, RST, AsciiDoc, BBCode) at [altair.gerstudio.com/docs#badges](https://altair.gerstudio.com/docs#badges).",
+            "",
+            "</details>",
+            "",
+        ])
+
+    if new_locales and repo_full.strip().lower() == "dcryptoniun/altairappstore":
+        tags_label = ", ".join(f"`{tag}`" for tag in new_locales)
+        lines.extend([
+            "<details>",
+            f"<summary><strong>Optional: Translate catalog categories &amp; packs for {tags_label}</strong></summary>",
+            "",
+            "Category, Discover collection, and Starter Pack translations live in [`dcryptoniun/altair-catalog`](https://github.com/dcryptoniun/altair-catalog):",
+            "",
+            "- `catalog/categories.toml` (`[categories.i18n.<tag>]`: `display_name`, `short_name`, `description`)",
+            "- `catalog/discover_collections.toml` (`[collections.i18n.<tag>]`: `title`, `subtitle`)",
+            "- `catalog/starter_packs.toml` (`[packs.i18n.<tag>]`: `name`, `tagline`, `description`)",
+            "",
+            "Validate with `python3 scripts/build_catalog.py --check` — catalog translations also earn the 🌐 **Polyglot** stamp!",
             "",
             "</details>",
             "",
@@ -576,6 +618,7 @@ def cmd_comment(args: argparse.Namespace) -> int:
     pr_stamps = infer_stamps(args.repo, str(pr.get("title") or ""), labels, files)
     idea_credits = extract_idea_credits(pr.get("body"))
     new_app_slugs = extract_new_catalog_slugs(args.repo, files)
+    new_locales = extract_new_appstore_locales(args.repo, files)
 
     # Count author's total merged PRs across all ALT_REPOS
     total_merged = 0
@@ -602,6 +645,7 @@ def cmd_comment(args: argparse.Namespace) -> int:
             pr_stamps=pr_stamps,
             idea_credits=idea_credits,
             new_app_slugs=new_app_slugs,
+            new_locales=new_locales,
         ),
         end="",
     )
@@ -767,6 +811,45 @@ class ContributorStampsTests(unittest.TestCase):
             new_app_slugs=["my-app"],
         )
         self.assertNotIn("Optional: Add an Altair badge", other_md)
+
+    def test_appstore_locale_catalog_reminder(self) -> None:
+        files_added = [
+            {"filename": "assets/locales/ru-RU/main.ftl", "status": "added"},
+            {"filename": "assets/locales/es-ES/main.ftl", "status": "modified"},
+            {"filename": "assets/locales/en-US/main.ftl", "status": "added"},
+            {"filename": "assets/locales/nested/bad/main.ftl", "status": "added"},
+        ]
+        self.assertEqual(
+            extract_new_appstore_locales("dcryptoniun/AltairAppStore", files_added),
+            ["ru-RU"],
+        )
+        self.assertEqual(
+            extract_new_appstore_locales("dcryptoniun/altair-catalog", files_added),
+            [],
+        )
+        md = build_thanks_comment(
+            author="translator",
+            pr_number=142,
+            repo_full="dcryptoniun/AltairAppStore",
+            merged_prs_total=1,
+            pr_stamps={"polyglot"},
+            idea_credits=[],
+            new_locales=["it-IT", "zh-TW"],
+        )
+        self.assertIn("Optional: Translate catalog categories &amp; packs for `it-IT`, `zh-TW`", md)
+        self.assertIn("dcryptoniun/altair-catalog", md)
+        self.assertIn("catalog/categories.toml", md)
+
+        other_repo_md = build_thanks_comment(
+            author="translator",
+            pr_number=10,
+            repo_full="dcryptoniun/altair-website",
+            merged_prs_total=1,
+            pr_stamps={"polyglot"},
+            idea_credits=[],
+            new_locales=["it-IT"],
+        )
+        self.assertNotIn("Optional: Translate catalog categories", other_repo_md)
 
 
 def main(argv: list[str] | None = None) -> int:
