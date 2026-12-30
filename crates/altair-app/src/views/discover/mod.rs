@@ -4,7 +4,7 @@ mod rails;
 use crate::app::AltairApp;
 use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, badge_pill,
-    filter_chip_with_hint, loading_banner, sticky_page,
+    filter_chip_with_hint, loading_banner, skeleton_discover_page, sticky_page,
 };
 use crate::state::{AltairState, Screen};
 use altair_core::{CardDensity, CatalogApp, DiscoverCollectionMeta};
@@ -376,16 +376,20 @@ pub fn render_discover(
     let v_sync_empty = view.clone();
     let body: AnyElement = if !has_discover_content {
         if state.curated_apps.is_empty() && (state.syncing_index || state.syncing_remote_catalog) {
-            EmptyState::new(
-                "disc-loading-catalog",
-                IconName::Database,
-                state.t("loading-catalog-title"),
-                state.t("loading-catalog-desc"),
-            )
-            .variant(EmptyStateVariant::Page)
-            .tone(EmptyStateTone::Primary)
-            .reduced_motion(state.effective_reduced_motion())
-            .render(cx)
+            let hero_cols = compute_discover_grid_cols(content_width, 4);
+            let rail_cols = compute_discover_grid_cols(content_width, 3);
+            v_flex()
+                .gap_4()
+                .w_full()
+                .child(loading_banner(&state.t("loading-catalog-title"), cx))
+                .child(skeleton_discover_page(
+                    hero_cols,
+                    rail_cols,
+                    compact,
+                    state.effective_reduced_motion(),
+                    cx,
+                ))
+                .into_any_element()
         } else {
             let mut empty = EmptyState::new(
                 "disc-empty-welcome",

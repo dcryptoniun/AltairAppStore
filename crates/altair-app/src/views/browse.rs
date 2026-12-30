@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use crate::components::{
     CardAction, EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in,
     attach_smooth_scroll, badge_pill, filter_chip_with_hint, loading_banner,
-    render_app_card_with_selection, sticky_page_viewport,
+    render_app_card_with_selection, skeleton_card_grid, sticky_page_viewport,
 };
 use crate::state::{AltairState, BrowseInstallFilter};
 use crate::toasts::ToastLevel;
@@ -744,6 +744,23 @@ pub fn render_browse(
                 }),
         )
         .render(cx)
+    } else if state.browse_results.is_empty()
+        && (state.syncing_index
+            || state.searching_winget
+            || state.searching_github
+            || state.searching_dev_tools)
+    {
+        let columns = super::discover::compute_discover_grid_cols(content_width, 3);
+        let count = usize::from(columns) * 3;
+        skeleton_card_grid(
+            "browse-skel",
+            columns,
+            count,
+            compact,
+            state.effective_reduced_motion(),
+            cx,
+        )
+        .into_any_element()
     } else if state.browse_results.is_empty() {
         let v_live = view.clone();
         let v_reset = view.clone();
@@ -763,28 +780,7 @@ pub fn render_browse(
             && state.browse_source.is_some_and(|s| {
                 s == PackageSourceKind::GitHub || s == PackageSourceKind::MsStore || s.is_dev_tool()
             });
-        let (icon, tone, empty_title, empty_desc) = if state.syncing_index {
-            (
-                IconName::Database,
-                EmptyStateTone::Primary,
-                state.t("loading-catalog-title"),
-                state.t("loading-catalog-desc"),
-            )
-        } else if state.searching_winget || state.searching_github || state.searching_dev_tools {
-            let desc = if state.searching_winget {
-                "Searching live WinGet repository...".to_string()
-            } else if state.searching_github {
-                "Searching GitHub releases...".to_string()
-            } else {
-                "Searching live package registry...".to_string()
-            };
-            (
-                IconName::RefreshCw,
-                EmptyStateTone::Primary,
-                state.t("loading-sources-title"),
-                desc,
-            )
-        } else if live_source_offline {
+        let (icon, tone, empty_title, empty_desc) = if live_source_offline {
             (
                 IconName::WifiOff,
                 EmptyStateTone::Warning,

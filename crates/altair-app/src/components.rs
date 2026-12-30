@@ -951,6 +951,301 @@ pub fn loading_banner(message: &str, cx: &App) -> Div {
         )
 }
 
+/// Shared pulse period for synchronized skeleton loading placeholders.
+const SKELETON_PULSE_DURATION: Duration = Duration::from_millis(1600);
+
+fn skeleton_pulse_group(
+    id: impl Into<SharedString>,
+    reduced_motion: bool,
+    content: impl IntoElement + Styled + 'static,
+) -> AnyElement {
+    if reduced_motion {
+        content.into_any_element()
+    } else {
+        content
+            .with_animation(
+                id.into(),
+                Animation::new(SKELETON_PULSE_DURATION)
+                    .repeat_synced()
+                    .with_easing(bounce(ease_in_out)),
+                move |el, delta| el.opacity(1.0 - delta * 0.45),
+            )
+            .into_any_element()
+    }
+}
+
+fn skeleton_bar(
+    width: impl Into<Length> + Clone,
+    height: Pixels,
+    radius: Pixels,
+    color: Hsla,
+) -> Div {
+    div()
+        .w(width)
+        .h(height)
+        .rounded(radius)
+        .bg(color)
+        .flex_shrink_0()
+}
+
+/// Renders a responsive grid of animated app-card skeleton placeholders matching Discover/Browse cards.
+pub fn skeleton_card_grid(
+    id_prefix: &str,
+    columns: u16,
+    count: usize,
+    compact: bool,
+    reduced_motion: bool,
+    cx: &App,
+) -> Div {
+    let bone = cx.theme().skeleton;
+    let bone_soft = bone.opacity(0.65);
+    let pad = if compact { 12.0 } else { 16.0 };
+    let icon_sz = if compact { 40.0 } else { 48.0 };
+    let card_h = if compact { 150.0 } else { 168.0 };
+    let title_widths = [0.68_f32, 0.56, 0.74, 0.62];
+    let pub_widths = [0.42_f32, 0.36, 0.48, 0.39];
+
+    let cards = (0..count).map(|idx| {
+        let tw = title_widths[idx % title_widths.len()];
+        let pw = pub_widths[idx % pub_widths.len()];
+        let inner = v_flex()
+            .gap_3()
+            .h_full()
+            .justify_between()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_start()
+                    .child(skeleton_bar(px(icon_sz), px(icon_sz), px(10.0), bone))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .pt_0p5()
+                            .child(skeleton_bar(relative(tw), px(13.0), px(4.0), bone))
+                            .child(skeleton_bar(relative(pw), px(10.0), px(4.0), bone_soft)),
+                    )
+                    .child(skeleton_bar(px(20.0), px(20.0), px(6.0), bone_soft)),
+            )
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .child(skeleton_bar(relative(0.94), px(10.0), px(4.0), bone_soft))
+                    .child(skeleton_bar(relative(0.70), px(10.0), px(4.0), bone_soft)),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(skeleton_bar(px(56.0), px(18.0), px(6.0), bone_soft))
+                            .child(skeleton_bar(px(44.0), px(18.0), px(6.0), bone_soft)),
+                    )
+                    .child(skeleton_bar(px(64.0), px(26.0), px(8.0), bone)),
+            );
+
+        div()
+            .min_h(px(card_h))
+            .p(px(pad))
+            .rounded(px(12.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(skeleton_pulse_group(
+                format!("{id_prefix}-card-{idx}"),
+                reduced_motion,
+                inner,
+            ))
+    });
+
+    div()
+        .w_full()
+        .grid()
+        .grid_cols(columns.max(1))
+        .gap_3()
+        .children(cards)
+}
+
+/// Renders the initial Discover storefront skeleton (hero banner + two responsive card rails).
+pub fn skeleton_discover_page(
+    hero_cols: u16,
+    rail_cols: u16,
+    compact: bool,
+    reduced_motion: bool,
+    cx: &App,
+) -> Div {
+    let bone = cx.theme().skeleton;
+    let bone_soft = bone.opacity(0.65);
+
+    let hero_inner = v_flex()
+        .h_full()
+        .justify_between()
+        .gap_4()
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(skeleton_bar(px(110.0), px(20.0), px(6.0), bone))
+                .child(skeleton_bar(px(84.0), px(20.0), px(6.0), bone_soft)),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .child(skeleton_bar(relative(0.46), px(24.0), px(6.0), bone))
+                .child(skeleton_bar(relative(0.68), px(12.0), px(4.0), bone_soft))
+                .child(skeleton_bar(relative(0.52), px(12.0), px(4.0), bone_soft)),
+        )
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .children((0..4).map(|_| skeleton_bar(px(36.0), px(36.0), px(8.0), bone))),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(skeleton_bar(px(108.0), px(32.0), px(8.0), bone_soft))
+                        .child(skeleton_bar(px(124.0), px(32.0), px(8.0), bone)),
+                ),
+        );
+
+    let hero = div()
+        .w_full()
+        .min_h(px(230.0))
+        .p_6()
+        .rounded(px(16.0))
+        .bg(cx.theme().secondary)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(skeleton_pulse_group(
+            "disc-skel-hero",
+            reduced_motion,
+            hero_inner,
+        ));
+
+    let section_title = |id: String, width: f32| {
+        skeleton_pulse_group(
+            id,
+            reduced_motion,
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(skeleton_bar(px(width), px(18.0), px(5.0), bone))
+                .child(skeleton_bar(px(64.0), px(12.0), px(4.0), bone_soft)),
+        )
+    };
+
+    v_flex()
+        .gap_6()
+        .w_full()
+        .child(hero)
+        .child(
+            v_flex()
+                .gap_3()
+                .w_full()
+                .child(section_title("disc-skel-h1".to_string(), 160.0))
+                .child(skeleton_card_grid(
+                    "disc-skel-daily",
+                    hero_cols,
+                    usize::from(hero_cols.max(1)),
+                    compact,
+                    reduced_motion,
+                    cx,
+                )),
+        )
+        .child(
+            v_flex()
+                .gap_3()
+                .w_full()
+                .child(section_title("disc-skel-h2".to_string(), 190.0))
+                .child(skeleton_card_grid(
+                    "disc-skel-rail",
+                    rail_cols,
+                    usize::from(rail_cols.max(1)),
+                    compact,
+                    reduced_motion,
+                    cx,
+                )),
+        )
+}
+
+/// Renders a vertical stack of animated list-row skeleton placeholders for Library, Updates, and Startup.
+pub fn skeleton_row_list(
+    id_prefix: &str,
+    count: usize,
+    row_height: f32,
+    reduced_motion: bool,
+    cx: &App,
+) -> Div {
+    let bone = cx.theme().skeleton;
+    let bone_soft = bone.opacity(0.65);
+    let title_widths = [0.34_f32, 0.28, 0.40, 0.31];
+    let sub_widths = [0.54_f32, 0.46, 0.60, 0.49];
+
+    let rows = (0..count).map(|idx| {
+        let tw = title_widths[idx % title_widths.len()];
+        let sw = sub_widths[idx % sub_widths.len()];
+        let inner = h_flex()
+            .w_full()
+            .justify_between()
+            .items_center()
+            .gap_3()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_3()
+                    .child(skeleton_bar(px(36.0), px(36.0), px(9.0), bone))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(skeleton_bar(relative(tw), px(13.0), px(4.0), bone))
+                            .child(skeleton_bar(relative(sw), px(10.0), px(4.0), bone_soft)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(skeleton_bar(px(58.0), px(20.0), px(6.0), bone_soft))
+                    .child(skeleton_bar(px(72.0), px(28.0), px(8.0), bone)),
+            );
+
+        div()
+            .w_full()
+            .min_h(px(row_height))
+            .px_4()
+            .py_2p5()
+            .rounded(px(10.0))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .flex()
+            .items_center()
+            .child(skeleton_pulse_group(
+                format!("{id_prefix}-row-{idx}"),
+                reduced_motion,
+                inner,
+            ))
+    });
+
+    v_flex().gap_2().w_full().children(rows)
+}
+
 /// Renders a section heading with optional right-aligned subtitle or count.
 pub fn section_header(title: &str, subtitle: Option<&str>, cx: &App) -> Div {
     h_flex()
