@@ -25,6 +25,10 @@ pub(super) fn render_preview_modal(
     let v_ack = view.clone();
     let v_apply = view.clone();
 
+    let rp_warning = altair_pm::uninstaller::check_restore_point_preflight(
+        view.read(cx).state.restore_points_status.as_ref(),
+    )
+    .warning;
     let can_confirm = !plan.is_empty() && (!plan.requires_advanced_confirm || deb.advanced_ack);
 
     div()
@@ -280,10 +284,7 @@ pub(super) fn render_preview_modal(
                             ),
                     )
                     .when(deb.create_restore_point, |inner| {
-                        let preflight = altair_pm::uninstaller::check_restore_point_preflight(
-                            state.restore_points_status.as_ref(),
-                        );
-                        inner.when_some(preflight.warning, |c, warn_msg| {
+                        inner.when_some(rp_warning, |c, warn_msg| {
                             c.child(
                                 h_flex()
                                     .gap_2()

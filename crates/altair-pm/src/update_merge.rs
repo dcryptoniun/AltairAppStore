@@ -968,8 +968,8 @@ mod tests {
             }],
             vec![],
             &[],
-            &[winget_app.clone()],
-            &[winget_upd.clone()],
+            std::slice::from_ref(&winget_app),
+            std::slice::from_ref(&winget_upd),
         );
         assert!(cleared.updates.is_empty());
 
@@ -989,8 +989,8 @@ mod tests {
             }],
             vec![],
             &[],
-            &[winget_app.clone()],
-            &[winget_upd.clone()],
+            std::slice::from_ref(&winget_app),
+            std::slice::from_ref(&winget_upd),
         );
         preserve_last_successful_timestamps(
             &mut failed_snap.diagnostics,
@@ -1024,8 +1024,8 @@ mod tests {
             }],
             vec![],
             &[],
-            &[winget_app.clone()],
-            &[winget_upd.clone()],
+            std::slice::from_ref(&winget_app),
+            std::slice::from_ref(&winget_upd),
         );
         preserve_last_successful_timestamps(
             &mut disabled_snap.diagnostics,
