@@ -323,8 +323,13 @@ empty-scan-failed-cta = Retry scan
 
 loading-initial-title = Getting things ready...
 loading-initial-desc = Preparing your apps and package information.
+browse-searching-source = Searching { $source } for “{ $query }”…
+browse-index-progress = Syncing WinGet index…
+browse-inventory-progress = Refreshing installed apps…
 loading-sources-title = Checking your software sources
 loading-sources-desc = Looking for available updates across enabled providers.
+browse-catalog-error-title = Couldn’t load the local catalog
+browse-catalog-error-desc = Try again with the same search and filters. If the problem persists, restart Altair.
 loading-catalog-title = Refreshing the catalog
 loading-catalog-desc = Updating application information and search indexes.
 loading-startup-desc = Scanning Windows Registry, Startup folders, Scheduled Tasks, and packaged apps.

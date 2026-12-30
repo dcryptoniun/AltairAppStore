@@ -491,7 +491,7 @@ mod tests {
         let raw_db = dir.join("source.sqlite");
         {
             let mut db = CatalogDb::open(&raw_db).unwrap();
-            let seeded = db.seed_bundled_if_needed().unwrap();
+            let seeded = crate::tests::seed_test_catalog(&mut db);
             assert!(seeded > 0);
             let _ = app_slug;
         }
@@ -530,7 +530,7 @@ mod tests {
         let dest = dir.join("catalog.sqlite");
         {
             let mut existing = CatalogDb::open(&dest).unwrap();
-            existing.seed_bundled_if_needed().unwrap();
+            crate::tests::seed_test_catalog(&mut existing);
         }
         let original_len = std::fs::metadata(&dest).unwrap().len();
 
@@ -552,7 +552,7 @@ mod tests {
         let dest = dir.join("catalog.sqlite");
         {
             let mut db = CatalogDb::open(&dest).unwrap();
-            db.seed_bundled_if_needed().unwrap();
+            crate::tests::seed_test_catalog(&mut db);
         }
         let wal = PathBuf::from(format!("{}-wal", dest.to_string_lossy()));
         let shm = PathBuf::from(format!("{}-shm", dest.to_string_lossy()));
@@ -566,7 +566,7 @@ mod tests {
         assert!(!shm.exists());
 
         let reopened = CatalogDb::open(&dest).unwrap();
-        assert!(reopened.stats().unwrap().curated_count > 100);
+        assert_eq!(reopened.stats().unwrap().curated_count, 5);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

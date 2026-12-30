@@ -73,12 +73,7 @@ impl AltairApp {
             if let Some(winget_id) = &app.sources.winget {
                 self.fetch_package_versions_for_slug(Some(&app.slug), winget_id, cx);
             }
-            let effective_repo = app
-                .sources
-                .github_repo
-                .clone()
-                .or_else(|| self.state.discovered_github_repos.get(&app.slug).cloned())
-                .or_else(|| altair_pm::extract_github_owner_repo(&app.homepage));
+            let effective_repo = self.state.effective_github_repo_for(&app);
             if let Some(repo) = &effective_repo {
                 self.state
                     .discovered_github_repos

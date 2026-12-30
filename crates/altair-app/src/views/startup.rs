@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, badge_pill, filter_chip_with_hint,
-    selectable_hover_row, sticky_page,
+    loading_banner, selectable_hover_row, skeleton_row_list, sticky_page,
 };
 use crate::state::{AltairState, StartupFilter, StartupSortMode};
 use altair_core::CardDensity;
@@ -400,16 +400,17 @@ pub fn render_startup_section(
 
     let reduced_motion = state.effective_reduced_motion();
     let body = if state.loading_startup_apps && state.startup_apps.is_empty() {
-        EmptyState::new(
-            "st-loading-initial",
-            IconName::LoaderCircle,
-            state.t("loading-initial-title"),
-            state.t("loading-startup-desc"),
-        )
-        .variant(EmptyStateVariant::Page)
-        .tone(EmptyStateTone::Primary)
-        .reduced_motion(reduced_motion)
-        .render(cx)
+        let row_h = match state.settings.card_density {
+            CardDensity::Compact => 54.0,
+            CardDensity::Comfortable => 64.0,
+            CardDensity::Spacious => 74.0,
+        };
+        v_flex()
+            .gap_3()
+            .w_full()
+            .child(loading_banner(&state.t("loading-startup-desc"), cx))
+            .child(skeleton_row_list("st-skel", 6, row_h, reduced_motion, cx))
+            .into_any_element()
     } else if entries.is_empty() {
         if state.startup_apps.is_empty() {
             let v_rescan_empty = view.clone();

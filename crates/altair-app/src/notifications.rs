@@ -21,8 +21,19 @@ pub const ALTAIR_PROTOCOL_SCHEME: &str = if cfg!(debug_assertions) {
 pub enum NotificationTarget {
     #[default]
     Home,
+    Browse,
+    Packs,
+    Library,
+    Startup,
+    Cleaner,
+    Debloater,
+    Recovery,
     Updates,
     Queue,
+    Logs,
+    Settings,
+    Support,
+    About,
     App {
         id: String,
         source: Option<String>,
@@ -37,7 +48,18 @@ impl NotificationTarget {
             Self::Home => 0,
             Self::Updates => 1,
             Self::Queue => 2,
-            Self::App { .. } => PENDING_URI_WPARAM,
+            Self::Browse
+            | Self::Packs
+            | Self::Library
+            | Self::Startup
+            | Self::Cleaner
+            | Self::Debloater
+            | Self::Recovery
+            | Self::Logs
+            | Self::Settings
+            | Self::Support
+            | Self::About
+            | Self::App { .. } => PENDING_URI_WPARAM,
         }
     }
 
@@ -52,8 +74,19 @@ impl NotificationTarget {
     pub fn to_uri(&self) -> String {
         match self {
             Self::Home => format!("{ALTAIR_PROTOCOL_SCHEME}://open"),
+            Self::Browse => format!("{ALTAIR_PROTOCOL_SCHEME}://browse"),
+            Self::Packs => format!("{ALTAIR_PROTOCOL_SCHEME}://packs"),
+            Self::Library => format!("{ALTAIR_PROTOCOL_SCHEME}://library"),
+            Self::Startup => format!("{ALTAIR_PROTOCOL_SCHEME}://startup"),
+            Self::Cleaner => format!("{ALTAIR_PROTOCOL_SCHEME}://cleaner"),
+            Self::Debloater => format!("{ALTAIR_PROTOCOL_SCHEME}://debloater"),
+            Self::Recovery => format!("{ALTAIR_PROTOCOL_SCHEME}://recovery"),
             Self::Updates => format!("{ALTAIR_PROTOCOL_SCHEME}://updates"),
             Self::Queue => format!("{ALTAIR_PROTOCOL_SCHEME}://queue"),
+            Self::Logs => format!("{ALTAIR_PROTOCOL_SCHEME}://logs"),
+            Self::Settings => format!("{ALTAIR_PROTOCOL_SCHEME}://settings"),
+            Self::Support => format!("{ALTAIR_PROTOCOL_SCHEME}://support"),
+            Self::About => format!("{ALTAIR_PROTOCOL_SCHEME}://about"),
             Self::App { id, source } => {
                 if let Some(src) = source {
                     format!("{ALTAIR_PROTOCOL_SCHEME}://install?id={id}&source={src}")
@@ -74,14 +107,22 @@ impl NotificationTarget {
         let route = path_part.trim_end_matches('/');
         let route_lower = route.to_ascii_lowercase();
 
-        if route_lower == "updates" {
-            return Some(Self::Updates);
-        }
-        if route_lower == "queue" {
-            return Some(Self::Queue);
-        }
-        if route_lower.is_empty() || route_lower == "open" || route_lower == "home" {
-            return Some(Self::Home);
+        match route_lower.as_str() {
+            "" | "open" | "home" | "discover" => return Some(Self::Home),
+            "browse" => return Some(Self::Browse),
+            "packs" | "starter-packs" => return Some(Self::Packs),
+            "library" => return Some(Self::Library),
+            "startup" | "startup-apps" => return Some(Self::Startup),
+            "cleaner" => return Some(Self::Cleaner),
+            "debloater" => return Some(Self::Debloater),
+            "recovery" => return Some(Self::Recovery),
+            "updates" => return Some(Self::Updates),
+            "queue" => return Some(Self::Queue),
+            "logs" => return Some(Self::Logs),
+            "settings" => return Some(Self::Settings),
+            "support" => return Some(Self::Support),
+            "about" => return Some(Self::About),
+            _ => {}
         }
         if let Some(raw_slug) = route
             .split_once('/')
@@ -427,5 +468,35 @@ mod tests {
             NotificationTarget::from_uri("altair://install?id=foo%40bar&source=npm"),
             Some(NotificationTarget::Home)
         );
+    }
+
+    #[test]
+    fn parses_all_screen_routes_and_round_trips() {
+        for (uri, expected) in [
+            ("altair://discover", NotificationTarget::Home),
+            ("altair://browse", NotificationTarget::Browse),
+            ("altair://packs", NotificationTarget::Packs),
+            ("altair://starter-packs/", NotificationTarget::Packs),
+            ("altair://library", NotificationTarget::Library),
+            ("altair://startup", NotificationTarget::Startup),
+            ("altair://startup-apps", NotificationTarget::Startup),
+            ("altair://cleaner", NotificationTarget::Cleaner),
+            ("altair://debloater", NotificationTarget::Debloater),
+            ("altair://recovery", NotificationTarget::Recovery),
+            ("altair://updates", NotificationTarget::Updates),
+            ("altair://queue", NotificationTarget::Queue),
+            ("altair://logs", NotificationTarget::Logs),
+            ("altair://settings", NotificationTarget::Settings),
+            ("altair://support", NotificationTarget::Support),
+            ("altair://about", NotificationTarget::About),
+        ] {
+            assert_eq!(NotificationTarget::from_uri(uri), Some(expected.clone()));
+            assert_eq!(
+                NotificationTarget::from_uri(&expected.to_uri()),
+                Some(expected)
+            );
+        }
+        assert_eq!(NotificationTarget::Settings.to_wparam(), PENDING_URI_WPARAM);
+        assert_eq!(NotificationTarget::Browse.to_wparam(), PENDING_URI_WPARAM);
     }
 }

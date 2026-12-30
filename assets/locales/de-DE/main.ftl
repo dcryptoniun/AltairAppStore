@@ -318,8 +318,13 @@ empty-scan-failed-cta = Scan wiederholen
 
 loading-initial-title = Alles wird vorbereitet...
 loading-initial-desc = Ihre Apps und Paketinformationen werden geladen.
+browse-searching-source = Suche nach „{ $query }“ in { $source }…
+browse-index-progress = WinGet-Index wird synchronisiert…
+browse-inventory-progress = Liste installierter Apps wird aktualisiert…
 loading-sources-title = Softwarequellen werden geprüft
 loading-sources-desc = Suche nach verfügbaren Updates über aktivierte Anbieter.
+browse-catalog-error-title = Lokaler Katalog konnte nicht geladen werden
+browse-catalog-error-desc = Versuche es mit derselben Suche und denselben Filtern erneut. Falls das Problem weiterhin besteht, starte Altair neu.
 loading-catalog-title = Katalog wird aktualisiert
 loading-catalog-desc = Anwendungsinformationen und Suchindizes werden aktualisiert.
 loading-startup-desc = Durchsuchen von Registry, Autostart-Ordnern, geplanten Aufgaben und Paket-Apps.

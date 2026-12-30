@@ -179,6 +179,7 @@ impl AltairApp {
                 }
                 self.state.sync_installed_flags();
                 self.state.release_notes.remove(slug);
+                self.state.release_notes_errors.remove(slug);
                 self.state.release_sha256.remove(slug);
                 self.audit_setting_change(
                     "Linked GitHub Repo",
@@ -232,6 +233,7 @@ impl AltairApp {
                 });
                 self.state.github_repo_statuses.remove(&target_key);
                 self.state.release_notes.remove(slug);
+                self.state.release_notes_errors.remove(slug);
                 self.state.release_sha256.remove(slug);
                 self.state.sync_installed_flags();
                 self.sync_tray_status();

@@ -318,8 +318,13 @@ empty-scan-failed-cta = फिर से स्कैन करें
 
 loading-initial-title = सब कुछ तैयार हो रहा है...
 loading-initial-desc = आपके ऐप्स और पैकेज की जानकारी तैयार की जा रही है।
+browse-searching-source = { $source } में “{ $query }” खोज रहे हैं…
+browse-index-progress = WinGet इंडेक्स सिंक हो रहा है…
+browse-inventory-progress = इंस्टॉल किए गए ऐप्स की सूची रीफ़्रेश हो रही है…
 loading-sources-title = आपके सॉफ़्टवेयर स्रोतों की जांच हो रही है
 loading-sources-desc = सक्रिय प्रदाताओं में उपलब्ध अपडेट खोजे जा रहे हैं।
+browse-catalog-error-title = स्थानीय कैटलॉग लोड नहीं हो सका
+browse-catalog-error-desc = उसी खोज और फ़िल्टर के साथ फिर से कोशिश करें। अगर समस्या बनी रहती है, तो Altair को फिर से शुरू करें।
 loading-catalog-title = कैटलॉग ताज़ा किया जा रहा है
 loading-catalog-desc = ऐप जानकारी और खोज इंडेक्स अपडेट किए जा रहे हैं।
 loading-startup-desc = Windows रजिस्ट्री, स्टार्टअप फ़ोल्डर, शेड्यूल्ड टास्क और पैकेज ऐप्स स्कैन हो रहे हैं।

@@ -72,7 +72,6 @@ pub struct AltairApp {
     pub state: AltairState,
     pub search_input: Entity<InputState>,
     pub palette_input: Entity<InputState>,
-    pub palette_query: String,
     pub pack_name_input: Entity<InputState>,
     pub pack_desc_input: Entity<InputState>,
     pub pack_search_input: Entity<InputState>,
@@ -181,12 +180,56 @@ impl AltairApp {
             }
         };
         let initial_app_target = match initial_target {
+            Some(NotificationTarget::Browse) => {
+                state.screen = Screen::Browse;
+                None
+            }
+            Some(NotificationTarget::Packs) => {
+                state.screen = Screen::Packs;
+                None
+            }
+            Some(NotificationTarget::Library) => {
+                state.screen = Screen::Library;
+                None
+            }
+            Some(NotificationTarget::Startup) => {
+                state.screen = Screen::Startup;
+                None
+            }
+            Some(NotificationTarget::Cleaner) => {
+                state.screen = Screen::Cleaner;
+                None
+            }
+            Some(NotificationTarget::Debloater) => {
+                state.screen = Screen::Debloater;
+                None
+            }
+            Some(NotificationTarget::Recovery) => {
+                state.screen = Screen::Recovery;
+                None
+            }
             Some(NotificationTarget::Updates) => {
                 state.screen = Screen::Updates;
                 None
             }
             Some(NotificationTarget::Queue) => {
                 state.screen = Screen::Queue;
+                None
+            }
+            Some(NotificationTarget::Logs) => {
+                state.screen = Screen::Logs;
+                None
+            }
+            Some(NotificationTarget::Settings) => {
+                state.screen = Screen::Settings;
+                None
+            }
+            Some(NotificationTarget::Support) => {
+                state.screen = Screen::Support;
+                None
+            }
+            Some(NotificationTarget::About) => {
+                state.screen = Screen::About;
                 None
             }
             Some(NotificationTarget::App { id, source }) => Some((id, source)),
@@ -521,10 +564,9 @@ impl AltairApp {
         subscriptions.push(cx.subscribe_in(
             &palette_input,
             window,
-            |this, state_entity, event, _, cx| match event {
+            |this, state_entity, event, window, cx| match event {
                 InputEvent::Change => {
                     let q = state_entity.read(cx).value().to_string();
-                    this.palette_query = q.clone();
                     this.trigger_live_winget_search(&q, 350, cx);
                     cx.notify();
                 }
@@ -532,7 +574,7 @@ impl AltairApp {
                     let q = state_entity.read(cx).value().trim().to_string();
                     if let Some(first) = this.state.matching_palette_apps(&q).first().copied() {
                         let slug = first.slug.clone();
-                        this.state.command_palette_open = false;
+                        this.close_command_palette(window, cx);
                         this.open_app_detail(&slug, cx);
                     } else if q.len() >= 2 {
                         this.trigger_live_winget_search(&q, 0, cx);
@@ -606,6 +648,27 @@ impl AltairApp {
                         app.restore_from_tray(cx);
                         app.navigate(Screen::Queue, cx);
                     }
+                    TrayEvent::OpenRoute(target) => {
+                        app.restore_from_tray(cx);
+                        let screen = match target {
+                            NotificationTarget::Home => Screen::Discover,
+                            NotificationTarget::Browse => Screen::Browse,
+                            NotificationTarget::Packs => Screen::Packs,
+                            NotificationTarget::Library => Screen::Library,
+                            NotificationTarget::Startup => Screen::Startup,
+                            NotificationTarget::Cleaner => Screen::Cleaner,
+                            NotificationTarget::Debloater => Screen::Debloater,
+                            NotificationTarget::Recovery => Screen::Recovery,
+                            NotificationTarget::Updates => Screen::Updates,
+                            NotificationTarget::Queue => Screen::Queue,
+                            NotificationTarget::Logs => Screen::Logs,
+                            NotificationTarget::Settings => Screen::Settings,
+                            NotificationTarget::Support => Screen::Support,
+                            NotificationTarget::About => Screen::About,
+                            NotificationTarget::App { .. } => Screen::Discover,
+                        };
+                        app.navigate(screen, cx);
+                    }
                     TrayEvent::OpenApp { id, source } => {
                         app.restore_from_tray(cx);
                         let wh = app.window_handle;
@@ -643,7 +706,6 @@ impl AltairApp {
             state,
             search_input,
             palette_input,
-            palette_query: String::new(),
             pack_name_input,
             pack_desc_input,
             pack_search_input,
@@ -772,7 +834,7 @@ impl Render for AltairApp {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 this.handle_key_down(ev, window, cx);
             }))
-            .child(self.render_titlebar(cx))
+            .child(self.render_titlebar(window.viewport_size().width.as_f32(), cx))
             .child(
                 h_flex()
                     .flex_1()
@@ -989,19 +1051,17 @@ impl Render for AltairApp {
                                     .child({
                                         let reduced = self.state.effective_reduced_motion();
                                         let anim_gen = self.state.screen_anim_gen;
+                                        let sidebar_w = if self.state.settings.sidebar_collapsed {
+                                            48.0
+                                        } else {
+                                            220.0
+                                        };
+                                        let content_w = (window.viewport_size().width.as_f32()
+                                            - sidebar_w
+                                            - 64.0)
+                                            .max(320.0);
                                         let (anim_id, content) = match &self.state.screen {
                                             Screen::Discover => {
-                                                let sidebar_w =
-                                                    if self.state.settings.sidebar_collapsed {
-                                                        48.0
-                                                    } else {
-                                                        220.0
-                                                    };
-                                                let content_w =
-                                                    (window.viewport_size().width.as_f32()
-                                                        - sidebar_w
-                                                        - 64.0)
-                                                        .max(320.0);
                                                 (
                                                     format!("scr-discover-{anim_gen}"),
                                                     views::discover::render_discover(
@@ -1018,6 +1078,7 @@ impl Render for AltairApp {
                                                 views::browse::render_browse(
                                                     self,
                                                     view.clone(),
+                                                    content_w,
                                                     cx,
                                                 )
                                                 .into_any_element(),
@@ -1199,7 +1260,6 @@ impl Render for AltairApp {
                 let overlay = views::palette::render_command_palette(
                     &self.state,
                     &self.palette_input,
-                    &self.palette_query,
                     view.clone(),
                     cx,
                 );

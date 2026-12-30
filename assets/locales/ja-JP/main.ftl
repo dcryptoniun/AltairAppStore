@@ -318,8 +318,13 @@ empty-scan-failed-cta = 再スキャン
 
 loading-initial-title = 準備しています...
 loading-initial-desc = アプリとパッケージ情報を読み込んでいます。
+browse-searching-source = { $source } で「{ $query }」を検索中…
+browse-index-progress = WinGet インデックスを同期中…
+browse-inventory-progress = インストール済みアプリの一覧を更新中…
 loading-sources-title = ソフトウェアソースを確認中
 loading-sources-desc = 有効なプロバイダー全体で利用可能な更新を確認しています。
+browse-catalog-error-title = ローカルカタログを読み込めませんでした
+browse-catalog-error-desc = 同じ検索条件とフィルターで再試行してください。問題が続く場合は Altair を再起動してください。
 loading-catalog-title = カタログを更新中
 loading-catalog-desc = アプリ情報と検索インデックスを更新しています。
 loading-startup-desc = Windowsレジストリ、スタートアップ、タスクスケジューラ、パッケージアプリをスキャンしています。

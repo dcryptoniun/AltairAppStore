@@ -50,15 +50,15 @@ jobs:
       - name: Validate Cargo.toml version and CHANGELOG.md format
         run: python3 .github/scripts/release_helper.py check
 
-      - name: Enforce maintainer-only version bumps and changelog updates on PRs
+      - name: Enforce maintainer-only version bumps on PRs
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           # Space-separated GitHub usernames permitted to bump Cargo.toml version in PRs
           ALLOWED_MAINTAINERS: ${{ github.repository_owner }}
-          LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
           set -euo pipefail
 
@@ -75,17 +75,7 @@ jobs:
             fi
             python3 .github/scripts/release_helper.py check --require-version-section
           else
-            HAS_SKIP_LABEL=$(printf '%s' "$LABELS_JSON" | jq -r 'if index("skip-changelog") != null then "true" else "false" end')
-            if [ "$PR_AUTHOR" != "dependabot[bot]" ] && [ "$HAS_SKIP_LABEL" != "true" ]; then
-              CODE_CHANGED=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" -- crates/ assets/)
-              if [ -n "$CODE_CHANGED" ]; then
-                CL_CHANGED=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" -- CHANGELOG.md)
-                if [ -z "$CL_CHANGED" ]; then
-                  echo "::error::Code or asset changes require an entry in CHANGELOG.md under '## [Unreleased]' (or the 'skip-changelog' label for internal refactors)."
-                  exit 1
-                fi
-              fi
-            fi
+            echo "::notice title=Release notes generated at release time::PRs do not need to edit CHANGELOG.md (avoids merge conflicts). Keep your PR title clear (e.g. feat(...), fix(...), i18n(...)) — release notes and contributor credits are generated automatically on release."
           fi
 
   windows-check:

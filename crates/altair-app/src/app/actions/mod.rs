@@ -436,6 +436,7 @@ impl AltairApp {
         let _ = std::fs::create_dir_all(&shots_dir);
 
         self.state.icon_paths.clear();
+        self.state.failed_icon_slugs.clear();
         self.state.cached_screenshots.clear();
         self.state.cache_usage_bytes = Some(0);
         let freed_mb = freed_bytes as f64 / (1024.0 * 1024.0);
