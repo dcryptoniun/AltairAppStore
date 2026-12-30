@@ -89,7 +89,7 @@ python .github/scripts/i18n_check.py --strict
 
 1. Create a descriptive branch (`feat/...`, `fix/...`, `catalog/...`).
 2. Keep PRs focused and include screenshots for UI changes.
-3. Add your change summary under `## [Unreleased]` in `CHANGELOG.md`.
+3. Use a clear Conventional Commit PR title (`feat(...)`, `fix(...)`, `i18n(...)`, `docs(...)`). **You do not need to edit `CHANGELOG.md`** — release notes and `### Contributors` credits are generated automatically when cutting a release (and `thanks.yml` credits your merged PR right away).
 
 ## Contributor Ranks & Stamps
 

@@ -37,12 +37,12 @@ Follow these rules whenever modifying or extending this repository:
 1. **Never Bump App Version Without Explicit Permission:**
    - **Always ask the user/maintainer before updating `[workspace.package].version` in `Cargo.toml`.**
    - Only authorized maintainers (`@dcryptoniun` or collaborators with `admin`/`maintain` permissions, enforced by `.github/CODEOWNERS` and CI) may authorize or commit a version bump.
-2. **Always Check & Update `CHANGELOG.md`:**
+2. **Release-Time `CHANGELOG.md` Generation (Avoid PR Merge Conflicts):**
    - Follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with `## [Unreleased]` at the top.
-   - **For normal feature/fix/catalog changes:** Whenever a change affects users, add concise entries under `## [Unreleased]` (`Added`, `Changed`, `Fixed`, `Removed`, `Security`).
+   - **For normal feature/fix/i18n/docs PRs:** **Do NOT edit `CHANGELOG.md`** on normal PRs — use clear Conventional Commit PR titles (`feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`, `chore(...)`). Contributor credits are tracked automatically via `thanks.yml`, `### Contributors`, and GitHub merged PR history.
    - **When preparing an authorized version bump (`X.Y.Z`):**
-     1. Inspect **all commits and changes since the last version tag** (`git log v<prev>..HEAD --oneline`, or `git log --oneline` for the first release) and reconcile them with `## [Unreleased]`.
-     2. Move all changes since the previous release into a new dated heading `## [X.Y.Z] - YYYY-MM-DD`, leave an empty `## [Unreleased]` heading above it, and update the comparison links at the bottom of `CHANGELOG.md`.
+     1. Run `python .github/scripts/release_helper.py draft --version X.Y.Z` to generate grouped `Added` / `Changed` / `Fixed` / `Removed` / `Security` bullets and `### Contributors` from commits since the last `v*` tag (reconcile with any manual notes already under `## [Unreleased]`).
+     2. Add a concise `### Highlights` summary under `## [X.Y.Z] - YYYY-MM-DD`, leave an empty `## [Unreleased]` heading above it, and update the comparison links at the bottom of `CHANGELOG.md`.
      3. Validate metadata with `python .github/scripts/release_helper.py check --require-version-section`.
      4. Merging/pushing the authorized `Cargo.toml` version bump to `main` automatically triggers `.github/workflows/release.yml`, which builds Windows x64 binaries, tags `vX.Y.Z`, and creates the GitHub Release using the extracted `CHANGELOG.md` notes.
 

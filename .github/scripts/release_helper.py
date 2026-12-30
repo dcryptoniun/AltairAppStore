@@ -461,6 +461,194 @@ def write_github_output(values: dict[str, str]) -> None:
                 fh.write(f"{key}={val}\n")
 
 
+CONVENTIONAL_SUBJECT_RE = re.compile(
+    r"^(?P<kind>[a-zA-Z]+)(?:\((?P<scope>[^)]+)\))?(?P<breaking>!)?:\s*(?P<desc>.+)$"
+)
+PR_SUFFIX_RE = re.compile(r"\s*\(#(\d+)\)\s*$")
+NOREPLY_EMAIL_RE = re.compile(r"^(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$", re.IGNORECASE)
+COAUTHOR_RE = re.compile(r"^Co-authored-by:\s*(.+?)\s*<([^>]+)>\s*$", re.IGNORECASE | re.MULTILINE)
+IDEA_BY_RE = re.compile(r"\bidea\s+by\s+@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\b", re.IGNORECASE)
+BOT_PATTERNS = ("[bot]", "dependabot", "github-actions", "renovate")
+SECTION_ORDER = ("Added", "Changed", "Fixed", "Removed", "Security")
+
+
+def _is_bot_identity(name: str, email: str = "") -> bool:
+    combined = f"{name} {email}".lower()
+    return any(p in combined for p in BOT_PATTERNS)
+
+
+def resolve_contributor_handle(name: str, email: str) -> str | None:
+    """Returns a GitHub `@handle` from noreply emails, else display name; returns None for bots."""
+    clean_name = name.strip()
+    clean_email = email.strip()
+    if _is_bot_identity(clean_name, clean_email):
+        return None
+    m = NOREPLY_EMAIL_RE.match(clean_email)
+    if m:
+        return f"@{m.group(1)}"
+    return clean_name or None
+
+
+def classify_commit_section(subject: str, include_internal: bool = False) -> tuple[str, str] | None:
+    """Maps a Conventional Commit subject into `(Keep-a-Changelog section, formatted bullet)`."""
+    text = subject.strip()
+    if not text or text.startswith("Merge "):
+        return None
+    m = CONVENTIONAL_SUBJECT_RE.match(text)
+    if not m:
+        return ("Changed", text) if include_internal else None
+    kind = m.group("kind").lower()
+    scope = (m.group("scope") or "").strip()
+    breaking = bool(m.group("breaking"))
+    desc = m.group("desc").strip()
+    if scope.lower() == "release" or (kind == "chore" and "release" in desc.lower() and "bump" in desc.lower()):
+        return None
+    section: str | None
+    if kind in {"feat", "feature", "add"}:
+        section = "Added"
+    elif kind in {"fix", "bugfix"}:
+        section = "Fixed"
+    elif kind in {"sec", "security"}:
+        section = "Security"
+    elif kind in {"remove", "revert"}:
+        section = "Removed"
+    elif kind in {"perf", "refactor", "i18n", "l10n", "style", "change"}:
+        section = "Changed"
+    elif kind == "chore" and scope.lower() in {"i18n", "l10n", "locales"}:
+        section = "Changed"
+    elif kind in {"docs", "chore", "ci", "build", "test"}:
+        section = "Changed" if include_internal else None
+    else:
+        section = "Changed" if include_internal else None
+    if section is None:
+        return None
+    prefix = "**Breaking:** " if breaking else ""
+    if scope:
+        return section, f"{prefix}**{scope}:** {desc}"
+    return section, f"{prefix}{desc}"
+
+
+def build_draft_release_section(
+    commits: list[dict[str, str]],
+    version: str,
+    date_str: str,
+    repo: str = "dcryptoniun/AltairAppStore",
+    include_internal: bool = False,
+) -> str:
+    """Builds a Keep a Changelog draft section with grouped bullets, PR links, and Contributors."""
+    if not SEMVER_RE.match(version.strip()):
+        raise ValueError(f"Invalid SemVer version: '{version}'")
+    grouped: dict[str, list[str]] = {sec: [] for sec in SECTION_ORDER}
+    seen_bullets: set[str] = set()
+    contributors: list[str] = []
+    seen_contributors: set[str] = set()
+    idea_credits: list[str] = []
+    seen_ideas: set[str] = set()
+
+    def add_contributor(handle: str | None) -> None:
+        if not handle:
+            return
+        key = handle.lower()
+        if key not in seen_contributors:
+            seen_contributors.add(key)
+            contributors.append(handle)
+
+    for c in commits:
+        subject = str(c.get("subject") or "").strip()
+        body = str(c.get("body") or "")
+        author_name = str(c.get("author_name") or "")
+        author_email = str(c.get("author_email") or "")
+        pr_match = PR_SUFFIX_RE.search(subject)
+        pr_num = pr_match.group(1) if pr_match else None
+        clean_subject = PR_SUFFIX_RE.sub("", subject).strip()
+        classified = classify_commit_section(clean_subject, include_internal=include_internal)
+        if classified is not None:
+            section, bullet_text = classified
+            if pr_num:
+                bullet_text = f"{bullet_text} ([#{pr_num}](https://github.com/{repo}/pull/{pr_num}))"
+            norm_key = bullet_text.lower()
+            if norm_key not in seen_bullets:
+                seen_bullets.add(norm_key)
+                grouped[section].append(f"- {bullet_text}")
+            add_contributor(resolve_contributor_handle(author_name, author_email))
+            for co_name, co_email in COAUTHOR_RE.findall(body):
+                add_contributor(resolve_contributor_handle(co_name, co_email))
+            for idea_user in IDEA_BY_RE.findall(f"{subject}\n{body}"):
+                handle = f"@{idea_user}"
+                if handle.lower() not in seen_ideas:
+                    seen_ideas.add(handle.lower())
+                    idea_credits.append(handle)
+
+    lines = [
+        f"## [{version.strip()}] - {date_str}",
+        "",
+        "### Highlights",
+        "<!-- Summarize the top 2-5 user-facing changes before releasing -->",
+        "",
+    ]
+    if contributors or idea_credits:
+        lines.append("### Contributors")
+        for handle in contributors:
+            lines.append(f"- {handle}")
+        for handle in idea_credits:
+            if handle.lower() not in seen_contributors:
+                lines.append(f"- {handle} (idea)")
+        lines.append("")
+
+    for sec in SECTION_ORDER:
+        items = grouped[sec]
+        if items:
+            lines.append(f"### {sec}")
+            lines.extend(items)
+            lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def read_git_commits(since_ref: str | None = None, repo_root: Path | None = None) -> tuple[str | None, list[dict[str, str]]]:
+    """Reads commit metadata since `since_ref` (or the latest `v*` tag when omitted)."""
+    cwd = str(repo_root) if repo_root else None
+    resolved_since = since_ref
+    if not resolved_since:
+        tag_proc = subprocess.run(
+            ["git", "describe", "--tags", "--abbrev=0", "--match", "v*"],
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if tag_proc.returncode == 0:
+            resolved_since = tag_proc.stdout.strip() or None
+    rev_range = f"{resolved_since}..HEAD" if resolved_since else "HEAD"
+    sep_field = "\x1f"
+    sep_rec = "\x1e"
+    fmt = f"%s{sep_field}%b{sep_field}%an{sep_field}%ae{sep_rec}"
+    log_proc = subprocess.run(
+        ["git", "log", "--no-merges", f"--format={fmt}", rev_range],
+        cwd=cwd,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    commits: list[dict[str, str]] = []
+    for rec in log_proc.stdout.split(sep_rec):
+        rec = rec.strip("\r\n")
+        if not rec:
+            continue
+        parts = rec.split(sep_field)
+        if len(parts) < 4:
+            continue
+        commits.append(
+            {
+                "subject": parts[0].strip(),
+                "body": parts[1],
+                "author_name": parts[2].strip(),
+                "author_email": parts[3].strip(),
+            }
+        )
+    return resolved_since, commits
+
+
 def configure_utf8_streams() -> None:
     """Reconfigures stdout/stderr to UTF-8 so Unicode release notes never crash on Windows cp1252."""
     for stream in (sys.stdout, sys.stderr):
@@ -516,6 +704,21 @@ def main() -> int:
     p_manifests.add_argument("--winget-dir", default="packaging/winget")
     p_manifests.add_argument("--scoop-manifest", default="packaging/scoop/altair.json")
     p_manifests.add_argument("--choco-dir", default="packaging/chocolatey/altair-app-store")
+
+    p_draft = sub.add_parser(
+        "draft",
+        help="Draft a Keep a Changelog section and Contributors list from git commits since the last v* tag",
+    )
+    p_draft.add_argument("--version", required=True, help="Target release SemVer (e.g. 0.8.0)")
+    p_draft.add_argument("--since", default=None, help="Git ref/tag to start from (defaults to latest v* tag)")
+    p_draft.add_argument(
+        "--date",
+        default=datetime.date.today().isoformat(),
+        help="Release date YYYY-MM-DD (defaults to today)",
+    )
+    p_draft.add_argument("--repo", default="dcryptoniun/AltairAppStore")
+    p_draft.add_argument("--include-internal", action="store_true", help="Include chore/ci/docs/test commits")
+    p_draft.add_argument("--out", default=None, help="Optional output file path")
 
     sub.add_parser("test", help="Run internal unit tests")
 
@@ -605,7 +808,23 @@ def main() -> int:
             for path in modified:
                 print(f"Updated {path}")
             return 0
-    except (OSError, ValueError) as exc:
+
+        if args.cmd == "draft":
+            datetime.date.fromisoformat(args.date)
+            since_ref, commits = read_git_commits(since_ref=args.since)
+            draft = build_draft_release_section(
+                commits=commits,
+                version=args.version,
+                date_str=args.date,
+                repo=args.repo,
+                include_internal=args.include_internal,
+            )
+            if args.out:
+                Path(args.out).write_text(draft, encoding="utf-8")
+            print(f"<!-- Draft generated from {since_ref or 'start'}..HEAD ({len(commits)} commits) -->", file=sys.stderr)
+            print(draft, end="")
+            return 0
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
@@ -834,6 +1053,66 @@ class ReleaseHelperTests(unittest.TestCase):
         self.assertNotIn("Nested technical detail", compact_fb)
         self.assertIn("### Fixed", compact_fb)
         self.assertIn("https://github.com/o/r/compare/v0.6.3...v0.7.0", compact_fb)
+
+    def test_build_draft_release_section_groups_and_credits(self) -> None:
+        commits = [
+            {
+                "subject": "feat(i18n): add Thai (th-TH) localization (#141)",
+                "body": "Idea by @spark-user\nCo-authored-by: Helper <123+helper-dev@users.noreply.github.com>",
+                "author_name": "Thakonkert",
+                "author_email": "999+Thakonkert@users.noreply.github.com",
+            },
+            {
+                "subject": "fix(browse): clear stale catalog results (#96)",
+                "body": "",
+                "author_name": "jeko",
+                "author_email": "jekooo2814@users.noreply.github.com",
+            },
+            {
+                "subject": "fix(browse): clear stale catalog results (#96)",
+                "body": "",
+                "author_name": "jeko",
+                "author_email": "jekooo2814@users.noreply.github.com",
+            },
+            {
+                "subject": "refactor(catalog): remove bundled assets/catalog (#145)",
+                "body": "",
+                "author_name": "dependabot[bot]",
+                "author_email": "49699333+dependabot[bot]@users.noreply.github.com",
+            },
+            {
+                "subject": "chore(ci): tweak workflow cache",
+                "body": "",
+                "author_name": "dcryptoniun",
+                "author_email": "dcryptoniun@users.noreply.github.com",
+            },
+            {
+                "subject": "chore(release): bump version to 0.8.0",
+                "body": "",
+                "author_name": "dcryptoniun",
+                "author_email": "dcryptoniun@users.noreply.github.com",
+            },
+        ]
+        draft = build_draft_release_section(commits, "0.8.0", "2026-12-30", repo="o/r")
+        self.assertIn("## [0.8.0] - 2026-12-30", draft)
+        self.assertIn("### Highlights", draft)
+        self.assertIn("### Contributors", draft)
+        self.assertIn("- @Thakonkert", draft)
+        self.assertIn("- @helper-dev", draft)
+        self.assertIn("- @jekooo2814", draft)
+        self.assertIn("- @spark-user (idea)", draft)
+        self.assertNotIn("dependabot", draft)
+        self.assertIn("- **i18n:** add Thai (th-TH) localization ([#141](https://github.com/o/r/pull/141))", draft)
+        self.assertEqual(draft.count("clear stale catalog results"), 1)
+        self.assertIn("- **catalog:** remove bundled assets/catalog", draft)
+        self.assertNotIn("tweak workflow cache", draft)
+        self.assertNotIn("bump version", draft)
+
+        draft_internal = build_draft_release_section(
+            commits, "0.8.0", "2026-12-30", repo="o/r", include_internal=True
+        )
+        self.assertIn("tweak workflow cache", draft_internal)
+        self.assertNotIn("bump version", draft_internal)
 
 
 if __name__ == "__main__":
