@@ -8,6 +8,7 @@ mod external_releases;
 mod favorites_hooks;
 mod footprint;
 mod navigation_settings;
+pub(in crate::app) use navigation_settings::find_deeplink_catalog_slug;
 mod packs_bundles;
 mod storage;
 mod uninstaller;

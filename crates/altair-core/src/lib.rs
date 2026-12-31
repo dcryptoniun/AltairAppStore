@@ -10,10 +10,17 @@ pub mod error;
 pub mod footprint;
 pub mod i18n;
 pub mod identity;
+pub mod ipc;
 pub mod models;
 pub mod settings;
 pub mod taxonomy;
 pub mod theme;
+
+pub use ipc::{
+    IPC_PROTOCOL_VERSION, IpcCommand, IpcErrorCode, IpcRequest, IpcResponse, MAX_IPC_FIELD_BYTES,
+    MAX_IPC_REQUEST_BYTES, MAX_IPC_RESPONSE_BYTES, QueueTaskSummary, control_pipe_name,
+    encode_ipc_response, parse_and_validate_ipc_request, validate_ipc_command,
+};
 
 pub use audit::{
     AuditCategory, AuditLevel, AuditLogEntry, MAX_AUDIT_ENTRIES, append_audit_entry,
