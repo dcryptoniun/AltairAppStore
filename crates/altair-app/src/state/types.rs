@@ -417,6 +417,8 @@ pub struct AltairState {
     pub shortcut_overlay_active: bool,
     pub donation_banner_dismissed_session: bool,
     pub command_palette_open: bool,
+    pub onboarding_open: bool,
+    pub onboarding_step: u8,
     pub terminal_drawer_open: bool,
     pub terminal_drawer_expanded: bool,
     pub terminal_task_filter: Option<u64>,

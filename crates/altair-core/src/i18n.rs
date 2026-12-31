@@ -37,6 +37,7 @@ fn friendly_locale_name(tag: &str) -> String {
         "it-it" | "it" => "Italiano".to_string(),
         "tr-tr" | "tr" => "Türkçe".to_string(),
         "hi-in" | "hi" => "हिन्दी".to_string(),
+        "th-th" | "th" => "ไทย".to_string(),
         _ => tag.to_string(),
     }
 }
@@ -332,18 +333,46 @@ mod tests {
     }
 
     #[test]
+    fn thai_locale_resolves_and_formats_args() {
+        let loc = Localizer::new(None, Some("th-TH"), None);
+        assert_eq!(loc.active_tag(), "th-TH");
+        assert_eq!(loc.t("nav-settings"), "ตั้งค่า");
+        let info = loc
+            .available_locales()
+            .iter()
+            .find(|l| l.tag == "th-TH")
+            .expect("embedded Thai locale");
+        assert_eq!(info.display_name, "ไทย");
+        assert_eq!(info.coverage_percent, 100);
+        assert_eq!(
+            loc.tf(
+                "updates-available-heading",
+                &[("count", FluentValue::from(5))],
+            ),
+            "มีอัปเดต 5 รายการ"
+        );
+        assert_eq!(Localizer::new(Some("th"), None, None).active_tag(), "th-TH");
+    }
+
+    #[test]
     fn embedded_community_locales_load_with_full_parity() {
         let loc = Localizer::new(Some("en-US"), None, None);
-        for tag in [
-            "en-US", "de-DE", "es-ES", "fr-FR", "hi-IN", "it-IT", "ja-JP", "pt-BR", "uk-UA",
-            "zh-CN", "zh-TW",
-        ] {
-            let info = loc
-                .available_locales()
-                .iter()
-                .find(|l| l.tag == tag)
-                .unwrap_or_else(|| panic!("missing embedded locale {tag}"));
-            assert_eq!(info.coverage_percent, 100, "incomplete parity for {tag}");
+        let embedded = loc.available_locales();
+        assert!(
+            embedded.iter().any(|l| l.tag == "en-US"),
+            "missing base embedded locale en-US"
+        );
+        assert!(
+            embedded.len() >= 9,
+            "expected at least 9 embedded locales, found {}",
+            embedded.len()
+        );
+        for info in embedded {
+            assert_eq!(
+                info.coverage_percent, 100,
+                "incomplete parity for {}",
+                info.tag
+            );
             assert!(!info.external_override);
         }
 

@@ -415,6 +415,134 @@ pub fn list_restore_points() -> SystemRestoreStatus {
     }
 }
 
+/// Lightweight pre-flight result surfaced before creating restore points or applying Debloater tweaks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestorePointPreflight {
+    pub enabled: bool,
+    pub frequency_minutes: Option<u32>,
+    pub recently_created: bool,
+    pub warning: Option<String>,
+}
+
+/// Evaluates whether System Protection is enabled and whether a restore point is likely inside
+/// Windows' configured creation-frequency throttle window (default `1440` min / 24h).
+pub fn evaluate_restore_point_preflight(
+    enabled: bool,
+    frequency_minutes: Option<u32>,
+    latest_creation_time: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> RestorePointPreflight {
+    let limit_mins = frequency_minutes.unwrap_or(1440);
+    if !enabled {
+        return RestorePointPreflight {
+            enabled: false,
+            frequency_minutes,
+            recently_created: false,
+            warning: Some(
+                "System Protection is disabled on Windows — restore points cannot be created until enabled in System Protection."
+                    .to_string(),
+            ),
+        };
+    }
+
+    let mut recently_created = false;
+    if limit_mins > 0
+        && let Some(raw) = latest_creation_time
+        && let Ok(parsed) = parse_wmi_or_rfc3339_utc(raw)
+    {
+        let age = now.signed_duration_since(parsed);
+        if age >= chrono::Duration::zero() && age < chrono::Duration::minutes(i64::from(limit_mins))
+        {
+            recently_created = true;
+        }
+    }
+
+    let warning = recently_created.then(|| {
+        format!(
+            "A restore point was created recently — Windows throttles automatic creation to once every {limit_mins} min."
+        )
+    });
+
+    RestorePointPreflight {
+        enabled: true,
+        frequency_minutes,
+        recently_created,
+        warning,
+    }
+}
+
+fn parse_wmi_or_rfc3339_utc(raw: &str) -> Result<chrono::DateTime<chrono::Utc>> {
+    let s = raw.trim();
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Ok(dt.with_timezone(&chrono::Utc));
+    }
+    // WMI DMTF format: `YYYYMMDDHHMMSS.ffffff+OOO` or `-OOO`
+    if s.len() >= 14 && s[..14].bytes().all(|b| b.is_ascii_digit()) {
+        let naive = chrono::NaiveDateTime::parse_from_str(&s[..14], "%Y%m%d%H%M%S")
+            .map_err(|e| anyhow!("invalid WMI timestamp: {e}"))?;
+        let offset_mins: i64 = if let Some(sign_pos) = s.rfind(['+', '-']) {
+            if sign_pos >= 14 {
+                let sign = if &s[sign_pos..=sign_pos] == "-" {
+                    -1
+                } else {
+                    1
+                };
+                s[sign_pos + 1..].parse::<i64>().unwrap_or(0) * sign
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let utc_naive = naive - chrono::Duration::minutes(offset_mins);
+        return Ok(chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
+            utc_naive,
+            chrono::Utc,
+        ));
+    }
+    Err(anyhow!("unrecognized restore point timestamp format"))
+}
+
+/// Non-elevated pre-flight check reading `DisableSR` and `SystemRestorePointCreationFrequency`.
+pub fn check_restore_point_preflight(
+    last_status: Option<&SystemRestoreStatus>,
+) -> RestorePointPreflight {
+    let now = chrono::Utc::now();
+    if let Some(status) = last_status {
+        let latest = status.points.first().map(|p| p.creation_time.as_str());
+        return evaluate_restore_point_preflight(
+            status.enabled,
+            status.frequency_minutes,
+            latest,
+            now,
+        );
+    }
+
+    #[cfg(windows)]
+    {
+        use winreg::RegKey;
+        use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+        let mut enabled = true;
+        let mut frequency_minutes = None;
+        if let Ok(sr_key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore",
+            KEY_READ,
+        ) {
+            let disable_sr: u32 = sr_key.get_value("DisableSR").unwrap_or(0);
+            enabled = disable_sr == 0;
+            frequency_minutes = sr_key
+                .get_value::<u32, _>("SystemRestorePointCreationFrequency")
+                .ok();
+        }
+        evaluate_restore_point_preflight(enabled, frequency_minutes, None, now)
+    }
+
+    #[cfg(not(windows))]
+    {
+        evaluate_restore_point_preflight(false, None, None, now)
+    }
+}
+
 /// Launches Microsoft's official System Restore wizard (`rstrui.exe`) so the user can
 /// safely review and roll back Windows without risking offline hive corruption.
 #[cfg(windows)]
@@ -502,5 +630,35 @@ mod tests {
         assert_eq!(list[0].sequence_number, 5);
         assert_eq!(list[1].sequence_number, 1);
         assert!(parse_restore_points_json("").is_empty());
+    }
+
+    #[test]
+    fn evaluate_restore_point_preflight_flags_disabled_and_throttled() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-30T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let disabled = evaluate_restore_point_preflight(false, Some(1440), None, now);
+        assert!(!disabled.enabled);
+        assert!(disabled.warning.as_deref().unwrap().contains("disabled"));
+
+        let throttled = evaluate_restore_point_preflight(
+            true,
+            Some(1440),
+            Some("20261230060000.000000+000"),
+            now,
+        );
+        assert!(throttled.enabled);
+        assert!(throttled.recently_created);
+        assert!(throttled.warning.as_deref().unwrap().contains("1440 min"));
+
+        let expired = evaluate_restore_point_preflight(
+            true,
+            Some(1440),
+            Some("20261228060000.000000+000"),
+            now,
+        );
+        assert!(expired.enabled);
+        assert!(!expired.recently_created);
+        assert!(expired.warning.is_none());
     }
 }

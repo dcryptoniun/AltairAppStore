@@ -119,6 +119,7 @@ impl AltairState {
         );
 
         let terminal_drawer_open = settings.always_show_queue_terminal;
+        let onboarding_open = !settings.onboarding_completed;
         let discover_refresh_seed = Utc::now().timestamp_millis().max(1) as u64;
 
         let mut state = Self {
@@ -140,6 +141,8 @@ impl AltairState {
             shortcut_overlay_active: false,
             donation_banner_dismissed_session: false,
             command_palette_open: false,
+            onboarding_open,
+            onboarding_step: 0,
             terminal_drawer_open,
             terminal_drawer_expanded: false,
             terminal_task_filter: None,

@@ -1,7 +1,9 @@
 mod args;
+mod ipc_cli;
 mod sources;
 
 pub use args::*;
+use ipc_cli::*;
 use sources::*;
 
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
@@ -63,6 +65,14 @@ fn print_help() {
          \n\
          COMMANDS:\n\
            ui, launch                               Launch or foreground the Altair GUI window\n\
+           install <id-or-slug> [--source <p>] [--version <v>] [--gui | --headless] [--focus] [--json]\n\
+                                                    Install a package (queues in GUI if running, else headless)\n\
+           install gui [--silent|--yes] [--version <v>] [--json]\n\
+                                                    Download (SHA-256 verified) & install the Desktop GUI\n\
+           status [--json]                          Show running Altair GUI status via ControlPipe\n\
+           refresh [--check-updates] [--json]       Trigger inventory/update refresh in running GUI\n\
+           queue <list|pause|resume|cancel <id>> [--json]\n\
+                                                    Inspect or control the running GUI Activity Queue\n\
            doctor [--json]                          Inspect paths, elevation, catalog & provider health\n\
            check [--source <p>] [--json]            Check pending updates across enabled providers (network)\n\
            list [--updates] [--source <p>] [--json] List unified local installed apps (or remote updates)\n\
@@ -75,7 +85,8 @@ fn print_help() {
            release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--asset <pat>] [--json]\n\
                                                     Query latest release metadata from external hosts\n\
            sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets (network)\n\
-           update [--all | --id <package_id>]       Run pending updates headlessly (network; may elevate)\n\
+           update [--all | --id <package_id>] [--gui | --headless] [--focus] [--json]\n\
+                                                    Run pending updates (queues --all in GUI if running)\n\
            export [--format toml|winget-json|ps1] [--out <file>]\n\
                                                     Export installed applications\n\
            debloat status [--json]                  Show cleanliness score, OS build & bloat count\n\
@@ -125,20 +136,10 @@ fn print_help() {
     );
 }
 
-/// Spawns the sibling GUI binary (`altair.exe`) detached with `args` when invoked from `altair.com`.
-#[allow(dead_code)]
-pub fn spawn_sibling_gui(args: &[String]) -> i32 {
-    let Ok(curr) = std::env::current_exe() else {
-        eprintln!("Failed to resolve Altair executable directory.");
-        flush_stdio();
-        return 1;
-    };
-    let gui_exe = curr.with_file_name("altair.exe");
+/// Spawns the resolved GUI executable (`gui_exe`) detached with `args`.
+pub fn spawn_gui_exe(gui_exe: &std::path::Path, args: &[String]) -> i32 {
     if !gui_exe.is_file() {
-        eprintln!(
-            "Could not find GUI executable alongside CLI wrapper: {}",
-            gui_exe.display()
-        );
+        eprintln!("Could not find GUI executable: {}", gui_exe.display());
         flush_stdio();
         return 3;
     }
@@ -147,10 +148,7 @@ pub fn spawn_sibling_gui(args: &[String]) -> i32 {
     } else {
         args.to_vec()
     };
-    match std::process::Command::new(&gui_exe)
-        .args(&effective)
-        .spawn()
-    {
+    match std::process::Command::new(gui_exe).args(&effective).spawn() {
         Ok(_) => 0,
         Err(err) => {
             eprintln!("Failed to launch {}: {err}", gui_exe.display());
@@ -158,6 +156,16 @@ pub fn spawn_sibling_gui(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Spawns the installed/sibling GUI binary (`altair.exe`) detached with `args`.
+pub fn spawn_sibling_gui(args: &[String]) -> i32 {
+    let Some(gui_exe) = crate::gui_installer::find_gui_exe() else {
+        eprintln!("Altair Desktop GUI is not installed. Run `altair install gui` to install it.");
+        flush_stdio();
+        return 3;
+    };
+    spawn_gui_exe(&gui_exe, args)
 }
 
 fn exit_code_for_error(err: &anyhow::Error) -> i32 {
@@ -179,7 +187,20 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let parsed = match parse_cli_args(args) {
+    let mut no_banner = false;
+    let filtered_args: Vec<String> = args
+        .into_iter()
+        .map(|s| s.as_ref().to_string())
+        .filter(|s| {
+            if s == "--no-banner" {
+                no_banner = true;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    let parsed = match parse_cli_args(&filtered_args) {
         Ok(Some(CliCommand::LaunchUi)) => {
             if !attach_console {
                 return Some(spawn_sibling_gui(&[]));
@@ -202,11 +223,13 @@ where
         attach_parent_console_if_present();
     }
     if matches!(parsed, CliCommand::Help) {
+        crate::banner::print_banner_if_allowed(false, no_banner);
         print_help();
         flush_stdio();
         return Some(0);
     }
     if matches!(parsed, CliCommand::Version) {
+        crate::banner::print_banner_if_allowed(false, no_banner);
         println!("Altair App Store v{}", env!("CARGO_PKG_VERSION"));
         flush_stdio();
         return Some(0);
@@ -597,7 +620,19 @@ where
                     }
                 }
             }
-            CliCommand::Update { package_id, all } => {
+            CliCommand::Update {
+                package_id,
+                all,
+                mode,
+                focus,
+                json,
+            } => {
+                if all
+                    && package_id.is_none()
+                    && let Some(code) = try_forward_update_all_gui(mode, focus, json)
+                {
+                    return code;
+                }
                 let targets: Vec<(PackageSourceKind, String)> = if let Some(id) = package_id {
                     let (explicit_source, clean) = match parse_cli_target_spec(&id) {
                         Ok(parsed) => parsed,
@@ -627,29 +662,55 @@ where
                 };
 
                 if targets.is_empty() {
-                    println!("No actionable updates to install.");
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "status": "ok",
+                                "mode": "headless",
+                                "succeeded": 0,
+                                "failed": 0,
+                                "message": "No actionable updates to install."
+                            })
+                        );
+                    } else {
+                        println!("No actionable updates to install.");
+                    }
                     return 0;
                 }
 
                 let mut succeeded = 0usize;
                 let mut failed = 0usize;
+                let mut skipped_self = 0usize;
                 let mut last_err_code = 1;
                 for (source, id) in targets {
                     if altair_core::is_altair_target(Some(source), &id) {
-                        println!(
-                            "Skipping self-update for running Altair executable ({id}). \
-                             Run `winget upgrade Mayank.Altair` / `scoop update altair` directly or update from the Altair GUI."
-                        );
+                        skipped_self += 1;
+                        if json {
+                            eprintln!(
+                                "[altair warn] Skipping self-update for running Altair executable ({id})."
+                            );
+                        } else {
+                            println!(
+                                "Skipping self-update for running Altair executable ({id}). \
+                                 Run `winget upgrade Mayank.Altair` / `scoop update altair` directly or update from the Altair GUI."
+                            );
+                        }
                         continue;
                     }
-                    println!("Updating [{}] {id}...", source.display_name());
+                    if !json {
+                        println!("Updating [{}] {id}...", source.display_name());
+                    }
                     let eff = settings.effective_package_options(&id);
                     let snap = (eff.no_desktop_shortcut || eff.no_start_menu_shortcuts)
                         .then(altair_pm::capture_shortcut_snapshot);
                     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+                    let quiet = json;
                     tokio::spawn(async move {
                         while let Some(ev) = rx.recv().await {
-                            if let altair_pm::ProgressEvent::LogLine(line) = ev {
+                            if !quiet
+                                && let altair_pm::ProgressEvent::LogLine(line) = ev
+                            {
                                 println!("  {line}");
                             }
                         }
@@ -698,6 +759,18 @@ where
                             failed += 1;
                         }
                     }
+                }
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "status": if failed == 0 { "ok" } else if succeeded > 0 { "partial" } else { "error" },
+                            "mode": "headless",
+                            "succeeded": succeeded,
+                            "failed": failed,
+                            "skipped_self": skipped_self,
+                        })
+                    );
                 }
                 if failed == 0 {
                     0
@@ -913,6 +986,37 @@ where
                 0
             }
             CliCommand::Debloat { action } => run_debloat_cli(action, &paths, &settings).await,
+            CliCommand::InstallGui(opts) => {
+                crate::gui_installer::install_gui(opts, settings.proxy_url.as_deref()).await
+            }
+            CliCommand::Install {
+                id,
+                source,
+                version,
+                mode,
+                focus,
+                json,
+            } => {
+                run_install_cli(
+                    &paths,
+                    &settings,
+                    CliInstallArgs {
+                        id,
+                        source,
+                        version,
+                        mode,
+                        focus,
+                        json,
+                    },
+                )
+                .await
+            }
+            CliCommand::Status { json } => run_status_cli(json),
+            CliCommand::Refresh {
+                check_updates,
+                json,
+            } => run_refresh_cli(check_updates, json),
+            CliCommand::Queue { action, json } => run_queue_cli(action, json),
         }
     });
 

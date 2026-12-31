@@ -1334,7 +1334,7 @@ pub fn render_app_card_with_selection(
     compact: bool,
     selected: bool,
     favorited: bool,
-    share_tooltip: &str,
+    localizer: &altair_core::Localizer,
     on_toggle_select: impl Fn(&mut Window, &mut App) + 'static,
     on_toggle_favorite: impl Fn(&mut Window, &mut App) + 'static,
     on_share: impl Fn(String, &mut Window, &mut App) + 'static,
@@ -1364,11 +1364,11 @@ pub fn render_app_card_with_selection(
     let is_installed = installed.is_some();
 
     let (btn_label, action_kind, is_primary, is_success) = if has_update {
-        ("Update", CardAction::Update, true, false)
+        ("action-update", CardAction::Update, true, false)
     } else if is_installed {
-        ("Installed", CardAction::OpenDetail, false, true)
+        ("action-installed", CardAction::OpenDetail, false, true)
     } else {
-        ("Get", CardAction::Install, true, false)
+        ("action-get", CardAction::Install, true, false)
     };
 
     let pad = if compact { 12.0 } else { 16.0 };
@@ -1469,7 +1469,7 @@ pub fn render_app_card_with_selection(
                                 app.slug
                             )))
                             .small()
-                            .label(btn_label)
+                            .label(localizer.t(btn_label))
                             .tooltip(match action_kind {
                                 CardAction::Update => "Queue update for this installed app",
                                 CardAction::Install => "Queue silent install for this app",
@@ -1537,7 +1537,7 @@ pub fn render_app_card_with_selection(
                                     r.child(share_link_button(
                                         format!("{id_prefix}-share-{}", app.slug),
                                         url,
-                                        share_tooltip.to_string(),
+                                        localizer.t("share-tooltip-smart"),
                                         on_share,
                                     ))
                                 }),

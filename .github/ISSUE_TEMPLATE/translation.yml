@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thank you for helping translate **Altair App Store**!
-        You do **not** need Rust installed—simply copy `assets/locales/en-US/main.ftl` to `assets/locales/<bcp47>/main.ftl` (e.g. `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) and open a PR, or test live locally via `%LocalAppData%\com.dc.Altair\locales\<bcp47>\main.ftl`.
+        You do **not** need Rust installed or to edit any `.rs` files—simply copy `assets/locales/en-US/main.ftl` to `assets/locales/<bcp47>/main.ftl` (e.g. `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) and open a PR (new locales are auto-discovered and validated on Linux in CI), or test live locally via `%LocalAppData%\com.dc.Altair\locales\<bcp47>\main.ftl`.
   - type: input
     id: locale_tag
     attributes:

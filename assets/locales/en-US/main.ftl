@@ -23,7 +23,7 @@ nav-support = Support
 nav-about = About
 
 ## TitleBar & Common Actions
-tb-search-placeholder = Search apps, tools, or winget IDs...
+tb-search-placeholder = Search apps, WinGet/Store/GitHub IDs or npm/Cargo/PSGallery packages…
 tb-commands = Commands ({ $shortcut })
 tb-sponsor = Sponsor
 tb-star-github = Star on GitHub
@@ -286,6 +286,7 @@ browse-sort-popular = Sort: Popular
 browse-sort-az = Sort: A–Z
 browse-sort-updated = Sort: Updated
 browse-cat-all = All
+browse-favorites-first = Favorites First
 browse-flt-foss = Open Source
 browse-flt-portable = Portable
 browse-flt-noadmin = No Admin Needed
@@ -441,6 +442,7 @@ donation-banner-dismiss = Dismiss
 donation-banner-donate = Donate
 donation-banner-message = Altair is built by a solo developer — free & ad-free. If it saves you time, a small donation helps keep it going!
 donation-banner-never = Don't remind me again
+palette-search-placeholder = Jump to any app, screen, or action…
 palette-apps-header = APPLICATIONS (Curated + Live WinGet)
 palette-apps-searching = APPLICATIONS (Searching WinGet live...)
 palette-check-updates = Check / Run Updates
@@ -615,3 +617,32 @@ share-tooltip-smart = Copy smart link — opens in Altair if installed, or on th
 share-copied-toast = Copied smart link for { $app } — opens in Altair or on the web
 about-contributors-maintainer = Maintainer
 about-contributors-prs = { $count } PRs
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = Move to Recycle Bin
+cleaner-recycle-badge = Recycle Bin
+cleaner-permanent-badge = Permanent
+cleaner-confirm-recycle-note = Files will be moved to the Windows Recycle Bin so you can recover them if needed. (The Recycle Bin category itself still empties permanently.)
+cleaner-confirm-permanent-note = Permanent deletion is enabled — files will bypass the Recycle Bin and cannot be recovered.
+cleaner-status-partial = Partial
+cleaner-receipt-breakdown = { $recent } recent • { $missing } missing • { $denied } access denied • { $blocked } blocked
+
+# First-Run Onboarding Wizard
+onboarding-step-label = Step { $step } of 3
+onboarding-skip = Skip Setup
+onboarding-back = Back
+onboarding-next = Continue
+onboarding-finish = Finish & Scan Apps
+onboarding-replay = Run Setup Wizard
+onboarding-welcome-title = Welcome to Altair App Store
+onboarding-welcome-subtitle = A fast, native Rust app store and maintenance hub for Windows — zero WebView, no telemetry.
+onboarding-language-label = Language
+onboarding-theme-label = Theme
+onboarding-sources-title = Sources & Safety Defaults
+onboarding-sources-subtitle = Pick your package managers and default safety guardrails. You can change any of these later in Settings.
+onboarding-safety-restore-point = Create a Windows System Restore Point before uninstall or debloat changes
+onboarding-safety-recycle-bin = Move Storage Cleaner files to the Recycle Bin instead of permanently deleting
+onboarding-ready-title = Updates & First Scan
+onboarding-ready-subtitle = Choose how Altair checks for updates and launch your first local inventory scan.
+onboarding-update-notify = Notify only (recommended)
+onboarding-update-auto = Auto-download & prompt
+onboarding-launch-login = Start Altair at Windows sign-in

@@ -1,6 +1,7 @@
 mod actions;
 mod banners;
 pub(crate) mod chrome;
+mod ipc_dispatch;
 mod keybindings;
 mod modals;
 mod queue_runner;
@@ -247,13 +248,10 @@ impl AltairApp {
         let theme = find_theme(&state.themes, &state.settings.theme_name).clone();
         apply_theme(&theme, &state.settings, Some(window), cx);
 
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(
-                "Search apps, WinGet/Store/GitHub IDs, npm/Cargo/PSGallery, or Ctrl+K...",
-            )
-        });
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(state.t("tb-search-placeholder")));
         let palette_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Jump to any app, screen, or action...")
+            InputState::new(window, cx).placeholder(state.t("palette-search-placeholder"))
         });
         let pack_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("My Custom Pack (e.g., Fresh Windows Setup)")
@@ -698,6 +696,41 @@ impl AltairApp {
                     }
                     TrayEvent::QuitApp => app.quit_app(cx),
                 });
+            }
+        })
+        .detach();
+
+        let (ipc_tx, mut ipc_rx) = mpsc::unbounded_channel::<(
+            altair_core::IpcCommand,
+            std::sync::mpsc::SyncSender<altair_core::IpcResponse>,
+        )>();
+        altair_cli::ipc_pipe::start_control_pipe_server(move |cmd| {
+            let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+            if ipc_tx.send((cmd, reply_tx)).is_err() {
+                return altair_core::IpcResponse::error(
+                    altair_core::IpcErrorCode::Internal,
+                    "Altair GUI IPC channel is closed.",
+                );
+            }
+            match reply_rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(resp) => resp,
+                Err(_) => altair_core::IpcResponse::error(
+                    altair_core::IpcErrorCode::Timeout,
+                    "Timed out waiting for Altair GUI main thread.",
+                ),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some((cmd, reply)) = ipc_rx.recv().await {
+                let resp = this
+                    .update(cx, |app, cx| app.handle_ipc_command(cmd, cx))
+                    .unwrap_or_else(|_| {
+                        altair_core::IpcResponse::error(
+                            altair_core::IpcErrorCode::Internal,
+                            "Altair GUI is shutting down.",
+                        )
+                    });
+                let _ = reply.send(resp);
             }
         })
         .detach();
@@ -1264,6 +1297,13 @@ impl Render for AltairApp {
                     cx,
                 );
                 this.child(animate_fade("cmd-palette-anim", reduced, overlay))
+            })
+            // 3-step First-Run Onboarding Wizard overlay
+            .when(self.state.onboarding_open, |this| {
+                let reduced = self.state.effective_reduced_motion();
+                let overlay =
+                    views::onboarding::render_onboarding_wizard(&self.state, view.clone(), cx);
+                this.child(animate_fade("onboarding-anim", reduced, overlay))
             })
 ;
         self.attach_global_modals(root, view, cx)

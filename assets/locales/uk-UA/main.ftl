@@ -23,7 +23,7 @@ nav-support = Підтримка
 nav-about = Про програму
 
 ## Заголовна панель та загальні дії
-tb-search-placeholder = Пошук додатків, інструментів або ідентифікаторів winget...
+tb-search-placeholder = Пошук програм, ID WinGet/Store/GitHub або пакетів npm/Cargo/PSGallery…
 tb-commands = Команди ({ $shortcut })
 tb-sponsor = Спонсор
 tb-star-github = Додати до обраного на GitHub
@@ -286,6 +286,7 @@ browse-sort-popular = Сортувати: Популярні
 browse-sort-az = Сортувати: A–Z
 browse-sort-updated = Сортувати: Оновлені
 browse-cat-all = Усі
+browse-favorites-first = Спочатку обране
 browse-flt-foss = З відкритим кодом
 browse-flt-portable = Портативні
 browse-flt-noadmin = Не потребують прав адміністратора
@@ -441,6 +442,7 @@ donation-banner-dismiss = Закрити
 donation-banner-donate = Зробити пожертву
 donation-banner-message = Altair розроблено одним розробником — безкоштовно та без реклами. Якщо програма економить ваш час, невелика пожертва допоможе підтримати її роботу!
 donation-banner-never = Більше не нагадувати
+palette-search-placeholder = Знайти програму, екран або дію…
 palette-apps-header = ПРОГРАМИ (Підібрані + WinGet у реальному часі)
 palette-apps-searching = ПРОГРАМИ (Пошук у WinGet в режимі реального часу...)
 palette-check-updates = Перевірити / Запустити оновлення
@@ -610,3 +612,32 @@ share-tooltip-smart = Копіювати розумне посилання — �
 share-copied-toast = Скопійовано посилання для { $app } — відкриється в Altair або у вебі
 about-contributors-maintainer = Супроводжувач
 about-contributors-prs = { $count } PR
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = Переміщати в Кошик
+cleaner-recycle-badge = Кошик
+cleaner-permanent-badge = Назавжди
+cleaner-confirm-recycle-note = Файли буде переміщено до Кошика Windows, щоб їх можна було відновити. (Категорія Кошик усе одно очищається остаточно.)
+cleaner-confirm-permanent-note = Увімкнено остаточне видалення — файли минають Кошик і їх неможливо відновити.
+cleaner-status-partial = Частково
+cleaner-receipt-breakdown = { $recent } недавніх • { $missing } відсутніх • { $denied } відмовлено в доступі • { $blocked } заблоковано
+
+# First-Run Onboarding Wizard
+onboarding-step-label = Крок { $step } із 3
+onboarding-skip = Пропустити
+onboarding-back = Назад
+onboarding-next = Далі
+onboarding-finish = Завершити і сканувати
+onboarding-replay = Майстер налаштування
+onboarding-welcome-title = Ласкаво просимо до Altair App Store
+onboarding-welcome-subtitle = Швидкий нативний магазин застосунків для Windows на Rust — без WebView і телеметрії.
+onboarding-language-label = Мова
+onboarding-theme-label = Тема
+onboarding-sources-title = Джерела та параметри безпеки
+onboarding-sources-subtitle = Оберіть менеджери пакетів і захисні обмеження. Їх можна змінити пізніше в Налаштуваннях.
+onboarding-safety-restore-point = Створювати точку відновлення Windows перед видаленням або деблоатом
+onboarding-safety-recycle-bin = Переміщати файли Очищувача до Кошика замість остаточного видалення
+onboarding-ready-title = Оновлення та перше сканування
+onboarding-ready-subtitle = Виберіть режим перевірки оновлень і запустіть перше сканування системи.
+onboarding-update-notify = Лише сповіщати (рекомендовано)
+onboarding-update-auto = Завантажувати й запитувати
+onboarding-launch-login = Запускати Altair під час входу у Windows

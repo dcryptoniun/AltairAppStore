@@ -2,7 +2,6 @@
 #![recursion_limit = "256"]
 
 mod app;
-mod cli;
 mod components;
 mod media;
 mod notifications;
@@ -674,7 +673,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for DailyDiagnosticWriter {
 }
 
 fn main() {
-    if let Some(exit_code) = cli::run_cli_with_args(std::env::args(), true) {
+    if let Some(exit_code) = altair_cli::run_cli_with_args(std::env::args(), true) {
         std::process::exit(exit_code);
     }
 

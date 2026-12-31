@@ -64,17 +64,12 @@ pub(super) fn health_summary(
             cx.theme().muted_foreground
         }
     };
+    let freshness = entry.freshness_label();
     let detail = match &entry.error_summary {
-        Some(err) => err.clone(),
+        Some(err) => format!("{err} • {freshness}"),
         None => format!(
-            "{} packages • {} updates{}",
-            entry.inventory_count,
-            entry.update_count,
-            entry
-                .last_checked_hms
-                .as_deref()
-                .map(|t| format!(" • checked {t}"))
-                .unwrap_or_default()
+            "{} packages • {} updates • {freshness}",
+            entry.inventory_count, entry.update_count
         ),
     };
     (worst, color, detail)

@@ -583,4 +583,70 @@ mod tests {
             VersionComparison::Older
         );
     }
+
+    #[test]
+    fn installed_aliases_preserve_slug_and_do_not_expose_display_name() {
+        let mk =
+            |id: &str, name: &str, source: crate::models::PackageSourceKind, slug: Option<&str>| {
+                crate::models::InstalledApp {
+                    id: id.into(),
+                    name: name.into(),
+                    publisher: "Org".into(),
+                    installed_version: "1.0.0".into(),
+                    available_version: None,
+                    source,
+                    update_source: None,
+                    winget_id: (source == crate::models::PackageSourceKind::Winget)
+                        .then(|| id.into()),
+                    catalog_slug: slug.map(str::to_string),
+                    install_location: None,
+                    uninstall_command: None,
+                    quiet_uninstall_command: None,
+                    registry_key_path: None,
+                    bundle_provider_key: None,
+                    windows_installer: false,
+                    no_remove: false,
+                    is_update: false,
+                    is_64bit: None,
+                    install_scope: None,
+                    is_pinned: false,
+                    is_ignored: false,
+                    is_self_updating: false,
+                    estimated_size_kb: None,
+                    install_date: None,
+                }
+            };
+        let winget = mk(
+            "Org.App",
+            "Common App Name",
+            crate::models::PackageSourceKind::Winget,
+            Some("org-app"),
+        );
+        let scoop = mk(
+            "extras/org-app",
+            "Common App Name",
+            crate::models::PackageSourceKind::Scoop,
+            Some("org-app"),
+        );
+        let w_aliases = installed_aliases(&winget);
+        let s_aliases = installed_aliases(&scoop);
+        assert!(w_aliases.iter().any(|a| a.eq_ignore_ascii_case("Org.App")));
+        assert!(w_aliases.iter().any(|a| a.eq_ignore_ascii_case("org-app")));
+        assert!(
+            s_aliases
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case("extras/org-app"))
+        );
+        assert!(
+            !w_aliases
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case("Common App Name"))
+        );
+        assert!(
+            !s_aliases
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case("Common App Name"))
+        );
+        assert_ne!(winget.source, scoop.source);
+    }
 }

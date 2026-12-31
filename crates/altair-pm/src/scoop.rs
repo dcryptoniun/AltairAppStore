@@ -207,7 +207,44 @@ impl ScoopProvider {
         Ok(())
     }
 
-    /// Refreshes local Scoop bucket git clones (`scoop update` without package arguments).
+    /// Timeout applied to every Scoop bucket git refresh (`scoop update`).
+    pub const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+    /// Minimum interval between automatic Scoop bucket refreshes (bypassed when `force == true`).
+    pub const REFRESH_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+    pub(crate) fn should_refresh_buckets(
+        last_refresh: Option<std::time::Instant>,
+        now: std::time::Instant,
+        ttl: std::time::Duration,
+        force: bool,
+    ) -> bool {
+        force
+            || match last_refresh {
+                None => true,
+                Some(prev) => now.saturating_duration_since(prev) >= ttl,
+            }
+    }
+
+    fn last_refresh_slot() -> &'static Mutex<Option<std::time::Instant>> {
+        static LAST_REFRESH: std::sync::OnceLock<Mutex<Option<std::time::Instant>>> =
+            std::sync::OnceLock::new();
+        LAST_REFRESH.get_or_init(|| Mutex::new(None))
+    }
+
+    /// Refreshes local Scoop bucket git clones only when stale (`>= 30 min`) or `force` is `true`.
+    /// Returns `Ok(true)` when a refresh ran and succeeded, `Ok(false)` when skipped via TTL.
+    pub async fn refresh_buckets_if_stale(force: bool) -> Result<bool> {
+        let now = std::time::Instant::now();
+        let last = Self::last_refresh_slot().lock().ok().and_then(|g| *g);
+        if !Self::should_refresh_buckets(last, now, Self::REFRESH_TTL, force) {
+            return Ok(false);
+        }
+        Self::refresh_buckets().await?;
+        Ok(true)
+    }
+
+    /// Refreshes local Scoop bucket git clones (`scoop update` without package arguments)
+    /// with a bounded 30-second timeout so stalled git remotes never hang scans.
     pub async fn refresh_buckets() -> Result<()> {
         let cmd_kind = Self::resolve_command(true);
         let mut cmd = Self::build_tokio_command(&cmd_kind, &["update".to_string()]);
@@ -217,9 +254,14 @@ impl ScoopProvider {
             .kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
-        let output = cmd
-            .output()
+        let output = tokio::time::timeout(Self::REFRESH_TIMEOUT, cmd.output())
             .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "Scoop bucket refresh timed out after {}s",
+                    Self::REFRESH_TIMEOUT.as_secs()
+                )
+            })?
             .context("Failed to refresh Scoop buckets")?;
         if !output.status.success() {
             let err_clean = strip_ansi_escapes(&String::from_utf8_lossy(&output.stderr));
@@ -238,6 +280,9 @@ impl ScoopProvider {
                 detail: format!("{out_clean}\n{err_clean}"),
             }
             .into());
+        }
+        if let Ok(mut guard) = Self::last_refresh_slot().lock() {
+            *guard = Some(std::time::Instant::now());
         }
         Ok(())
     }
@@ -704,5 +749,30 @@ mod tests {
                 "download.microsoft.com".to_string()
             )]
         );
+    }
+
+    #[test]
+    fn should_refresh_buckets_respects_ttl_and_force() {
+        let now = std::time::Instant::now();
+        let ttl = ScoopProvider::REFRESH_TTL;
+        assert!(ScoopProvider::should_refresh_buckets(None, now, ttl, false));
+        assert!(!ScoopProvider::should_refresh_buckets(
+            Some(now),
+            now + std::time::Duration::from_secs(60),
+            ttl,
+            false
+        ));
+        assert!(ScoopProvider::should_refresh_buckets(
+            Some(now),
+            now + std::time::Duration::from_secs(60),
+            ttl,
+            true
+        ));
+        assert!(ScoopProvider::should_refresh_buckets(
+            Some(now),
+            now + ttl,
+            ttl,
+            false
+        ));
     }
 }

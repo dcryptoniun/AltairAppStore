@@ -1178,17 +1178,14 @@ pub fn render_updates(
                                                     cx.theme().muted_foreground
                                                 }
                                             };
-                                            let time_part = entry
-                                                .last_checked_hms
-                                                .as_deref()
-                                                .map(|t| format!(" • Checked {t}"))
-                                                .unwrap_or_default();
+                                            let freshness = entry.freshness_label();
                                             let detail_line = entry
                                                 .error_summary
                                                 .clone()
+                                                .map(|err| format!("{err} • {freshness}"))
                                                 .unwrap_or_else(|| {
                                                     format!(
-                                                        "{} installed • {} update(s){time_part}",
+                                                        "{} installed • {} update(s) • {freshness}",
                                                         entry.inventory_count, entry.update_count
                                                     )
                                                 });
