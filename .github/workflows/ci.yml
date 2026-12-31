@@ -78,9 +78,100 @@ jobs:
             echo "::notice title=Release notes generated at release time::PRs do not need to edit CHANGELOG.md (avoids merge conflicts). Keep your PR title clear (e.g. feat(...), fix(...), i18n(...)) — release notes and contributor credits are generated automatically on release."
           fi
 
+  changes:
+    name: Detect Changed Paths
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      locales: ${{ steps.filter.outputs.locales }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed files
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          code=false
+          locales=false
+
+          if ! CHANGED_FILES=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}"); then
+            echo "::warning::Could not diff ${BASE_SHA}...${HEAD_SHA}; defaulting to full CI."
+            code=true
+          elif [ -z "${CHANGED_FILES}" ]; then
+            echo "::warning::Empty diff detected; defaulting to full CI."
+            code=true
+          else
+            echo "Changed files:"
+            printf '%s\n' "${CHANGED_FILES}"
+
+            while IFS= read -r file; do
+              [ -z "${file}" ] && continue
+              case "${file}" in
+                assets/locales/*)
+                  locales=true
+                  ;;
+                *.md|screenshots/*|LICENSE*|license*|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE.md|.github/CODEOWNERS|.github/FUNDING.yml|.github/dependabot.yml|.github/workflows/screenshots.yml|.github/workflows/thanks.yml|.gitignore|.gitattributes|.editorconfig)
+                  # Docs, screenshots, and non-code metadata only
+                  ;;
+                *)
+                  code=true
+                  ;;
+              esac
+            done <<< "${CHANGED_FILES}"
+          fi
+
+          echo "Classification: code=${code}, locales=${locales}"
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+          echo "locales=${locales}" >> "${GITHUB_OUTPUT}"
+
+  locales-test:
+    name: Locale Loader & Parity Tests (Linux)
+    needs: changes
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && needs.changes.outputs.code != 'true' && needs.changes.outputs.locales == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read pinned Rust toolchain from rust-toolchain.toml
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(python3 -c "import tomllib; from pathlib import Path; p = Path('rust-toolchain.toml'); print(tomllib.loads(p.read_text(encoding='utf-8')).get('toolchain', {}).get('channel', '1.100.1') if p.exists() else '1.100.1')")
+          if [[ ! "${channel}" =~ ^[0-9A-Za-z._-]+$ ]]; then
+            echo "::error::Invalid Rust toolchain channel: ${channel}"
+            exit 1
+          fi
+          echo "channel=${channel}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Test embedded locales in altair-core
+        run: cargo test -p altair-core --locked
+
   windows-check:
     name: Windows Build, Clippy & Tests
-    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    needs: changes
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -145,7 +236,8 @@ jobs:
 
   security-audit:
     name: RustSec Cargo Audit
-    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    needs: changes
+    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -162,3 +254,59 @@ jobs:
 
       - name: Audit Windows dependencies for RustSec advisories
         run: cargo-deny check advisories
+
+  ci-gate:
+    name: CI Passed
+    needs: [governance-and-checks, changes, locales-test, windows-check, security-audit]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      EVENT_ACTION: ${{ github.event.action }}
+      GOV_RESULT: ${{ needs.governance-and-checks.result }}
+      CHANGES_RESULT: ${{ needs.changes.result }}
+      CODE_CHANGED: ${{ needs.changes.outputs.code }}
+      LOCALES_CHANGED: ${{ needs.changes.outputs.locales }}
+      LOCALES_RESULT: ${{ needs.locales-test.result }}
+      WINDOWS_RESULT: ${{ needs.windows-check.result }}
+      AUDIT_RESULT: ${{ needs.security-audit.result }}
+    steps:
+      - name: Verify required CI jobs succeeded
+        run: |
+          set -euo pipefail
+
+          echo "event_action=${EVENT_ACTION}"
+          echo "governance=${GOV_RESULT}"
+          echo "changes=${CHANGES_RESULT} (code=${CODE_CHANGED}, locales=${LOCALES_CHANGED})"
+          echo "locales-test=${LOCALES_RESULT}"
+          echo "windows-check=${WINDOWS_RESULT}"
+          echo "security-audit=${AUDIT_RESULT}"
+
+          if [ "${GOV_RESULT}" != "success" ]; then
+            echo "::error::PR Governance, Changelog & Version Guard did not succeed (${GOV_RESULT})."
+            exit 1
+          fi
+
+          if [ "${EVENT_ACTION}" = "labeled" ] || [ "${EVENT_ACTION}" = "unlabeled" ]; then
+            echo "Label event: governance passed; code/locale jobs intentionally skipped."
+            exit 0
+          fi
+
+          if [ "${CHANGES_RESULT}" != "success" ]; then
+            echo "::error::Detect Changed Paths did not succeed (${CHANGES_RESULT})."
+            exit 1
+          fi
+
+          if [ "${CODE_CHANGED}" = "true" ]; then
+            if [ "${WINDOWS_RESULT}" != "success" ] || [ "${AUDIT_RESULT}" != "success" ]; then
+              echo "::error::Code changes require Windows Build, Clippy & Tests (${WINDOWS_RESULT}) and RustSec Cargo Audit (${AUDIT_RESULT}) to succeed."
+              exit 1
+            fi
+          elif [ "${LOCALES_CHANGED}" = "true" ]; then
+            if [ "${LOCALES_RESULT}" != "success" ]; then
+              echo "::error::Locale changes require Locale Loader & Parity Tests (${LOCALES_RESULT}) to succeed."
+              exit 1
+            fi
+          fi
+
+          echo "All applicable CI checks passed."
