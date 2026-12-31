@@ -613,3 +613,205 @@ fn parses_phase2_ipc_and_dual_mode_commands() {
     assert!(parse_cli_args(["altair", "update", "--id", "Git.Git", "--gui"]).is_err());
     assert!(parse_cli_args(["altair", "update", "--all", "--gui", "--headless"]).is_err());
 }
+
+#[test]
+fn parses_phase3_parity_commands() {
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "uninstall",
+            "VideoLAN.VLC",
+            "--source",
+            "winget",
+            "--yes",
+            "--json"
+        ])
+        .unwrap(),
+        Some(CliCommand::Uninstall {
+            id: "VideoLAN.VLC".into(),
+            source: Some(PackageSourceKind::Winget),
+            yes: true,
+            json: true,
+        })
+    );
+    assert!(parse_cli_args(["altair", "uninstall"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "startup", "list", "--json"]).unwrap(),
+        Some(CliCommand::Startup {
+            action: StartupCliAction::List,
+            json: true,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "startup", "disable", "OneDrive"]).unwrap(),
+        Some(CliCommand::Startup {
+            action: StartupCliAction::Disable {
+                id: "OneDrive".into()
+            },
+            json: false,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "startup", "remove", "OneDrive", "--yes"]).unwrap(),
+        Some(CliCommand::Startup {
+            action: StartupCliAction::Remove {
+                id: "OneDrive".into(),
+                yes: true,
+            },
+            json: false,
+        })
+    );
+    assert!(parse_cli_args(["altair", "startup", "bogus"]).is_err());
+
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "pack",
+            "create",
+            "Dev",
+            "--from-installed",
+            "--out",
+            "dev.toml"
+        ])
+        .unwrap(),
+        Some(CliCommand::Pack {
+            action: PackCliAction::Create {
+                name: "Dev".into(),
+                from_installed: true,
+                out_path: Some(PathBuf::from("dev.toml")),
+            },
+            json: false,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "pack", "import", "dev.toml", "--install", "--yes"]).unwrap(),
+        Some(CliCommand::Pack {
+            action: PackCliAction::Import {
+                path: PathBuf::from("dev.toml"),
+                install: true,
+                yes: true,
+            },
+            json: false,
+        })
+    );
+    assert!(parse_cli_args(["altair", "pack"]).is_err());
+
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "favorites",
+            "add",
+            "VideoLAN.VLC",
+            "--source",
+            "winget",
+            "--name",
+            "VLC"
+        ])
+        .unwrap(),
+        Some(CliCommand::FavoritesAdd {
+            id: "VideoLAN.VLC".into(),
+            source: Some(PackageSourceKind::Winget),
+            name: Some("VLC".into()),
+            json: false,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "favorites", "remove", "VideoLAN.VLC", "--json"]).unwrap(),
+        Some(CliCommand::FavoritesRemove {
+            id: "VideoLAN.VLC".into(),
+            json: true,
+        })
+    );
+
+    assert_eq!(
+        parse_cli_args(["altair", "duplicates", "--json"]).unwrap(),
+        Some(CliCommand::Duplicates { json: true })
+    );
+
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "restore-points",
+            "create",
+            "--desc",
+            "Before clean"
+        ])
+        .unwrap(),
+        Some(CliCommand::RestorePoints {
+            action: RestorePointsCliAction::Create {
+                description: "Before clean".into()
+            },
+            json: false,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "restore-points", "delete", "7", "--yes"]).unwrap(),
+        Some(CliCommand::RestorePoints {
+            action: RestorePointsCliAction::Delete {
+                sequence_number: 7,
+                yes: true,
+            },
+            json: false,
+        })
+    );
+    assert!(parse_cli_args(["altair", "restore-points", "delete", "0"]).is_err());
+
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "settings",
+            "set",
+            "enable_scoop",
+            "true",
+            "--json"
+        ])
+        .unwrap(),
+        Some(CliCommand::Settings {
+            action: SettingsCliAction::Set {
+                key: "enable_scoop".into(),
+                value: "true".into(),
+            },
+            json: true,
+        })
+    );
+    assert!(parse_cli_args(["altair", "settings", "set", "only_key"]).is_err());
+
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "clean",
+            "apply",
+            "--age-hours",
+            "12",
+            "--category",
+            "user_temp",
+            "--nobin",
+            "--yes",
+            "--json"
+        ])
+        .unwrap(),
+        Some(CliCommand::Clean {
+            action: CleanCliAction::Apply {
+                age_hours: 12,
+                category: Some("user_temp".into()),
+                nobin: true,
+                yes: true,
+                json: true,
+            }
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "clean", "apply", "--yes"]).unwrap(),
+        Some(CliCommand::Clean {
+            action: CleanCliAction::Apply {
+                age_hours: altair_core::DEFAULT_CLEANER_AGE_HOURS,
+                category: None,
+                nobin: false,
+                yes: true,
+                json: false,
+            }
+        })
+    );
+    assert!(parse_cli_args(["altair", "clean", "apply", "--category", "not_a_cat"]).is_err());
+}

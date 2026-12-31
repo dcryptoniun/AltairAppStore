@@ -1,9 +1,11 @@
 mod args;
 mod ipc_cli;
+mod phase3;
 mod sources;
 
 pub use args::*;
 use ipc_cli::*;
+use phase3::*;
 use sources::*;
 
 use altair_catalog::{CatalogDb, DEFAULT_CATALOG_MANIFEST_URL, SyncOutcome, sync_catalog_into_db};
@@ -79,9 +81,25 @@ fn print_help() {
            search <query> [--source <p>] [--limit <n>] [--json]\n\
                                                     Search the local curated/synced catalog (offline)\n\
            clean scan [--age-hours <n>] [--json]    Read-only preview of reclaimable junk & caches\n\
+           clean apply [--age-hours <n>] [--category <id>] [--nobin] --yes [--json]\n\
+                                                    Clean eligible items (Recycle Bin default unless --nobin)\n\
            clean receipts [--limit <n>] [--json]    View saved local Storage Cleaner receipts\n\
            favorites [--json] [--export <file.toml>] [--force]\n\
                                                     List or export unified favorites bundle\n\
+           favorites add <id> [--source <p>] [--name <n>] [--json]\n\
+                                                    Add an app to Favorites\n\
+           favorites remove <id> [--json]           Remove an app from Favorites\n\
+           uninstall <id> [--source <p>] --yes [--json]\n\
+                                                    Uninstall a package headlessly\n\
+           startup <list|enable|disable|remove> [id] [--yes] [--json]\n\
+                                                    Inspect or manage Windows startup entries\n\
+           pack <list|create|import|install|delete> ... [--json]\n\
+                                                    Manage and install custom app packs\n\
+           duplicates [--json]                      Detect duplicate installed apps\n\
+           restore-points <list|create|delete <seq>> [--desc <d>] [--yes] [--json]\n\
+                                                    Manage Windows System Restore Points\n\
+           settings <list|get <k>|set <k> <v>> [--json]\n\
+                                                    Inspect or update safe Altair settings\n\
            release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--asset <pat>] [--json]\n\
                                                     Query latest release metadata from external hosts\n\
            sync [--url <manifest_url>]              Sync remote altair-catalog and Scoop buckets (network)\n\
@@ -1017,6 +1035,30 @@ where
                 json,
             } => run_refresh_cli(check_updates, json),
             CliCommand::Queue { action, json } => run_queue_cli(action, json),
+            CliCommand::Uninstall {
+                id,
+                source,
+                yes,
+                json,
+            } => run_uninstall_cli(&settings, id, source, yes, json).await,
+            CliCommand::Startup { action, json } => run_startup_cli(action, json),
+            CliCommand::Pack { action, json } => {
+                run_pack_cli(action, &paths, &settings, json).await
+            }
+            CliCommand::FavoritesAdd {
+                id,
+                source,
+                name,
+                json,
+            } => run_favorites_add_cli(&paths, &settings, id, source, name, json),
+            CliCommand::FavoritesRemove { id, json } => {
+                run_favorites_remove_cli(&paths, &settings, id, json)
+            }
+            CliCommand::Duplicates { json } => run_duplicates_cli(&settings, json).await,
+            CliCommand::RestorePoints { action, json } => run_restore_points_cli(action, json),
+            CliCommand::Settings { action, json } => {
+                run_settings_cli(action, &paths, &settings, json)
+            }
         }
     });
 
@@ -2386,6 +2428,26 @@ async fn run_clean_cli(action: CleanCliAction, paths: &AppPaths, settings: &Alta
                 );
             }
             0
+        }
+        CleanCliAction::Apply {
+            age_hours,
+            category,
+            nobin,
+            yes,
+            json,
+        } => {
+            run_clean_apply_cli(
+                CleanApplyArgs {
+                    age_hours,
+                    category,
+                    nobin,
+                    yes,
+                    json,
+                },
+                paths,
+                settings,
+            )
+            .await
         }
         CleanCliAction::Receipts { limit, json } => {
             let dir = altair_pm::cleaner_receipts_dir(paths);
