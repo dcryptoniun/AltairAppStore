@@ -18,7 +18,7 @@ nav-support = 帮助与支持
 nav-about = 关于
 
 ## TitleBar & Common Actions
-tb-search-placeholder = 搜索应用名称、工具或 WinGet ID...
+tb-search-placeholder = 搜索应用、WinGet/Store/GitHub ID 或 npm/Cargo/PSGallery 软件包…
 tb-commands = 快捷指令 ({ $shortcut })
 tb-sponsor = 赞助支持
 tb-star-github = 在 GitHub 点赞
@@ -281,6 +281,7 @@ browse-sort-popular = 排序：热门
 browse-sort-az = 排序：A–Z
 browse-sort-updated = 排序：最近更新
 browse-cat-all = 全部
+browse-favorites-first = 收藏优先
 browse-flt-foss = 开源软件
 browse-flt-portable = 便携版
 browse-flt-noadmin = 无需管理员
@@ -436,6 +437,7 @@ donation-banner-dismiss = 暂不提示
 donation-banner-donate = 支持赞助
 donation-banner-message = Altair 由独立开发者维护 — 免费且无广告。如果它为你节省了时间，欢迎小额赞助支持持续开发！
 donation-banner-never = 不再提醒
+palette-search-placeholder = 搜索应用、页面或操作…
 palette-apps-header = 应用（精选 + 实时 WinGet）
 palette-apps-searching = 应用（正在实时搜索 WinGet...）
 palette-check-updates = 检查 / 执行更新

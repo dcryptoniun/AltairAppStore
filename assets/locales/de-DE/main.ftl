@@ -18,7 +18,7 @@ nav-support = Support
 nav-about = Über Altair
 
 ## TitleBar & Common Actions
-tb-search-placeholder = Apps, Tools oder WinGet-IDs suchen...
+tb-search-placeholder = Apps, WinGet-/Store-/GitHub-IDs oder Pakete aus npm, Cargo und PSGallery suchen…
 tb-commands = Befehle ({ $shortcut })
 tb-sponsor = Unterstützen
 tb-star-github = Stern auf GitHub
@@ -281,6 +281,7 @@ browse-sort-popular = Sortierung: Beliebt
 browse-sort-az = Sortierung: A–Z
 browse-sort-updated = Sortierung: Aktuell
 browse-cat-all = Alle
+browse-favorites-first = Favoriten zuerst
 browse-flt-foss = Open Source
 browse-flt-portable = Portabel
 browse-flt-noadmin = Ohne Adminrechte
@@ -436,6 +437,7 @@ donation-banner-dismiss = Schließen
 donation-banner-donate = Spenden
 donation-banner-message = Altair wird von einem Solo-Entwickler gebaut — kostenlos & werbefrei. Wenn dir die App Zeit spart, hilft eine kleine Spende weiter!
 donation-banner-never = Nicht mehr erinnern
+palette-search-placeholder = App, Bildschirm oder Aktion suchen…
 palette-apps-header = APPS (Kuratiert + Live WinGet)
 palette-apps-searching = APPS (WinGet-Live-Suche...)
 palette-check-updates = Updates prüfen / starten

@@ -247,13 +247,10 @@ impl AltairApp {
         let theme = find_theme(&state.themes, &state.settings.theme_name).clone();
         apply_theme(&theme, &state.settings, Some(window), cx);
 
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(
-                "Search apps, WinGet/Store/GitHub IDs, npm/Cargo/PSGallery, or Ctrl+K...",
-            )
-        });
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(state.t("tb-search-placeholder")));
         let palette_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Jump to any app, screen, or action...")
+            InputState::new(window, cx).placeholder(state.t("palette-search-placeholder"))
         });
         let pack_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("My Custom Pack (e.g., Fresh Windows Setup)")
