@@ -27,7 +27,7 @@ fn exit_code_for_client_err(err: &IpcClientError) -> i32 {
     }
 }
 
-fn validate_id_for_source(
+pub(super) fn validate_id_for_source(
     source: PackageSourceKind,
     raw: &str,
 ) -> std::result::Result<String, String> {
