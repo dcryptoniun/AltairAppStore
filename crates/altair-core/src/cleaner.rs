@@ -7,6 +7,9 @@ use std::path::PathBuf;
 /// Default minimum age (in hours) before temporary/cache files are eligible for cleanup.
 pub const DEFAULT_CLEANER_AGE_HOURS: u64 = 24;
 
+/// Maximum supported minimum-age filter (1 year) to prevent arithmetic overflow in cutoffs.
+pub const MAX_CLEANER_AGE_HOURS: u64 = 24 * 365;
+
 /// Maximum individual preview items retained per category (totals remain exact).
 pub const MAX_CLEANER_PREVIEW_ITEMS: usize = 200;
 
@@ -462,6 +465,18 @@ pub struct CleanerReceiptEntry {
     pub reclaimed_bytes: u64,
     pub deleted_files: u64,
     pub skipped_locked: u64,
+    #[serde(default)]
+    pub skipped_recent: u64,
+    #[serde(default)]
+    pub skipped_missing: u64,
+    #[serde(default)]
+    pub blocked_safety: u64,
+    #[serde(default)]
+    pub failed_access_denied: u64,
+    #[serde(default)]
+    pub failed_io: u64,
+    #[serde(default)]
+    pub moved_to_recycle_bin: bool,
     pub status: String,
 }
 
@@ -476,8 +491,18 @@ pub struct CleanerReceipt {
     pub reclaimed_bytes: u64,
     pub skipped_locked: u64,
     pub skipped_recent: u64,
+    #[serde(default)]
+    pub skipped_missing: u64,
+    #[serde(default)]
+    pub blocked_safety: u64,
+    #[serde(default)]
+    pub failed_access_denied: u64,
+    #[serde(default)]
+    pub failed_io: u64,
     pub failed_count: u64,
     pub used_elevation: bool,
+    #[serde(default)]
+    pub used_recycle_bin: bool,
     pub entries: Vec<CleanerReceiptEntry>,
     pub errors: Vec<String>,
 }
@@ -580,5 +605,39 @@ mod tests {
 
         report.toggle_item(CleanerCategoryId::UserTemp, "a");
         assert_eq!(report.selected_item_count(), 0);
+    }
+
+    #[test]
+    fn legacy_receipt_deserializes_with_defaults() {
+        let legacy_json = r#"{
+            "id": "clean-1",
+            "timestamp": "2026-12-01T00:00:00Z",
+            "age_filter_hours": 24,
+            "deleted_items": 1,
+            "deleted_files": 3,
+            "reclaimed_bytes": 1024,
+            "skipped_locked": 1,
+            "skipped_recent": 0,
+            "failed_count": 0,
+            "used_elevation": false,
+            "entries": [{
+                "category": "user_temp",
+                "label": "Temp",
+                "path": null,
+                "reclaimed_bytes": 1024,
+                "deleted_files": 3,
+                "skipped_locked": 1,
+                "status": "partial"
+            }],
+            "errors": []
+        }"#;
+        let parsed: CleanerReceipt = serde_json::from_str(legacy_json).unwrap();
+        assert!(!parsed.used_recycle_bin);
+        assert_eq!(parsed.skipped_missing, 0);
+        assert_eq!(parsed.blocked_safety, 0);
+        assert_eq!(parsed.failed_access_denied, 0);
+        assert_eq!(parsed.failed_io, 0);
+        assert!(!parsed.entries[0].moved_to_recycle_bin);
+        assert_eq!(parsed.entries[0].skipped_recent, 0);
     }
 }

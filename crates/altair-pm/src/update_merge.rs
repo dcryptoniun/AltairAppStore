@@ -181,6 +181,34 @@ pub fn merge_provider_partitions(
     }
 }
 
+/// Carries forward `last_successful_scan_at` from `previous` diagnostics for any provider
+/// whose latest scan was failed, offline, or unavailable (never for `Disabled` providers).
+pub fn preserve_last_successful_timestamps(
+    diagnostics: &mut [ProviderDiagnosticEntry],
+    previous: &[ProviderDiagnosticEntry],
+) {
+    for entry in diagnostics.iter_mut() {
+        if entry.inventory_state == ProviderHealthState::Disabled {
+            entry.last_successful_scan_at = None;
+            continue;
+        }
+        let ok = entry.inventory_state == ProviderHealthState::Ready
+            && entry.update_state == ProviderHealthState::Ready;
+        if ok {
+            if entry.last_successful_scan_at.is_none() {
+                entry.last_successful_scan_at = entry.last_checked_hms.clone();
+            }
+        } else if entry.last_successful_scan_at.is_none()
+            && let Some(prev_ok) = previous
+                .iter()
+                .find(|p| p.source == entry.source)
+                .and_then(|p| p.last_successful_scan_at.clone())
+        {
+            entry.last_successful_scan_at = Some(prev_ok);
+        }
+    }
+}
+
 /// Target descriptor for checking an installed app against a linked or native GitHub repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubCheckTarget {
@@ -642,6 +670,7 @@ mod tests {
                     update_count: 0,
                     error_summary: Some("timeout".into()),
                     last_checked_hms: None,
+                    last_successful_scan_at: None,
                 },
                 installed: vec![sample_winget_app("Git.Git", "git", "2.47.0", None)],
                 updates: vec![],
@@ -657,6 +686,7 @@ mod tests {
                     update_count: 0,
                     error_summary: None,
                     last_checked_hms: None,
+                    last_successful_scan_at: None,
                 },
                 installed: vec![InstalledApp {
                     id: "ruff".into(),
@@ -697,6 +727,7 @@ mod tests {
                     update_count: 1,
                     error_summary: None,
                     last_checked_hms: None,
+                    last_successful_scan_at: None,
                 },
                 installed: vec![InstalledApp {
                     id: "ruff".into(),
@@ -820,6 +851,7 @@ mod tests {
                 update_count: 0,
                 error_summary: None,
                 last_checked_hms: None,
+                last_successful_scan_at: None,
             },
             installed: vec![InstalledApp {
                 id: "ripgrep".into(),
@@ -858,5 +890,198 @@ mod tests {
         let snap = merge_provider_partitions(&[cargo_part], vec![arp_shadow], &[], &[], &[]);
         assert_eq!(snap.installed.len(), 1);
         assert_eq!(snap.installed[0].source, PackageSourceKind::Cargo);
+    }
+
+    fn diag(
+        source: PackageSourceKind,
+        inv: ProviderHealthState,
+        upd: ProviderHealthState,
+        checked: Option<&str>,
+        last_ok: Option<&str>,
+    ) -> ProviderDiagnosticEntry {
+        ProviderDiagnosticEntry {
+            source,
+            label: source.display_name().to_string(),
+            inventory_state: inv,
+            update_state: upd,
+            inventory_count: 0,
+            update_count: 0,
+            error_summary: None,
+            last_checked_hms: checked.map(str::to_string),
+            last_successful_scan_at: last_ok.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn state_matrix_empty_clears_stale_failure_retains_disabled_clears_and_retry_replaces() {
+        let winget_app = sample_winget_app("Org.Alpha", "alpha", "1.0.0", Some("2.0.0"));
+        let winget_upd = PackageUpdateInfo {
+            package_id: "Org.Alpha".into(),
+            name: "Alpha".into(),
+            current_version: "1.0.0".into(),
+            available_version: "2.0.0".into(),
+            source: PackageSourceKind::Winget,
+        };
+        let scoop_upd = PackageUpdateInfo {
+            package_id: "ripgrep".into(),
+            name: "ripgrep".into(),
+            current_version: "14.0.0".into(),
+            available_version: "14.1.0".into(),
+            source: PackageSourceKind::Scoop,
+        };
+
+        // 1. First scan (no prior data) -> clean empty snapshot.
+        let first = merge_provider_partitions(
+            &[ProviderScanPartition {
+                source: PackageSourceKind::Winget,
+                diagnostic: diag(
+                    PackageSourceKind::Winget,
+                    ProviderHealthState::Ready,
+                    ProviderHealthState::Ready,
+                    Some("10:00:00"),
+                    None,
+                ),
+                installed: vec![],
+                updates: vec![],
+            }],
+            vec![],
+            &[],
+            &[],
+            &[],
+        );
+        assert!(first.installed.is_empty());
+        assert!(first.updates.is_empty());
+
+        // 2. Successful empty scan clears stale prior updates for that provider.
+        let cleared = merge_provider_partitions(
+            &[ProviderScanPartition {
+                source: PackageSourceKind::Winget,
+                diagnostic: diag(
+                    PackageSourceKind::Winget,
+                    ProviderHealthState::Ready,
+                    ProviderHealthState::Ready,
+                    Some("10:05:00"),
+                    None,
+                ),
+                installed: vec![sample_winget_app("Org.Alpha", "alpha", "2.0.0", None)],
+                updates: vec![],
+            }],
+            vec![],
+            &[],
+            std::slice::from_ref(&winget_app),
+            std::slice::from_ref(&winget_upd),
+        );
+        assert!(cleared.updates.is_empty());
+
+        // 3. Failed scan retains prior data and preserves last_successful_scan_at.
+        let mut failed_snap = merge_provider_partitions(
+            &[ProviderScanPartition {
+                source: PackageSourceKind::Winget,
+                diagnostic: diag(
+                    PackageSourceKind::Winget,
+                    ProviderHealthState::ScanFailed,
+                    ProviderHealthState::ScanFailed,
+                    Some("10:10:00"),
+                    None,
+                ),
+                installed: vec![],
+                updates: vec![],
+            }],
+            vec![],
+            &[],
+            std::slice::from_ref(&winget_app),
+            std::slice::from_ref(&winget_upd),
+        );
+        preserve_last_successful_timestamps(
+            &mut failed_snap.diagnostics,
+            &[diag(
+                PackageSourceKind::Winget,
+                ProviderHealthState::Ready,
+                ProviderHealthState::Ready,
+                Some("10:05:00"),
+                Some("10:05:00"),
+            )],
+        );
+        assert_eq!(failed_snap.updates.len(), 1);
+        assert_eq!(
+            failed_snap.diagnostics[0].freshness_label(),
+            "Unavailable (cached 10:05:00)"
+        );
+
+        // 4. Disabled provider clears prior data and displays Disabled.
+        let mut disabled_snap = merge_provider_partitions(
+            &[ProviderScanPartition {
+                source: PackageSourceKind::Winget,
+                diagnostic: diag(
+                    PackageSourceKind::Winget,
+                    ProviderHealthState::Disabled,
+                    ProviderHealthState::Disabled,
+                    Some("10:15:00"),
+                    Some("10:05:00"),
+                ),
+                installed: vec![],
+                updates: vec![],
+            }],
+            vec![],
+            &[],
+            std::slice::from_ref(&winget_app),
+            std::slice::from_ref(&winget_upd),
+        );
+        preserve_last_successful_timestamps(
+            &mut disabled_snap.diagnostics,
+            &failed_snap.diagnostics,
+        );
+        assert!(disabled_snap.updates.is_empty());
+        assert_eq!(disabled_snap.diagnostics[0].freshness_label(), "Disabled");
+
+        // 5. Partial success + retry replaces prior partition without duplicates.
+        let retried = merge_provider_partitions(
+            &[
+                ProviderScanPartition {
+                    source: PackageSourceKind::Winget,
+                    diagnostic: diag(
+                        PackageSourceKind::Winget,
+                        ProviderHealthState::Ready,
+                        ProviderHealthState::Ready,
+                        Some("10:20:00"),
+                        Some("10:20:00"),
+                    ),
+                    installed: vec![winget_app.clone()],
+                    updates: vec![winget_upd.clone()],
+                },
+                ProviderScanPartition {
+                    source: PackageSourceKind::Scoop,
+                    diagnostic: diag(
+                        PackageSourceKind::Scoop,
+                        ProviderHealthState::ScanFailed,
+                        ProviderHealthState::ScanFailed,
+                        Some("10:20:00"),
+                        None,
+                    ),
+                    installed: vec![],
+                    updates: vec![],
+                },
+            ],
+            vec![],
+            &[],
+            &[winget_app],
+            &[winget_upd, scoop_upd],
+        );
+        assert_eq!(
+            retried
+                .updates
+                .iter()
+                .filter(|u| u.source == PackageSourceKind::Winget)
+                .count(),
+            1
+        );
+        assert_eq!(
+            retried
+                .updates
+                .iter()
+                .filter(|u| u.source == PackageSourceKind::Scoop)
+                .count(),
+            1
+        );
     }
 }

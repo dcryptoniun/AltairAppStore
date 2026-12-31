@@ -7,6 +7,7 @@ pub mod detail;
 pub mod discover;
 pub mod library;
 pub mod logs;
+pub mod onboarding;
 pub mod packs;
 pub mod palette;
 pub mod queue;

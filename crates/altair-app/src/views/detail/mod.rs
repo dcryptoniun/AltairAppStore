@@ -85,7 +85,7 @@ pub fn render_app_detail(
         })
         .cloned();
     let homepage = app.homepage.clone();
-    let github_repo = app.sources.github_repo.clone();
+    let github_repo = state.effective_github_repo_for(&app);
 
     let header = h_flex()
         .justify_between()

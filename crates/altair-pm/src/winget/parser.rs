@@ -290,9 +290,40 @@ fn is_divider_line(line: &str) -> bool {
     trimmed.len() >= 10 && trimmed.chars().all(|c| c == '-')
 }
 
-/// Finds the first matching header token and returns its **character offset** in `header`.
+/// Returns terminal column width matching Windows `winget.exe` console alignment
+/// (East Asian Wide/Fullwidth CJK, Kana, and Hangul glyphs occupy 2 columns).
+fn char_display_width(ch: char) -> usize {
+    let cp = ch as u32;
+    if matches!(
+        cp,
+        0x1100..=0x115F
+            | 0x2E80..=0x303E
+            | 0x3040..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF01..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x20000..=0x2FFFD
+            | 0x30000..=0x3FFFD
+    ) {
+        2
+    } else {
+        1
+    }
+}
+
+fn str_display_width(s: &str) -> usize {
+    s.chars().map(char_display_width).sum()
+}
+
+/// Finds the first matching header token and returns its **terminal display column** in `header`.
 fn find_header_char_offset(header: &str, candidates: &[&str]) -> Option<usize> {
-    let header_chars: Vec<(usize, char)> = header.char_indices().collect();
+    let header_chars: Vec<char> = header.chars().collect();
     let lower_header = header.to_lowercase();
 
     for cand in candidates {
@@ -304,14 +335,14 @@ fn find_header_char_offset(header: &str, candidates: &[&str]) -> Option<usize> {
             let before_ok = char_pos == 0
                 || header_chars
                     .get(char_pos - 1)
-                    .is_some_and(|(_, ch)| ch.is_whitespace());
+                    .is_some_and(|ch| ch.is_whitespace());
             let after_idx = char_pos + cand_chars;
             let after_ok = after_idx >= header_chars.len()
                 || header_chars
                     .get(after_idx)
-                    .is_some_and(|(_, ch)| ch.is_whitespace());
+                    .is_some_and(|ch| ch.is_whitespace());
             if before_ok && after_ok {
-                return Some(char_pos);
+                return Some(str_display_width(&lower_header[..byte_pos]));
             }
             let step = lower_header[byte_pos..]
                 .chars()
@@ -323,12 +354,13 @@ fn find_header_char_offset(header: &str, candidates: &[&str]) -> Option<usize> {
     None
 }
 
-/// Splits a header line into whitespace-delimited column start char positions (joining single-space multi-word headers like `Pin type`).
+/// Splits a header line into whitespace-delimited column start display positions (joining single-space multi-word headers like `Pin type`).
 fn header_token_starts(header: &str) -> Vec<usize> {
     let mut starts = Vec::new();
     let mut prev_spaces = 2usize;
     let mut in_word = false;
-    for (ci, ch) in header.chars().enumerate() {
+    let mut col = 0usize;
+    for ch in header.chars() {
         if ch.is_whitespace() {
             if in_word {
                 in_word = false;
@@ -338,21 +370,24 @@ fn header_token_starts(header: &str) -> Vec<usize> {
             }
         } else {
             if !in_word && (starts.is_empty() || prev_spaces >= 2) {
-                starts.push(ci);
+                starts.push(col);
             }
             in_word = true;
             prev_spaces = 0;
         }
+        col += char_display_width(ch);
     }
     if starts.len() < 3 {
         // Fallback if WinGet narrowed padding to single spaces between short columns.
         starts.clear();
         let mut was_ws = true;
-        for (ci, ch) in header.chars().enumerate() {
+        let mut col = 0usize;
+        for ch in header.chars() {
             if !ch.is_whitespace() && was_ws {
-                starts.push(ci);
+                starts.push(col);
             }
             was_ws = ch.is_whitespace();
+            col += char_display_width(ch);
         }
     }
     starts
@@ -519,19 +554,22 @@ fn parse_fixed_width_table(output: &str) -> Vec<ParsedRow> {
 }
 
 fn slice_cols(line: &str, start_col: usize, end_col: usize) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    if start_col >= chars.len() {
+    if start_col >= end_col {
         return String::new();
     }
-    let end = end_col.min(chars.len());
-    if start_col >= end {
-        return String::new();
+    let mut col = 0usize;
+    let mut out = String::new();
+    for ch in line.chars() {
+        let cw = char_display_width(ch);
+        if col >= start_col && col < end_col {
+            out.push(ch);
+        }
+        col += cw;
+        if col >= end_col {
+            break;
+        }
     }
-    chars[start_col..end]
-        .iter()
-        .collect::<String>()
-        .trim()
-        .to_string()
+    out.trim().to_string()
 }
 
 /// Classifies a WinGet output line into a progress status label.
@@ -916,17 +954,24 @@ pub async fn dry_run_install_hook(
     }
     let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
     let mut cmd = Command::new(ps_exe);
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", trimmed])
-        .env("ALTAIR_APP_NAME", "Example App")
-        .env("ALTAIR_PACKAGE_ID", "Example.App")
-        .env("ALTAIR_APP_ID", "Example.App")
-        .env("ALTAIR_SOURCE", "winget")
-        .env("ALTAIR_ACTION", "install")
-        .env("ALTAIR_HOOK_PHASE", phase)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        trimmed,
+    ])
+    .env("ALTAIR_APP_NAME", "Example App")
+    .env("ALTAIR_PACKAGE_ID", "Example.App")
+    .env("ALTAIR_APP_ID", "Example.App")
+    .env("ALTAIR_SOURCE", "winget")
+    .env("ALTAIR_ACTION", "install")
+    .env("ALTAIR_HOOK_PHASE", phase)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -972,17 +1017,24 @@ pub async fn run_install_hook_with_context(
 
     let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
     let mut cmd = Command::new(ps_exe);
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", trimmed])
-        .env("ALTAIR_APP_NAME", app_name)
-        .env("ALTAIR_PACKAGE_ID", package_id)
-        .env("ALTAIR_APP_ID", package_id)
-        .env("ALTAIR_SOURCE", source_name)
-        .env("ALTAIR_ACTION", action_name)
-        .env("ALTAIR_HOOK_PHASE", phase)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        trimmed,
+    ])
+    .env("ALTAIR_APP_NAME", app_name)
+    .env("ALTAIR_PACKAGE_ID", package_id)
+    .env("ALTAIR_APP_ID", package_id)
+    .env("ALTAIR_SOURCE", source_name)
+    .env("ALTAIR_ACTION", action_name)
+    .env("ALTAIR_HOOK_PHASE", phase)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 

@@ -25,6 +25,10 @@ pub(super) fn render_preview_modal(
     let v_ack = view.clone();
     let v_apply = view.clone();
 
+    let rp_warning = altair_pm::uninstaller::check_restore_point_preflight(
+        view.read(cx).state.restore_points_status.as_ref(),
+    )
+    .warning;
     let can_confirm = !plan.is_empty() && (!plan.requires_advanced_confirm || deb.advanced_ack);
 
     div()
@@ -279,6 +283,31 @@ pub(super) fn render_preview_modal(
                                     }),
                             ),
                     )
+                    .when(deb.create_restore_point, |inner| {
+                        inner.when_some(rp_warning, |c, warn_msg| {
+                            c.child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .p_2()
+                                    .rounded(px(8.0))
+                                    .bg(Hsla::from(rgb(0xD9_77_06)).opacity(0.10))
+                                    .border_1()
+                                    .border_color(Hsla::from(rgb(0xD9_77_06)).opacity(0.35))
+                                    .child(
+                                        Icon::new(IconName::TriangleAlert)
+                                            .xsmall()
+                                            .text_color(Hsla::from(rgb(0xD9_77_06))),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().foreground)
+                                            .child(warn_msg),
+                                    ),
+                            )
+                        })
+                    })
                 })
                 .when(plan.requires_advanced_confirm, |this| {
                     this.child(

@@ -43,7 +43,7 @@ jobs:
       scan_tag: ${{ steps.eval.outputs.scan_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -153,7 +153,7 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -185,10 +185,10 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
 
-      - name: Build release binary
+      - name: Build release binaries
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo build --release --locked -p altair-app
+          cargo build --release --locked -p altair-cli -p altair-app
 
       - name: Ensure Inno Setup 7.1.1 (64-bit) is installed
         run: |
@@ -277,6 +277,7 @@ jobs:
           & ./packaging/windows/build-installer.ps1 -SkipBuild -OutputDir "dist" -RequireInno7
 
           $setupName = "altair-$env:TAG-windows-x64-setup.exe"
+          $cliSetupName = "altair-cli-$env:TAG-windows-x64-setup.exe"
           $zipName = "altair-$env:TAG-windows-x64-portable.zip"
           $notes = Get-Content dist_notes.md -Raw
           $bodyLines = @(
@@ -287,6 +288,7 @@ jobs:
             "---"
             "### Downloads & Verification"
             "- **Windows Setup Installer (Recommended):** ``$setupName`` (Start Menu shortcut, optional auto-start, uninstaller)"
+            "- **Standalone CLI Setup Installer (No GUI):** ``$cliSetupName`` (global ``PATH``, run ``altair install gui`` anytime)"
             "- **Portable ZIP:** ``$zipName`` (extract anywhere and run ``altair.exe``)"
             "- **SHA-256 Checksums:** See ``SHA256SUMS.txt``"
           )
@@ -299,6 +301,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $expected = @(
             "altair-$env:TAG-windows-x64-setup.exe",
+            "altair-cli-$env:TAG-windows-x64-setup.exe",
             "altair-$env:TAG-windows-x64-portable.zip"
           )
           $sums = @{}
@@ -331,11 +334,12 @@ jobs:
           Write-Host "Verified all packaged release artifacts, checksums, and portable ZIP layout."
 
       - name: Upload release artifacts for security scanning & provenance attestation
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: |
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
+            dist/altair-cli-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
             dist/SHA256SUMS.txt
           retention-days: 5
@@ -353,6 +357,7 @@ jobs:
           prerelease: ${{ needs.detect-version-change.outputs.is_prerelease == 'true' }}
           files: |
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
+            dist/altair-cli-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
             dist/SHA256SUMS.txt
 
@@ -369,13 +374,13 @@ jobs:
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Download built release artifacts
         if: needs.build-and-publish-release.result == 'success'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: release-artifacts
@@ -392,7 +397,7 @@ jobs:
           (cd release-artifacts && tr -d '\r' < SHA256SUMS.txt | sed '1s/^\xEF\xBB\xBF//' | sha256sum -c -)
 
       - name: Cache ClamAV signature database
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/clamav
           key: clamav-db-${{ runner.os }}-${{ github.run_id }}
@@ -455,7 +460,7 @@ jobs:
 
       - name: Generate GitHub Build Provenance Attestations (new releases only)
         if: needs.build-and-publish-release.result == 'success'
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: release-artifacts/altair-*
 

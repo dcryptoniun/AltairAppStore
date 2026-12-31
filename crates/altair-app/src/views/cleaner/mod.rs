@@ -9,6 +9,7 @@ use altair_core::{CleanerCategoryId, CleanerTier, format_bytes};
 use category_card::render_category_card;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
@@ -21,6 +22,7 @@ use receipts::render_receipts_tab;
 pub fn render_cleaner(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> Div {
     let state = &app_root.state;
     let cln = &state.cleaner;
+    let use_recycle = state.settings.cleaner_use_recycle_bin;
     let border = cx.theme().border;
     let primary = cx.theme().primary;
 
@@ -35,6 +37,7 @@ pub fn render_cleaner(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
     let v_all = view.clone();
     let v_none = view.clone();
     let v_clean = view.clone();
+    let v_recycle = view.clone();
 
     let header = v_flex()
         .gap_2p5()
@@ -77,6 +80,23 @@ pub fn render_cleaner(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     &state.t("cleaner-manual-badge"),
                                     primary,
                                     primary.opacity(0.14),
+                                ))
+                                .child(badge_pill(
+                                    &state.t(if use_recycle {
+                                        "cleaner-recycle-badge"
+                                    } else {
+                                        "cleaner-permanent-badge"
+                                    }),
+                                    if use_recycle {
+                                        cx.theme().success
+                                    } else {
+                                        cx.theme().danger
+                                    },
+                                    if use_recycle {
+                                        cx.theme().success.opacity(0.14)
+                                    } else {
+                                        cx.theme().danger.opacity(0.12)
+                                    },
                                 )),
                         )
                         .child(
@@ -89,7 +109,38 @@ pub fn render_cleaner(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                 .child(
                     h_flex()
                         .gap_2()
+                        .items_center()
                         .flex_wrap()
+                        .child(
+                            h_flex()
+                                .gap_1p5()
+                                .items_center()
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(8.0))
+                                .bg(cx.theme().secondary.opacity(0.7))
+                                .border_1()
+                                .border_color(border.opacity(0.7))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .child(state.t("cleaner-recycle-toggle")),
+                                )
+                                .child(
+                                    Switch::new("cln-recycle-toggle")
+                                        .checked(use_recycle)
+                                        .on_click(move |checked, _, cx| {
+                                            let enabled = *checked;
+                                            v_recycle.update(cx, |app, cx| {
+                                                app.state.settings.cleaner_use_recycle_bin =
+                                                    enabled;
+                                                app.state.save_settings();
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
+                        )
                         .child(
                             Button::new("cln-scan-btn")
                                 .outline()

@@ -503,12 +503,23 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
     }
 
     for (idx, cop) in manifest.cleaner_ops.iter().enumerate() {
-        match crate::cleaner::execute_elevated_cleaner_op(cop, manifest.cleaner_age_filter_hours) {
+        match crate::cleaner::execute_elevated_cleaner_op(
+            cop,
+            manifest.cleaner_age_filter_hours,
+            manifest.cleaner_use_recycle_bin,
+        ) {
             Ok(stats) => write_log(
                 &log_file,
                 &format!(
-                    "@@ALTAIR_CLEANER_DONE:{idx}:0:{}:{}:{}:",
-                    stats.reclaimed_bytes, stats.deleted_files, stats.skipped_locked
+                    "@@ALTAIR_CLEANER_DONE:{idx}:0:{}:{}:{}:{}:{}:{}:{}:{}:",
+                    stats.reclaimed_bytes,
+                    stats.deleted_files,
+                    stats.skipped_locked,
+                    stats.skipped_recent,
+                    stats.skipped_missing,
+                    stats.blocked_safety,
+                    stats.failed_access_denied,
+                    stats.failed_io
                 ),
             ),
             Err(err) => {
@@ -516,7 +527,7 @@ pub fn execute_elevated_manifest(manifest_path: &Path) -> i32 {
                 let single_line = err.to_string().replace(['\r', '\n'], " ");
                 write_log(
                     &log_file,
-                    &format!("@@ALTAIR_CLEANER_DONE:{idx}:1:0:0:0:{single_line}"),
+                    &format!("@@ALTAIR_CLEANER_DONE:{idx}:1:0:0:0:0:0:0:0:0:{single_line}"),
                 );
             }
         }
@@ -684,6 +695,7 @@ pub async fn run_elevated_debloat_ops(
         debloat_ops: ops.clone(),
         cleaner_ops: Vec::new(),
         cleaner_age_filter_hours: 0,
+        cleaner_use_recycle_bin: false,
     };
     if let Err(err) = serde_json::to_string_pretty(&manifest)
         .map_err(anyhow::Error::from)
@@ -745,6 +757,7 @@ pub async fn run_elevated_debloat_ops(
 pub async fn run_elevated_cleaner_ops(
     ops: Vec<ElevatedCleanerOp>,
     age_filter_hours: u64,
+    use_recycle_bin: bool,
 ) -> Vec<(usize, Result<crate::cleaner::PathCleanStats>)> {
     if ops.is_empty() {
         return Vec::new();
@@ -774,6 +787,7 @@ pub async fn run_elevated_cleaner_ops(
         debloat_ops: Vec::new(),
         cleaner_ops: ops.clone(),
         cleaner_age_filter_hours: age_filter_hours,
+        cleaner_use_recycle_bin: use_recycle_bin,
     };
     if let Err(err) = serde_json::to_string_pretty(&manifest)
         .map_err(anyhow::Error::from)
@@ -808,6 +822,30 @@ pub async fn run_elevated_cleaner_ops(
     let mut results = Vec::new();
     for line in log_text.lines() {
         if let Some(rest) = line.strip_prefix("@@ALTAIR_CLEANER_DONE:") {
+            let parts_ext: Vec<&str> = rest.splitn(11, ':').collect();
+            if parts_ext.len() == 11
+                && let (Ok(idx), Ok(code)) =
+                    (parts_ext[0].parse::<usize>(), parts_ext[1].parse::<i32>())
+            {
+                if code == 0 {
+                    results.push((
+                        idx,
+                        Ok(crate::cleaner::PathCleanStats {
+                            reclaimed_bytes: parts_ext[2].parse().unwrap_or(0),
+                            deleted_files: parts_ext[3].parse().unwrap_or(0),
+                            skipped_locked: parts_ext[4].parse().unwrap_or(0),
+                            skipped_recent: parts_ext[5].parse().unwrap_or(0),
+                            skipped_missing: parts_ext[6].parse().unwrap_or(0),
+                            blocked_safety: parts_ext[7].parse().unwrap_or(0),
+                            failed_access_denied: parts_ext[8].parse().unwrap_or(0),
+                            failed_io: parts_ext[9].parse().unwrap_or(0),
+                        }),
+                    ));
+                } else {
+                    results.push((idx, Err(anyhow!("{}", parts_ext[10]))));
+                }
+                continue;
+            }
             let mut parts = rest.splitn(6, ':');
             if let (
                 Some(idx_s),
@@ -832,6 +870,7 @@ pub async fn run_elevated_cleaner_ops(
                             reclaimed_bytes: bytes_s.parse().unwrap_or(0),
                             deleted_files: files_s.parse().unwrap_or(0),
                             skipped_locked: locked_s.parse().unwrap_or(0),
+                            ..Default::default()
                         }),
                     ));
                 } else {
@@ -865,6 +904,7 @@ pub async fn run_elevated_restore_point_op(
         debloat_ops: Vec::new(),
         cleaner_ops: Vec::new(),
         cleaner_age_filter_hours: 0,
+        cleaner_use_recycle_bin: false,
     };
     {
         use std::io::Write as _;
@@ -1343,6 +1383,7 @@ pub async fn run_elevated_batch(
         debloat_ops: Vec::new(),
         cleaner_ops: Vec::new(),
         cleaner_age_filter_hours: 0,
+        cleaner_use_recycle_bin: false,
     };
     let body = match serde_json::to_string_pretty(&manifest) {
         Ok(s) => s,
@@ -1577,6 +1618,7 @@ pub async fn run_elevated_startup_ops(ops: Vec<ElevatedStartupSpec>) -> Vec<(usi
         debloat_ops: Vec::new(),
         cleaner_ops: Vec::new(),
         cleaner_age_filter_hours: 0,
+        cleaner_use_recycle_bin: false,
     };
     let Ok(body) = serde_json::to_string_pretty(&manifest) else {
         let _ = std::fs::remove_dir_all(&temp_dir);

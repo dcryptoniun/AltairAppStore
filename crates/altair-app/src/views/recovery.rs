@@ -488,11 +488,36 @@ pub fn render_recovery(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) 
                 ),
         );
 
+    let preflight_warning = altair_pm::uninstaller::check_restore_point_preflight(status).warning;
     let body = v_flex()
         .gap_4()
         .w_full()
         .pb_6()
         .child(protection_card)
+        .when_some(preflight_warning, |col, warn_msg| {
+            col.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(10.0))
+                    .bg(Hsla::from(rgb(0xD9_77_06)).opacity(0.10))
+                    .border_1()
+                    .border_color(Hsla::from(rgb(0xD9_77_06)).opacity(0.35))
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .small()
+                            .text_color(Hsla::from(rgb(0xD9_77_06))),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(warn_msg),
+                    ),
+            )
+        })
         .child(create_card)
         .child(list_card)
         .child(quarantine_footer);

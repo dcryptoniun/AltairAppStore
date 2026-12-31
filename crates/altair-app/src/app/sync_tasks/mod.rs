@@ -30,6 +30,7 @@ impl AltairApp {
         let settings_snapshot = self.state.settings.clone();
         let prev_installed = self.state.installed.clone();
         let prev_updates = self.state.updates.clone();
+        let prev_diagnostics = self.state.scan_report.providers.clone();
         let prev_guards = self.state.guard_status.clone();
         let prev_procs = self.state.running_processes.clone();
         let prev_reg_hints = self.state.registry_github_hints.clone();
@@ -163,6 +164,7 @@ impl AltairApp {
                     update_count: 0,
                     error_summary: None,
                     last_checked_hms: Some(checked_hms.clone()),
+                    last_successful_scan_at: None,
                 },
                 installed: portable_gh,
                 updates: Vec::new(),
@@ -174,6 +176,10 @@ impl AltairApp {
                 &curated,
                 &prev_installed,
                 &prev_updates,
+            );
+            altair_pm::preserve_last_successful_timestamps(
+                &mut snap.diagnostics,
+                &prev_diagnostics,
             );
             let known_for_fs = snap.installed.clone();
             let drives_for_fs = detected_drives.clone();
@@ -644,45 +650,47 @@ impl AltairApp {
 
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.await {
-                let _ = this.update(cx, |app, cx| {
-                    app.state.syncing_index = false;
-                    match res {
-                        Ok(count) => {
-                            if let Ok(guard) = app.state.db.lock()
-                                && let Ok(stats) = guard.stats()
-                            {
-                                app.state.catalog_stats = stats;
-                            }
-                            app.state.browse_raw_sources = true;
-                            app.state.refresh_browse_results();
-                            app.state.refresh_discover_cache();
-                            let msg = format!("Imported {count} packages from WinGet source2.msix");
-                            app.log_audit(
-                                AuditCategory::System,
-                                AuditLevel::Success,
-                                "WinGet Index Synced",
-                                Some("source2.msix"),
-                                &msg,
-                            );
-                            app.set_status_banner(msg, cx);
+            let res = rx.await.unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("WinGet index worker stopped unexpectedly"))
+            });
+            let _ = this.update(cx, |app, cx| {
+                app.state.syncing_index = false;
+                match res {
+                    Ok(count) => {
+                        if let Ok(guard) = app.state.db.lock()
+                            && let Ok(stats) = guard.stats()
+                        {
+                            app.state.catalog_stats = stats;
                         }
-                        Err(err) => {
-                            let msg = format!("WinGet index sync failed: {err}");
-                            app.log_audit(
-                                AuditCategory::Errors,
-                                AuditLevel::Error,
-                                "WinGet Index Sync Failed",
-                                Some("source2.msix"),
-                                &err.to_string(),
-                            );
-                            app.set_status_banner(msg, cx);
-                        }
+                        app.state.browse_raw_sources = true;
+                        app.state.refresh_browse_results();
+                        app.state.refresh_discover_cache();
+                        let msg = format!("Imported {count} packages from WinGet source2.msix");
+                        app.log_audit(
+                            AuditCategory::System,
+                            AuditLevel::Success,
+                            "WinGet Index Synced",
+                            Some("source2.msix"),
+                            &msg,
+                        );
+                        app.set_status_banner(msg, cx);
                     }
-                    cx.notify();
-                });
-                let _ = window_handle;
-            }
+                    Err(err) => {
+                        app.state.refresh_browse_results();
+                        let msg = format!("WinGet index sync failed: {err}");
+                        app.log_audit(
+                            AuditCategory::Errors,
+                            AuditLevel::Error,
+                            "WinGet Index Sync Failed",
+                            Some("source2.msix"),
+                            &err.to_string(),
+                        );
+                        app.set_status_banner(msg, cx);
+                    }
+                }
+                cx.notify();
+            });
+            let _ = window_handle;
         })
         .detach();
     }
@@ -747,6 +755,7 @@ async fn scan_single_provider_partition(
                 update_count: 0,
                 error_summary: None,
                 last_checked_hms: Some(checked_hms.to_string()),
+                last_successful_scan_at: None,
             },
             installed: Vec::new(),
             updates: Vec::new(),
@@ -764,27 +773,19 @@ async fn scan_single_provider_partition(
             let p = ScoopProvider::new();
             let mut bucket_refresh_warning: Option<String> = None;
             if p.is_available().await && online {
-                match tokio::time::timeout(
-                    std::time::Duration::from_secs(45),
-                    ScoopProvider::refresh_buckets(),
-                )
-                .await
-                {
-                    Ok(Ok(())) => {
+                match ScoopProvider::refresh_buckets_if_stale(manual).await {
+                    Ok(true) => {
                         tracing::info!(manual, "Refreshed Scoop buckets before update scan");
                     }
-                    Ok(Err(err)) => {
+                    Ok(false) => {
+                        tracing::debug!("Skipped Scoop bucket refresh (within 30-min TTL)");
+                    }
+                    Err(err) => {
                         let msg = format!(
                             "Scoop bucket refresh warning: {}",
                             altair_pm::concise_error(&err)
                         );
                         tracing::warn!(%msg, "Scoop bucket refresh failed; continuing with local manifests");
-                        bucket_refresh_warning = Some(msg);
-                    }
-                    Err(_) => {
-                        let msg = "Scoop bucket refresh timed out after 45s; using local manifests"
-                            .to_string();
-                        tracing::warn!(%msg);
                         bucket_refresh_warning = Some(msg);
                     }
                 }
@@ -852,6 +853,7 @@ async fn scan_single_provider_partition(
                 update_count: 0,
                 error_summary: None,
                 last_checked_hms: Some(checked_hms.to_string()),
+                last_successful_scan_at: None,
             },
             installed: Vec::new(),
             updates: Vec::new(),
@@ -885,6 +887,7 @@ async fn scan_with_provider<P: PackageProvider>(
                     source.display_name()
                 )),
                 last_checked_hms: Some(checked_hms.to_string()),
+                last_successful_scan_at: None,
             },
             installed: Vec::new(),
             updates: Vec::new(),
@@ -929,6 +932,7 @@ async fn scan_with_provider<P: PackageProvider>(
             update_count: updates.len(),
             error_summary: err_msg,
             last_checked_hms: Some(checked_hms.to_string()),
+            last_successful_scan_at: None,
         },
         installed,
         updates,
@@ -951,6 +955,7 @@ pub(crate) fn failed_provider_partition(
             update_count: 0,
             error_summary: Some(error_summary),
             last_checked_hms: Some(checked_hms.to_string()),
+            last_successful_scan_at: None,
         },
         installed: Vec::new(),
         updates: Vec::new(),
@@ -962,10 +967,11 @@ pub(crate) fn registry_diagnostic_entry(
     checked_hms: &str,
     error_summary: Option<String>,
 ) -> altair_pm::ProviderDiagnosticEntry {
-    let state = if error_summary.is_some() {
-        altair_pm::ProviderHealthState::ScanFailed
-    } else {
+    let ok = error_summary.is_none();
+    let state = if ok {
         altair_pm::ProviderHealthState::Ready
+    } else {
+        altair_pm::ProviderHealthState::ScanFailed
     };
     altair_pm::ProviderDiagnosticEntry {
         source: PackageSourceKind::Unknown,
@@ -976,6 +982,7 @@ pub(crate) fn registry_diagnostic_entry(
         update_count: 0,
         error_summary,
         last_checked_hms: Some(checked_hms.to_string()),
+        last_successful_scan_at: ok.then(|| checked_hms.to_string()),
     }
 }
 

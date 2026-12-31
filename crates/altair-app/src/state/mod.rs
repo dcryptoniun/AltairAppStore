@@ -28,8 +28,7 @@ impl AltairState {
         let mut settings = outcome.settings;
         let debloat_create_restore_point = settings.debloat_create_restore_point;
         let settings_recovery_warning = outcome.recovery_warning;
-        let mut db = CatalogDb::open(&paths.catalog_db_path())?;
-        db.seed_bundled_if_needed()?;
+        let db = CatalogDb::open(&paths.catalog_db_path())?;
 
         let curated_apps = db.query(&altair_core::CatalogQuery {
             limit: 5000,
@@ -120,6 +119,7 @@ impl AltairState {
         );
 
         let terminal_drawer_open = settings.always_show_queue_terminal;
+        let onboarding_open = !settings.onboarding_completed;
         let discover_refresh_seed = Utc::now().timestamp_millis().max(1) as u64;
 
         let mut state = Self {
@@ -141,6 +141,8 @@ impl AltairState {
             shortcut_overlay_active: false,
             donation_banner_dismissed_session: false,
             command_palette_open: false,
+            onboarding_open,
+            onboarding_step: 0,
             terminal_drawer_open,
             terminal_drawer_expanded: false,
             terminal_task_filter: None,
@@ -164,6 +166,7 @@ impl AltairState {
             update_scope_filter: SourceScopeFilter::All,
             detail_tab: AppDetailTab::Overview,
             release_notes: HashMap::new(),
+            release_notes_errors: HashMap::new(),
             release_sha256: HashMap::new(),
             loading_release: None,
             available_versions: HashMap::new(),
@@ -181,6 +184,7 @@ impl AltairState {
             checked_host_versions: HashMap::new(),
             lightbox_media: None,
             browse_results: curated_apps.clone(),
+            browse_catalog_failed: false,
             browse_filter_seq: 0,
             taxonomy,
             curated_apps,
@@ -195,6 +199,8 @@ impl AltairState {
             pack_builder_query: String::new(),
             gist_loading: false,
             icon_paths,
+            prefetching_icons: false,
+            failed_icon_slugs: HashSet::new(),
             cached_screenshots,
             loading_screenshots: None,
             fetched_descriptions: HashMap::new(),
@@ -457,8 +463,22 @@ impl AltairState {
         };
     }
 
+    pub fn clear_browse_filters(&mut self) {
+        self.browse_category = None;
+        self.browse_favorites_only = false;
+        self.filter_foss = false;
+        self.filter_portable = false;
+        self.filter_no_admin = false;
+        self.filter_verified = false;
+        self.filter_no_telemetry = false;
+        self.filter_self_updating = false;
+        self.browse_install_filter = BrowseInstallFilter::All;
+        self.browse_source = None;
+    }
+
     /// Re-runs the SQLite FTS5 browse query with current filter state and merges live WinGet/dev-tool hits.
     pub fn refresh_browse_results(&mut self) {
+        self.browse_catalog_failed = false;
         let trimmed = self.search_text.trim();
         let has_query = !trimmed.is_empty();
         if self
@@ -475,13 +495,7 @@ impl AltairState {
                 .filter(|app| !has_query || catalog_app_matches_query(app, trimmed))
                 .cloned()
                 .collect();
-            self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
-            apply_browse_install_filter(
-                &mut self.browse_results,
-                &self.installed,
-                self.browse_install_filter,
-                self.settings.show_installed_on_browse,
-            );
+            self.finish_browse_refresh();
             return;
         }
 
@@ -505,12 +519,30 @@ impl AltairState {
             limit: 250,
             offset: 0,
         };
-        if let Ok(guard) = self.db.lock()
-            && let Ok(rows) = guard.query(&query)
-        {
-            self.browse_results = rows;
-        }
-        self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
+        // WinGet holds the catalog mutex during its import transaction.
+        // Its completion callback replays the latest filters, even on failure.
+        let result = if self.syncing_index {
+            match self.db.try_lock() {
+                Ok(guard) => guard.query(&query),
+                Err(std::sync::TryLockError::WouldBlock) => Ok(Vec::new()),
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    Err(anyhow::anyhow!("Catalog lock poisoned"))
+                }
+            }
+        } else {
+            self.db
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Catalog lock poisoned"))
+                .and_then(|guard| guard.query(&query))
+        };
+        self.browse_results = match result {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!("Browse catalog query failed: {error}");
+                self.browse_catalog_failed = true;
+                Vec::new()
+            }
+        };
 
         if has_query
             && allow_winget_raw
@@ -579,6 +611,11 @@ impl AltairState {
             }
         }
 
+        self.finish_browse_refresh();
+    }
+
+    fn finish_browse_refresh(&mut self) {
+        self.browse_filter_seq = self.browse_filter_seq.wrapping_add(1);
         apply_browse_install_filter(
             &mut self.browse_results,
             &self.installed,
@@ -701,6 +738,15 @@ impl AltairState {
                     .ok()
                     .and_then(|db| db.get_by_slug(slug).ok().flatten())
             })
+    }
+
+    /// Returns an effective GitHub `owner/repo` for a catalog app (catalog source, discovered repo, or homepage URL).
+    pub fn effective_github_repo_for(&self, app: &CatalogApp) -> Option<String> {
+        app.sources
+            .github_repo
+            .clone()
+            .or_else(|| self.discovered_github_repos.get(&app.slug).cloned())
+            .or_else(|| altair_pm::extract_github_owner_repo(&app.homepage))
     }
 
     /// Returns an effective GitHub `owner/repo` linked to `inst` (user custom override, then catalog).

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -167,6 +169,52 @@ def parse_ftl_file(path: Path) -> tuple[dict[str, set[str]], list[str]]:
     return entries, errors
 
 
+LOCALE_TAG_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+BASE_REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def extract_added_locales_from_paths(paths: list[str]) -> list[str]:
+    """Return newly added BCP-47 locale tags from `assets/locales/<tag>/main.ftl` paths."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        norm = raw.strip().replace("\\", "/")
+        if not norm.startswith("assets/locales/") or not norm.endswith("/main.ftl"):
+            continue
+        rel = norm[len("assets/locales/") : -len("/main.ftl")]
+        if "/" in rel or rel.lower() == "en-us" or not LOCALE_TAG_RE.match(rel):
+            continue
+        if rel not in seen:
+            seen.add(rel)
+            found.append(rel)
+    return found
+
+
+def detect_new_locale_dirs(base_ref: str | None = None, repo_root: Path | None = None) -> list[str]:
+    """Detect newly added locale folders on pull requests via git diff (best-effort, non-blocking)."""
+    ref = base_ref
+    if ref is None:
+        if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+            return []
+        ref = os.environ.get("GITHUB_BASE_REF", "").strip()
+    if not ref or not BASE_REF_RE.match(ref):
+        return []
+    try:
+        proc = subprocess.run(
+            ["git", "diff", "--name-only", "--diff-filter=A", f"origin/{ref}...HEAD", "--", "assets/locales/"],
+            cwd=str(repo_root) if repo_root else None,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0:
+        return []
+    return extract_added_locales_from_paths(proc.stdout.splitlines())
+
+
 class I18nCheckTests(unittest.TestCase):
     def test_multiline_select_expression_extracts_selector_and_branch_vars(self) -> None:
         sample = (
@@ -195,6 +243,17 @@ class I18nCheckTests(unittest.TestCase):
             p.write_text(sample, encoding="utf-8")
             _, errors = parse_ftl_file(p)
         self.assertTrue(any("unclosed Fluent '{'" in e for e in errors))
+
+    def test_extract_added_locales_from_paths(self) -> None:
+        paths = [
+            "assets/locales/ru-RU/main.ftl",
+            "assets/locales/zh-TW/main.ftl",
+            "assets/locales/ru-RU/main.ftl",
+            "assets/locales/en-US/main.ftl",
+            "assets/locales/nested/bad/main.ftl",
+            "assets/locales/notes.txt",
+        ]
+        self.assertEqual(extract_added_locales_from_paths(paths), ["ru-RU", "zh-TW"])
 
 
 def main() -> int:
@@ -237,6 +296,16 @@ def main() -> int:
         matched = len(msg_keys & base_msg_keys)
         pct = int((matched * 100) / max(len(base_msg_keys), 1))
         print(f"  - {sub.name}: {matched}/{len(base_msg_keys)} keys ({pct}%)")
+
+    added_locales = detect_new_locale_dirs()
+    if added_locales:
+        tags = ", ".join(added_locales)
+        print(
+            "::notice title=Catalog localization reminder::"
+            f"New locale(s) added ({tags}). Consider also adding matching [*.i18n.<tag>] entries "
+            "in dcryptoniun/altair-catalog (catalog/categories.toml, catalog/discover_collections.toml, "
+            "and catalog/starter_packs.toml)."
+        )
 
     if all_errors:
         for err in all_errors:

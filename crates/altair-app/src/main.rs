@@ -2,7 +2,6 @@
 #![recursion_limit = "256"]
 
 mod app;
-mod cli;
 mod components;
 mod media;
 mod notifications;
@@ -674,7 +673,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for DailyDiagnosticWriter {
 }
 
 fn main() {
-    if let Some(exit_code) = cli::run_cli_with_args(std::env::args(), true) {
+    if let Some(exit_code) = altair_cli::run_cli_with_args(std::env::args(), true) {
         std::process::exit(exit_code);
     }
 
@@ -712,8 +711,8 @@ fn main() {
             single_instance::AcquireOutcome::Primary(guard) => Some(guard),
             single_instance::AcquireOutcome::DuplicateRunning => {
                 if !force_minimized {
-                    if let Some((raw_uri, notifications::NotificationTarget::App { .. })) =
-                        &open_uri_pair
+                    if let Some((raw_uri, target)) = &open_uri_pair
+                        && target.to_wparam() == notifications::PENDING_URI_WPARAM
                     {
                         let _ = single_instance::signal_existing_instance_with_uri(raw_uri);
                     } else {

@@ -189,6 +189,12 @@ pub fn clean_app_cache_paths(
             reclaimed_bytes: b,
             deleted_files: f,
             skipped_locked: l,
+            skipped_recent: 0,
+            skipped_missing: 0,
+            blocked_safety: 0,
+            failed_access_denied: 0,
+            failed_io: 0,
+            moved_to_recycle_bin: false,
             status: if f > 0 {
                 if l > 0 { "partial" } else { "cleaned" }
             } else if l > 0 {
@@ -210,8 +216,13 @@ pub fn clean_app_cache_paths(
         reclaimed_bytes: reclaimed,
         skipped_locked,
         skipped_recent: 0,
+        skipped_missing: 0,
+        blocked_safety: 0,
+        failed_access_denied: 0,
+        failed_io: 0,
         failed_count,
         used_elevation: false,
+        used_recycle_bin: false,
         entries,
         errors,
     };

@@ -22,8 +22,8 @@ try {
     $Tag = "v$Version"
 
     if (-not $SkipBuild) {
-        Write-Host "Building release binary (cargo build --release --locked -p altair-app)..." -ForegroundColor Cyan
-        cargo build --release --locked -p altair-app
+        Write-Host "Building release binaries (cargo build --release --locked -p altair-cli -p altair-app)..." -ForegroundColor Cyan
+        cargo build --release --locked -p altair-cli -p altair-app
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
@@ -138,14 +138,30 @@ try {
         $IssPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    $CliSetupBaseName = "altair-cli-$Tag-windows-x64-setup"
+    $CliSetupName = "$CliSetupBaseName.exe"
+    Write-Host "Compiling Standalone CLI Setup Installer with $IsccCmd ($($IsccInfo.Label))..." -ForegroundColor Cyan
+    $CliIssPath = Join-Path $RepoRoot "packaging\windows\altair-cli-setup.iss"
+    & $IsccCmd `
+        "/DAppVersion=$Version" `
+        "/DNumericVersion=$NumericVersion" `
+        "/DCliSourceExe=$CliExePath" `
+        "/DElevatorSourceExe=$ElevatorExePath" `
+        "/DOutputDir=$DistAbs" `
+        "/DOutputBaseFilename=$CliSetupBaseName" `
+        $CliIssPath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     $Hashes = @(
         "$((Get-FileHash (Join-Path $DistAbs $SetupName) -Algorithm SHA256).Hash.ToLower())  $SetupName"
+        "$((Get-FileHash (Join-Path $DistAbs $CliSetupName) -Algorithm SHA256).Hash.ToLower())  $CliSetupName"
         "$((Get-FileHash (Join-Path $DistAbs $PortableName) -Algorithm SHA256).Hash.ToLower())  $PortableName"
     )
     $Hashes | Out-File -Encoding ascii (Join-Path $DistAbs "SHA256SUMS.txt")
 
     Write-Host "Created artifacts in ${DistAbs}:" -ForegroundColor Green
     Write-Host "  - $SetupName"
+    Write-Host "  - $CliSetupName"
     Write-Host "  - $PortableName"
     Write-Host "  - SHA256SUMS.txt"
 }

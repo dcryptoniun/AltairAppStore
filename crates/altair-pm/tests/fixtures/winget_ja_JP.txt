@@ -1,0 +1,4 @@
+名前                  ID                   バージョン  利用可能  ソース
+---------------------------------------------------------------------
+Visual Studio Code    Microsoft.VSCode     1.96.0      1.97.0    winget
+PowerToys (Preview)   Microsoft.PowerToys  0.87.0      0.88.0    winget

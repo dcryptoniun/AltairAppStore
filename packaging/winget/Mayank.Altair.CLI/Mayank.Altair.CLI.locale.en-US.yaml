@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Mayank.Altair.CLI
+PackageVersion: 0.7.1
+PackageLocale: en-US
+Publisher: dcryptoniun
+PublisherUrl: https://github.com/dcryptoniun
+PublisherSupportUrl: https://github.com/dcryptoniun/AltairAppStore/issues
+PackageName: Altair CLI
+PackageUrl: https://altair.gerstudio.com
+License: MIT OR Apache-2.0
+LicenseUrl: https://github.com/dcryptoniun/AltairAppStore/blob/main/LICENSE-MIT
+ShortDescription: Standalone command-line companion for Altair App Store (no GUI required).
+Description: Manage Windows apps, check updates, search the curated catalog, export bundles, run debloat plans, and optionally install the full Altair Desktop GUI with `altair install gui`.
+Tags:
+  - altair
+  - cli
+  - package-manager
+  - winget
+  - scoop
+  - rust
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

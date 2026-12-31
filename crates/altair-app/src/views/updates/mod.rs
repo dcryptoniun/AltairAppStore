@@ -1,7 +1,8 @@
 use crate::app::AltairApp;
 use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, badge_pill,
-    filter_chip_with_hint, format_task_status_label, loading_banner, sticky_page,
+    filter_chip_with_hint, format_task_status_label, loading_banner, skeleton_row_list,
+    sticky_page,
 };
 use crate::state::{AltairState, Screen, SelfUpdateStatus, SettingsTab, SourceScopeFilter};
 use altair_core::{PackageSourceKind, QueueTask, QueueTaskKind, UpdateMode};
@@ -1177,17 +1178,14 @@ pub fn render_updates(
                                                     cx.theme().muted_foreground
                                                 }
                                             };
-                                            let time_part = entry
-                                                .last_checked_hms
-                                                .as_deref()
-                                                .map(|t| format!(" • Checked {t}"))
-                                                .unwrap_or_default();
+                                            let freshness = entry.freshness_label();
                                             let detail_line = entry
                                                 .error_summary
                                                 .clone()
+                                                .map(|err| format!("{err} • {freshness}"))
                                                 .unwrap_or_else(|| {
                                                     format!(
-                                                        "{} installed • {} update(s){time_part}",
+                                                        "{} installed • {} update(s) • {freshness}",
                                                         entry.inventory_count, entry.update_count
                                                     )
                                                 });
@@ -1354,16 +1352,7 @@ pub fn render_updates(
             )
             .render(cx)
         } else if state.scanning_inventory && state.scan_report.providers.is_empty() {
-            EmptyState::new(
-                "upd-loading-initial",
-                IconName::RefreshCw,
-                state.t("loading-sources-title"),
-                state.t("loading-sources-desc"),
-            )
-            .variant(EmptyStateVariant::Page)
-            .tone(EmptyStateTone::Primary)
-            .reduced_motion(reduced_motion)
-            .render(cx)
+            skeleton_row_list("upd-skel", 6, 70.0, reduced_motion, cx).into_any_element()
         } else if !state.is_effective_online() {
             EmptyState::new(
                 "upd-empty-offline",

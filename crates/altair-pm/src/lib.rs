@@ -189,6 +189,7 @@ pub use update_merge::{
     GitHubCheckTarget, MergedInventorySnapshot, ProviderScanPartition,
     apply_github_outcome_to_state, collect_github_check_targets,
     collect_github_check_targets_with_catalog, merge_provider_partitions,
+    preserve_last_successful_timestamps,
 };
 pub use windows_startup::{
     StartupAppEntry, StartupLocation, delete_startup_app_entry, encode_startup_approved_bytes,

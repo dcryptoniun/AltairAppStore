@@ -474,6 +474,62 @@ fn diagnostic_summary_redacts_secrets_and_username() {
     assert!(redacted.contains("https://<redacted>@proxy.corp:8080/"));
 }
 
+#[test]
+fn live_npm_results_respect_favorite_filters_and_order() {
+    let (root, mut state) = bootstrap_isolated_state("live_favorites");
+    let package = |name: &str| {
+        npm_hit_to_catalog_app(altair_pm::NpmPackageHit {
+            name: name.into(),
+            version: "1.0.0".into(),
+            description: String::new(),
+            publisher: String::new(),
+            homepage: None,
+        })
+    };
+    state.browse_source = Some(PackageSourceKind::Npm);
+    state.live_dev_tool_results = vec![package("alpha"), package("beta"), package("gamma")];
+    let key = catalog_favorite_key(&state.live_dev_tool_results[1]);
+    state.favorite_keys.insert(key);
+    state.favorites_first = true;
+    state.refresh_browse_results();
+    let names = state
+        .browse_results
+        .iter()
+        .map(|app| app.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["beta", "alpha", "gamma"]);
+
+    state.browse_favorites_only = true;
+    state.refresh_browse_results();
+    assert_eq!(state.browse_results.len(), 1);
+    assert_eq!(state.browse_results[0].name, "beta");
+    state.favorite_keys.clear();
+    state.refresh_browse_results();
+    assert!(state.browse_results.is_empty());
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn clearing_browse_filters_exits_favorites_without_changing_query_or_sort() {
+    let (root, mut state) = bootstrap_isolated_state("clear_favorites");
+    state.search_text = "vlc".into();
+    state.favorites_first = true;
+    state.browse_favorites_only = true;
+    state.favorite_keys.clear();
+    state.refresh_browse_results();
+    assert!(state.browse_results.is_empty());
+
+    state.clear_browse_filters();
+    state.refresh_browse_results();
+    assert!(!state.browse_favorites_only);
+    assert!(state.favorites_first);
+    assert_eq!(state.search_text, "vlc");
+    assert!(state.browse_results.iter().any(|app| app.slug == "vlc"));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn bootstrap_isolated_state(label: &str) -> (std::path::PathBuf, AltairState) {
     static NEXT_TEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let seq = NEXT_TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -486,7 +542,50 @@ fn bootstrap_isolated_state(label: &str) -> (std::path::PathBuf, AltairState) {
         std::process::id()
     ));
     let paths = AppPaths::from_root(&root).expect("isolated test paths");
-    let state = AltairState::bootstrap_with_paths(paths).expect("isolated bootstrap");
+    let mut state = AltairState::bootstrap_with_paths(paths).expect("isolated bootstrap");
+    let fixture_app = |slug: &str, name: &str, winget: &str, github: Option<&str>| CatalogApp {
+        slug: slug.into(),
+        name: name.into(),
+        publisher: "Fixture".into(),
+        summary: format!("{name} test fixture"),
+        description: format!("{name} test fixture description"),
+        categories: vec!["utilities".into()],
+        tags: vec![slug.into()],
+        badges: vec![altair_core::BadgeKind::Foss],
+        license: "MIT".into(),
+        homepage: "https://example.com".into(),
+        repository: None,
+        version: "1.0.0".into(),
+        size_mb: Some(10.0),
+        installer_type: "exe".into(),
+        self_updating: false,
+        no_admin_required: true,
+        popularity_score: 50,
+        sources: altair_core::PackageSources {
+            winget: Some(winget.into()),
+            github_repo: github.map(str::to_string),
+            ..Default::default()
+        },
+        media: altair_core::AppMedia::default(),
+        is_curated: true,
+        updated_at: None,
+    };
+    let fixtures = vec![
+        fixture_app("vlc", "VLC Media Player", "VideoLAN.VLC", None),
+        fixture_app("blender", "Blender", "BlenderFoundation.Blender", None),
+        fixture_app(
+            "altair",
+            "Altair App Store",
+            "dcryptoniun.AltairAppStore",
+            Some("dcryptoniun/AltairAppStore"),
+        ),
+    ];
+    if let Ok(mut db) = state.db.lock() {
+        db.upsert_curated(&fixtures, &[])
+            .expect("seed fixture catalog");
+    }
+    state.curated_apps = fixtures;
+    state.refresh_browse_results();
     (root, state)
 }
 
@@ -909,4 +1008,58 @@ fn empty_icons_and_directories_do_not_block_refetch() {
     );
     drop(state);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn failed_catalog_refresh_discards_stale_results_and_recovers() {
+    let (root, mut state) = bootstrap_isolated_state("browse_catalog_failure");
+    state.search_text = "vlc".into();
+    state.refresh_browse_results();
+    assert!(state.browse_results.iter().any(|app| app.slug == "vlc"));
+
+    let db = state.db.clone();
+    let worker = std::thread::spawn(move || {
+        let _guard = db.lock().unwrap();
+        panic!("simulate catalog worker failure");
+    });
+    assert!(worker.join().is_err());
+    state.search_text = "blender".into();
+    state.refresh_browse_results();
+    assert!(state.browse_catalog_failed);
+    assert!(state.browse_results.is_empty());
+
+    state.db.clear_poison();
+    state.refresh_browse_results();
+    assert!(!state.browse_catalog_failed);
+    assert!(state.browse_results.iter().any(|app| app.slug == "blender"));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn browse_defers_a_busy_index_and_uses_the_latest_search() {
+    let (root, mut state) = bootstrap_isolated_state("busy_index");
+    state.syncing_index = true;
+    let db = state.db.clone();
+    let (locked, ready) = std::sync::mpsc::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _guard = db.lock().unwrap();
+        locked.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(5)).is_ok()
+    });
+    ready.recv().unwrap();
+    state.search_text = "vlc".into();
+    state.refresh_browse_results();
+    let _ = resume.send(());
+    assert!(worker.join().unwrap(), "Browse waited for the index lock");
+    assert!(!state.browse_catalog_failed);
+    assert!(state.browse_results.is_empty());
+
+    state.syncing_index = false;
+    state.search_text = "blender".into();
+    state.refresh_browse_results();
+    assert!(state.browse_results.iter().any(|app| app.slug == "blender"));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
 }

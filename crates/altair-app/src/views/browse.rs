@@ -2,7 +2,7 @@ use crate::app::AltairApp;
 use crate::components::{
     CardAction, EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in,
     attach_smooth_scroll, badge_pill, filter_chip_with_hint, loading_banner,
-    render_app_card_with_selection, sticky_page_viewport,
+    render_app_card_with_selection, skeleton_card_grid, sticky_page_viewport,
 };
 use crate::state::{AltairState, BrowseInstallFilter};
 use crate::toasts::ToastLevel;
@@ -18,8 +18,18 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
+fn browse_row(row: usize, columns: usize, count: usize) -> std::ops::Range<usize> {
+    let start = (row * columns).min(count);
+    start..(start + columns).min(count)
+}
+
 /// Screen 2: Categories & Browse with FTS5 search, multi-filter chips, and WinGet raw index toggle.
-pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
+pub fn render_browse(
+    app_root: &AltairApp,
+    view: Entity<AltairApp>,
+    content_width: f32,
+    cx: &App,
+) -> impl IntoElement {
     let state = &app_root.state;
     let compact = state.settings.card_density == CardDensity::Compact;
     let live_q = state.search_text.trim().to_string();
@@ -28,6 +38,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
         || state.filter_portable
         || state.filter_no_admin
         || state.filter_verified
+        || state.browse_favorites_only
         || state.filter_no_telemetry
         || state.filter_self_updating
         || state.browse_install_filter != BrowseInstallFilter::All;
@@ -49,46 +60,29 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     let v_sort = view.clone();
     let v_sync = view.clone();
 
+    let active_source = active_search_source(
+        state.browse_source,
+        state.searching_winget,
+        state.searching_github,
+        state.searching_dev_tools,
+    );
+    let search_message = active_source.map(|source| {
+        state.tf(
+            "browse-searching-source",
+            &[
+                ("source", source.display_name().into()),
+                ("query", live_q.as_str().into()),
+            ],
+        )
+    });
+    let busy = state.syncing_index || active_source.is_some();
     let header = v_flex()
         .gap_3()
         .w_full()
-        .when(state.syncing_index, |this| {
-            this.child(loading_banner(
-                "Downloading and indexing Microsoft WinGet source2.msix catalog...",
-                cx,
-            ))
-        })
-        .when(!state.syncing_index && state.searching_winget, |this| {
-            this.child(loading_banner(
-                &format!(
-                    "Searching live WinGet repository for \"{}\"...",
-                    state.search_text.trim()
-                ),
-                cx,
-            ))
-        })
-        .when(state.searching_dev_tools, |this| {
-            let tool_lbl = state
-                .browse_source
-                .map(|s| s.display_name())
-                .unwrap_or("developer tool");
-            this.child(loading_banner(
-                &format!(
-                    "Searching live {tool_lbl} registry for \"{}\"...",
-                    state.search_text.trim()
-                ),
-                cx,
-            ))
-        })
-        .when(state.searching_github, |this| {
-            this.child(loading_banner(
-                &format!(
-                    "Searching GitHub repositories via HTTPS for \"{}\" (no git.exe needed)...",
-                    state.search_text.trim()
-                ),
-                cx,
-            ))
-        })
+        .when_some(
+            search_message.as_deref().filter(|_| !state.syncing_index && !state.browse_results.is_empty()),
+            |this, message| this.child(loading_banner(message, cx)),
+        )
         .when(
             state.browse_source == Some(PackageSourceKind::GitHub)
                 && !state.settings.enable_github_releases,
@@ -132,19 +126,9 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 )
             },
         )
-        .when(
-            !state.syncing_index
-                && !state.searching_winget
-                && !state.searching_github
-                && !state.searching_dev_tools
-                && state.scanning_inventory,
-            |this| {
-                this.child(loading_banner(
-                    "Refreshing local installed package inventory...",
-                    cx,
-                ))
-            },
-        )
+        .when(!busy && state.scanning_inventory, |this| {
+            this.child(loading_banner(&state.t("browse-inventory-progress"), cx))
+        })
         // Header row
         .child(
             h_flex()
@@ -201,7 +185,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                 .icon(IconName::RefreshCw)
                                 .loading(state.syncing_index)
                                 .label(if state.syncing_index {
-                                    "Syncing WinGet Index...".to_string()
+                                    state.t("browse-index-progress")
                                 } else {
                                     state.t("browse-sync-index")
                                 })
@@ -708,7 +692,49 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             ))
         });
 
-    let body = if state.browse_results.is_empty() {
+    let body = if state.browse_catalog_failed && state.browse_results.is_empty() {
+        let retry = view.clone();
+        EmptyState::new(
+            "browse-catalog-error",
+            IconName::TriangleAlert,
+            state.t("browse-catalog-error-title"),
+            state.t("browse-catalog-error-desc"),
+        )
+        .variant(EmptyStateVariant::Page)
+        .tone(EmptyStateTone::Warning)
+        .reduced_motion(state.effective_reduced_motion())
+        .action(
+            Button::new("browse-retry-catalog")
+                .outline()
+                .small()
+                .icon(IconName::RefreshCw)
+                .label(state.t("action-retry"))
+                .on_click(move |_, _, cx| {
+                    retry.update(cx, |app, cx| {
+                        app.state.refresh_browse_results();
+                        cx.notify();
+                    });
+                }),
+        )
+        .render(cx)
+    } else if state.browse_results.is_empty()
+        && (state.syncing_index
+            || state.searching_winget
+            || state.searching_github
+            || state.searching_dev_tools)
+    {
+        let columns = super::discover::compute_discover_grid_cols(content_width, 3);
+        let count = usize::from(columns) * 3;
+        skeleton_card_grid(
+            "browse-skel",
+            columns,
+            count,
+            compact,
+            state.effective_reduced_motion(),
+            cx,
+        )
+        .into_any_element()
+    } else if state.browse_results.is_empty() {
         let v_live = view.clone();
         let v_reset = view.clone();
         let reduced_motion = state.effective_reduced_motion();
@@ -734,14 +760,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                 state.t("loading-catalog-title"),
                 state.t("loading-catalog-desc"),
             )
-        } else if state.searching_winget || state.searching_github || state.searching_dev_tools {
-            let desc = if state.searching_winget {
-                "Searching live WinGet repository...".to_string()
-            } else if state.searching_github {
-                "Searching GitHub releases...".to_string()
-            } else {
-                "Searching live package registry...".to_string()
-            };
+        } else if let Some(desc) = search_message {
             (
                 IconName::RefreshCw,
                 EmptyStateTone::Primary,
@@ -820,10 +839,6 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             )
         };
 
-        let busy = state.syncing_index
-            || state.searching_winget
-            || state.searching_github
-            || state.searching_dev_tools;
         let primary_action = if busy {
             None
         } else if has_non_search_filters {
@@ -910,13 +925,14 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
             .render(cx)
     } else {
         let base_row_h: f32 = if compact { 156.0 } else { 174.0 };
-        let row_count = state.browse_results.len().div_ceil(3);
+        let columns = super::discover::compute_discover_grid_cols(content_width, 3);
+        let stride = usize::from(columns);
+        let row_count = state.browse_results.len().div_ceil(stride);
         let item_sizes: Rc<Vec<Size<Pixels>>> = Rc::new(
             (0..row_count)
                 .map(|row_idx| {
-                    let start = row_idx * 3;
-                    let end = (start + 3).min(state.browse_results.len());
-                    let has_active = state.browse_results[start..end]
+                    let range = browse_row(row_idx, stride, state.browse_results.len());
+                    let has_active = state.browse_results[range]
                         .iter()
                         .any(|app| state.active_task_for_app(app).is_some());
                     let h = if has_active {
@@ -954,12 +970,11 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                         let mut rows = Vec::with_capacity(range.len());
 
                         for row_idx in range {
-                            let start = row_idx * 3;
-                            if start >= results.len() {
+                            let range = browse_row(row_idx, stride, results.len());
+                            if range.is_empty() {
                                 break;
                             }
-                            let end = (start + 3).min(results.len());
-                            let cards: Vec<AnyElement> = results[start..end]
+                            let cards: Vec<AnyElement> = results[range]
                                 .iter()
                                 .map(|app| {
                                     let installed = state.find_installed_for_app(app);
@@ -1048,7 +1063,7 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
                                 .id(SharedString::from(format!("browse-row-{row_idx}")))
                                 .w_full()
                                 .pb_3()
-                                .child(div().grid().grid_cols(3).gap_3().children(cards));
+                                .child(div().grid().grid_cols(columns).gap_3().children(cards));
 
                             rows.push(attach_smooth_scroll(
                                 row_el,
@@ -1071,16 +1086,24 @@ pub fn render_browse(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) ->
     sticky_page_viewport(header, body, cx)
 }
 
+fn active_search_source(
+    selected: Option<PackageSourceKind>,
+    winget: bool,
+    github: bool,
+    tools: bool,
+) -> Option<PackageSourceKind> {
+    match selected {
+        Some(PackageSourceKind::GitHub) if github => selected,
+        Some(source) if tools && (source.is_dev_tool() || source == PackageSourceKind::MsStore) => {
+            selected
+        }
+        None | Some(PackageSourceKind::Winget) if winget => Some(PackageSourceKind::Winget),
+        _ => None,
+    }
+}
+
 fn clear_browse_filters_keeping_search(app: &mut AltairApp, cx: &mut Context<AltairApp>) {
-    app.state.browse_category = None;
-    app.state.filter_foss = false;
-    app.state.filter_portable = false;
-    app.state.filter_no_admin = false;
-    app.state.filter_verified = false;
-    app.state.filter_no_telemetry = false;
-    app.state.filter_self_updating = false;
-    app.state.browse_install_filter = BrowseInstallFilter::All;
-    app.state.browse_source = None;
+    app.state.clear_browse_filters();
     app.state.refresh_browse_results();
     cx.notify();
 }
@@ -1197,4 +1220,39 @@ fn render_source_cycle_chip(
             });
         },
     )
+}
+
+#[cfg(test)]
+mod search_feedback_tests {
+    use super::{PackageSourceKind, active_search_source};
+
+    #[test]
+    fn unrelated_background_searches_do_not_hide_empty_state_actions() {
+        use PackageSourceKind::{GitHub, Npm, Scoop, Winget};
+        assert_eq!(
+            active_search_source(Some(GitHub), true, true, false),
+            Some(GitHub)
+        );
+        assert_eq!(
+            active_search_source(Some(Npm), true, false, true),
+            Some(Npm)
+        );
+        assert_eq!(active_search_source(Some(Scoop), true, true, true), None);
+        assert_eq!(active_search_source(None, true, false, false), Some(Winget));
+    }
+}
+
+#[cfg(test)]
+mod responsive_grid_tests {
+    #[test]
+    fn responsive_rows_cover_each_card_once_even_after_a_resize() {
+        for columns in 1..=3 {
+            for count in 0_usize..=250 {
+                let rows = count.div_ceil(columns);
+                let indices = (0..rows).flat_map(|i| super::browse_row(i, columns, count));
+                assert!(indices.eq(0..count));
+                assert!(super::browse_row(rows, columns, count).is_empty());
+            }
+        }
+    }
 }

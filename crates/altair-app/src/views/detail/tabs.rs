@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -29,11 +29,7 @@ pub(super) fn render_detail_tab_body(
 
     let fetched_desc = state.fetched_descriptions.get(&app.slug);
     let readme_desc = state.readme_descriptions.get(&app.slug);
-    let discovered_repo = app
-        .sources
-        .github_repo
-        .as_ref()
-        .or_else(|| state.discovered_github_repos.get(&app.slug));
+    let discovered_repo = state.effective_github_repo_for(app);
     let is_sparse_builtin = app.description.is_empty()
         || app.description == app.summary
         || app.description.starts_with("Version ");
@@ -64,7 +60,7 @@ pub(super) fn render_detail_tab_body(
                     }),
                     |this, extra_desc| {
                         let from_readme = readme_desc.is_some();
-                        let repo_link = discovered_repo.cloned();
+                        let repo_link = discovered_repo.clone();
                         this.child(
                             div()
                                 .p_3()
@@ -408,7 +404,48 @@ pub(super) fn render_detail_tab_body(
                     "Fetching latest release notes from GitHub Releases...",
                     cx,
                 ))
-            } else if let Some(repo) = &app.sources.github_repo {
+            } else if let Some(err) = state.release_notes_errors.get(&app.slug) {
+                let retry_btn = discovered_repo.clone().map(|repo| {
+                    let slug = app.slug.clone();
+                    Button::new("retry-rel")
+                        .outline()
+                        .small()
+                        .icon(IconName::RefreshCw)
+                        .label("Retry")
+                        .on_click(move |_, _, cx| {
+                            let s = slug.clone();
+                            let r = repo.clone();
+                            view.update(cx, |this, cx| {
+                                this.fetch_release_notes_if_needed(&s, &r, cx);
+                            });
+                        })
+                });
+                card.child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Icon::new(IconName::TriangleAlert)
+                                        .small()
+                                        .text_color(cx.theme().warning),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(err.clone()),
+                                ),
+                        )
+                        .when_some(retry_btn, |this, btn| this.child(btn)),
+                )
+            } else if let Some(repo) = &discovered_repo {
                 let slug = app.slug.clone();
                 let r = repo.clone();
                 card.child(

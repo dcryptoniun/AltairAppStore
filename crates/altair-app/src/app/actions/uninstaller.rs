@@ -442,6 +442,7 @@ impl AltairApp {
                         debloat_ops: Vec::new(),
                         cleaner_ops: Vec::new(),
                         cleaner_age_filter_hours: 0,
+                        cleaner_use_recycle_bin: false,
                     };
                     let _ = std::fs::create_dir_all(&q_session_dir);
                     let m_path = q_session_dir.join("cleanup_manifest.json");

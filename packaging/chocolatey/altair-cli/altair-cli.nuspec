@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>altair-cli</id>
+    <version>0.7.1</version>
+    <packageSourceUrl>https://github.com/dcryptoniun/AltairAppStore/tree/main/packaging/chocolatey/altair-cli</packageSourceUrl>
+    <owners>dcryptoniun</owners>
+    <title>Altair CLI</title>
+    <authors>Mayank Meena (@dcryptoniun)</authors>
+    <projectUrl>https://altair.gerstudio.com</projectUrl>
+    <iconUrl>https://raw.githubusercontent.com/dcryptoniun/AltairAppStore/main/assets/icons/altair.png</iconUrl>
+    <copyright>Copyright (c) Mayank Meena (@dcryptoniun)</copyright>
+    <licenseUrl>https://github.com/dcryptoniun/AltairAppStore/blob/main/LICENSE-MIT</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/dcryptoniun/AltairAppStore</projectSourceUrl>
+    <docsUrl>https://github.com/dcryptoniun/AltairAppStore#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/dcryptoniun/AltairAppStore/issues</bugTrackerUrl>
+    <tags>altair-cli altair cli package-manager winget scoop chocolatey rust</tags>
+    <summary>Standalone command-line companion for Altair App Store (no GUI required).</summary>
+    <description>Altair CLI installs independently of the desktop GUI via its Inno Setup installer (no portable zip), adds `altair` to PATH, and lets you manage Windows packages, search the catalog, check updates, export bundles, run debloat plans, and install the full Desktop GUI with `altair install gui`.</description>
+    <releaseNotes>https://github.com/dcryptoniun/AltairAppStore/releases/tag/v0.7.1</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

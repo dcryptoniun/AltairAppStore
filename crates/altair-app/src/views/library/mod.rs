@@ -1,7 +1,8 @@
 use crate::app::AltairApp;
 use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, attach_smooth_scroll,
-    badge_pill, filter_chip_with_hint, loading_banner, sticky_page, sticky_page_viewport,
+    badge_pill, filter_chip_with_hint, loading_banner, skeleton_row_list, sticky_page,
+    sticky_page_viewport,
 };
 use crate::state::{AltairState, LibraryFilter, LibrarySort, SourceScopeFilter};
 use altair_core::{
@@ -892,16 +893,7 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
     let reduced_motion = state.effective_reduced_motion();
     let list_viewport: AnyElement = if total_filtered == 0 {
         if state.scanning_inventory && state.installed.is_empty() {
-            EmptyState::new(
-                "lib-loading-initial",
-                IconName::LoaderCircle,
-                state.t("loading-initial-title"),
-                state.t("loading-initial-desc"),
-            )
-            .variant(EmptyStateVariant::Page)
-            .tone(EmptyStateTone::Primary)
-            .reduced_motion(reduced_motion)
-            .render(cx)
+            skeleton_row_list("lib-skel", 7, base_row_h, reduced_motion, cx).into_any_element()
         } else if state.installed.is_empty() {
             let v_scan = view.clone();
             EmptyState::new(

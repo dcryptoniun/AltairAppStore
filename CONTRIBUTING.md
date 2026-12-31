@@ -52,9 +52,9 @@ python .github/scripts/release_helper.py notes --if-present
 4. Update `[workspace.package].version = "X.Y.Z"` in `Cargo.toml` and verify `python .github/scripts/release_helper.py check --require-version-section`.
 5. Push/merge to `main`—`.github/workflows/release.yml` will verify everything, tag `vX.Y.Z`, build release binaries + checksums, and publish the GitHub Release automatically.
 
-## Curating Apps (`dcryptoniun/altair-catalog` & `assets/catalog/curated.toml`)
+## Curating Apps (`dcryptoniun/altair-catalog`)
 
-To propose a new curated application (recommended 1-PR path via [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) so users get nightly updates without waiting for an app binary release, or directly in `assets/catalog/curated.toml` for bundled defaults):
+The curated catalog (apps, categories, Discover collections, and Starter Packs) lives exclusively in [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) — there is no longer a bundled catalog in `AltairAppStore`. Submit new apps and taxonomy updates there so users receive nightly updates without waiting for an app binary release:
 
 1. **Verify Every Package ID & Scope:**
    - **WinGet:** Run `winget show --id <Id> --exact` (case-sensitive!) and confirm the package exists. Also run `winget show --id <Id> --exact --scope user`—only set `no_admin_required = true` / badge `"no-admin"` if a user-scoped installer (or Scoop/portable user install) actually exists.
@@ -63,8 +63,8 @@ To propose a new curated application (recommended 1-PR path via [**dcryptoniun/a
 2. **Minimum Quality & Safety Bar:**
    - Must come from the **official publisher/upstream source** (no third-party repacks, bundleware/adware installers, or unmaintained/abandonware mirrors).
    - Provide an accurate `https://` homepage, clear summary (`12+` characters), valid category slug(s), and verified trust badges only (`foss`, `portable`, `verified`, `no-telemetry`, `self-updating`, `no-admin`).
-3. Add a file under `catalog/apps/<slug>.toml` in `dcryptoniun/altair-catalog` (or an `[[apps]]` block in `assets/catalog/curated.toml`) using any active category slug defined in `catalog/categories.toml` (for example `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `customization`, `hardware`, `gaming`, `security`, `communication`, `ai`, `cloud`, `education`, `finance`, `foss-gems`). Category, Discover collection, and Starter Pack metadata + translations live in `catalog/{categories,discover_collections,starter_packs}.toml`.
-4. Run `python3 scripts/build_catalog.py --check` (in `dcryptoniun/altair-catalog`) or `cargo test --workspace` (in `AltairAppStore`) to verify TOML schema, taxonomy/collection integrity, URL/identifier rules, and starter pack checks.
+3. Add a file under `catalog/apps/<slug>.toml` in `dcryptoniun/altair-catalog` using any active category slug defined in `catalog/categories.toml` (for example `browsers`, `developer`, `media`, `design`, `productivity`, `utilities`, `customization`, `hardware`, `gaming`, `security`, `communication`, `ai`, `cloud`, `education`, `finance`, `foss-gems`, `office-documents`, `backup-sync`). Category, Discover collection, and Starter Pack metadata + translations live in `catalog/{categories,discover_collections,starter_packs}.toml`.
+4. Run `python3 scripts/build_catalog.py --check` and `python3 -m unittest discover -s tests` in `dcryptoniun/altair-catalog` to verify TOML schema, taxonomy/collection integrity, URL/identifier rules, and starter pack checks.
 
 ## Adding a Built-in Theme (`assets/themes/`)
 
@@ -74,7 +74,7 @@ Drop a `.toml` file in `assets/themes/` following the schema in `altair-midnight
 
 Altair uses [Project Fluent](https://projectfluent.org/) (`fluent-bundle`) with `assets/locales/en-US/main.ftl` as the canonical source of truth:
 
-1. Copy `assets/locales/en-US/main.ftl` to `assets/locales/<BCP47-tag>/main.ftl` (e.g., `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) or submit requests via the **Translation** issue template.
+1. Copy `assets/locales/en-US/main.ftl` to `assets/locales/<BCP47-tag>/main.ftl` (e.g., `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) or submit requests via the **Translation** issue template. New locales are **auto-discovered** by both Altair and CI tests—no edits to `crates/altair-core/src/i18n.rs` are needed, and pure `.ftl` PRs automatically run fast Linux locale checks (skipping the Windows build and Clippy).
 2. Keep every Fluent variable placeholder (`{ $count }`, `{ $version }`, `{ $query }`) intact while translating human-facing strings cleanly. Missing keys fall back automatically to `en-US` at runtime.
 3. Validate syntax and coverage against `en-US` before opening a PR:
 
@@ -83,12 +83,13 @@ python .github/scripts/i18n_check.py --strict
 ```
 
 4. You can also test translations live without recompiling by dropping `<tag>/main.ftl` inside Altair's data `locales/` folder (**Settings → General → Open Locales Folder** → **Reload Translations**).
+5. **(Optional) Catalog taxonomy:** Category, Discover collection, and Starter Pack translations live in [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) (`catalog/categories.toml`, `catalog/discover_collections.toml`, and `catalog/starter_packs.toml`). Add matching `[*.i18n.<tag>]` tables and validate with `python3 scripts/build_catalog.py --check` — catalog translations also earn the 🌐 **Polyglot** stamp.
 
 ## Pull Request Process
 
 1. Create a descriptive branch (`feat/...`, `fix/...`, `catalog/...`).
 2. Keep PRs focused and include screenshots for UI changes.
-3. Add your change summary under `## [Unreleased]` in `CHANGELOG.md`.
+3. Use a clear Conventional Commit PR title (`feat(...)`, `fix(...)`, `i18n(...)`, `docs(...)`). **You do not need to edit `CHANGELOG.md`** — release notes and `### Contributors` credits are generated automatically when cutting a release (and `thanks.yml` credits your merged PR right away).
 
 ## Contributor Ranks & Stamps
 
@@ -114,7 +115,7 @@ You collect each stamp the first time you contribute that kind of work. PR label
 
 | Stamp | Earned for |
 | --- | --- |
-| 📦 **Curator** | Adding a new curated app manifest (`catalog/apps/*.toml` or `assets/catalog/curated.toml`) |
+| 📦 **Curator** | Adding a new curated app manifest (`catalog/apps/*.toml` in `dcryptoniun/altair-catalog`) |
 | 🌠 **Supernova** | Adding **50+ new apps** in a single merged PR |
 | 📋 **Catalog** | Improving an existing listed app, category, Discover collection, or Starter Pack |
 | 🌐 **Polyglot** | Adding or improving UI or catalog translations (`assets/locales/`, `i18n` tables) |

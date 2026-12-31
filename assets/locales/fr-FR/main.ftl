@@ -319,8 +319,13 @@ empty-scan-failed-cta = Relancer l'analyse
 
 loading-initial-title = Préparation en cours...
 loading-initial-desc = Préparation de vos applications et des informations de paquets.
+browse-searching-source = Recherche de « { $query } » dans { $source }…
+browse-index-progress = Synchronisation de l’index WinGet…
+browse-inventory-progress = Actualisation des applications installées…
 loading-sources-title = Vérification de vos sources logicielles
 loading-sources-desc = Recherche de mises à jour disponibles parmi les sources activées.
+browse-catalog-error-title = Impossible de charger le catalogue local
+browse-catalog-error-desc = Réessayez avec la même recherche et les mêmes filtres. Si le problème persiste, redémarrez Altair.
 loading-catalog-title = Actualisation du catalogue
 loading-catalog-desc = Mise à jour des fiches d'applications et des index de recherche.
 loading-startup-desc = Analyse du Registre Windows, des dossiers Démarrage, des tâches planifiées et des apps empaquetées.
@@ -607,3 +612,32 @@ share-tooltip-smart = Copier le lien intelligent — s'ouvre dans Altair s'il es
 share-copied-toast = Lien intelligent copié pour { $app } — s'ouvre dans Altair ou sur le web
 about-contributors-maintainer = Mainteneur
 about-contributors-prs = { $count } PR
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = Mettre à la Corbeille
+cleaner-recycle-badge = Corbeille
+cleaner-permanent-badge = Définitif
+cleaner-confirm-recycle-note = Les fichiers seront déplacés vers la Corbeille Windows afin de pouvoir être restaurés. (La catégorie Corbeille reste vidée définitivement.)
+cleaner-confirm-permanent-note = La suppression définitive est activée — les fichiers contournent la Corbeille et ne pourront pas être récupérés.
+cleaner-status-partial = Partiel
+cleaner-receipt-breakdown = { $recent } récents • { $missing } absents • { $denied } accès refusé • { $blocked } bloqués
+
+# First-Run Onboarding Wizard
+onboarding-step-label = Étape { $step } sur 3
+onboarding-skip = Ignorer
+onboarding-back = Retour
+onboarding-next = Continuer
+onboarding-finish = Terminer et analyser
+onboarding-replay = Assistant de configuration
+onboarding-welcome-title = Bienvenue dans Altair App Store
+onboarding-welcome-subtitle = Une boutique native Rust rapide pour Windows — sans WebView ni télémétrie.
+onboarding-language-label = Langue
+onboarding-theme-label = Thème
+onboarding-sources-title = Sources et sécurités par défaut
+onboarding-sources-subtitle = Choisissez vos gestionnaires de paquets et vos protections. Modifiable à tout moment dans les Paramètres.
+onboarding-safety-restore-point = Créer un point de restauration Windows avant désinstallation ou débloat
+onboarding-safety-recycle-bin = Déplacer les fichiers du Nettoyeur vers la Corbeille au lieu de les supprimer définitivement
+onboarding-ready-title = Mises à jour et première analyse
+onboarding-ready-subtitle = Choisissez comment Altair vérifie les mises à jour et lancez la première analyse locale.
+onboarding-update-notify = Notifier uniquement (recommandé)
+onboarding-update-auto = Télécharger et demander
+onboarding-launch-login = Lancer Altair à l’ouverture de session Windows

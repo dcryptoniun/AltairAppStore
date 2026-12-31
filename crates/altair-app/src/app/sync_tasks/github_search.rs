@@ -7,6 +7,23 @@ fn begin_search(generation: &mut std::sync::Arc<()>) -> std::sync::Weak<()> {
     std::sync::Arc::downgrade(generation)
 }
 
+fn format_release_notes_error(err: &anyhow::Error) -> String {
+    let raw = format!("{err}");
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("403") && lower.contains("rate") {
+        "GitHub API rate limit reached. Try again later or add a GitHub token in Settings."
+            .to_string()
+    } else if lower.contains("404") || lower.contains("not found") {
+        "No published GitHub release was found for this repository.".to_string()
+    } else if lower.contains("timeout") || lower.contains("timed out") {
+        "Request to GitHub Releases timed out. Please retry.".to_string()
+    } else if lower.contains("dns") || lower.contains("connect") || lower.contains("network") {
+        "Could not reach GitHub Releases. Check your connection and retry.".to_string()
+    } else {
+        format!("Could not load release notes: {raw}")
+    }
+}
+
 impl AltairApp {
     pub fn fetch_release_notes_if_needed(
         &mut self,
@@ -20,6 +37,7 @@ impl AltairApp {
             return;
         }
         self.state.loading_release = Some(slug.to_string());
+        self.state.release_notes_errors.remove(slug);
         cx.notify();
 
         let slug_owned = slug.to_string();
@@ -88,8 +106,16 @@ impl AltairApp {
             if let Ok((res, sha, outcomes)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.loading_release = None;
-                    if let Ok(info) = res {
-                        app.state.release_notes.insert(slug_owned.clone(), info);
+                    match res {
+                        Ok(info) => {
+                            app.state.release_notes_errors.remove(&slug_owned);
+                            app.state.release_notes.insert(slug_owned.clone(), info);
+                        }
+                        Err(err) => {
+                            app.state
+                                .release_notes_errors
+                                .insert(slug_owned.clone(), format_release_notes_error(&err));
+                        }
                     }
                     if let Some(pair) = sha {
                         app.state.release_sha256.insert(slug_owned, pair);

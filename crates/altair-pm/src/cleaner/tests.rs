@@ -135,8 +135,13 @@ fn receipt_save_load_prune_and_clear_roundtrip() {
         reclaimed_bytes: 2048,
         skipped_locked: 1,
         skipped_recent: 3,
+        skipped_missing: 0,
+        blocked_safety: 0,
+        failed_access_denied: 0,
+        failed_io: 0,
         failed_count: 0,
         used_elevation: false,
+        used_recycle_bin: true,
         entries: vec![CleanerReceiptEntry {
             category: CleanerCategoryId::WingetTemp,
             label: "setup.exe".to_string(),
@@ -144,6 +149,12 @@ fn receipt_save_load_prune_and_clear_roundtrip() {
             reclaimed_bytes: 2048,
             deleted_files: 5,
             skipped_locked: 1,
+            skipped_recent: 3,
+            skipped_missing: 0,
+            blocked_safety: 0,
+            failed_access_denied: 0,
+            failed_io: 0,
+            moved_to_recycle_bin: true,
             status: "partial".to_string(),
         }],
         errors: Vec::new(),
@@ -153,6 +164,7 @@ fn receipt_save_load_prune_and_clear_roundtrip() {
     let loaded = load_cleaner_receipts(&r_dir);
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].id, "clean-123");
+    assert!(loaded[0].used_recycle_bin);
     assert!(format_receipt_summary(&loaded[0]).contains("2.0 KB"));
 
     assert!(is_forbidden_cleaner_path(Path::new(
@@ -191,4 +203,136 @@ fn receipt_save_load_prune_and_clear_roundtrip() {
     clear_cleaner_receipts(&r_dir).unwrap();
     assert!(load_cleaner_receipts(&r_dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn compute_age_cutoff_clamps_and_never_overflows() {
+    use std::time::{Duration, SystemTime};
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(200_000_000);
+    assert!(super::executor::compute_age_cutoff(0, now).is_none());
+    let day = super::executor::compute_age_cutoff(24, now).unwrap();
+    assert_eq!(now.duration_since(day).unwrap().as_secs(), 24 * 3600);
+    let huge = super::executor::compute_age_cutoff(u64::MAX, now).unwrap();
+    assert_eq!(
+        now.duration_since(huge).unwrap().as_secs(),
+        altair_core::MAX_CLEANER_AGE_HOURS * 3600
+    );
+}
+
+#[test]
+fn path_clean_stats_status_distinguishes_partial_failed_blocked_locked_and_skipped() {
+    assert_eq!(PathCleanStats::default().entry_status(), "skipped");
+
+    let cleaned = PathCleanStats {
+        deleted_files: 2,
+        reclaimed_bytes: 512,
+        ..Default::default()
+    };
+    assert_eq!(cleaned.entry_status(), "cleaned");
+
+    let partial_denied = PathCleanStats {
+        deleted_files: 2,
+        failed_access_denied: 1,
+        ..Default::default()
+    };
+    assert_eq!(partial_denied.entry_status(), "partial");
+    assert!(partial_denied.has_errors());
+
+    let denied_only = PathCleanStats {
+        failed_access_denied: 1,
+        ..Default::default()
+    };
+    assert_eq!(denied_only.entry_status(), "failed");
+
+    let blocked_only = PathCleanStats {
+        blocked_safety: 1,
+        ..Default::default()
+    };
+    assert_eq!(blocked_only.entry_status(), "blocked");
+
+    let locked_only = PathCleanStats {
+        skipped_locked: 3,
+        ..Default::default()
+    };
+    assert_eq!(locked_only.entry_status(), "locked");
+}
+
+#[test]
+fn remove_tree_contents_checked_reports_missing_recent_nested_and_root_escape() {
+    use std::time::{Duration, SystemTime};
+    let root = std::env::temp_dir().join(format!(
+        "altair_cleaner_safety_test_{}",
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    let outside = std::env::temp_dir().join(format!(
+        "altair_cleaner_outside_test_{}",
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let recent_file = root.join("nested").join("fresh.tmp");
+    std::fs::write(&recent_file, b"hello").unwrap();
+
+    // 1. Missing directory increments skipped_missing rather than silently returning.
+    let mut stats = PathCleanStats::default();
+    let mut errs = Vec::new();
+    let missing = root.join("does-not-exist");
+    super::executor::remove_tree_contents_checked(
+        &missing, &root, false, None, false, &mut stats, &mut errs,
+    );
+    assert_eq!(stats.skipped_missing, 1);
+
+    // 2. Root escape attempt is blocked immediately.
+    let mut escape_stats = PathCleanStats::default();
+    let mut escape_errs = Vec::new();
+    super::executor::remove_tree_contents_checked(
+        &outside,
+        &root,
+        false,
+        None,
+        false,
+        &mut escape_stats,
+        &mut escape_errs,
+    );
+    assert_eq!(escape_stats.blocked_safety, 1);
+    assert!(outside.is_dir());
+
+    // 3. Recent file is skipped and non-empty parent survives cleanly.
+    let cutoff = SystemTime::now().checked_sub(Duration::from_secs(3600));
+    let mut recent_stats = PathCleanStats::default();
+    let mut recent_errs = Vec::new();
+    super::executor::remove_tree_contents_checked(
+        &root,
+        &root,
+        false,
+        cutoff,
+        false,
+        &mut recent_stats,
+        &mut recent_errs,
+    );
+    assert_eq!(recent_stats.skipped_recent, 1);
+    assert_eq!(recent_stats.deleted_files, 0);
+    assert!(recent_file.is_file());
+    assert!(recent_errs.is_empty());
+
+    // 4. With no age cutoff, nested file and empty nested dir are removed.
+    let mut del_stats = PathCleanStats::default();
+    let mut del_errs = Vec::new();
+    super::executor::remove_tree_contents_checked(
+        &root,
+        &root,
+        false,
+        None,
+        false,
+        &mut del_stats,
+        &mut del_errs,
+    );
+    assert_eq!(del_stats.deleted_files, 1);
+    assert_eq!(del_stats.reclaimed_bytes, 5);
+    assert!(!recent_file.exists());
+    assert!(!root.join("nested").exists());
+    assert!(del_errs.is_empty());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
 }

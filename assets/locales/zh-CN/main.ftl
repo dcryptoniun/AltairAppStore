@@ -319,8 +319,13 @@ empty-scan-failed-cta = 重试扫描
 
 loading-initial-title = 正在准备就绪...
 loading-initial-desc = 正在准备您的应用列表与软件包信息。
+browse-searching-source = 正在 { $source } 中搜索“{ $query }”…
+browse-index-progress = 正在同步 WinGet 索引…
+browse-inventory-progress = 正在刷新已安装的应用列表…
 loading-sources-title = 正在检查软件源
 loading-sources-desc = 正在检查已启用软件源中的可用更新。
+browse-catalog-error-title = 无法加载本地目录
+browse-catalog-error-desc = 请使用相同的搜索条件和筛选器重试。如果问题仍然存在，请重启 Altair。
 loading-catalog-title = 正在刷新软件目录
 loading-catalog-desc = 正在更新应用信息与搜索索引。
 loading-startup-desc = 正在扫描 Windows 注册表、启动文件夹、计划任务与打包应用。
@@ -607,3 +612,32 @@ share-tooltip-smart = 复制智能链接 — 已安装则在 Altair 中打开，
 share-copied-toast = 已复制 { $app } 的智能链接 — 可在 Altair 或网页打开
 about-contributors-maintainer = 维护者
 about-contributors-prs = { $count } 个 PR
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = 移至回收站
+cleaner-recycle-badge = 回收站
+cleaner-permanent-badge = 永久删除
+cleaner-confirm-recycle-note = 文件将被移至 Windows 回收站，必要时可恢复。（回收站分类本身仍会永久清空。）
+cleaner-confirm-permanent-note = 已启用永久删除 — 文件将跳过回收站且无法恢复。
+cleaner-status-partial = 部分完成
+cleaner-receipt-breakdown = 最近 { $recent } • 缺失 { $missing } • 拒绝访问 { $denied } • 已阻止 { $blocked }
+
+# First-Run Onboarding Wizard
+onboarding-step-label = 第 { $step } / 3 步
+onboarding-skip = 跳过设置
+onboarding-back = 上一步
+onboarding-next = 继续
+onboarding-finish = 完成并扫描应用
+onboarding-replay = 运行设置向导
+onboarding-welcome-title = 欢迎使用 Altair App Store
+onboarding-welcome-subtitle = 快速、原生的 Rust Windows 应用商店与维护中心 — 零 WebView、无遥测。
+onboarding-language-label = 语言
+onboarding-theme-label = 主题
+onboarding-sources-title = 软件源与安全默认值
+onboarding-sources-subtitle = 选择包管理器与安全保护选项，之后随时可在设置中更改。
+onboarding-safety-restore-point = 在卸载或精简系统前创建 Windows 系统还原点
+onboarding-safety-recycle-bin = 将清理器文件移至回收站而不是永久删除
+onboarding-ready-title = 更新与首次扫描
+onboarding-ready-subtitle = 选择更新检查方式并开始首次本地软件扫描。
+onboarding-update-notify = 仅通知（推荐）
+onboarding-update-auto = 自动下载并提示
+onboarding-launch-login = 随 Windows 登录启动 Altair

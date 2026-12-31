@@ -947,4 +947,42 @@ mod tests {
             assert_eq!(task.progress, 18.0);
         }
     }
+
+    #[test]
+    fn cancelling_terminal_task_never_mutates_outcome_and_logs_remain_bounded() {
+        let mut task = QueueTask {
+            id: 2,
+            app_slug: Some("git".into()),
+            app_name: "Git".into(),
+            package_id: "Git.Git".into(),
+            source: PackageSourceKind::Winget,
+            kind: QueueTaskKind::Update,
+            status: QueueTaskStatus::Queued,
+            cancelling: true,
+            progress: 0.0,
+            speed_mbps: None,
+            previous_version: Some("2.47.0".into()),
+            logs: Vec::new(),
+            error: None,
+            created_at: Utc::now(),
+            finished_at: None,
+        };
+        // Cancelled before spawn: finishing marks task Failed/terminal and clears cancelling flag.
+        finish_interrupted_task(&mut task);
+        assert!(!task.cancelling);
+        assert_eq!(task.status, QueueTaskStatus::Failed);
+        assert!(task.finished_at.is_some());
+
+        // Subsequent progress events after terminal status are strictly ignored.
+        apply_progress_event_to_task(
+            &mut task,
+            ProgressEvent::Progress {
+                percent: 99.0,
+                speed_mbps: Some(12.5),
+            },
+        );
+        assert_eq!(task.status, QueueTaskStatus::Failed);
+        assert_eq!(task.progress, 0.0);
+        assert!(task.speed_mbps.is_none());
+    }
 }

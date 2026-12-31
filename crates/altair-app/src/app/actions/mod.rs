@@ -8,6 +8,7 @@ mod external_releases;
 mod favorites_hooks;
 mod footprint;
 mod navigation_settings;
+pub(in crate::app) use navigation_settings::find_deeplink_catalog_slug;
 mod packs_bundles;
 mod storage;
 mod uninstaller;
@@ -436,6 +437,7 @@ impl AltairApp {
         let _ = std::fs::create_dir_all(&shots_dir);
 
         self.state.icon_paths.clear();
+        self.state.failed_icon_slugs.clear();
         self.state.cached_screenshots.clear();
         self.state.cache_usage_bytes = Some(0);
         let freed_mb = freed_bytes as f64 / (1024.0 * 1024.0);
