@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: Mayank.Altair.CLI
+PackageVersion: 0.7.1
+InstallerLocale: en-US
+Installers:
+  - Architecture: x64
+    Scope: user
+    InstallerType: inno
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.7.1/altair-cli-v0.7.1-windows-x64-setup.exe
+    InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+    InstallerSwitches:
+      Custom: /CURRENTUSER /TASKS=addtopath
+    AppsAndFeaturesEntries:
+      - DisplayName: Altair CLI
+        Publisher: dcryptoniun
+        ProductCode: "{C3A7D912-6E40-4B1B-9A5E-8D2F01C4B731}_is1"
+  - Architecture: x64
+    Scope: machine
+    InstallerType: inno
+    InstallerUrl: https://github.com/dcryptoniun/AltairAppStore/releases/download/v0.7.1/altair-cli-v0.7.1-windows-x64-setup.exe
+    InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+    InstallerSwitches:
+      Custom: /ALLUSERS /TASKS=addtopath
+    AppsAndFeaturesEntries:
+      - DisplayName: Altair CLI
+        Publisher: dcryptoniun
+        ProductCode: "{C3A7D912-6E40-4B1B-9A5E-8D2F01C4B731}_is1"
+ManifestType: installer
+ManifestVersion: 1.6.0

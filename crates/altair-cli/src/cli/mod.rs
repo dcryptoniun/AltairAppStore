@@ -63,6 +63,8 @@ fn print_help() {
          \n\
          COMMANDS:\n\
            ui, launch                               Launch or foreground the Altair GUI window\n\
+           install gui [--silent|--yes] [--version <v>] [--json]\n\
+                                                    Download (SHA-256 verified) & install the Desktop GUI\n\
            doctor [--json]                          Inspect paths, elevation, catalog & provider health\n\
            check [--source <p>] [--json]            Check pending updates across enabled providers (network)\n\
            list [--updates] [--source <p>] [--json] List unified local installed apps (or remote updates)\n\
@@ -125,20 +127,10 @@ fn print_help() {
     );
 }
 
-/// Spawns the sibling GUI binary (`altair.exe`) detached with `args` when invoked from `altair.com`.
-#[allow(dead_code)]
-pub fn spawn_sibling_gui(args: &[String]) -> i32 {
-    let Ok(curr) = std::env::current_exe() else {
-        eprintln!("Failed to resolve Altair executable directory.");
-        flush_stdio();
-        return 1;
-    };
-    let gui_exe = curr.with_file_name("altair.exe");
+/// Spawns the resolved GUI executable (`gui_exe`) detached with `args`.
+pub fn spawn_gui_exe(gui_exe: &std::path::Path, args: &[String]) -> i32 {
     if !gui_exe.is_file() {
-        eprintln!(
-            "Could not find GUI executable alongside CLI wrapper: {}",
-            gui_exe.display()
-        );
+        eprintln!("Could not find GUI executable: {}", gui_exe.display());
         flush_stdio();
         return 3;
     }
@@ -147,10 +139,7 @@ pub fn spawn_sibling_gui(args: &[String]) -> i32 {
     } else {
         args.to_vec()
     };
-    match std::process::Command::new(&gui_exe)
-        .args(&effective)
-        .spawn()
-    {
+    match std::process::Command::new(gui_exe).args(&effective).spawn() {
         Ok(_) => 0,
         Err(err) => {
             eprintln!("Failed to launch {}: {err}", gui_exe.display());
@@ -158,6 +147,16 @@ pub fn spawn_sibling_gui(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Spawns the installed/sibling GUI binary (`altair.exe`) detached with `args`.
+pub fn spawn_sibling_gui(args: &[String]) -> i32 {
+    let Some(gui_exe) = crate::gui_installer::find_gui_exe() else {
+        eprintln!("Altair Desktop GUI is not installed. Run `altair install gui` to install it.");
+        flush_stdio();
+        return 3;
+    };
+    spawn_gui_exe(&gui_exe, args)
 }
 
 fn exit_code_for_error(err: &anyhow::Error) -> i32 {
@@ -179,7 +178,20 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let parsed = match parse_cli_args(args) {
+    let mut no_banner = false;
+    let filtered_args: Vec<String> = args
+        .into_iter()
+        .map(|s| s.as_ref().to_string())
+        .filter(|s| {
+            if s == "--no-banner" {
+                no_banner = true;
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
+    let parsed = match parse_cli_args(&filtered_args) {
         Ok(Some(CliCommand::LaunchUi)) => {
             if !attach_console {
                 return Some(spawn_sibling_gui(&[]));
@@ -202,11 +214,13 @@ where
         attach_parent_console_if_present();
     }
     if matches!(parsed, CliCommand::Help) {
+        crate::banner::print_banner_if_allowed(false, no_banner);
         print_help();
         flush_stdio();
         return Some(0);
     }
     if matches!(parsed, CliCommand::Version) {
+        crate::banner::print_banner_if_allowed(false, no_banner);
         println!("Altair App Store v{}", env!("CARGO_PKG_VERSION"));
         flush_stdio();
         return Some(0);
@@ -913,6 +927,9 @@ where
                 0
             }
             CliCommand::Debloat { action } => run_debloat_cli(action, &paths, &settings).await,
+            CliCommand::InstallGui(opts) => {
+                crate::gui_installer::install_gui(opts, settings.proxy_url.as_deref()).await
+            }
         }
     });
 

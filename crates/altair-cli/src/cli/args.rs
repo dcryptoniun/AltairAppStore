@@ -54,6 +54,7 @@ pub enum CliCommand {
         asset: Option<String>,
         json: bool,
     },
+    InstallGui(crate::gui_installer::GuiInstallOptions),
 }
 
 /// Read-only Storage Cleaner CLI subcommands (Altair never auto-deletes files headlessly).
@@ -692,6 +693,56 @@ where
                 }
                 other => Err(format!("Unknown `debloat` subcommand: {other}")),
             }
+        }
+        "install" => {
+            let Some(target) = raw.get(1) else {
+                return Err(
+                    "Missing target for `install` (currently supported: `altair install gui`)"
+                        .into(),
+                );
+            };
+            if !target.eq_ignore_ascii_case("gui") && !target.eq_ignore_ascii_case("app") {
+                return Err(format!(
+                    "Unsupported `install` target `{target}` (currently supported: `altair install gui`; package installs via `altair install <id>` arrive in Phase 2)"
+                ));
+            }
+            let mut version = None;
+            let mut silent = false;
+            let mut yes = false;
+            let mut json = false;
+            let mut idx = 2;
+            while idx < raw.len() {
+                match raw[idx].as_str() {
+                    "--silent" => {
+                        silent = true;
+                        idx += 1;
+                    }
+                    "--yes" | "-y" => {
+                        yes = true;
+                        idx += 1;
+                    }
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
+                    "--version" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--version requires a release version (e.g. 0.7.1)")?;
+                        version = Some(crate::gui_installer::validate_release_version(val)?);
+                        idx += 2;
+                    }
+                    other => return Err(format!("Unknown argument for `install gui`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::InstallGui(
+                crate::gui_installer::GuiInstallOptions {
+                    version,
+                    silent,
+                    yes,
+                    json,
+                },
+            )))
         }
         _ => Ok(None),
     }

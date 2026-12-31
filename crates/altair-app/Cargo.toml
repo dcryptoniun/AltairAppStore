@@ -8,18 +8,11 @@ license.workspace = true
 name = "altair"
 path = "src/main.rs"
 
-[[bin]]
-name = "altair-cli"
-path = "src/bin/altair_cli.rs"
-
-[[bin]]
-name = "altair-elevator"
-path = "src/bin/altair_elevator.rs"
-
 [dependencies]
 altair-core.workspace = true
 altair-catalog.workspace = true
 altair-pm.workspace = true
+altair-cli.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 gpui-kit.workspace = true

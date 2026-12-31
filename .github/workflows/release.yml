@@ -185,10 +185,10 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
 
-      - name: Build release binary
+      - name: Build release binaries
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo build --release --locked -p altair-app
+          cargo build --release --locked -p altair-cli -p altair-app
 
       - name: Ensure Inno Setup 7.1.1 (64-bit) is installed
         run: |
@@ -277,6 +277,7 @@ jobs:
           & ./packaging/windows/build-installer.ps1 -SkipBuild -OutputDir "dist" -RequireInno7
 
           $setupName = "altair-$env:TAG-windows-x64-setup.exe"
+          $cliSetupName = "altair-cli-$env:TAG-windows-x64-setup.exe"
           $zipName = "altair-$env:TAG-windows-x64-portable.zip"
           $notes = Get-Content dist_notes.md -Raw
           $bodyLines = @(
@@ -287,6 +288,7 @@ jobs:
             "---"
             "### Downloads & Verification"
             "- **Windows Setup Installer (Recommended):** ``$setupName`` (Start Menu shortcut, optional auto-start, uninstaller)"
+            "- **Standalone CLI Setup Installer (No GUI):** ``$cliSetupName`` (global ``PATH``, run ``altair install gui`` anytime)"
             "- **Portable ZIP:** ``$zipName`` (extract anywhere and run ``altair.exe``)"
             "- **SHA-256 Checksums:** See ``SHA256SUMS.txt``"
           )
@@ -299,6 +301,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $expected = @(
             "altair-$env:TAG-windows-x64-setup.exe",
+            "altair-cli-$env:TAG-windows-x64-setup.exe",
             "altair-$env:TAG-windows-x64-portable.zip"
           )
           $sums = @{}
@@ -336,6 +339,7 @@ jobs:
           name: release-artifacts-${{ needs.detect-version-change.outputs.tag }}
           path: |
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
+            dist/altair-cli-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
             dist/SHA256SUMS.txt
           retention-days: 5
@@ -353,6 +357,7 @@ jobs:
           prerelease: ${{ needs.detect-version-change.outputs.is_prerelease == 'true' }}
           files: |
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
+            dist/altair-cli-${{ needs.detect-version-change.outputs.tag }}-windows-x64-setup.exe
             dist/altair-${{ needs.detect-version-change.outputs.tag }}-windows-x64-portable.zip
             dist/SHA256SUMS.txt
 
