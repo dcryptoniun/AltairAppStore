@@ -74,7 +74,7 @@ Drop a `.toml` file in `assets/themes/` following the schema in `altair-midnight
 
 Altair uses [Project Fluent](https://projectfluent.org/) (`fluent-bundle`) with `assets/locales/en-US/main.ftl` as the canonical source of truth:
 
-1. Copy `assets/locales/en-US/main.ftl` to `assets/locales/<BCP47-tag>/main.ftl` (e.g., `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) or submit requests via the **Translation** issue template.
+1. Copy `assets/locales/en-US/main.ftl` to `assets/locales/<BCP47-tag>/main.ftl` (e.g., `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) or submit requests via the **Translation** issue template. New locales are **auto-discovered** by both Altair and CI tests—no edits to `crates/altair-core/src/i18n.rs` are needed, and pure `.ftl` PRs automatically run fast Linux locale checks (skipping the Windows build and Clippy).
 2. Keep every Fluent variable placeholder (`{ $count }`, `{ $version }`, `{ $query }`) intact while translating human-facing strings cleanly. Missing keys fall back automatically to `en-US` at runtime.
 3. Validate syntax and coverage against `en-US` before opening a PR:
 
