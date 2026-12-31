@@ -389,6 +389,19 @@ mod tests {
             assert!(!info.external_override);
         }
 
+        let it = Localizer::new(None, Some("it-IT"), None);
+        assert_eq!(it.active_tag(), "it-IT");
+        assert_eq!(it.t("nav-discover"), "Scopri");
+        assert_eq!(
+            it.tf(
+                "updates-available-heading",
+                &[("count", FluentValue::from(3))]
+            ),
+            "Aggiornamenti disponibili: 3"
+        );
+        let tw = Localizer::new(Some("zh-TW"), Some("zh-CN"), None);
+        assert_eq!(tw.active_tag(), "zh-TW");
+        assert_eq!(tw.t("nav-settings"), "設定");
         let es = Localizer::new(Some("es-ES"), None, None);
         assert_eq!(es.t("nav-discover"), "Descubrir");
         let de = Localizer::new(Some("de-DE"), None, None);
