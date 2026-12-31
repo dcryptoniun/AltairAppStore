@@ -233,7 +233,7 @@ pub fn render_browse(
                     &state.t("browse-cat-all"),
                     state.browse_category.is_none(),
                     None,
-                    Some("Show apps from every category"),
+                    Some(&state.t("browse-tip-cat-all")),
                     cx,
                     {
                         let v = view.clone();
@@ -294,7 +294,7 @@ pub fn render_browse(
                     &state.tf("palette-favorites", &[("count", (state.favorite_count() as i64).into())]),
                     state.browse_favorites_only,
                     None,
-                    Some("Show only your starred favorite apps"),
+                    Some(&state.t("browse-tip-favorites")),
                     cx,
                     {
                         let v_fav_flt = view.clone();
@@ -312,7 +312,7 @@ pub fn render_browse(
                     &state.t("browse-favorites-first"),
                     state.favorites_first,
                     None,
-                    Some("Keep starred favorite apps sorted to the top of results"),
+                    Some(&state.t("browse-tip-favorites-first")),
                     cx,
                     {
                         let v_ff = view.clone();
@@ -330,7 +330,7 @@ pub fn render_browse(
                     &state.t("browse-flt-foss"),
                     state.filter_foss,
                     Some(IconName::ShieldCheck),
-                    Some("Show only free & open-source packages"),
+                    Some(&state.t("browse-tip-foss")),
                     cx,
                     move |_, cx| {
                         v_foss.update(cx, |app, cx| {
@@ -345,7 +345,7 @@ pub fn render_browse(
                     &state.t("browse-flt-portable"),
                     state.filter_portable,
                     Some(IconName::Package),
-                    Some("Apps available as portable / Scoop builds without full installation"),
+                    Some(&state.t("browse-tip-portable")),
                     cx,
                     move |_, cx| {
                         v_port.update(cx, |app, cx| {
@@ -360,7 +360,7 @@ pub fn render_browse(
                     &state.t("browse-flt-noadmin"),
                     state.filter_no_admin,
                     None,
-                    Some("Apps that install per-user cleanly without UAC prompts"),
+                    Some(&state.t("browse-tip-noadmin")),
                     cx,
                     move |_, cx| {
                         v_noadmin.update(cx, |app, cx| {
@@ -375,7 +375,7 @@ pub fn render_browse(
                     &state.t("browse-flt-verified"),
                     state.filter_verified,
                     Some(IconName::Check),
-                    Some("Filter to verified official publisher entries"),
+                    Some(&state.t("browse-tip-verified")),
                     cx,
                     move |_, cx| {
                         v_verified.update(cx, |app, cx| {
@@ -390,7 +390,7 @@ pub fn render_browse(
                     &state.t("browse-flt-notelemetry"),
                     state.filter_no_telemetry,
                     Some(IconName::EyeOff),
-                    Some("Show only apps flagged with zero built-in telemetry"),
+                    Some(&state.t("browse-tip-notelemetry")),
                     cx,
                     move |_, cx| {
                         v_notelem.update(cx, |app, cx| {
@@ -405,7 +405,7 @@ pub fn render_browse(
                     &state.t("browse-flt-selfupdate"),
                     state.filter_self_updating,
                     Some(IconName::RefreshCw),
-                    Some("Show apps that include built-in auto-update support"),
+                    Some(&state.t("browse-tip-selfupdate")),
                     cx,
                     move |_, cx| {
                         v_selfupd.update(cx, |app, cx| {
@@ -426,7 +426,7 @@ pub fn render_browse(
                     &state.t("browse-flt-raw"),
                     state.browse_raw_sources,
                     Some(IconName::Globe),
-                    Some("Include raw source2.msix & live WinGet packages beyond the curated storefront"),
+                    Some(&state.t("browse-tip-raw")),
                     cx,
                     move |_, cx| {
                         v_raw.update(cx, |app, cx| {
@@ -1132,7 +1132,7 @@ fn render_install_filter_chip(
         &label,
         current != BrowseInstallFilter::All,
         None,
-        Some("Cycle install status filter: Default setting / Not Installed / Installed"),
+        Some(&state.t("browse-tip-status")),
         cx,
         move |_, cx| {
             view.update(cx, |app, cx| {
@@ -1160,7 +1160,7 @@ fn render_source_cycle_chip(
         &label,
         current.is_some(),
         None,
-        Some("Cycle package source filter (including enabled global developer-tool providers)"),
+        Some(&state.t("browse-tip-source")),
         cx,
         move |_, cx| {
             view.update(cx, |app, cx| {

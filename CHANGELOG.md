@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add Italian (it-IT) and Traditional Chinese for Taiwan (zh-TW) to the interface language selector.
 - **Animated Loading Skeletons (`crates/altair-app/src/components.rs`, `views/{discover,browse,library,updates,startup}`):** Replaced initial text-only loading placeholders across **Discover**, **Browse**, **Library**, **Updates**, and **Startup** with layout-matched, theme-aware, synchronized pulsing skeletons that respect the `reduced_motion` setting.
 - **Automated Windows Screenshot Workflow & Full `altair://` Screen Routes (`.github/workflows/screenshots.yml`, `notifications.rs`, `tray.rs`, `main.rs`, `app/mod.rs`):** Extended `altair://` deeplinks across all screens (`browse`, `packs`, `library`, `startup`, `cleaner`, `debloater`, `recovery`, `logs`, `settings`, `support`, `about`) via the existing single-instance handoff, and added a manual `workflow_dispatch` Windows workflow that captures deterministic `1440×900` window screenshots without hardcoded mouse clicks.
 - **Catalog Localization Reminders for New Locales (`.github/scripts/{contributor_stamps,i18n_check}.py`, `.github/PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`):** Added a collapsible optional `dcryptoniun/altair-catalog` taxonomy translation reminder to merged `AltairAppStore` locale PR thank-you comments, a non-blocking GitHub Actions `::notice::` when a PR adds a new locale folder, and matching PR template / contributor guide instructions.
@@ -24,7 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **App Detail Release Notes Errors & Discovered Repos (`github_search.rs`, `views/detail/{mod,tabs}.rs`, `audit_extras.rs`):** Surfaced user-friendly GitHub release-notes errors with a **Retry** button in **What's New** (instead of failing silently) and reused a shared `effective_github_repo_for` helper across App Detail so repos inferred from `homepage` work consistently.
 - Skip superseded live searches before contacting providers and stop the loading indicator when returning to cached WinGet or GitHub results.
 - Reject interrupted media downloads and check icon and screenshot cache sizes off the UI thread.
-- Use the selected language for the top search hint, favorite filters and application card actions in Browse and Discover.
 - Browse cards now use one, two or three columns depending on the available width, matching Discover. The title bar keeps its search field clear of neighboring buttons on narrow windows.
 - Clear pending cancellation when a package worker disconnects and keep late progress updates from reactivating finished tasks.
 - Keep the command palette results in sync with its visible query when reopening it and restore keyboard focus on dismissal.

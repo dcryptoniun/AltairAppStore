@@ -646,3 +646,22 @@ onboarding-ready-subtitle = Choose how Altair checks for updates and launch your
 onboarding-update-notify = Notify only (recommended)
 onboarding-update-auto = Auto-download & prompt
 onboarding-launch-login = Start Altair at Windows sign-in
+
+## Browse filter and app card tooltips
+browse-tip-cat-all = Show apps from every category
+browse-tip-favorites = Show only your starred favorite apps
+browse-tip-favorites-first = Keep starred favorite apps sorted to the top of results
+browse-tip-foss = Show only free and open-source packages
+browse-tip-portable = Apps available as portable or Scoop builds without full installation
+browse-tip-noadmin = Apps that install per-user without UAC prompts
+browse-tip-verified = Filter to verified official publisher entries
+browse-tip-notelemetry = Show only apps flagged with zero built-in telemetry
+browse-tip-selfupdate = Show apps that include built-in auto-update support
+browse-tip-raw = Include raw source2.msix and live WinGet packages beyond the curated storefront
+browse-tip-status = Cycle install status filter: Default / Not Installed / Installed
+browse-tip-source = Cycle package source filter, including enabled global developer-tool providers
+card-tip-update = Queue an update for this installed app
+card-tip-install = Queue a silent install for this app
+card-tip-details = View details, launch, or manage options
+badge-foss = FOSS
+badge-portable = Portable
