@@ -172,6 +172,46 @@ pub(super) async fn run_uninstall_cli(
     }
 }
 
+fn run_startup_toggle(entries: &[StartupAppEntry], id: &str, enable: bool, json: bool) -> i32 {
+    let entry = match find_startup_entry(entries, id) {
+        Ok(e) => e,
+        Err(msg) => {
+            eprintln!("altair error: {msg}");
+            return 3;
+        }
+    };
+    if entry.is_protected {
+        eprintln!(
+            "Refusing to modify protected Windows startup entry: {}",
+            entry.name
+        );
+        return 1;
+    }
+    match set_startup_app_enabled(&entry, enable) {
+        Ok(()) => {
+            let verb = if enable { "enabled" } else { "disabled" };
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "status": "ok",
+                        "id": entry.id,
+                        "name": entry.name,
+                        "enabled": enable,
+                    })
+                );
+            } else {
+                println!("Startup entry `{}` {verb}.", entry.name);
+            }
+            0
+        }
+        Err(err) => {
+            eprintln!("Failed to update startup entry `{}`: {err}", entry.name);
+            1
+        }
+    }
+}
+
 pub(super) fn run_startup_cli(action: StartupCliAction, json: bool) -> i32 {
     let entries = list_startup_apps();
     match action {
@@ -197,46 +237,8 @@ pub(super) fn run_startup_cli(action: StartupCliAction, json: bool) -> i32 {
             }
             0
         }
-        StartupCliAction::Enable { id } | StartupCliAction::Disable { id } => {
-            let enable = matches!(action, StartupCliAction::Enable { .. });
-            let entry = match find_startup_entry(&entries, &id) {
-                Ok(e) => e,
-                Err(msg) => {
-                    eprintln!("altair error: {msg}");
-                    return 3;
-                }
-            };
-            if entry.is_protected {
-                eprintln!(
-                    "Refusing to modify protected Windows startup entry: {}",
-                    entry.name
-                );
-                return 1;
-            }
-            match set_startup_app_enabled(&entry, enable) {
-                Ok(()) => {
-                    let verb = if enable { "enabled" } else { "disabled" };
-                    if json {
-                        println!(
-                            "{}",
-                            serde_json::json!({
-                                "status": "ok",
-                                "id": entry.id,
-                                "name": entry.name,
-                                "enabled": enable,
-                            })
-                        );
-                    } else {
-                        println!("Startup entry `{}` {verb}.", entry.name);
-                    }
-                    0
-                }
-                Err(err) => {
-                    eprintln!("Failed to update startup entry `{}`: {err}", entry.name);
-                    1
-                }
-            }
-        }
+        StartupCliAction::Enable { id } => run_startup_toggle(&entries, &id, true, json),
+        StartupCliAction::Disable { id } => run_startup_toggle(&entries, &id, false, json),
         StartupCliAction::Remove { id, yes } => {
             let entry = match find_startup_entry(&entries, &id) {
                 Ok(e) => e,
