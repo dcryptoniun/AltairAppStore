@@ -1,0 +1,39 @@
+[package]
+name = "altair-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "altair_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "altair-cli"
+path = "src/main.rs"
+
+[[bin]]
+name = "altair-elevator"
+path = "src/bin/altair_elevator.rs"
+
+[dependencies]
+altair-core.workspace = true
+altair-catalog.workspace = true
+altair-pm.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+] }
+winreg.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true

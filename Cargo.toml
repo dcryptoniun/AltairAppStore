@@ -4,6 +4,7 @@ members = [
     "crates/altair-core",
     "crates/altair-catalog",
     "crates/altair-pm",
+    "crates/altair-cli",
     "crates/altair-app",
 ]
 
@@ -16,6 +17,7 @@ license = "MIT OR Apache-2.0"
 altair-core = { path = "crates/altair-core" }
 altair-catalog = { path = "crates/altair-catalog" }
 altair-pm = { path = "crates/altair-pm" }
+altair-cli = { path = "crates/altair-cli" }
 
 anyhow = "1.0.105"
 chrono = { version = "0.4.45", features = ["serde"] }

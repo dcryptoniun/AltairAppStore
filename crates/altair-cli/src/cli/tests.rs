@@ -458,3 +458,41 @@ fn parses_version_check_doctor_search_and_clean_commands() {
     assert!(parse_cli_args(["altair", "debloat", "undo", "snap1", "extra"]).is_err());
     assert!(parse_cli_args(["altair", "debloat", "export", "a.toml", "extra"]).is_err());
 }
+
+#[test]
+fn parses_install_gui_flags() {
+    assert_eq!(
+        parse_cli_args(["altair", "install", "gui"]).unwrap(),
+        Some(CliCommand::InstallGui(
+            crate::gui_installer::GuiInstallOptions {
+                version: None,
+                silent: false,
+                yes: false,
+                json: false,
+            }
+        ))
+    );
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "install",
+            "gui",
+            "--version",
+            "v0.7.1",
+            "--silent",
+            "--json"
+        ])
+        .unwrap(),
+        Some(CliCommand::InstallGui(
+            crate::gui_installer::GuiInstallOptions {
+                version: Some("0.7.1".into()),
+                silent: true,
+                yes: false,
+                json: true,
+            }
+        ))
+    );
+    assert!(parse_cli_args(["altair", "install"]).is_err());
+    assert!(parse_cli_args(["altair", "install", "gui", "--version", "bad/ver"]).is_err());
+    assert!(parse_cli_args(["altair", "install", "gui", "--bogus"]).is_err());
+}
