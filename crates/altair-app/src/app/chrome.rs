@@ -857,15 +857,20 @@ impl AltairApp {
                 h_flex()
                     .flex_1()
                     .min_w(px(260.0))
+                    .overflow_hidden()
                     .gap_2p5()
                     .items_center()
                     .child(
-                        Icon::new(IconName::Heart)
-                            .small()
-                            .text_color(cx.theme().primary),
+                        div().flex_shrink_0().child(
+                            Icon::new(IconName::Heart)
+                                .small()
+                                .text_color(cx.theme().primary),
+                        ),
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_xs()
                             .text_color(cx.theme().foreground)
                             .child(self.state.t("donation-banner-message")),
@@ -873,6 +878,7 @@ impl AltairApp {
             )
             .child(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_1p5()
                     .items_center()
                     .flex_wrap()

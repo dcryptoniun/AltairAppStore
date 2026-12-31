@@ -334,15 +334,22 @@ mod tests {
     #[test]
     fn embedded_community_locales_load_with_full_parity() {
         let loc = Localizer::new(Some("en-US"), None, None);
-        for tag in [
-            "en-US", "de-DE", "es-ES", "fr-FR", "hi-IN", "ja-JP", "pt-BR", "uk-UA", "zh-CN",
-        ] {
-            let info = loc
-                .available_locales()
-                .iter()
-                .find(|l| l.tag == tag)
-                .unwrap_or_else(|| panic!("missing embedded locale {tag}"));
-            assert_eq!(info.coverage_percent, 100, "incomplete parity for {tag}");
+        let embedded = loc.available_locales();
+        assert!(
+            embedded.iter().any(|l| l.tag == "en-US"),
+            "missing base embedded locale en-US"
+        );
+        assert!(
+            embedded.len() >= 9,
+            "expected at least 9 embedded locales, found {}",
+            embedded.len()
+        );
+        for info in embedded {
+            assert_eq!(
+                info.coverage_percent, 100,
+                "incomplete parity for {}",
+                info.tag
+            );
             assert!(!info.external_override);
         }
 
