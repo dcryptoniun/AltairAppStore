@@ -71,7 +71,7 @@ fn print_ipc_response(resp: &IpcResponse, json: bool) -> i32 {
             } else {
                 println!("{message}");
                 if let Some(id) = task_id {
-                    let suffix = if already_queued == Some(true) {
+                    let suffix = if *already_queued == Some(true) {
                         " (already queued)"
                     } else {
                         ""
@@ -264,16 +264,28 @@ fn resolve_headless_install_target(
     Ok((PackageSourceKind::Winget, parsed_id.clone(), parsed_id))
 }
 
+pub(super) struct CliInstallArgs {
+    pub(super) id: String,
+    pub(super) source: Option<PackageSourceKind>,
+    pub(super) version: Option<String>,
+    pub(super) mode: CliExecMode,
+    pub(super) focus: bool,
+    pub(super) json: bool,
+}
+
 pub(super) async fn run_install_cli(
     paths: &AppPaths,
     settings: &AltairSettings,
-    id: String,
-    source: Option<PackageSourceKind>,
-    version: Option<String>,
-    mode: CliExecMode,
-    focus: bool,
-    json: bool,
+    args: CliInstallArgs,
 ) -> i32 {
+    let CliInstallArgs {
+        id,
+        source,
+        version,
+        mode,
+        focus,
+        json,
+    } = args;
     let (forwarded_source, forwarded_id) = if source.is_some() {
         (source, id.clone())
     } else {

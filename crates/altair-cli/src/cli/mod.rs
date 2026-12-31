@@ -996,7 +996,21 @@ where
                 mode,
                 focus,
                 json,
-            } => run_install_cli(&paths, &settings, id, source, version, mode, focus, json).await,
+            } => {
+                run_install_cli(
+                    &paths,
+                    &settings,
+                    CliInstallArgs {
+                        id,
+                        source,
+                        version,
+                        mode,
+                        focus,
+                        json,
+                    },
+                )
+                .await
+            }
             CliCommand::Status { json } => run_status_cli(json),
             CliCommand::Refresh {
                 check_updates,
