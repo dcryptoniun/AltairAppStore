@@ -1511,10 +1511,18 @@ pub fn render_app_card_with_selection(
                         .h(px(22.0))
                         .items_center()
                         .when(app.has_badge(BadgeKind::Foss), |this| {
-                            this.child(badge_pill(&localizer.t("badge-foss"), success, success.opacity(0.14)))
+                            this.child(badge_pill(
+                                &localizer.t("badge-foss"),
+                                success,
+                                success.opacity(0.14),
+                            ))
                         })
                         .when(app.sources.portable_available, |this| {
-                            this.child(badge_pill(&localizer.t("badge-portable"), accent, accent.opacity(0.14)))
+                            this.child(badge_pill(
+                                &localizer.t("badge-portable"),
+                                accent,
+                                accent.opacity(0.14),
+                            ))
                         })
                         .when(app.sources.winget.is_some(), |this| {
                             this.child(badge_pill("WinGet", muted_fg, elevated))
