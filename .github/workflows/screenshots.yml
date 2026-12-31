@@ -23,6 +23,11 @@ on:
         required: false
         type: string
         default: "810"
+      open_pr:
+        description: Open/update a pull request replacing screenshots/*.png with the captured images
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -418,3 +423,55 @@ jobs:
           name: altair-screenshots
           path: shots/*.png
           if-no-files-found: error
+
+  open-pr:
+    name: Open PR with Updated Screenshots
+    needs: capture
+    if: inputs.open_pr && success()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download captured screenshots artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: altair-screenshots
+          path: _shots
+
+      - name: Copy captured PNGs into screenshots/
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots
+          copied=0
+          for name in home.png browse.png starter-packs.png library.png updates.png startup-apps.png settings.png app-detail.png; do
+            if [ -f "_shots/${name}" ]; then
+              cp "_shots/${name}" "screenshots/${name}"
+              copied=$((copied + 1))
+            fi
+          done
+          rm -rf _shots
+          if [ "${copied}" -eq 0 ]; then
+            echo "::error::No expected screenshot PNGs found in artifact."
+            exit 1
+          fi
+          echo "Updated ${copied} screenshot file(s) in screenshots/."
+
+      - name: Create or update screenshots pull request
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        with:
+          branch: chore/update-screenshots
+          delete-branch: true
+          commit-message: "chore(screenshots): refresh automated Windows captures"
+          title: "chore(screenshots): refresh automated Windows captures"
+          body: |
+            Automated screenshot refresh captured from workflow run [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+            Please review the updated images in `screenshots/` before merging.
+          labels: |
+            documentation
+
