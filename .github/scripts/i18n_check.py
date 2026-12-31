@@ -215,6 +215,120 @@ def detect_new_locale_dirs(base_ref: str | None = None, repo_root: Path | None =
     return extract_added_locales_from_paths(proc.stdout.splitlines())
 
 
+PARITY_ISSUE_MARKER = "<!-- altair-i18n-parity -->"
+
+
+def compute_parity_report(root: Path) -> dict[str, object]:
+    """Compute missing/extra keys and placeholder mismatches for every non-en-US locale."""
+    base_file = root / "en-US" / "main.ftl"
+    if not base_file.is_file():
+        raise FileNotFoundError(f"Missing base locale file {base_file}")
+
+    base_entries, base_errs = parse_ftl_file(base_file)
+    base_msg_keys = {k for k in base_entries if "." not in k}
+    locales: list[dict[str, object]] = []
+    all_errors = list(base_errs)
+
+    for sub in sorted(root.iterdir()):
+        if not sub.is_dir():
+            continue
+        ftl = sub / "main.ftl"
+        if not ftl.is_file() or sub.name == "en-US":
+            continue
+        entries, errs = parse_ftl_file(ftl)
+        all_errors.extend(errs)
+        mismatches: list[str] = []
+        for k, vars_found in sorted(entries.items()):
+            if k in base_entries and vars_found != base_entries[k]:
+                msg = (
+                    f"{ftl}: placeholder mismatch for '{k}': "
+                    f"expected {sorted(base_entries[k])}, got {sorted(vars_found)}"
+                )
+                all_errors.append(msg)
+                mismatches.append(k)
+        msg_keys = {k for k in entries if "." not in k}
+        missing = sorted(base_msg_keys - msg_keys)
+        extra = sorted(msg_keys - base_msg_keys)
+        matched = len(msg_keys & base_msg_keys)
+        pct = int((matched * 100) / max(len(base_msg_keys), 1))
+        locales.append(
+            {
+                "tag": sub.name,
+                "matched": matched,
+                "total": len(base_msg_keys),
+                "pct": pct,
+                "missing": missing,
+                "extra": extra,
+                "placeholder_mismatches": mismatches,
+            }
+        )
+
+    return {
+        "base_count": len(base_msg_keys),
+        "base_entries": len(base_entries),
+        "locales": locales,
+        "errors": all_errors,
+    }
+
+
+def locales_out_of_parity(report: dict[str, object]) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for loc in report["locales"]:  # type: ignore[union-attr]
+        if loc["missing"] or loc["placeholder_mismatches"]:
+            out.append(loc)
+    return out
+
+
+def render_parity_issue_markdown(report: dict[str, object]) -> str:
+    """Render a concise GitHub tracking issue body listing out-of-parity locales."""
+    base_count = report["base_count"]
+    out = locales_out_of_parity(report)
+    lines = [
+        PARITY_ISSUE_MARKER,
+        "Automated translation parity tracker updated whenever `assets/locales/` changes on `main`.",
+        "",
+        f"Base locale (`en-US`) currently has **{base_count}** message keys.",
+        "",
+        "| Locale | Coverage | Missing keys | Placeholder mismatches |",
+        "|---|---:|---:|---:|",
+    ]
+    for loc in out:
+        m_list = loc["missing"]
+        p_list = loc["placeholder_mismatches"]
+        lines.append(
+            f"| `{loc['tag']}` | {loc['matched']}/{loc['total']} ({loc['pct']}%) | {len(m_list)} | {len(p_list)} |"
+        )
+    lines.append("")
+    for loc in out:
+        missing = loc["missing"]
+        mismatches = loc["placeholder_mismatches"]
+        if not missing and not mismatches:
+            continue
+        lines.append(f"<details><summary><code>{loc['tag']}</code> ({len(missing)} missing)</summary>")
+        lines.append("")
+        if missing:
+            lines.append("**Missing keys:**")
+            for k in missing:
+                lines.append(f"- `{k}`")
+        if mismatches:
+            lines.append("")
+            lines.append("**Placeholder mismatches:**")
+            for k in mismatches:
+                lines.append(f"- `{k}`")
+        lines.append("")
+        lines.append("</details>")
+        lines.append("")
+    lines.extend(
+        [
+            "### How to update",
+            "1. Add translations to `assets/locales/<tag>/main.ftl` matching `assets/locales/en-US/main.ftl`.",
+            "2. Run `python .github/scripts/i18n_check.py --strict` locally to confirm `100%` parity.",
+            "3. This issue updates automatically on `main` and closes once every locale reaches `100%`.",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 class I18nCheckTests(unittest.TestCase):
     def test_multiline_select_expression_extracts_selector_and_branch_vars(self) -> None:
         sample = (
@@ -255,6 +369,32 @@ class I18nCheckTests(unittest.TestCase):
         ]
         self.assertEqual(extract_added_locales_from_paths(paths), ["ru-RU", "zh-TW"])
 
+    def test_parity_report_and_markdown_rendering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "en-US").mkdir()
+            (root / "es-ES").mkdir()
+            (root / "de-DE").mkdir()
+            (root / "en-US" / "main.ftl").write_text(
+                "hello = Hello { $name }\nbye = Bye\n", encoding="utf-8"
+            )
+            (root / "es-ES" / "main.ftl").write_text(
+                "hello = Hola { $name }\n", encoding="utf-8"
+            )
+            (root / "de-DE" / "main.ftl").write_text(
+                "hello = Hallo { $name }\nbye = Tschüss\n", encoding="utf-8"
+            )
+            report = compute_parity_report(root)
+            out = locales_out_of_parity(report)
+            self.assertEqual(len(out), 1)
+            self.assertEqual(out[0]["tag"], "es-ES")
+            self.assertEqual(out[0]["missing"], ["bye"])
+            md = render_parity_issue_markdown(report)
+            self.assertIn(PARITY_ISSUE_MARKER, md)
+            self.assertIn("`es-ES`", md)
+            self.assertIn("`bye`", md)
+            self.assertNotIn("`de-DE`", md)
+
 
 def main() -> int:
     configure_utf8_streams()
@@ -266,38 +406,50 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate Altair Fluent locale files")
     parser.add_argument("--locales-dir", default="assets/locales")
     parser.add_argument("--strict", action="store_true", help="Fail on syntax or variable errors")
+    parser.add_argument(
+        "--report-markdown",
+        default="",
+        help="Write a Markdown parity report to this path when any locale is missing keys",
+    )
     args = parser.parse_args()
 
     root = Path(args.locales_dir)
-    base_file = root / "en-US" / "main.ftl"
-    if not base_file.is_file():
-        print(f"ERROR: Missing base locale file {base_file}", file=sys.stderr)
+    try:
+        report = compute_parity_report(root)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    base_entries, base_errs = parse_ftl_file(base_file)
-    all_errors = list(base_errs)
-    base_msg_keys = {k for k in base_entries if "." not in k}
+    all_errors: list[str] = report["errors"]  # type: ignore[assignment]
+    print(f"Base locale en-US: {report['base_count']} message keys ({report['base_entries']} total entries)")
+    for loc in report["locales"]:  # type: ignore[union-attr]
+        print(f"  - {loc['tag']}: {loc['matched']}/{loc['total']} keys ({loc['pct']}%)")
 
-    print(f"Base locale en-US: {len(base_msg_keys)} message keys ({len(base_entries)} total entries)")
-    for sub in sorted(root.iterdir()):
-        if not sub.is_dir():
-            continue
-        ftl = sub / "main.ftl"
-        if not ftl.is_file() or sub.name == "en-US":
-            continue
-        entries, errs = parse_ftl_file(ftl)
-        all_errors.extend(errs)
-        for k, vars_found in entries.items():
-            if k in base_entries and vars_found != base_entries[k]:
-                all_errors.append(
-                    f"{ftl}: placeholder mismatch for '{k}': expected {sorted(base_entries[k])}, got {sorted(vars_found)}"
-                )
-        msg_keys = {k for k in entries if "." not in k}
-        matched = len(msg_keys & base_msg_keys)
-        pct = int((matched * 100) / max(len(base_msg_keys), 1))
-        print(f"  - {sub.name}: {matched}/{len(base_msg_keys)} keys ({pct}%)")
+    if args.report_markdown:
+        out_path = Path(args.report_markdown)
+        if locales_out_of_parity(report):
+            out_path.write_text(render_parity_issue_markdown(report), encoding="utf-8")
+        elif out_path.exists():
+            out_path.unlink()
 
     added_locales = detect_new_locale_dirs()
+    added_set = set(added_locales)
+    out = locales_out_of_parity(report)
+    if out:
+        summary = ", ".join(f"{loc['tag']} ({loc['pct']}%)" for loc in out)
+        print(
+            "::notice title=i18n parity::"
+            f"Locale(s) missing new en-US keys: {summary}. Missing keys fall back to en-US "
+            "and are tracked automatically on main by i18n-parity-issue.yml."
+        )
+        incomplete_new = [
+            f"{loc['tag']} ({loc['pct']}%)" for loc in out if loc["tag"] in added_set
+        ]
+        if incomplete_new:
+            print(
+                "::warning title=New locale incomplete::"
+                f"Newly added locale(s) below 100%: {', '.join(incomplete_new)}."
+            )
     if added_locales:
         tags = ", ".join(added_locales)
         print(

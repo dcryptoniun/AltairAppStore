@@ -1,0 +1,68 @@
+name: i18n Parity Tracker
+
+# Automatically opens (or updates) a single tracking issue when any locale under
+# assets/locales/ falls behind en-US on main, and closes it once all reach 100%.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "assets/locales/**"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: i18n-parity-tracker
+  cancel-in-progress: true
+
+jobs:
+  sync-issue:
+    name: Sync i18n parity issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Check parity and sync tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/i18n-parity.md"
+          python3 .github/scripts/i18n_check.py --report-markdown "$REPORT"
+
+          EXISTING="$(gh issue list --repo "$REPO" --state open --limit 100 --json number,body \
+            --jq 'map(select((.body // "") | contains("<!-- altair-i18n-parity -->"))) | .[0].number // empty')"
+
+          if [ -s "$REPORT" ]; then
+            if [ -n "$EXISTING" ]; then
+              gh issue edit "$EXISTING" --repo "$REPO" --body-file "$REPORT"
+              echo "Updated existing i18n parity issue #$EXISTING"
+            else
+              gh issue create --repo "$REPO" \
+                --title "i18n: community locales missing new en-US keys" \
+                --label "help wanted" \
+                --label "good first issue" \
+                --body-file "$REPORT"
+              echo "Opened new i18n parity tracking issue"
+            fi
+          elif [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$REPO" \
+              --comment "All embedded locales are now back at 100% parity with \`en-US\`. Thank you to everyone who contributed translations!"
+            echo "Closed resolved i18n parity issue #$EXISTING"
+          else
+            echo "All locales at 100% parity; no tracking issue needed."
+          fi

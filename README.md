@@ -28,7 +28,8 @@
     <a href="README.hi-IN.md">हिन्दी</a> ·
     <a href="README.ja-JP.md">日本語</a> ·
     <a href="README.pt-BR.md">Português (BR)</a> ·
-    <a href="README.zh-CN.md">简体中文</a>
+    <a href="README.zh-CN.md">简体中文</a> ·
+    <a href="README.th-TH.md">ไทย</a>
   </p>
 </div>
 
@@ -67,7 +68,7 @@
 - **Windows Debloater & Privacy Optimizer** — Dedicated **Debloater** sidebar screen (5 tabs: *Overview & Presets*, *Bloatware Apps*, *Privacy & AI*, *System & UI*, *Snapshots & Rollback*) powered by declarative, schema-validated TOML rules (`assets/debloat/*.toml`). Includes live search across apps, tweaks, registry keys, services, and tasks; 3-tier safety badges (`Safe`/`Moderate`/`Advanced`); 3-way AppX classification with clickable Store/WinGet reinstall actions (including from Snapshots); immutable protected-component locks; Win10/11 build & MDM detection; post-update drift detection; Pre-Apply Diff Preview (with System Restore Point pre-flight warnings, compatibility warnings, skipped items, and reboot advisory); post-apply verification & Result Summary modal; fail-closed JSON + double-clickable UTF-16LE `.reg` snapshots (covering registry, services, scheduled tasks, and optional features + Restore Point sequence tracking); single-UAC `altair-elevator.exe` execution; **Import / Export Profile** `.toml`; and 1-click rollback.
 - **Restore Points & Recovery Manager** — Dedicated **Recovery** sidebar screen and Command Palette action to list, create, and delete Windows System Restore Points (`srclient.dll` + `Get-ComputerRestorePoint` via `altair-elevator.exe`), surface non-blocking pre-flight warnings when System Protection is disabled or within the 24-hour throttle window, launch Microsoft's official System Restore wizard (`rstrui.exe`) and System Protection settings (`SystemPropertiesProtection.exe`), and jump straight to Uninstall Quarantine backups or Program Files orphan audits.
 - **Backups, Settings Sync & Packs** — Export/import installed apps (`.toml`, UniGetUI `.ubundle`/`.json`, WinGet JSON, PowerShell `.ps1`), schedule local backups with optional GitHub Secret Gist sync, and **back up, export, or import app settings** (`.toml`, auto-backing up before import and excluding Credential Manager tokens).
-- **Native Customization, Onboarding & Localization** — 3-step **First-Run Onboarding Wizard** (language/theme, sources & safety defaults, update mode — replayable anytime via **Settings → Run Setup Wizard**); 14 built-in themes (incl. **Glass**, **Milk**, **Chai**, **Coffee**, **Retro**, **CRT**, **Cyberpunk**, and **Hacker**) plus custom `.toml` preset imports/exports; presets apply their recommended accent & backdrop locked, while edits auto-fork to a device-local **Custom** theme (with **Save to Themes**, **Export .toml**, and **Reset**); Mica/Acrylic/Solid backdrops, Windows accent sync, 90%–115% scaling, unified `Compact` / `Comfortable` / `Spacious` density across **Library**, **Updates**, **Queue**, and **Startup**, grouped sidebar (**Store**, **Manage**, **System**, **App**), Command Palette (`Ctrl+K`) quick actions, rebindable shortcuts (incl. `Alt+Left` back navigation), hold-`Ctrl` (or custom key) on-screen shortcut overlay, profile-scoped Windows Named Pipe `altair://` single-instance IPC, cross-repo **Community Contributors** on **About** (crew ranks, stamps, and maintainer badges across app, catalog & website), optional solo-dev support reminder (every 15 days, permanently hideable in Settings), Reduced Motion support, and 10 languages (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `ja-JP`, `pt-BR`, `th-TH`, `uk-UA`, `zh-CN`).
+- **Native Customization, Onboarding & Localization** — 3-step **First-Run Onboarding Wizard** (language/theme, sources & safety defaults, update mode — replayable anytime via **Settings → Run Setup Wizard**); 14 built-in themes (incl. **Glass**, **Milk**, **Chai**, **Coffee**, **Retro**, **CRT**, **Cyberpunk**, and **Hacker**) plus custom `.toml` preset imports/exports; presets apply their recommended accent & backdrop locked, while edits auto-fork to a device-local **Custom** theme (with **Save to Themes**, **Export .toml**, and **Reset**); Mica/Acrylic/Solid backdrops, Windows accent sync, 90%–115% scaling, unified `Compact` / `Comfortable` / `Spacious` density across **Library**, **Updates**, **Queue**, and **Startup**, grouped sidebar (**Store**, **Manage**, **System**, **App**), Command Palette (`Ctrl+K`) quick actions, rebindable shortcuts (incl. `Alt+Left` back navigation), hold-`Ctrl` (or custom key) on-screen shortcut overlay, profile-scoped Windows Named Pipe `altair://` single-instance IPC, cross-repo **Community Contributors** on **About** (crew ranks, stamps, and maintainer badges across app, catalog & website), optional solo-dev support reminder (every 15 days, permanently hideable in Settings), Reduced Motion support, and 12 languages (`en-US`, `de-DE`, `es-ES`, `fr-FR`, `hi-IN`, `it-IT`, `ja-JP`, `pt-BR`, `th-TH`, `uk-UA`, `zh-CN`, `zh-TW`).
 - **Least-Privilege Elevation & Local-First Security** — Runs unprivileged as standard user; only Machine-scope ops route through the allowlisted `altair-elevator.exe` helper via UAC. Scoop user-scope installs never elevate. SHA-256 verification fails closed on catalog and self-updates, and tokens live in Windows Credential Manager.
 
 ## Download and install
@@ -113,8 +114,18 @@ altair check [--source <p>] [--json]            # Check pending updates across e
 altair list [--updates] [--source <p>] [--json] # Unified local inventory or pending updates
 altair search <query> [--source <p>] [--limit <n>] [--json] # Search local catalog (offline)
 altair clean scan [--age-hours <n>] [--json]    # Read-only preview of reclaimable junk & caches
+altair clean apply [--age-hours <n>] [--category <id>] [--nobin] --yes [--json]
+                                                # Clean eligible items (Recycle Bin default unless --nobin)
 altair clean receipts [--limit <n>] [--json]    # View saved local Storage Cleaner receipts
 altair favorites [--json] [--export f.toml] [--force] # View or export unified favorites
+altair favorites add <id> [--source <p>] [--name <n>] [--json] # Add to Favorites
+altair favorites remove <id> [--json]           # Remove from Favorites
+altair uninstall <id> [--source <p>] --yes [--json] # Uninstall a package headlessly
+altair startup <list|enable|disable|remove> [id] [--yes] [--json] # Manage Windows startup entries
+altair pack <list|create|import|install|delete> ... [--json] # Manage & install custom app packs
+altair duplicates [--json]                      # Detect duplicate installed apps
+altair restore-points <list|create|delete <seq>> [--desc <d>] [--yes] [--json] # Manage System Restore Points
+altair settings <list|get <k>|set <k> <v>> [--json] # Inspect or update safe settings
 altair release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--json] # Check external release hosts
 altair update --all [--gui | --headless] [--focus] [--json] # Run or queue all actionable updates
 altair update --id Git.Git                      # Update a specific WinGet package
