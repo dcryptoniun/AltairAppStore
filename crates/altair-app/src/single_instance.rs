@@ -156,8 +156,8 @@ pub const PENDING_URI_PIPE_NAME: &str = pending_uri_pipe_name(cfg!(debug_asserti
 /// Maximum accepted `altair://` IPC payload length in bytes.
 pub const MAX_PENDING_URI_BYTES: usize = 512;
 
-/// Validates an incoming `altair://` IPC payload before sending or dispatching.
-pub fn validate_pending_uri_payload(raw: &str) -> Option<String> {
+/// Validates an incoming `altair://` (or `altair-dev://` in debug builds) IPC payload before sending or dispatching.
+pub fn validate_pending_uri_payload_for_profile(raw: &str, debug_profile: bool) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.len() > MAX_PENDING_URI_BYTES
@@ -167,10 +167,20 @@ pub fn validate_pending_uri_payload(raw: &str) -> Option<String> {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("altair://") {
+    let expected = if debug_profile {
+        "altair-dev://"
+    } else {
+        "altair://"
+    };
+    if !lower.starts_with(expected) {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+/// Validates an incoming protocol URI IPC payload for the active build profile.
+pub fn validate_pending_uri_payload(raw: &str) -> Option<String> {
+    validate_pending_uri_payload_for_profile(raw, cfg!(debug_assertions))
 }
 
 /// Starts a background Windows Named Pipe listener receiving validated `altair://` URIs
@@ -186,7 +196,7 @@ where
     };
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_MESSAGE,
-        PIPE_TYPE_MESSAGE, PIPE_WAIT,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_WAIT,
     };
     use windows::core::PCWSTR;
 
@@ -201,12 +211,15 @@ where
                 } else {
                     PIPE_ACCESS_INBOUND
                 };
-                // SAFETY: Valid double-NUL-free wide string pipe name; single inbound message pipe.
+                // SAFETY: Valid double-NUL-free wide string pipe name; single inbound local-only message pipe.
                 let pipe = unsafe {
                     CreateNamedPipeW(
                         PCWSTR(pipe_name.as_ptr()),
                         open_mode,
-                        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                        PIPE_TYPE_MESSAGE
+                            | PIPE_READMODE_MESSAGE
+                            | PIPE_WAIT
+                            | PIPE_REJECT_REMOTE_CLIENTS,
                         1,
                         0,
                         (MAX_PENDING_URI_BYTES as u32) + 64,
@@ -394,7 +407,7 @@ pub fn signal_existing_instance_with_target(_target_code: usize) -> bool {
 mod tests {
     use super::{
         MAX_PENDING_URI_BYTES, pending_uri_pipe_name, profile_ipc_names,
-        validate_pending_uri_payload,
+        validate_pending_uri_payload_for_profile,
     };
 
     #[test]
@@ -406,19 +419,33 @@ mod tests {
         assert_ne!(dbg.2, rel.2);
         assert_ne!(dbg.3, rel.3);
         assert_ne!(pending_uri_pipe_name(true), pending_uri_pipe_name(false));
+        assert_ne!(
+            pending_uri_pipe_name(true),
+            altair_core::control_pipe_name(true)
+        );
+        assert_ne!(
+            pending_uri_pipe_name(false),
+            altair_core::control_pipe_name(false)
+        );
     }
 
     #[test]
     fn validates_pending_uri_payload_strictly() {
         assert_eq!(
-            validate_pending_uri_payload("  altair://settings  ").as_deref(),
+            validate_pending_uri_payload_for_profile("  altair://settings  ", false).as_deref(),
             Some("altair://settings")
         );
-        assert!(validate_pending_uri_payload("").is_none());
-        assert!(validate_pending_uri_payload("https://example.com").is_none());
-        assert!(validate_pending_uri_payload("altair://app/foo\0bar").is_none());
-        assert!(validate_pending_uri_payload("altair://app/foo\nbar").is_none());
+        assert_eq!(
+            validate_pending_uri_payload_for_profile("  altair-dev://settings  ", true).as_deref(),
+            Some("altair-dev://settings")
+        );
+        assert!(validate_pending_uri_payload_for_profile("altair-dev://settings", false).is_none());
+        assert!(validate_pending_uri_payload_for_profile("altair://settings", true).is_none());
+        assert!(validate_pending_uri_payload_for_profile("", false).is_none());
+        assert!(validate_pending_uri_payload_for_profile("https://example.com", false).is_none());
+        assert!(validate_pending_uri_payload_for_profile("altair://app/foo\0bar", false).is_none());
+        assert!(validate_pending_uri_payload_for_profile("altair://app/foo\nbar", false).is_none());
         let too_long = format!("altair://{}", "a".repeat(MAX_PENDING_URI_BYTES));
-        assert!(validate_pending_uri_payload(&too_long).is_none());
+        assert!(validate_pending_uri_payload_for_profile(&too_long, false).is_none());
     }
 }

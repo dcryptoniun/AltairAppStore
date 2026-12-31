@@ -1,6 +1,7 @@
 mod actions;
 mod banners;
 pub(crate) mod chrome;
+mod ipc_dispatch;
 mod keybindings;
 mod modals;
 mod queue_runner;
@@ -698,6 +699,41 @@ impl AltairApp {
                     }
                     TrayEvent::QuitApp => app.quit_app(cx),
                 });
+            }
+        })
+        .detach();
+
+        let (ipc_tx, mut ipc_rx) = mpsc::unbounded_channel::<(
+            altair_core::IpcCommand,
+            std::sync::mpsc::SyncSender<altair_core::IpcResponse>,
+        )>();
+        altair_cli::ipc_pipe::start_control_pipe_server(move |cmd| {
+            let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+            if ipc_tx.send((cmd, reply_tx)).is_err() {
+                return altair_core::IpcResponse::error(
+                    altair_core::IpcErrorCode::Internal,
+                    "Altair GUI IPC channel is closed.",
+                );
+            }
+            match reply_rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(resp) => resp,
+                Err(_) => altair_core::IpcResponse::error(
+                    altair_core::IpcErrorCode::Timeout,
+                    "Timed out waiting for Altair GUI main thread.",
+                ),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some((cmd, reply)) = ipc_rx.recv().await {
+                let resp = this
+                    .update(cx, |app, cx| app.handle_ipc_command(cmd, cx))
+                    .unwrap_or_else(|_| {
+                        altair_core::IpcResponse::error(
+                            altair_core::IpcErrorCode::Internal,
+                            "Altair GUI is shutting down.",
+                        )
+                    });
+                let _ = reply.send(resp);
             }
         })
         .detach();

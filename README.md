@@ -98,6 +98,14 @@ The Windows CLI (`altair.com` / `altair.exe`) supports scripting and scheduled b
 
 ```powershell
 altair ui                                       # Launch or focus the GUI
+altair install <id-or-slug> [--source <p>] [--version <v>] [--gui | --headless] [--focus] [--json]
+                                                # Install a package (queues in GUI if running, else headless)
+altair install gui [--silent|--yes] [--version <v>] [--json]
+                                                # Download (SHA-256 verified) & install the Desktop GUI
+altair status [--json]                          # Show running Altair GUI status via ControlPipe
+altair refresh [--check-updates] [--json]       # Trigger inventory/update refresh in running GUI
+altair queue <list|pause|resume|cancel <id>> [--json]
+                                                # Inspect or control the running GUI Activity Queue
 altair --version                                # Print Altair version
 altair doctor [--json]                          # Inspect paths, elevation, catalog & provider health
 altair sync                                     # Sync remote catalog & Scoop buckets
@@ -108,7 +116,7 @@ altair clean scan [--age-hours <n>] [--json]    # Read-only preview of reclaimab
 altair clean receipts [--limit <n>] [--json]    # View saved local Storage Cleaner receipts
 altair favorites [--json] [--export f.toml] [--force] # View or export unified favorites
 altair release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--json] # Check external release hosts
-altair update --all                             # Run all actionable updates headlessly
+altair update --all [--gui | --headless] [--focus] [--json] # Run or queue all actionable updates
 altair update --id Git.Git                      # Update a specific WinGet package
 altair update --id npm:@typescript/native-preview
 altair export --format toml --out apps.toml     # Export (toml | winget-json | ps1)

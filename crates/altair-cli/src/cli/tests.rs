@@ -51,7 +51,10 @@ fn parses_cli_subcommands_and_ignores_gui_flags() {
         parse_cli_args(["altair.exe", "update", "--id", "Git.Git"]).unwrap(),
         Some(CliCommand::Update {
             package_id: Some("Git.Git".into()),
-            all: false
+            all: false,
+            mode: CliExecMode::Auto,
+            focus: false,
+            json: false,
         })
     );
     assert_eq!(
@@ -495,4 +498,118 @@ fn parses_install_gui_flags() {
     assert!(parse_cli_args(["altair", "install"]).is_err());
     assert!(parse_cli_args(["altair", "install", "gui", "--version", "bad/ver"]).is_err());
     assert!(parse_cli_args(["altair", "install", "gui", "--bogus"]).is_err());
+}
+
+#[test]
+fn parses_phase2_ipc_and_dual_mode_commands() {
+    assert_eq!(
+        parse_cli_args(["altair", "install", "vlc"]).unwrap(),
+        Some(CliCommand::Install {
+            id: "vlc".into(),
+            source: None,
+            version: None,
+            mode: CliExecMode::Auto,
+            focus: false,
+            json: false,
+        })
+    );
+    assert_eq!(
+        parse_cli_args([
+            "altair",
+            "install",
+            "VideoLAN.VLC",
+            "--source",
+            "winget",
+            "--version",
+            "3.0.21",
+            "--gui",
+            "--focus",
+            "--json"
+        ])
+        .unwrap(),
+        Some(CliCommand::Install {
+            id: "VideoLAN.VLC".into(),
+            source: Some(PackageSourceKind::Winget),
+            version: Some("3.0.21".into()),
+            mode: CliExecMode::Gui,
+            focus: true,
+            json: true,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "install", "extras/7zip", "--headless"]).unwrap(),
+        Some(CliCommand::Install {
+            id: "extras/7zip".into(),
+            source: None,
+            version: None,
+            mode: CliExecMode::Headless,
+            focus: false,
+            json: false,
+        })
+    );
+    assert!(parse_cli_args(["altair", "install", "vlc", "--gui", "--headless"]).is_err());
+    assert!(parse_cli_args(["altair", "install", "vlc", "--version", "-bad"]).is_err());
+    assert!(parse_cli_args(["altair", "install", "--unknown"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "status", "--json"]).unwrap(),
+        Some(CliCommand::Status { json: true })
+    );
+    assert!(parse_cli_args(["altair", "status", "extra"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "refresh", "--check-updates", "--json"]).unwrap(),
+        Some(CliCommand::Refresh {
+            check_updates: true,
+            json: true,
+        })
+    );
+    assert!(parse_cli_args(["altair", "refresh", "--bogus"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "queue", "list", "--json"]).unwrap(),
+        Some(CliCommand::Queue {
+            action: QueueCliAction::List,
+            json: true,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "queue", "pause"]).unwrap(),
+        Some(CliCommand::Queue {
+            action: QueueCliAction::Pause,
+            json: false,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "queue", "resume"]).unwrap(),
+        Some(CliCommand::Queue {
+            action: QueueCliAction::Resume,
+            json: false,
+        })
+    );
+    assert_eq!(
+        parse_cli_args(["altair", "queue", "cancel", "12", "--json"]).unwrap(),
+        Some(CliCommand::Queue {
+            action: QueueCliAction::Cancel { task_id: 12 },
+            json: true,
+        })
+    );
+    assert!(parse_cli_args(["altair", "queue"]).is_err());
+    assert!(parse_cli_args(["altair", "queue", "cancel"]).is_err());
+    assert!(parse_cli_args(["altair", "queue", "cancel", "0"]).is_err());
+    assert!(parse_cli_args(["altair", "queue", "cancel", "abc"]).is_err());
+    assert!(parse_cli_args(["altair", "queue", "bogus"]).is_err());
+
+    assert_eq!(
+        parse_cli_args(["altair", "update", "--all", "--gui", "--focus", "--json"]).unwrap(),
+        Some(CliCommand::Update {
+            package_id: None,
+            all: true,
+            mode: CliExecMode::Gui,
+            focus: true,
+            json: true,
+        })
+    );
+    assert!(parse_cli_args(["altair", "update", "--id", "Git.Git", "--gui"]).is_err());
+    assert!(parse_cli_args(["altair", "update", "--all", "--gui", "--headless"]).is_err());
 }

@@ -18,6 +18,9 @@ pub enum CliCommand {
     Update {
         package_id: Option<String>,
         all: bool,
+        mode: CliExecMode,
+        focus: bool,
+        json: bool,
     },
     Export {
         format: ExportFormat,
@@ -55,6 +58,46 @@ pub enum CliCommand {
         json: bool,
     },
     InstallGui(crate::gui_installer::GuiInstallOptions),
+    Install {
+        id: String,
+        source: Option<PackageSourceKind>,
+        version: Option<String>,
+        mode: CliExecMode,
+        focus: bool,
+        json: bool,
+    },
+    Status {
+        json: bool,
+    },
+    Refresh {
+        check_updates: bool,
+        json: bool,
+    },
+    Queue {
+        action: QueueCliAction,
+        json: bool,
+    },
+}
+
+/// Execution mode for dual-mode CLI commands (`install`, `update`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CliExecMode {
+    /// Default (Option A): queue via running GUI ControlPipe if reachable, else execute headlessly.
+    #[default]
+    Auto,
+    /// Require a running GUI instance over ControlPipe (exit 3 if not running).
+    Gui,
+    /// Force direct headless execution via `altair-pm` even if GUI is running.
+    Headless,
+}
+
+/// Queue control subcommands forwarded to the running GUI over `ControlPipe`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueCliAction {
+    List,
+    Pause,
+    Resume,
+    Cancel { task_id: u64 },
 }
 
 /// Read-only Storage Cleaner CLI subcommands (Altair never auto-deletes files headlessly).
@@ -316,6 +359,9 @@ where
         "update" => {
             let mut package_id = None;
             let mut all = false;
+            let mut mode = CliExecMode::Auto;
+            let mut focus = false;
+            let mut json = false;
             let mut idx = 1;
             while idx < raw.len() {
                 match raw[idx].as_str() {
@@ -328,16 +374,50 @@ where
                         package_id = Some(val.clone());
                         idx += 2;
                     }
+                    "--gui" => {
+                        if mode == CliExecMode::Headless {
+                            return Err("Pass either --gui or --headless, not both.".into());
+                        }
+                        mode = CliExecMode::Gui;
+                        idx += 1;
+                    }
+                    "--headless" => {
+                        if mode == CliExecMode::Gui {
+                            return Err("Pass either --gui or --headless, not both.".into());
+                        }
+                        mode = CliExecMode::Headless;
+                        idx += 1;
+                    }
+                    "--focus" => {
+                        focus = true;
+                        idx += 1;
+                    }
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
                     other => return Err(format!("Unknown argument for `update`: {other}")),
                 }
             }
             if all && package_id.is_some() {
                 return Err("Pass either --all or --id <package_id>, not both.".into());
             }
+            if mode == CliExecMode::Gui && package_id.is_some() {
+                return Err(
+                    "`update --gui` currently supports --all only (use `altair install <id> --gui` for single packages)."
+                        .into(),
+                );
+            }
             if !all && package_id.is_none() {
                 all = true;
             }
-            Ok(Some(CliCommand::Update { package_id, all }))
+            Ok(Some(CliCommand::Update {
+                package_id,
+                all,
+                mode,
+                focus,
+                json,
+            }))
         }
         "export" => {
             let mut format = ExportFormat::Toml;
@@ -694,55 +774,237 @@ where
                 other => Err(format!("Unknown `debloat` subcommand: {other}")),
             }
         }
-        "install" => {
-            let Some(target) = raw.get(1) else {
+        "status" => {
+            let mut json = false;
+            for arg in raw.iter().skip(1) {
+                match arg.as_str() {
+                    "--json" => json = true,
+                    other => return Err(format!("Unknown argument for `status`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::Status { json }))
+        }
+        "refresh" => {
+            let mut check_updates = false;
+            let mut json = false;
+            for arg in raw.iter().skip(1) {
+                match arg.as_str() {
+                    "--check-updates" => check_updates = true,
+                    "--json" => json = true,
+                    other => return Err(format!("Unknown argument for `refresh`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::Refresh {
+                check_updates,
+                json,
+            }))
+        }
+        "queue" => {
+            let Some(sub) = raw.get(1) else {
                 return Err(
-                    "Missing target for `install` (currently supported: `altair install gui`)"
+                    "Missing subcommand for `queue` (expected: list, pause, resume, cancel <task_id>)"
                         .into(),
                 );
             };
-            if !target.eq_ignore_ascii_case("gui") && !target.eq_ignore_ascii_case("app") {
-                return Err(format!(
-                    "Unsupported `install` target `{target}` (currently supported: `altair install gui`; package installs via `altair install <id>` arrive in Phase 2)"
-                ));
+            match sub.to_ascii_lowercase().as_str() {
+                "list" => {
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!("Unknown argument for `queue list`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Queue {
+                        action: QueueCliAction::List,
+                        json,
+                    }))
+                }
+                "pause" => {
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!("Unknown argument for `queue pause`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Queue {
+                        action: QueueCliAction::Pause,
+                        json,
+                    }))
+                }
+                "resume" => {
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `queue resume`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Queue {
+                        action: QueueCliAction::Resume,
+                        json,
+                    }))
+                }
+                "cancel" => {
+                    let id_raw = raw
+                        .get(2)
+                        .ok_or("`queue cancel` requires a numeric <task_id>")?;
+                    let task_id = id_raw
+                        .parse::<u64>()
+                        .map_err(|_| format!("Invalid task ID for `queue cancel`: {id_raw}"))?;
+                    if task_id == 0 {
+                        return Err("Task ID must be greater than 0".into());
+                    }
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `queue cancel`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Queue {
+                        action: QueueCliAction::Cancel { task_id },
+                        json,
+                    }))
+                }
+                other => Err(format!(
+                    "Unknown `queue` subcommand: {other} (expected: list, pause, resume, cancel)"
+                )),
             }
+        }
+        "install" => {
+            let Some(target) = raw.get(1) else {
+                return Err(
+                    "Missing target for `install` (usage: `altair install <id-or-slug>` or `altair install gui`)"
+                        .into(),
+                );
+            };
+            if target.eq_ignore_ascii_case("gui") || target.eq_ignore_ascii_case("app") {
+                let mut version = None;
+                let mut silent = false;
+                let mut yes = false;
+                let mut json = false;
+                let mut idx = 2;
+                while idx < raw.len() {
+                    match raw[idx].as_str() {
+                        "--silent" => {
+                            silent = true;
+                            idx += 1;
+                        }
+                        "--yes" | "-y" => {
+                            yes = true;
+                            idx += 1;
+                        }
+                        "--json" => {
+                            json = true;
+                            idx += 1;
+                        }
+                        "--version" => {
+                            let val = raw
+                                .get(idx + 1)
+                                .ok_or("--version requires a release version (e.g. 0.7.1)")?;
+                            version = Some(crate::gui_installer::validate_release_version(val)?);
+                            idx += 2;
+                        }
+                        other => {
+                            return Err(format!("Unknown argument for `install gui`: {other}"));
+                        }
+                    }
+                }
+                return Ok(Some(CliCommand::InstallGui(
+                    crate::gui_installer::GuiInstallOptions {
+                        version,
+                        silent,
+                        yes,
+                        json,
+                    },
+                )));
+            }
+            if target.starts_with('-') {
+                return Err(format!("Invalid `install` target `{target}`"));
+            }
+            let id = target.trim().to_string();
+            if id.is_empty() || id.chars().any(|c| c == '\0' || c.is_control()) {
+                return Err("Package ID/slug cannot be empty or contain control characters".into());
+            }
+            let mut source = None;
             let mut version = None;
-            let mut silent = false;
-            let mut yes = false;
+            let mut mode = CliExecMode::Auto;
+            let mut focus = false;
             let mut json = false;
             let mut idx = 2;
             while idx < raw.len() {
                 match raw[idx].as_str() {
-                    "--silent" => {
-                        silent = true;
+                    "--source" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--source requires a provider name")?;
+                        source = Some(parse_cli_source_filter(val)?);
+                        idx += 2;
+                    }
+                    "--version" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--version requires a version string")?;
+                        let trimmed = val.trim();
+                        if trimmed.is_empty()
+                            || trimmed.starts_with('-')
+                            || trimmed.starts_with('/')
+                            || trimmed
+                                .chars()
+                                .any(|c| c == '\0' || c.is_control() || c.is_whitespace())
+                        {
+                            return Err(format!("Invalid --version value: {val}"));
+                        }
+                        version = Some(trimmed.to_string());
+                        idx += 2;
+                    }
+                    "--gui" => {
+                        if mode == CliExecMode::Headless {
+                            return Err("Pass either --gui or --headless, not both.".into());
+                        }
+                        mode = CliExecMode::Gui;
                         idx += 1;
                     }
-                    "--yes" | "-y" => {
-                        yes = true;
+                    "--headless" => {
+                        if mode == CliExecMode::Gui {
+                            return Err("Pass either --gui or --headless, not both.".into());
+                        }
+                        mode = CliExecMode::Headless;
+                        idx += 1;
+                    }
+                    "--focus" => {
+                        focus = true;
                         idx += 1;
                     }
                     "--json" => {
                         json = true;
                         idx += 1;
                     }
-                    "--version" => {
-                        let val = raw
-                            .get(idx + 1)
-                            .ok_or("--version requires a release version (e.g. 0.7.1)")?;
-                        version = Some(crate::gui_installer::validate_release_version(val)?);
-                        idx += 2;
-                    }
-                    other => return Err(format!("Unknown argument for `install gui`: {other}")),
+                    other => return Err(format!("Unknown argument for `install`: {other}")),
                 }
             }
-            Ok(Some(CliCommand::InstallGui(
-                crate::gui_installer::GuiInstallOptions {
-                    version,
-                    silent,
-                    yes,
-                    json,
-                },
-            )))
+            Ok(Some(CliCommand::Install {
+                id,
+                source,
+                version,
+                mode,
+                focus,
+                json,
+            }))
         }
         _ => Ok(None),
     }
