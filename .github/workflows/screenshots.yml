@@ -378,6 +378,25 @@ jobs:
           if (-not $exe) { throw "altair.exe not found in dist/" }
           New-Item -ItemType Directory -Force shots | Out-Null
 
+          # Pre-seed settings so first-run onboarding, donation banner, and popup toasts stay hidden.
+          $exeDir = Split-Path $exe -Parent
+          $dataDir = if (Test-Path (Join-Path $exeDir "altair.portable")) {
+            Join-Path $exeDir "data"
+          } else {
+            Join-Path $env:LOCALAPPDATA "dc\Altair\data"
+          }
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+          $settingsPath = Join-Path $dataDir "settings.toml"
+          @"
+          onboarding_completed = true
+          donation_reminder_disabled = true
+          update_policy_notice_dismissed = true
+          in_app_notifications = false
+          desktop_notifications = false
+          notification_split_migrated = true
+          "@ | Set-Content -Path $settingsPath -Encoding utf8
+          Write-Host "Seeded clean screenshot settings at $settingsPath"
+
           $proc = Start-Process -FilePath $exe -ArgumentList "--open-uri", "altair://home" -PassThru
           $deadline = (Get-Date).AddSeconds(45)
           $hwnd = [IntPtr]::Zero
