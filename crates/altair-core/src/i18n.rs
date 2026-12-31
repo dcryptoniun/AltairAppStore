@@ -343,7 +343,11 @@ mod tests {
             .find(|l| l.tag == "th-TH")
             .expect("embedded Thai locale");
         assert_eq!(info.display_name, "ไทย");
-        assert_eq!(info.coverage_percent, 100);
+        assert!(
+            info.coverage_percent >= 90,
+            "expected Thai coverage >= 90%, got {}%",
+            info.coverage_percent
+        );
         assert_eq!(
             loc.tf(
                 "updates-available-heading",
@@ -356,6 +360,7 @@ mod tests {
 
     #[test]
     fn embedded_community_locales_load_with_full_parity() {
+        const MIN_EMBEDDED_COVERAGE: u8 = 90;
         let loc = Localizer::new(Some("en-US"), None, None);
         let embedded = loc.available_locales();
         assert!(
@@ -368,11 +373,19 @@ mod tests {
             embedded.len()
         );
         for info in embedded {
-            assert_eq!(
-                info.coverage_percent, 100,
-                "incomplete parity for {}",
-                info.tag
-            );
+            if info.tag.eq_ignore_ascii_case("en-US") {
+                assert_eq!(info.coverage_percent, 100, "en-US must stay at 100%");
+            } else {
+                // Allow temporary drift below 100% so adding new en-US keys never blocks
+                // unrelated PRs; missing keys fall back to en-US and trigger the automated
+                // i18n parity tracking issue on main.
+                assert!(
+                    info.coverage_percent >= MIN_EMBEDDED_COVERAGE,
+                    "embedded locale {} dropped below {MIN_EMBEDDED_COVERAGE}% ({}%)",
+                    info.tag,
+                    info.coverage_percent
+                );
+            }
             assert!(!info.external_override);
         }
 

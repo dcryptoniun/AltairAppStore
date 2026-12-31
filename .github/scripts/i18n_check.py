@@ -433,6 +433,23 @@ def main() -> int:
             out_path.unlink()
 
     added_locales = detect_new_locale_dirs()
+    added_set = set(added_locales)
+    out = locales_out_of_parity(report)
+    if out:
+        summary = ", ".join(f"{loc['tag']} ({loc['pct']}%)" for loc in out)
+        print(
+            "::notice title=i18n parity::"
+            f"Locale(s) missing new en-US keys: {summary}. Missing keys fall back to en-US "
+            "and are tracked automatically on main by i18n-parity-issue.yml."
+        )
+        incomplete_new = [
+            f"{loc['tag']} ({loc['pct']}%)" for loc in out if loc["tag"] in added_set
+        ]
+        if incomplete_new:
+            print(
+                "::warning title=New locale incomplete::"
+                f"Newly added locale(s) below 100%: {', '.join(incomplete_new)}."
+            )
     if added_locales:
         tags = ", ".join(added_locales)
         print(

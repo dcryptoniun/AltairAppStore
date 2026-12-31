@@ -76,14 +76,15 @@ Altair uses [Project Fluent](https://projectfluent.org/) (`fluent-bundle`) with 
 
 1. Copy `assets/locales/en-US/main.ftl` to `assets/locales/<BCP47-tag>/main.ftl` (e.g., `es-ES`, `de-DE`, `fr-FR`, `pt-BR`, `ja-JP`) or submit requests via the **Translation** issue template. New locales are **auto-discovered** by both Altair and CI tests—no edits to `crates/altair-core/src/i18n.rs` are needed, and pure `.ftl` PRs automatically run fast Linux locale checks (skipping the Windows build and Clippy).
 2. Keep every Fluent variable placeholder (`{ $count }`, `{ $version }`, `{ $query }`) intact while translating human-facing strings cleanly. Missing keys fall back automatically to `en-US` at runtime.
-3. Validate syntax and coverage against `en-US` before opening a PR:
+3. **Do not edit other languages you don't know just to keep parity at 100%.** Embedded community locales only need to stay at or above a `90%` safety floor in CI—when a PR adds new `en-US` keys, merging it automatically opens/updates a single tracking issue on `main` (`.github/workflows/i18n-parity-issue.yml`) listing the exact missing keys for each locale, and closes it once all reach `100%`. (Aim for `100%` when submitting a brand-new language.)
+4. Validate syntax, placeholders, and coverage against `en-US` before opening a PR:
 
 ```powershell
 python .github/scripts/i18n_check.py --strict
 ```
 
-4. You can also test translations live without recompiling by dropping `<tag>/main.ftl` inside Altair's data `locales/` folder (**Settings → General → Open Locales Folder** → **Reload Translations**).
-5. **(Optional) Catalog taxonomy:** Category, Discover collection, and Starter Pack translations live in [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) (`catalog/categories.toml`, `catalog/discover_collections.toml`, and `catalog/starter_packs.toml`). Add matching `[*.i18n.<tag>]` tables and validate with `python3 scripts/build_catalog.py --check` — catalog translations also earn the 🌐 **Polyglot** stamp.
+5. You can also test translations live without recompiling by dropping `<tag>/main.ftl` inside Altair's data `locales/` folder (**Settings → General → Open Locales Folder** → **Reload Translations**).
+6. **(Optional) Catalog taxonomy:** Category, Discover collection, and Starter Pack translations live in [**dcryptoniun/altair-catalog**](https://github.com/dcryptoniun/altair-catalog) (`catalog/categories.toml`, `catalog/discover_collections.toml`, and `catalog/starter_packs.toml`). Add matching `[*.i18n.<tag>]` tables and validate with `python3 scripts/build_catalog.py --check` — catalog translations also earn the 🌐 **Polyglot** stamp.
 
 ## Pull Request Process
 
