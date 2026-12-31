@@ -113,8 +113,18 @@ altair check [--source <p>] [--json]            # Check pending updates across e
 altair list [--updates] [--source <p>] [--json] # Unified local inventory or pending updates
 altair search <query> [--source <p>] [--limit <n>] [--json] # Search local catalog (offline)
 altair clean scan [--age-hours <n>] [--json]    # Read-only preview of reclaimable junk & caches
+altair clean apply [--age-hours <n>] [--category <id>] [--nobin] --yes [--json]
+                                                # Clean eligible items (Recycle Bin default unless --nobin)
 altair clean receipts [--limit <n>] [--json]    # View saved local Storage Cleaner receipts
 altair favorites [--json] [--export f.toml] [--force] # View or export unified favorites
+altair favorites add <id> [--source <p>] [--name <n>] [--json] # Add to Favorites
+altair favorites remove <id> [--json]           # Remove from Favorites
+altair uninstall <id> [--source <p>] --yes [--json] # Uninstall a package headlessly
+altair startup <list|enable|disable|remove> [id] [--yes] [--json] # Manage Windows startup entries
+altair pack <list|create|import|install|delete> ... [--json] # Manage & install custom app packs
+altair duplicates [--json]                      # Detect duplicate installed apps
+altair restore-points <list|create|delete <seq>> [--desc <d>] [--yes] [--json] # Manage System Restore Points
+altair settings <list|get <k>|set <k> <v>> [--json] # Inspect or update safe settings
 altair release-check --source <gitlab|gitea|itchio|dolphin> --id <target> [--json] # Check external release hosts
 altair update --all [--gui | --headless] [--focus] [--json] # Run or queue all actionable updates
 altair update --id Git.Git                      # Update a specific WinGet package

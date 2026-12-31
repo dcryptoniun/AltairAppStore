@@ -77,6 +77,41 @@ pub enum CliCommand {
         action: QueueCliAction,
         json: bool,
     },
+    Uninstall {
+        id: String,
+        source: Option<PackageSourceKind>,
+        yes: bool,
+        json: bool,
+    },
+    Startup {
+        action: StartupCliAction,
+        json: bool,
+    },
+    Pack {
+        action: PackCliAction,
+        json: bool,
+    },
+    FavoritesAdd {
+        id: String,
+        source: Option<PackageSourceKind>,
+        name: Option<String>,
+        json: bool,
+    },
+    FavoritesRemove {
+        id: String,
+        json: bool,
+    },
+    Duplicates {
+        json: bool,
+    },
+    RestorePoints {
+        action: RestorePointsCliAction,
+        json: bool,
+    },
+    Settings {
+        action: SettingsCliAction,
+        json: bool,
+    },
 }
 
 /// Execution mode for dual-mode CLI commands (`install`, `update`).
@@ -100,11 +135,73 @@ pub enum QueueCliAction {
     Cancel { task_id: u64 },
 }
 
-/// Read-only Storage Cleaner CLI subcommands (Altair never auto-deletes files headlessly).
+/// Windows Startup manager CLI subcommands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartupCliAction {
+    List,
+    Enable { id: String },
+    Disable { id: String },
+    Remove { id: String, yes: bool },
+}
+
+/// Custom Starter Pack / bundle CLI subcommands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackCliAction {
+    List,
+    Create {
+        name: String,
+        from_installed: bool,
+        out_path: Option<PathBuf>,
+    },
+    Import {
+        path: PathBuf,
+        install: bool,
+        yes: bool,
+    },
+    Install {
+        name: String,
+        yes: bool,
+    },
+    Delete {
+        name: String,
+        yes: bool,
+    },
+}
+
+/// Windows System Restore Point CLI subcommands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestorePointsCliAction {
+    List,
+    Create { description: String },
+    Delete { sequence_number: u32, yes: bool },
+}
+
+/// Settings inspection and typed update CLI subcommands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsCliAction {
+    List,
+    Get { key: String },
+    Set { key: String, value: String },
+}
+
+/// Storage Cleaner CLI subcommands (`scan`/`receipts` are read-only; `apply` requires `--yes` and defaults to Recycle Bin unless `--nobin` is passed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CleanCliAction {
-    Scan { age_hours: u64, json: bool },
-    Receipts { limit: usize, json: bool },
+    Scan {
+        age_hours: u64,
+        json: bool,
+    },
+    Receipts {
+        limit: usize,
+        json: bool,
+    },
+    Apply {
+        age_hours: u64,
+        category: Option<String>,
+        nobin: bool,
+        yes: bool,
+        json: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,7 +379,9 @@ where
         }
         "clean" => {
             let Some(sub) = raw.get(1) else {
-                return Err("Missing subcommand for `clean` (expected: scan, receipts)".into());
+                return Err(
+                    "Missing subcommand for `clean` (expected: scan, receipts, apply)".into(),
+                );
             };
             match sub.to_ascii_lowercase().as_str() {
                 "scan" | "preview" => {
@@ -315,6 +414,65 @@ where
                     }
                     Ok(Some(CliCommand::Clean {
                         action: CleanCliAction::Scan { age_hours, json },
+                    }))
+                }
+                "apply" => {
+                    let mut age_hours = DEFAULT_CLEANER_AGE_HOURS;
+                    let mut category = None;
+                    let mut nobin = false;
+                    let mut yes = false;
+                    let mut json = false;
+                    let mut idx = 2;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--age-hours" => {
+                                let val = raw
+                                    .get(idx + 1)
+                                    .ok_or("--age-hours requires a number (0-8760)")?;
+                                let parsed = val
+                                    .parse::<u64>()
+                                    .map_err(|_| format!("Invalid --age-hours value: {val}"))?;
+                                if parsed > 8760 {
+                                    return Err("--age-hours must be between 0 and 8760".into());
+                                }
+                                age_hours = parsed;
+                                idx += 2;
+                            }
+                            "--category" => {
+                                let val = raw
+                                    .get(idx + 1)
+                                    .ok_or("--category requires a cleaner category ID")?;
+                                if altair_core::CleanerCategoryId::parse(val).is_none() {
+                                    return Err(format!("Unknown cleaner category: {val}"));
+                                }
+                                category = Some(val.trim().to_ascii_lowercase());
+                                idx += 2;
+                            }
+                            "--nobin" => {
+                                nobin = true;
+                                idx += 1;
+                            }
+                            "--yes" | "-y" => {
+                                yes = true;
+                                idx += 1;
+                            }
+                            "--json" => {
+                                json = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!("Unknown argument for `clean apply`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Clean {
+                        action: CleanCliAction::Apply {
+                            age_hours,
+                            category,
+                            nobin,
+                            yes,
+                            json,
+                        },
                     }))
                 }
                 "receipts" | "history" => {
@@ -352,7 +510,7 @@ where
                     }))
                 }
                 other => Err(format!(
-                    "Unknown `clean` subcommand: {other} (expected: scan, receipts)"
+                    "Unknown `clean` subcommand: {other} (expected: scan, receipts, apply)"
                 )),
             }
         }
@@ -480,6 +638,76 @@ where
             }))
         }
         "favorites" => {
+            if let Some(sub) = raw.get(1).map(|s| s.to_ascii_lowercase()) {
+                if sub == "add" {
+                    let id = raw
+                        .get(2)
+                        .ok_or("`favorites add` requires a package ID or slug")?
+                        .trim()
+                        .to_string();
+                    if id.is_empty() || id.starts_with('-') {
+                        return Err(format!("Invalid package ID for `favorites add`: {id}"));
+                    }
+                    let mut source = None;
+                    let mut name = None;
+                    let mut json = false;
+                    let mut idx = 3;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--source" => {
+                                let val = raw
+                                    .get(idx + 1)
+                                    .ok_or("--source requires a provider name")?;
+                                source = Some(parse_cli_source_filter(val)?);
+                                idx += 2;
+                            }
+                            "--name" => {
+                                let val =
+                                    raw.get(idx + 1).ok_or("--name requires a display name")?;
+                                name = Some(val.trim().to_string());
+                                idx += 2;
+                            }
+                            "--json" => {
+                                json = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `favorites add`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    return Ok(Some(CliCommand::FavoritesAdd {
+                        id,
+                        source,
+                        name,
+                        json,
+                    }));
+                }
+                if sub == "remove" || sub == "rm" {
+                    let id = raw
+                        .get(2)
+                        .ok_or("`favorites remove` requires a package ID or key")?
+                        .trim()
+                        .to_string();
+                    if id.is_empty() || id.starts_with('-') {
+                        return Err(format!("Invalid target for `favorites remove`: {id}"));
+                    }
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `favorites remove`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    return Ok(Some(CliCommand::FavoritesRemove { id, json }));
+                }
+            }
             let mut export_path = None;
             let mut json = false;
             let mut force = false;
@@ -772,6 +1000,449 @@ where
                     }))
                 }
                 other => Err(format!("Unknown `debloat` subcommand: {other}")),
+            }
+        }
+        "uninstall" => {
+            let Some(target) = raw.get(1) else {
+                return Err("Missing target for `uninstall` (usage: `altair uninstall <id> [--source <p>] [--yes]`)".into());
+            };
+            if target.starts_with('-') {
+                return Err(format!("Invalid `uninstall` target `{target}`"));
+            }
+            let id = target.trim().to_string();
+            if id.is_empty() || id.chars().any(|c| c == '\0' || c.is_control()) {
+                return Err("Package ID cannot be empty or contain control characters".into());
+            }
+            let mut source = None;
+            let mut yes = false;
+            let mut json = false;
+            let mut idx = 2;
+            while idx < raw.len() {
+                match raw[idx].as_str() {
+                    "--source" => {
+                        let val = raw
+                            .get(idx + 1)
+                            .ok_or("--source requires a provider name")?;
+                        source = Some(parse_cli_source_filter(val)?);
+                        idx += 2;
+                    }
+                    "--yes" | "-y" => {
+                        yes = true;
+                        idx += 1;
+                    }
+                    "--json" => {
+                        json = true;
+                        idx += 1;
+                    }
+                    other => return Err(format!("Unknown argument for `uninstall`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::Uninstall {
+                id,
+                source,
+                yes,
+                json,
+            }))
+        }
+        "startup" => {
+            let Some(sub) = raw.get(1) else {
+                return Err(
+                    "Missing subcommand for `startup` (expected: list, enable, disable, remove)"
+                        .into(),
+                );
+            };
+            match sub.to_ascii_lowercase().as_str() {
+                "list" => {
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `startup list`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Startup {
+                        action: StartupCliAction::List,
+                        json,
+                    }))
+                }
+                "enable" | "disable" => {
+                    let is_enable = sub.eq_ignore_ascii_case("enable");
+                    let id = raw
+                        .get(2)
+                        .ok_or_else(|| format!("`startup {sub}` requires an entry ID or name"))?
+                        .trim()
+                        .to_string();
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `startup {sub}`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    let action = if is_enable {
+                        StartupCliAction::Enable { id }
+                    } else {
+                        StartupCliAction::Disable { id }
+                    };
+                    Ok(Some(CliCommand::Startup { action, json }))
+                }
+                "remove" | "rm" | "delete" => {
+                    let id = raw
+                        .get(2)
+                        .ok_or("`startup remove` requires an entry ID or name")?
+                        .trim()
+                        .to_string();
+                    let mut yes = false;
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--yes" | "-y" => yes = true,
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `startup remove`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Startup {
+                        action: StartupCliAction::Remove { id, yes },
+                        json,
+                    }))
+                }
+                other => Err(format!(
+                    "Unknown `startup` subcommand: {other} (expected: list, enable, disable, remove)"
+                )),
+            }
+        }
+        "pack" | "packs" => {
+            let Some(sub) = raw.get(1) else {
+                return Err(
+                    "Missing subcommand for `pack` (expected: list, create, import, install, delete)"
+                        .into(),
+                );
+            };
+            match sub.to_ascii_lowercase().as_str() {
+                "list" => {
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!("Unknown argument for `pack list`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Pack {
+                        action: PackCliAction::List,
+                        json,
+                    }))
+                }
+                "create" => {
+                    let name = raw
+                        .get(2)
+                        .ok_or("`pack create` requires a pack name")?
+                        .trim()
+                        .to_string();
+                    if name.is_empty() || name.starts_with('-') {
+                        return Err(format!("Invalid pack name: {name}"));
+                    }
+                    let mut from_installed = false;
+                    let mut out_path = None;
+                    let mut json = false;
+                    let mut idx = 3;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--from-installed" => {
+                                from_installed = true;
+                                idx += 1;
+                            }
+                            "--out" => {
+                                let val = raw
+                                    .get(idx + 1)
+                                    .ok_or("--out requires a destination .toml file path")?;
+                                out_path = Some(PathBuf::from(val));
+                                idx += 2;
+                            }
+                            "--json" => {
+                                json = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!("Unknown argument for `pack create`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Pack {
+                        action: PackCliAction::Create {
+                            name,
+                            from_installed,
+                            out_path,
+                        },
+                        json,
+                    }))
+                }
+                "import" => {
+                    let path = raw
+                        .get(2)
+                        .ok_or("`pack import` requires a .toml/.ubundle/.json file path")?;
+                    let mut install = false;
+                    let mut yes = false;
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--install" => install = true,
+                            "--yes" | "-y" => yes = true,
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!("Unknown argument for `pack import`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Pack {
+                        action: PackCliAction::Import {
+                            path: PathBuf::from(path),
+                            install,
+                            yes,
+                        },
+                        json,
+                    }))
+                }
+                "install" => {
+                    let name = raw
+                        .get(2)
+                        .ok_or("`pack install` requires a saved pack name or slug")?
+                        .trim()
+                        .to_string();
+                    let mut yes = false;
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--yes" | "-y" => yes = true,
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `pack install`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Pack {
+                        action: PackCliAction::Install { name, yes },
+                        json,
+                    }))
+                }
+                "delete" | "rm" => {
+                    let name = raw
+                        .get(2)
+                        .ok_or("`pack delete` requires a saved pack name or slug")?
+                        .trim()
+                        .to_string();
+                    let mut yes = false;
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--yes" | "-y" => yes = true,
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!("Unknown argument for `pack delete`: {other}"));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Pack {
+                        action: PackCliAction::Delete { name, yes },
+                        json,
+                    }))
+                }
+                other => Err(format!(
+                    "Unknown `pack` subcommand: {other} (expected: list, create, import, install, delete)"
+                )),
+            }
+        }
+        "duplicates" => {
+            let mut json = false;
+            for arg in raw.iter().skip(1) {
+                match arg.as_str() {
+                    "--json" => json = true,
+                    other => return Err(format!("Unknown argument for `duplicates`: {other}")),
+                }
+            }
+            Ok(Some(CliCommand::Duplicates { json }))
+        }
+        "restore-points" | "restore-point" => {
+            let Some(sub) = raw.get(1) else {
+                return Err(
+                    "Missing subcommand for `restore-points` (expected: list, create, delete)"
+                        .into(),
+                );
+            };
+            match sub.to_ascii_lowercase().as_str() {
+                "list" => {
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `restore-points list`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::RestorePoints {
+                        action: RestorePointsCliAction::List,
+                        json,
+                    }))
+                }
+                "create" => {
+                    let mut description = "Altair CLI Restore Point".to_string();
+                    let mut json = false;
+                    let mut idx = 2;
+                    while idx < raw.len() {
+                        match raw[idx].as_str() {
+                            "--desc" | "--description" => {
+                                let val = raw
+                                    .get(idx + 1)
+                                    .ok_or("--desc requires a description string")?;
+                                description = val.trim().to_string();
+                                idx += 2;
+                            }
+                            "--json" => {
+                                json = true;
+                                idx += 1;
+                            }
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `restore-points create`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::RestorePoints {
+                        action: RestorePointsCliAction::Create { description },
+                        json,
+                    }))
+                }
+                "delete" | "rm" => {
+                    let seq_raw = raw
+                        .get(2)
+                        .ok_or("`restore-points delete` requires a numeric sequence number")?;
+                    let sequence_number = seq_raw
+                        .parse::<u32>()
+                        .map_err(|_| format!("Invalid sequence number: {seq_raw}"))?;
+                    if sequence_number == 0 {
+                        return Err("Restore point sequence number must be greater than 0".into());
+                    }
+                    let mut yes = false;
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--yes" | "-y" => yes = true,
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `restore-points delete`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::RestorePoints {
+                        action: RestorePointsCliAction::Delete {
+                            sequence_number,
+                            yes,
+                        },
+                        json,
+                    }))
+                }
+                other => Err(format!(
+                    "Unknown `restore-points` subcommand: {other} (expected: list, create, delete)"
+                )),
+            }
+        }
+        "settings" => {
+            let Some(sub) = raw.get(1) else {
+                return Err(
+                    "Missing subcommand for `settings` (expected: list, get <key>, set <key> <value>)"
+                        .into(),
+                );
+            };
+            match sub.to_ascii_lowercase().as_str() {
+                "list" => {
+                    let mut json = false;
+                    for arg in raw.iter().skip(2) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `settings list`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Settings {
+                        action: SettingsCliAction::List,
+                        json,
+                    }))
+                }
+                "get" => {
+                    let key = raw
+                        .get(2)
+                        .ok_or("`settings get` requires a setting key")?
+                        .trim()
+                        .to_string();
+                    let mut json = false;
+                    for arg in raw.iter().skip(3) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `settings get`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Settings {
+                        action: SettingsCliAction::Get { key },
+                        json,
+                    }))
+                }
+                "set" => {
+                    let key = raw
+                        .get(2)
+                        .ok_or("`settings set` requires <key> <value>")?
+                        .trim()
+                        .to_string();
+                    let value = raw
+                        .get(3)
+                        .ok_or("`settings set` requires <key> <value>")?
+                        .to_string();
+                    let mut json = false;
+                    for arg in raw.iter().skip(4) {
+                        match arg.as_str() {
+                            "--json" => json = true,
+                            other => {
+                                return Err(format!(
+                                    "Unknown argument for `settings set`: {other}"
+                                ));
+                            }
+                        }
+                    }
+                    Ok(Some(CliCommand::Settings {
+                        action: SettingsCliAction::Set { key, value },
+                        json,
+                    }))
+                }
+                other => Err(format!(
+                    "Unknown `settings` subcommand: {other} (expected: list, get, set)"
+                )),
             }
         }
         "status" => {
