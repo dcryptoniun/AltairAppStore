@@ -109,7 +109,11 @@ pub(super) fn render_receipts_tab(state: &AltairState, view: Entity<AltairApp>, 
                                                         .child(ts),
                                                 )
                                                 .child({
-                                                    let badge_col = if r.failed_count > 0 {
+                                                    let has_issue = r.failed_count > 0
+                                                        || r.failed_access_denied > 0
+                                                        || r.failed_io > 0
+                                                        || r.blocked_safety > 0;
+                                                    let badge_col = if has_issue {
                                                         Hsla::from(rgb(0xD9_77_06))
                                                     } else {
                                                         cx.theme().success
@@ -120,6 +124,28 @@ pub(super) fn render_receipts_tab(state: &AltairState, view: Entity<AltairApp>, 
                                                         badge_col.opacity(0.14),
                                                     )
                                                 })
+                                                .when(r.used_recycle_bin, |row| {
+                                                    row.child(badge_pill(
+                                                        &state.t("cleaner-recycle-badge"),
+                                                        cx.theme().success,
+                                                        cx.theme().success.opacity(0.12),
+                                                    ))
+                                                })
+                                                .when(
+                                                    (r.failed_count > 0
+                                                        || r.failed_access_denied > 0
+                                                        || r.failed_io > 0
+                                                        || r.blocked_safety > 0)
+                                                        && r.deleted_files > 0,
+                                                    |row| {
+                                                        row.child(badge_pill(
+                                                            &state.t("cleaner-status-partial"),
+                                                            Hsla::from(rgb(0xD9_77_06)),
+                                                            Hsla::from(rgb(0xD9_77_06))
+                                                                .opacity(0.14),
+                                                        ))
+                                                    },
+                                                )
                                                 .when(r.used_elevation, |row| {
                                                     row.child(badge_pill(
                                                         &state.t("cleaner-badge-admin"),
@@ -181,6 +207,48 @@ pub(super) fn render_receipts_tab(state: &AltairState, view: Entity<AltairApp>, 
                                                 ),
                                             ],
                                         )),
+                                )
+                                .when(
+                                    r.skipped_recent > 0
+                                        || r.skipped_missing > 0
+                                        || r.failed_access_denied > 0
+                                        || r.blocked_safety > 0,
+                                    |col| {
+                                        col.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(state.tf(
+                                                    "cleaner-receipt-breakdown",
+                                                    &[
+                                                        (
+                                                            "recent",
+                                                            altair_core::FluentValue::from(
+                                                                r.skipped_recent as i64,
+                                                            ),
+                                                        ),
+                                                        (
+                                                            "missing",
+                                                            altair_core::FluentValue::from(
+                                                                r.skipped_missing as i64,
+                                                            ),
+                                                        ),
+                                                        (
+                                                            "denied",
+                                                            altair_core::FluentValue::from(
+                                                                r.failed_access_denied as i64,
+                                                            ),
+                                                        ),
+                                                        (
+                                                            "blocked",
+                                                            altair_core::FluentValue::from(
+                                                                r.blocked_safety as i64,
+                                                            ),
+                                                        ),
+                                                    ],
+                                                )),
+                                        )
+                                    },
                                 )
                                 .when(expanded, |col| {
                                     col.child(

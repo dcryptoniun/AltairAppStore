@@ -615,3 +615,32 @@ share-tooltip-smart = Copy smart link — opens in Altair if installed, or on th
 share-copied-toast = Copied smart link for { $app } — opens in Altair or on the web
 about-contributors-maintainer = Maintainer
 about-contributors-prs = { $count } PRs
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = Move to Recycle Bin
+cleaner-recycle-badge = Recycle Bin
+cleaner-permanent-badge = Permanent
+cleaner-confirm-recycle-note = Files will be moved to the Windows Recycle Bin so you can recover them if needed. (The Recycle Bin category itself still empties permanently.)
+cleaner-confirm-permanent-note = Permanent deletion is enabled — files will bypass the Recycle Bin and cannot be recovered.
+cleaner-status-partial = Partial
+cleaner-receipt-breakdown = { $recent } recent • { $missing } missing • { $denied } access denied • { $blocked } blocked
+
+# First-Run Onboarding Wizard
+onboarding-step-label = Step { $step } of 3
+onboarding-skip = Skip Setup
+onboarding-back = Back
+onboarding-next = Continue
+onboarding-finish = Finish & Scan Apps
+onboarding-replay = Run Setup Wizard
+onboarding-welcome-title = Welcome to Altair App Store
+onboarding-welcome-subtitle = A fast, native Rust app store and maintenance hub for Windows — zero WebView, no telemetry.
+onboarding-language-label = Language
+onboarding-theme-label = Theme
+onboarding-sources-title = Sources & Safety Defaults
+onboarding-sources-subtitle = Pick your package managers and default safety guardrails. You can change any of these later in Settings.
+onboarding-safety-restore-point = Create a Windows System Restore Point before uninstall or debloat changes
+onboarding-safety-recycle-bin = Move Storage Cleaner files to the Recycle Bin instead of permanently deleting
+onboarding-ready-title = Updates & First Scan
+onboarding-ready-subtitle = Choose how Altair checks for updates and launch your first local inventory scan.
+onboarding-update-notify = Notify only (recommended)
+onboarding-update-auto = Auto-download & prompt
+onboarding-launch-login = Start Altair at Windows sign-in

@@ -289,6 +289,12 @@ impl AltairApp {
         {
             self.state.uninstall_confirm_prompt = None;
             cx.notify();
+        } else if key.eq_ignore_ascii_case("escape") && self.state.onboarding_open {
+            self.state.settings.onboarding_completed = true;
+            self.state.onboarding_open = false;
+            self.state.onboarding_step = 0;
+            self.state.save_settings();
+            cx.notify();
         } else if key.eq_ignore_ascii_case("escape") && self.state.command_palette_open {
             self.close_command_palette(window, cx);
         } else if key.eq_ignore_ascii_case("escape")

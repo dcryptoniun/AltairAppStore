@@ -21,6 +21,7 @@ pub(super) fn render_confirm_banner(
     let sel_items = scan.selected_item_count();
     let sel_files = scan.selected_file_count();
     let needs_admin = scan.selected_requires_admin();
+    let use_recycle = state.settings.cleaner_use_recycle_bin;
 
     let v_cancel = view.clone();
     let v_confirm = view;
@@ -56,11 +57,33 @@ pub(super) fn render_confirm_banner(
                                             .child(state.t("cleaner-confirm-title")),
                                     ),
                             )
-                            .child(badge_pill(
-                                &format_bytes(sel_bytes),
-                                cx.theme().primary,
-                                cx.theme().primary.opacity(0.14),
-                            )),
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .child(badge_pill(
+                                        &state.t(if use_recycle {
+                                            "cleaner-recycle-badge"
+                                        } else {
+                                            "cleaner-permanent-badge"
+                                        }),
+                                        if use_recycle {
+                                            cx.theme().success
+                                        } else {
+                                            cx.theme().danger
+                                        },
+                                        if use_recycle {
+                                            cx.theme().success.opacity(0.14)
+                                        } else {
+                                            cx.theme().danger.opacity(0.12)
+                                        },
+                                    ))
+                                    .child(badge_pill(
+                                        &format_bytes(sel_bytes),
+                                        cx.theme().primary,
+                                        cx.theme().primary.opacity(0.14),
+                                    )),
+                            ),
                     )
                     .child(
                         div()
@@ -77,6 +100,38 @@ pub(super) fn render_confirm_banner(
                                     ),
                                 ],
                             )),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .child(
+                                Icon::new(if use_recycle {
+                                    IconName::ShieldCheck
+                                } else {
+                                    IconName::TriangleAlert
+                                })
+                                .xsmall()
+                                .text_color(if use_recycle {
+                                    cx.theme().success
+                                } else {
+                                    Hsla::from(rgb(0xD9_77_06))
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if use_recycle {
+                                        cx.theme().success
+                                    } else {
+                                        Hsla::from(rgb(0xD9_77_06))
+                                    })
+                                    .child(state.t(if use_recycle {
+                                        "cleaner-confirm-recycle-note"
+                                    } else {
+                                        "cleaner-confirm-permanent-note"
+                                    })),
+                            ),
                     )
                     .when(needs_admin, |col| {
                         col.child(
@@ -143,8 +198,12 @@ pub(super) fn render_result_banner(
         return None;
     }
     let receipt = state.cleaner.last_receipt.as_ref()?;
+    let has_partial_or_err = receipt.failed_count > 0
+        || receipt.failed_access_denied > 0
+        || receipt.failed_io > 0
+        || receipt.blocked_safety > 0;
     let has_warning =
-        receipt.failed_count > 0 || (receipt.deleted_files == 0 && receipt.skipped_locked > 0);
+        has_partial_or_err || (receipt.deleted_files == 0 && receipt.skipped_locked > 0);
     let accent = if has_warning {
         Hsla::from(rgb(0xD9_77_06))
     } else {
@@ -186,13 +245,34 @@ pub(super) fn render_result_banner(
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
                                             .child(state.t("cleaner-result-title")),
-                                    ),
+                                    )
+                                    .when(has_partial_or_err && receipt.deleted_files > 0, |row| {
+                                        row.child(badge_pill(
+                                            &state.t("cleaner-status-partial"),
+                                            Hsla::from(rgb(0xD9_77_06)),
+                                            Hsla::from(rgb(0xD9_77_06)).opacity(0.14),
+                                        ))
+                                    }),
                             )
-                            .child(badge_pill(
-                                &format_bytes(receipt.reclaimed_bytes),
-                                accent,
-                                accent.opacity(0.14),
-                            )),
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .child(badge_pill(
+                                        &state.t(if receipt.used_recycle_bin {
+                                            "cleaner-recycle-badge"
+                                        } else {
+                                            "cleaner-permanent-badge"
+                                        }),
+                                        cx.theme().muted_foreground,
+                                        cx.theme().secondary,
+                                    ))
+                                    .child(badge_pill(
+                                        &format_bytes(receipt.reclaimed_bytes),
+                                        accent,
+                                        accent.opacity(0.14),
+                                    )),
+                            ),
                     )
                     .child(
                         div()
@@ -219,6 +299,48 @@ pub(super) fn render_result_banner(
                                     ),
                                 ],
                             )),
+                    )
+                    .when(
+                        receipt.skipped_recent > 0
+                            || receipt.skipped_missing > 0
+                            || receipt.failed_access_denied > 0
+                            || receipt.blocked_safety > 0,
+                        |col| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(state.tf(
+                                        "cleaner-receipt-breakdown",
+                                        &[
+                                            (
+                                                "recent",
+                                                altair_core::FluentValue::from(
+                                                    receipt.skipped_recent as i64,
+                                                ),
+                                            ),
+                                            (
+                                                "missing",
+                                                altair_core::FluentValue::from(
+                                                    receipt.skipped_missing as i64,
+                                                ),
+                                            ),
+                                            (
+                                                "denied",
+                                                altair_core::FluentValue::from(
+                                                    receipt.failed_access_denied as i64,
+                                                ),
+                                            ),
+                                            (
+                                                "blocked",
+                                                altair_core::FluentValue::from(
+                                                    receipt.blocked_safety as i64,
+                                                ),
+                                            ),
+                                        ],
+                                    )),
+                            )
+                        },
                     )
                     .when(!receipt.errors.is_empty(), |col| {
                         col.child(

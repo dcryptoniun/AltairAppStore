@@ -610,3 +610,32 @@ share-tooltip-smart = スマートリンクをコピー（Altair導入済みな�
 share-copied-toast = { $app } のスマートリンクをコピーしました（Altair または Web で開きます）
 about-contributors-maintainer = メンテナー
 about-contributors-prs = { $count } PR
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = ごみ箱へ移動
+cleaner-recycle-badge = ごみ箱
+cleaner-permanent-badge = 完全削除
+cleaner-confirm-recycle-note = ファイルは Windows のごみ箱へ移動されるため、必要に応じて復元できます。（ごみ箱カテゴリ自体は完全に空になります。）
+cleaner-confirm-permanent-note = 完全削除が有効です — ファイルはごみ箱を経由せず、復元できません。
+cleaner-status-partial = 一部完了
+cleaner-receipt-breakdown = 最近 { $recent } • なし { $missing } • アクセス拒否 { $denied } • ブロック { $blocked }
+
+# First-Run Onboarding Wizard
+onboarding-step-label = ステップ { $step } / 3
+onboarding-skip = スキップ
+onboarding-back = 戻る
+onboarding-next = 次へ
+onboarding-finish = 完了してスキャン
+onboarding-replay = セットアップウィザードを実行
+onboarding-welcome-title = Altair App Store へようこそ
+onboarding-welcome-subtitle = WebView なし・テレメトリなしの高速なネイティブ Rust 製 Windows アプリストア。
+onboarding-language-label = 言語
+onboarding-theme-label = テーマ
+onboarding-sources-title = ソースと安全設定
+onboarding-sources-subtitle = パッケージマネージャーと安全ガードを選択します。後から設定でいつでも変更できます。
+onboarding-safety-restore-point = アンインストールやデブロート前に Windows 復元ポイントを作成する
+onboarding-safety-recycle-bin = クリーナーのファイルを完全削除せずごみ箱へ移動する
+onboarding-ready-title = 更新と初回スキャン
+onboarding-ready-subtitle = 更新確認方法を選択し、最初のローカルスキャンを開始します。
+onboarding-update-notify = 通知のみ（推奨）
+onboarding-update-auto = 自動ダウンロードして確認
+onboarding-launch-login = Windows サインイン時に起動

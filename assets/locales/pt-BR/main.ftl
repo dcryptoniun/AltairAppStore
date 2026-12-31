@@ -610,3 +610,32 @@ share-tooltip-smart = Copiar link inteligente — abre no Altair se instalado, o
 share-copied-toast = Link inteligente copiado para { $app } — abre no Altair ou na web
 about-contributors-maintainer = Mantenedor
 about-contributors-prs = { $count } PRs
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = Mover para a Lixeira
+cleaner-recycle-badge = Lixeira
+cleaner-permanent-badge = Permanente
+cleaner-confirm-recycle-note = Os arquivos serão movidos para a Lixeira do Windows para que possam ser recuperados. (A categoria Lixeira continua sendo esvaziada permanentemente.)
+cleaner-confirm-permanent-note = A exclusão permanente está ativa — os arquivos ignoram a Lixeira e não podem ser recuperados.
+cleaner-status-partial = Parcial
+cleaner-receipt-breakdown = { $recent } recentes • { $missing } ausentes • { $denied } acesso negado • { $blocked } bloqueados
+
+# First-Run Onboarding Wizard
+onboarding-step-label = Passo { $step } de 3
+onboarding-skip = Pular configuração
+onboarding-back = Voltar
+onboarding-next = Continuar
+onboarding-finish = Concluir e verificar
+onboarding-replay = Assistente de configuração
+onboarding-welcome-title = Boas-vindas ao Altair App Store
+onboarding-welcome-subtitle = Uma loja nativa em Rust rápida para Windows — sem WebView e sem telemetria.
+onboarding-language-label = Idioma
+onboarding-theme-label = Tema
+onboarding-sources-title = Fontes e segurança padrão
+onboarding-sources-subtitle = Escolha seus gerenciadores de pacotes e proteções. Você pode alterar tudo depois nas Configurações.
+onboarding-safety-restore-point = Criar ponto de restauração do Windows antes de desinstalar ou otimizar
+onboarding-safety-recycle-bin = Mover arquivos do Limpador para a Lixeira em vez de excluir permanentemente
+onboarding-ready-title = Atualizações e primeira varredura
+onboarding-ready-subtitle = Escolha como verificar atualizações e inicie sua primeira verificação local.
+onboarding-update-notify = Apenas notificar (recomendado)
+onboarding-update-auto = Baixar e perguntar
+onboarding-launch-login = Iniciar Altair com o Windows

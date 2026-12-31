@@ -155,6 +155,35 @@ pub struct ProviderDiagnosticEntry {
     pub update_count: usize,
     pub error_summary: Option<String>,
     pub last_checked_hms: Option<String>,
+    pub last_successful_scan_at: Option<String>,
+}
+
+impl ProviderDiagnosticEntry {
+    /// Returns a concise human-readable freshness label distinguishing live, cached, and disabled states.
+    pub fn freshness_label(&self) -> String {
+        if self.inventory_state == ProviderHealthState::Disabled {
+            return "Disabled".to_string();
+        }
+        let ok = self.inventory_state == ProviderHealthState::Ready
+            && self.update_state == ProviderHealthState::Ready;
+        if ok {
+            if let Some(ts) = self
+                .last_successful_scan_at
+                .as_deref()
+                .or(self.last_checked_hms.as_deref())
+            {
+                format!("Last ok {ts}")
+            } else {
+                "Updated just now".to_string()
+            }
+        } else if let Some(prev_ok) = self.last_successful_scan_at.as_deref() {
+            format!("Unavailable (cached {prev_ok})")
+        } else if let Some(ts) = self.last_checked_hms.as_deref() {
+            format!("Checked {ts}")
+        } else {
+            self.update_state.label().to_string()
+        }
+    }
 }
 
 /// Aggregated status report across WinGet, Scoop, Chocolatey, and Windows Registry ARP scans.

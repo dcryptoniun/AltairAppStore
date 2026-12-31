@@ -610,3 +610,32 @@ share-tooltip-smart = Copiar enlace inteligente — se abre en Altair si está i
 share-copied-toast = Enlace inteligente copiado para { $app } — se abre en Altair o en la web
 about-contributors-maintainer = Mantenedor
 about-contributors-prs = { $count } PR
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = Mover a la Papelera
+cleaner-recycle-badge = Papelera
+cleaner-permanent-badge = Permanente
+cleaner-confirm-recycle-note = Los archivos se moverán a la Papelera de reciclaje de Windows para que puedas recuperarlos. (La categoría Papelera sigue vaciándose de forma permanente.)
+cleaner-confirm-permanent-note = La eliminación permanente está activada — los archivos omiten la Papelera y no se pueden recuperar.
+cleaner-status-partial = Parcial
+cleaner-receipt-breakdown = { $recent } recientes • { $missing } ausentes • { $denied } acceso denegado • { $blocked } bloqueados
+
+# First-Run Onboarding Wizard
+onboarding-step-label = Paso { $step } de 3
+onboarding-skip = Omitir configuración
+onboarding-back = Atrás
+onboarding-next = Continuar
+onboarding-finish = Finalizar y escanear
+onboarding-replay = Asistente de configuración
+onboarding-welcome-title = Te damos la bienvenida a Altair App Store
+onboarding-welcome-subtitle = Una tienda nativa en Rust rápida para Windows — sin WebView ni telemetría.
+onboarding-language-label = Idioma
+onboarding-theme-label = Tema
+onboarding-sources-title = Fuentes y seguridad predeterminada
+onboarding-sources-subtitle = Elige tus gestores de paquetes y protecciones. Puedes cambiarlos más tarde en Configuración.
+onboarding-safety-restore-point = Crear un punto de restauración de Windows antes de desinstalar o limpiar ajustes
+onboarding-safety-recycle-bin = Mover los archivos del Limpiador a la Papelera en lugar de eliminarlos permanentemente
+onboarding-ready-title = Actualizaciones y primer análisis
+onboarding-ready-subtitle = Elige cómo comprobar actualizaciones e inicia el primer escaneo local.
+onboarding-update-notify = Solo notificar (recomendado)
+onboarding-update-auto = Descargar y avisar
+onboarding-launch-login = Iniciar Altair al iniciar sesión en Windows

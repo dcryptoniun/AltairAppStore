@@ -128,4 +128,6 @@ pub struct ElevatedJobManifest {
     pub cleaner_ops: Vec<ElevatedCleanerOp>,
     #[serde(default)]
     pub cleaner_age_filter_hours: u64,
+    #[serde(default)]
+    pub cleaner_use_recycle_bin: bool,
 }

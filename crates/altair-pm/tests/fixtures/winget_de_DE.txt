@@ -1,0 +1,5 @@
+Name                              ID                        Version    Verfügbar  Quelle
+-----------------------------------------------------------------------------------------
+Visual Studio Code                Microsoft.VisualStudioCode 1.96.0    1.97.0     winget
+7-Zip 24.09 (x64)                 7zip.7zip                 24.09      24.10      winget
+2 Upgrades verfügbar.

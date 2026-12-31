@@ -610,3 +610,32 @@ share-tooltip-smart = Smart-Link kopieren — öffnet in Altair (falls installie
 share-copied-toast = Smart-Link für { $app } kopiert — öffnet in Altair oder im Web
 about-contributors-maintainer = Maintainer
 about-contributors-prs = { $count } PRs
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = In den Papierkorb verschieben
+cleaner-recycle-badge = Papierkorb
+cleaner-permanent-badge = Endgültig
+cleaner-confirm-recycle-note = Dateien werden in den Windows-Papierkorb verschoben, sodass sie bei Bedarf wiederhergestellt werden können. (Die Kategorie Papierkorb wird weiterhin endgültig geleert.)
+cleaner-confirm-permanent-note = Endgültiges Löschen ist aktiv — Dateien umgehen den Papierkorb und können nicht wiederhergestellt werden.
+cleaner-status-partial = Teilweise
+cleaner-receipt-breakdown = { $recent } aktuell • { $missing } fehlend • { $denied } Zugriff verweigert • { $blocked } blockiert
+
+# First-Run Onboarding Wizard
+onboarding-step-label = Schritt { $step } von 3
+onboarding-skip = Einrichtung überspringen
+onboarding-back = Zurück
+onboarding-next = Weiter
+onboarding-finish = Fertig & Apps scannen
+onboarding-replay = Einrichtungsassistent starten
+onboarding-welcome-title = Willkommen bei Altair App Store
+onboarding-welcome-subtitle = Ein schneller, nativer Rust-App-Store und Wartungs-Hub für Windows — ohne WebView, ohne Telemetrie.
+onboarding-language-label = Sprache
+onboarding-theme-label = Design
+onboarding-sources-title = Quellen & Sicherheitsstandards
+onboarding-sources-subtitle = Wähle deine Paketmanager und Schutzmechanismen. Du kannst alles jederzeit in den Einstellungen ändern.
+onboarding-safety-restore-point = Vor Deinstallation oder Debloat einen Windows-Wiederherstellungspunkt erstellen
+onboarding-safety-recycle-bin = Dateien im Speicher-Cleaner in den Papierkorb verschieben statt endgültig zu löschen
+onboarding-ready-title = Updates & Erster Scan
+onboarding-ready-subtitle = Wähle, wie Altair nach Updates sucht, und starte deinen ersten Inventar-Scan.
+onboarding-update-notify = Nur benachrichtigen (empfohlen)
+onboarding-update-auto = Automatisch laden & fragen
+onboarding-launch-login = Altair bei Windows-Anmeldung starten

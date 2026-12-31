@@ -290,6 +290,10 @@ pub struct AltairSettings {
     pub uninstall_quarantine_retention_days: u32,
     #[serde(default = "default_true")]
     pub debloat_create_restore_point: bool,
+    #[serde(default = "default_true")]
+    pub cleaner_use_recycle_bin: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
     #[serde(default)]
     pub debloat_active_profile_name: Option<String>,
     #[serde(default)]
@@ -513,6 +517,8 @@ impl Default for AltairSettings {
             uninstall_close_running_auto: true,
             uninstall_quarantine_retention_days: default_quarantine_retention_days(),
             debloat_create_restore_point: true,
+            cleaner_use_recycle_bin: true,
+            onboarding_completed: false,
             debloat_active_profile_name: None,
             debloat_last_applied_tweak_ids: Vec::new(),
             debloat_hide_protected_apps: false,
@@ -1187,6 +1193,9 @@ impl AltairSettings {
             Ok(raw) => match toml::from_str::<Self>(&raw) {
                 Ok(mut parsed) => {
                     parsed.migrate_legacy_notifications();
+                    if !raw.contains("onboarding_completed") {
+                        parsed.onboarding_completed = true;
+                    }
                     SettingsLoadOutcome {
                         settings: parsed,
                         recovery_warning: None,
@@ -1224,6 +1233,9 @@ impl AltairSettings {
         let raw = fs::read_to_string(path)?;
         let mut parsed: Self = toml::from_str(&raw)?;
         parsed.migrate_legacy_notifications();
+        if !raw.contains("onboarding_completed") {
+            parsed.onboarding_completed = true;
+        }
         Ok(parsed)
     }
 

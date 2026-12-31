@@ -610,3 +610,32 @@ share-tooltip-smart = स्मार्ट लिंक कॉपी करे�
 share-copied-toast = { $app } के लिए स्मार्ट लिंक कॉपी हुआ — Altair या वेब पर खुलेगा
 about-contributors-maintainer = मेंटेनर
 about-contributors-prs = { $count } PR
+# Storage Cleaner Recycle Bin & Detailed Status
+cleaner-recycle-toggle = रीसायकल बिन में भेजें
+cleaner-recycle-badge = रीसायकल बिन
+cleaner-permanent-badge = स्थायी
+cleaner-confirm-recycle-note = फ़ाइलें Windows रीसायकल बिन में भेजी जाएँगी ताकि ज़रूरत पड़ने पर वापस लाई जा सकें। (रीसायकल बिन श्रेणी अभी भी स्थायी रूप से खाली होगी।)
+cleaner-confirm-permanent-note = स्थायी रूप से हटाना चालू है — फ़ाइलें रीसायकल बिन को छोड़ देंगी और वापस नहीं लाई जा सकतीं।
+cleaner-status-partial = आंशिक
+cleaner-receipt-breakdown = { $recent } हाल की • { $missing } अनुपस्थित • { $denied } अनुमति अस्वीकृत • { $blocked } अवरुद्ध
+
+# First-Run Onboarding Wizard
+onboarding-step-label = चरण { $step } / 3
+onboarding-skip = सेटअप छोड़ें
+onboarding-back = वापस
+onboarding-next = आगे बढ़ें
+onboarding-finish = पूरा करें और स्कैन करें
+onboarding-replay = सेटअप विज़ार्ड चलाएँ
+onboarding-welcome-title = Altair App Store में आपका स्वागत है
+onboarding-welcome-subtitle = Windows के लिए तेज़, नेटिव Rust ऐप स्टोर और मेंटेनेंस हब — बिना WebView, बिना टेलीमेट्री।
+onboarding-language-label = भाषा
+onboarding-theme-label = थीम
+onboarding-sources-title = स्रोत और सुरक्षा डिफ़ॉल्ट
+onboarding-sources-subtitle = अपने पैकेज मैनेजर और सुरक्षा विकल्प चुनें। आप इन्हें बाद में सेटिंग्स में बदल सकते हैं।
+onboarding-safety-restore-point = अनइंस्टॉल या डीब्लोट से पहले Windows रीस्टोर पॉइंट बनाएँ
+onboarding-safety-recycle-bin = स्टोरेज क्लीनर फ़ाइलों को स्थायी रूप से हटाने के बजाय रीसायकल बिन में भेजें
+onboarding-ready-title = अपडेट और पहला स्कैन
+onboarding-ready-subtitle = चुनें कि Altair अपडेट की जाँच कैसे करे और अपना पहला लोकल स्कैन शुरू करें।
+onboarding-update-notify = केवल सूचना दें (सुझाया गया)
+onboarding-update-auto = ऑटो-डाउनलोड और पूछें
+onboarding-launch-login = Windows साइन-इन पर Altair शुरू करें
