@@ -13,6 +13,16 @@ on:
         required: false
         type: string
         default: ""
+      width:
+        description: Desired visible window width in pixels (default 1440)
+        required: false
+        type: string
+        default: "1440"
+      height:
+        description: Desired visible window height in pixels (default 810)
+        required: false
+        type: string
+        default: "810"
 
 permissions:
   contents: read
@@ -74,36 +84,289 @@ jobs:
       - name: Capture screens via altair:// routes
         env:
           APP_SLUG: ${{ inputs.app_slug }}
+          SHOT_WIDTH: ${{ inputs.width }}
+          SHOT_HEIGHT: ${{ inputs.height }}
         run: |
           Add-Type -AssemblyName System.Drawing
           Add-Type @"
           using System;
+          using System.Collections.Generic;
           using System.Runtime.InteropServices;
-          public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+          public struct RECT {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+          }
+
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+          public struct DEVMODEW {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string dmDeviceName;
+            public short dmSpecVersion;
+            public short dmDriverVersion;
+            public short dmSize;
+            public short dmDriverExtra;
+            public int dmFields;
+            public int dmPositionX;
+            public int dmPositionY;
+            public int dmDisplayOrientation;
+            public int dmDisplayFixedOutput;
+            public short dmColor;
+            public short dmDuplex;
+            public short dmYResolution;
+            public short dmTTOption;
+            public short dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string dmFormName;
+            public short dmLogPixels;
+            public int dmBitsPerPel;
+            public int dmPelsWidth;
+            public int dmPelsHeight;
+            public int dmDisplayFlags;
+            public int dmDisplayFrequency;
+            public int dmICMMethod;
+            public int dmICMIntent;
+            public int dmMediaType;
+            public int dmDitherType;
+            public int dmReserved1;
+            public int dmReserved2;
+            public int dmPanningWidth;
+            public int dmPanningHeight;
+          }
+
           public static class WinCap {
+            public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+            public const uint PW_RENDERFULLCONTENT = 2;
+            public const int SPI_GETWORKAREA = 0x0030;
+            public const int SM_CXSCREEN = 0;
+            public const int SM_CYSCREEN = 1;
+            public const int ENUM_CURRENT_SETTINGS = -1;
+            public const int DM_BITSPERPEL = 0x00040000;
+            public const int DM_PELSWIDTH = 0x00080000;
+            public const int DM_PELSHEIGHT = 0x00100000;
+            public const int SW_RESTORE = 9;
+            public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+            public const uint SWP_NOMOVE = 0x0002;
+            public const uint SWP_NOSIZE = 0x0001;
+            public const uint SWP_SHOWWINDOW = 0x0040;
+            public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+            [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int h2, bool repaint);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr hAfter, int x, int y, int cx, int cy, uint flags);
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+            [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(int uiAction, int uiParam, out RECT pvParam, int fWinIni);
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            public static extern bool EnumDisplaySettingsW(string deviceName, int modeNum, ref DEVMODEW devMode);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+            public static extern int ChangeDisplaySettingsW(ref DEVMODEW devMode, int flags);
+            [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
+
+            public static RECT GetVisibleBounds(IntPtr hwnd) {
+              RECT frame;
+              int hr = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out frame, Marshal.SizeOf(typeof(RECT)));
+              if (hr == 0 && frame.Right > frame.Left && frame.Bottom > frame.Top) {
+                return frame;
+              }
+              RECT win;
+              if (!GetWindowRect(hwnd, out win)) {
+                throw new InvalidOperationException("GetWindowRect failed");
+              }
+              return win;
+            }
+
+            public static string EnsureHighResolution(int minW, int minH) {
+              DEVMODEW cur = new DEVMODEW();
+              cur.dmSize = (short)Marshal.SizeOf(typeof(DEVMODEW));
+              if (!EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS, ref cur)) {
+                return "Could not query current display mode";
+              }
+              string start = cur.dmPelsWidth + "x" + cur.dmPelsHeight + "@" + cur.dmBitsPerPel + "bpp";
+              if (cur.dmPelsWidth >= minW && cur.dmPelsHeight >= minH) {
+                return "Display already sufficient: " + start;
+              }
+
+              List<DEVMODEW> modes = new List<DEVMODEW>();
+              HashSet<string> seen = new HashSet<string>();
+              for (int i = 0; ; i++) {
+                DEVMODEW m = new DEVMODEW();
+                m.dmSize = (short)Marshal.SizeOf(typeof(DEVMODEW));
+                if (!EnumDisplaySettingsW(null, i, ref m)) break;
+                if (m.dmBitsPerPel < cur.dmBitsPerPel && m.dmBitsPerPel < 32) continue;
+                modes.Add(m);
+                seen.Add(m.dmPelsWidth + "x" + m.dmPelsHeight);
+              }
+
+              int[][] preferred = new int[][] {
+                new int[] { 1920, 1080 },
+                new int[] { 1600, 900 },
+                new int[] { 1440, 900 },
+                new int[] { 1600, 1200 },
+                new int[] { 1920, 1200 }
+              };
+
+              DEVMODEW best = cur;
+              bool found = false;
+              foreach (int[] p in preferred) {
+                foreach (DEVMODEW m in modes) {
+                  if (m.dmPelsWidth == p[0] && m.dmPelsHeight == p[1]) {
+                    best = m; found = true; break;
+                  }
+                }
+                if (found) break;
+              }
+              if (!found) {
+                long bestArea = (long)cur.dmPelsWidth * cur.dmPelsHeight;
+                foreach (DEVMODEW m in modes) {
+                  long area = (long)m.dmPelsWidth * m.dmPelsHeight;
+                  if (area > bestArea) {
+                    bestArea = area; best = m; found = true;
+                  }
+                }
+              }
+
+              string available = string.Join(", ", seen);
+              if (!found || (best.dmPelsWidth == cur.dmPelsWidth && best.dmPelsHeight == cur.dmPelsHeight)) {
+                return "Keeping " + start + " (available: " + available + ")";
+              }
+
+              best.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT;
+              int res = ChangeDisplaySettingsW(ref best, 0);
+              return "ChangeDisplaySettings(" + start + " -> " + best.dmPelsWidth + "x" + best.dmPelsHeight + ") = " + res + " (available: " + available + ")";
+            }
           }
           "@
 
-          function Save-WindowShot([IntPtr]$hwnd, [string]$outPath) {
+          [WinCap]::SetProcessDpiAwarenessContext([WinCap]::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) | Out-Null
+
+          $desiredW = 1440
+          $desiredH = 810
+          if ($env:SHOT_WIDTH -match '^\d+$') { $desiredW = [Math]::Max(900, [Math]::Min(3840, [int]$env:SHOT_WIDTH)) }
+          if ($env:SHOT_HEIGHT -match '^\d+$') { $desiredH = [Math]::Max(620, [Math]::Min(2160, [int]$env:SHOT_HEIGHT)) }
+
+          Write-Host ([WinCap]::EnsureHighResolution($desiredW, $desiredH + 60))
+          Start-Sleep -Seconds 1
+
+          $work = New-Object RECT
+          [WinCap]::SystemParametersInfoW([WinCap]::SPI_GETWORKAREA, 0, [ref]$work, 0) | Out-Null
+          $screenW = [WinCap]::GetSystemMetrics([WinCap]::SM_CXSCREEN)
+          $screenH = [WinCap]::GetSystemMetrics([WinCap]::SM_CYSCREEN)
+          $workW = [Math]::Max(1, $work.Right - $work.Left)
+          $workH = [Math]::Max(1, $work.Bottom - $work.Top)
+          Write-Host "Screen=${screenW}x${screenH}, WorkArea=($($work.Left),$($work.Top) ${workW}x${workH})"
+
+          function Test-BitmapHasContent([System.Drawing.Bitmap]$bmp) {
+            $colors = New-Object 'System.Collections.Generic.HashSet[int]'
+            $stepX = [Math]::Max(1, [int]($bmp.Width / 12))
+            $stepY = [Math]::Max(1, [int]($bmp.Height / 12))
+            for ($y = [int]($stepY / 2); $y -lt $bmp.Height; $y += $stepY) {
+              for ($x = [int]($stepX / 2); $x -lt $bmp.Width; $x += $stepX) {
+                [void]$colors.Add($bmp.GetPixel($x, $y).ToArgb())
+                if ($colors.Count -ge 6) { return $true }
+              }
+            }
+            return $false
+          }
+
+          function Set-WindowToWorkArea([IntPtr]$hwnd, [int]$targetW, [int]$targetH, [RECT]$workArea) {
+            [WinCap]::ShowWindow($hwnd, [WinCap]::SW_RESTORE) | Out-Null
+            [WinCap]::SetWindowPos($hwnd, [WinCap]::HWND_TOPMOST, 0, 0, 0, 0, ([WinCap]::SWP_NOMOVE -bor [WinCap]::SWP_NOSIZE -bor [WinCap]::SWP_SHOWWINDOW)) | Out-Null
+            [WinCap]::SetForegroundWindow($hwnd) | Out-Null
+            Start-Sleep -Milliseconds 300
+
+            $win = New-Object RECT
+            [WinCap]::GetWindowRect($hwnd, [ref]$win) | Out-Null
+            $frame = [WinCap]::GetVisibleBounds($hwnd)
+
+            $leftInset = [Math]::Max(0, $frame.Left - $win.Left)
+            $topInset = [Math]::Max(0, $frame.Top - $win.Top)
+            $rightInset = [Math]::Max(0, $win.Right - $frame.Right)
+            $bottomInset = [Math]::Max(0, $win.Bottom - $frame.Bottom)
+
+            $maxW = [Math]::Max(900, $workArea.Right - $workArea.Left)
+            $maxH = [Math]::Max(620, $workArea.Bottom - $workArea.Top)
+            $visW = [Math]::Min($targetW, $maxW)
+            $visH = [Math]::Min($targetH, $maxH)
+
+            $outerX = $workArea.Left - $leftInset
+            $outerY = $workArea.Top - $topInset
+            $outerW = $visW + $leftInset + $rightInset
+            $outerH = $visH + $topInset + $bottomInset
+
+            [WinCap]::MoveWindow($hwnd, $outerX, $outerY, $outerW, $outerH, $true) | Out-Null
+            Start-Sleep -Milliseconds 500
+
+            $afterWin = New-Object RECT
+            [WinCap]::GetWindowRect($hwnd, [ref]$afterWin) | Out-Null
+            $afterFrame = [WinCap]::GetVisibleBounds($hwnd)
+            Write-Host "Positioned window: outer=($($afterWin.Left),$($afterWin.Top),$($afterWin.Right - $afterWin.Left)x$($afterWin.Bottom - $afterWin.Top)) frame=($($afterFrame.Left),$($afterFrame.Top),$($afterFrame.Right - $afterFrame.Left)x$($afterFrame.Bottom - $afterFrame.Top)) insets=($leftInset,$topInset,$rightInset,$bottomInset)"
+          }
+
+          function Save-WindowShot([IntPtr]$hwnd, [string]$outPath, [int]$screenW, [int]$screenH) {
             [WinCap]::SetForegroundWindow($hwnd) | Out-Null
             Start-Sleep -Milliseconds 600
-            $r = New-Object RECT
-            if (-not [WinCap]::GetWindowRect($hwnd, [ref]$r)) {
+
+            $win = New-Object RECT
+            if (-not [WinCap]::GetWindowRect($hwnd, [ref]$win)) {
               throw "GetWindowRect failed for $outPath"
             }
-            $w = [Math]::Max(1, $r.Right - $r.Left)
-            $h = [Math]::Max(1, $r.Bottom - $r.Top)
-            $bmp = New-Object System.Drawing.Bitmap $w, $h
-            $gfx = [System.Drawing.Graphics]::FromImage($bmp)
-            $gfx.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
-            $bmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
-            $gfx.Dispose()
-            $bmp.Dispose()
-            Write-Host "Captured $outPath (${w}x${h})"
+            $frame = [WinCap]::GetVisibleBounds($hwnd)
+            $winW = [Math]::Max(1, $win.Right - $win.Left)
+            $winH = [Math]::Max(1, $win.Bottom - $win.Top)
+            $cropX = [Math]::Max(0, $frame.Left - $win.Left)
+            $cropY = [Math]::Max(0, $frame.Top - $win.Top)
+            $cropW = [Math]::Max(1, [Math]::Min($winW - $cropX, $frame.Right - $frame.Left))
+            $cropH = [Math]::Max(1, [Math]::Min($winH - $cropY, $frame.Bottom - $frame.Top))
+
+            $method = "PrintWindow"
+            $finalBmp = $null
+
+            $fullBmp = New-Object System.Drawing.Bitmap $winW, $winH
+            $fullGfx = [System.Drawing.Graphics]::FromImage($fullBmp)
+            $hdc = $fullGfx.GetHdc()
+            $pwOk = [WinCap]::PrintWindow($hwnd, $hdc, [WinCap]::PW_RENDERFULLCONTENT)
+            $fullGfx.ReleaseHdc($hdc)
+            $fullGfx.Dispose()
+
+            if ($pwOk) {
+              $srcRect = New-Object System.Drawing.Rectangle $cropX, $cropY, $cropW, $cropH
+              $cropped = $fullBmp.Clone($srcRect, $fullBmp.PixelFormat)
+              if (Test-BitmapHasContent $cropped) {
+                $finalBmp = $cropped
+              } else {
+                $cropped.Dispose()
+                Write-Host "PrintWindow returned blank surface for $outPath; falling back to CopyFromScreen"
+              }
+            } else {
+              Write-Host "PrintWindow failed for $outPath; falling back to CopyFromScreen"
+            }
+            $fullBmp.Dispose()
+
+            if (-not $finalBmp) {
+              $method = "CopyFromScreen"
+              $capLeft = [Math]::Max(0, $frame.Left)
+              $capTop = [Math]::Max(0, $frame.Top)
+              $capRight = [Math]::Min($screenW, $frame.Right)
+              $capBottom = [Math]::Min($screenH, $frame.Bottom)
+              $capW = [Math]::Max(1, $capRight - $capLeft)
+              $capH = [Math]::Max(1, $capBottom - $capTop)
+              $finalBmp = New-Object System.Drawing.Bitmap $capW, $capH
+              $gfx = [System.Drawing.Graphics]::FromImage($finalBmp)
+              $gfx.CopyFromScreen($capLeft, $capTop, 0, 0, (New-Object System.Drawing.Size $capW, $capH))
+              $gfx.Dispose()
+            }
+
+            $finalBmp.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $savedW = $finalBmp.Width
+            $savedH = $finalBmp.Height
+            $finalBmp.Dispose()
+            Write-Host "Captured $outPath (${savedW}x${savedH} via $method)"
           }
 
           $exe = (Get-ChildItem -Recurse dist -Filter "altair.exe" | Select-Object -First 1).FullName
@@ -124,10 +387,7 @@ jobs:
           }
           if ($hwnd -eq [IntPtr]::Zero) { throw "Timed out waiting for Altair main window handle" }
 
-          # Deterministic window geometry so captures stay consistent across runs.
-          [WinCap]::ShowWindow($hwnd, 9) | Out-Null
-          [WinCap]::MoveWindow($hwnd, 40, 30, 1440, 900, $true) | Out-Null
-          [WinCap]::SetForegroundWindow($hwnd) | Out-Null
+          Set-WindowToWorkArea -hwnd $hwnd -targetW $desiredW -targetH $desiredH -workArea $work
           # Allow initial remote catalog sync, icons, and layout to settle.
           Start-Sleep -Seconds 18
 
@@ -147,7 +407,7 @@ jobs:
           foreach ($rt in $routes) {
             Start-Process -FilePath $exe -ArgumentList "--open-uri", $rt.uri -Wait | Out-Null
             Start-Sleep -Seconds $rt.wait
-            Save-WindowShot -hwnd $hwnd -outPath "shots/$($rt.name)"
+            Save-WindowShot -hwnd $hwnd -outPath "shots/$($rt.name)" -screenW $screenW -screenH $screenH
           }
 
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browse no longer waits for the catalog lock while WinGet imports its index.
 - Browse now clears stale results when a local catalog query fails and offers a retry without resetting the search or filters.
 - Browse now switches sources for WinGet retries, hides unavailable search actions, and offers Clear search when a query alone returns no results.
+- Browse shows one localized progress message for the selected source and keeps unrelated searches from hiding empty-state actions.
 
 ## [0.7.1] - 2026-12-28
 

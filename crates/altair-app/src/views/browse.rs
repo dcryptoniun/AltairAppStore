@@ -60,46 +60,29 @@ pub fn render_browse(
     let v_sort = view.clone();
     let v_sync = view.clone();
 
+    let active_source = active_search_source(
+        state.browse_source,
+        state.searching_winget,
+        state.searching_github,
+        state.searching_dev_tools,
+    );
+    let search_message = active_source.map(|source| {
+        state.tf(
+            "browse-searching-source",
+            &[
+                ("source", source.display_name().into()),
+                ("query", live_q.as_str().into()),
+            ],
+        )
+    });
+    let busy = state.syncing_index || active_source.is_some();
     let header = v_flex()
         .gap_3()
         .w_full()
-        .when(state.syncing_index, |this| {
-            this.child(loading_banner(
-                "Downloading and indexing Microsoft WinGet source2.msix catalog...",
-                cx,
-            ))
-        })
-        .when(!state.syncing_index && state.searching_winget, |this| {
-            this.child(loading_banner(
-                &format!(
-                    "Searching live WinGet repository for \"{}\"...",
-                    state.search_text.trim()
-                ),
-                cx,
-            ))
-        })
-        .when(state.searching_dev_tools, |this| {
-            let tool_lbl = state
-                .browse_source
-                .map(|s| s.display_name())
-                .unwrap_or("developer tool");
-            this.child(loading_banner(
-                &format!(
-                    "Searching live {tool_lbl} registry for \"{}\"...",
-                    state.search_text.trim()
-                ),
-                cx,
-            ))
-        })
-        .when(state.searching_github, |this| {
-            this.child(loading_banner(
-                &format!(
-                    "Searching GitHub repositories via HTTPS for \"{}\" (no git.exe needed)...",
-                    state.search_text.trim()
-                ),
-                cx,
-            ))
-        })
+        .when_some(
+            search_message.as_deref().filter(|_| !state.syncing_index && !state.browse_results.is_empty()),
+            |this, message| this.child(loading_banner(message, cx)),
+        )
         .when(
             state.browse_source == Some(PackageSourceKind::GitHub)
                 && !state.settings.enable_github_releases,
@@ -143,19 +126,9 @@ pub fn render_browse(
                 )
             },
         )
-        .when(
-            !state.syncing_index
-                && !state.searching_winget
-                && !state.searching_github
-                && !state.searching_dev_tools
-                && state.scanning_inventory,
-            |this| {
-                this.child(loading_banner(
-                    "Refreshing local installed package inventory...",
-                    cx,
-                ))
-            },
-        )
+        .when(!busy && state.scanning_inventory, |this| {
+            this.child(loading_banner(&state.t("browse-inventory-progress"), cx))
+        })
         // Header row
         .child(
             h_flex()
@@ -212,7 +185,7 @@ pub fn render_browse(
                                 .icon(IconName::RefreshCw)
                                 .loading(state.syncing_index)
                                 .label(if state.syncing_index {
-                                    "Syncing WinGet Index...".to_string()
+                                    state.t("browse-index-progress")
                                 } else {
                                     state.t("browse-sync-index")
                                 })
@@ -780,7 +753,21 @@ pub fn render_browse(
             && state.browse_source.is_some_and(|s| {
                 s == PackageSourceKind::GitHub || s == PackageSourceKind::MsStore || s.is_dev_tool()
             });
-        let (icon, tone, empty_title, empty_desc) = if live_source_offline {
+        let (icon, tone, empty_title, empty_desc) = if state.syncing_index {
+            (
+                IconName::Database,
+                EmptyStateTone::Primary,
+                state.t("loading-catalog-title"),
+                state.t("loading-catalog-desc"),
+            )
+        } else if let Some(desc) = search_message {
+            (
+                IconName::RefreshCw,
+                EmptyStateTone::Primary,
+                state.t("loading-sources-title"),
+                desc,
+            )
+        } else if live_source_offline {
             (
                 IconName::WifiOff,
                 EmptyStateTone::Warning,
@@ -852,10 +839,6 @@ pub fn render_browse(
             )
         };
 
-        let busy = state.syncing_index
-            || state.searching_winget
-            || state.searching_github
-            || state.searching_dev_tools;
         let primary_action = if busy {
             None
         } else if has_non_search_filters {
@@ -1104,6 +1087,22 @@ pub fn render_browse(
     sticky_page_viewport(header, body, cx)
 }
 
+fn active_search_source(
+    selected: Option<PackageSourceKind>,
+    winget: bool,
+    github: bool,
+    tools: bool,
+) -> Option<PackageSourceKind> {
+    match selected {
+        Some(PackageSourceKind::GitHub) if github => selected,
+        Some(source) if tools && (source.is_dev_tool() || source == PackageSourceKind::MsStore) => {
+            selected
+        }
+        None | Some(PackageSourceKind::Winget) if winget => Some(PackageSourceKind::Winget),
+        _ => None,
+    }
+}
+
 fn clear_browse_filters_keeping_search(app: &mut AltairApp, cx: &mut Context<AltairApp>) {
     app.state.clear_browse_filters();
     app.state.refresh_browse_results();
@@ -1225,7 +1224,27 @@ fn render_source_cycle_chip(
 }
 
 #[cfg(test)]
-mod tests {
+mod search_feedback_tests {
+    use super::{PackageSourceKind, active_search_source};
+
+    #[test]
+    fn unrelated_background_searches_do_not_hide_empty_state_actions() {
+        use PackageSourceKind::{GitHub, Npm, Scoop, Winget};
+        assert_eq!(
+            active_search_source(Some(GitHub), true, true, false),
+            Some(GitHub)
+        );
+        assert_eq!(
+            active_search_source(Some(Npm), true, false, true),
+            Some(Npm)
+        );
+        assert_eq!(active_search_source(Some(Scoop), true, true, true), None);
+        assert_eq!(active_search_source(None, true, false, false), Some(Winget));
+    }
+}
+
+#[cfg(test)]
+mod responsive_grid_tests {
     #[test]
     fn responsive_rows_cover_each_card_once_even_after_a_resize() {
         for columns in 1..=3 {
