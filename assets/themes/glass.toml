@@ -2,19 +2,19 @@ name = "Glass"
 mode = "dark"
 backdrop = "acrylic"
 
-# Inspired by RustyFiles frosted HyperGlass: translucent smoked crystal layers
-# with crisp specular hairline borders over Windows Acrylic / Mica blur.
+# Inspired by RustyFiles frosted HyperGlass (Dark): low-alpha smoked obsidian glass
+# with crisp specular hairline borders over Windows Acrylic blur.
 [colors]
-background = "#11161FBF"
-surface = "#1A222EB8"
-surface_elevated = "#263142CC"
-border = "#FFFFFF2E"
+background = "#0B112066"
+surface = "#141D2E59"
+surface_elevated = "#202D4473"
+border = "#FFFFFF42"
 foreground = "#F8FAFC"
-muted_foreground = "#C7D2E0"
-primary = "#60A5FA"
-primary_foreground = "#07172C"
-accent = "#67E8F9"
-accent_foreground = "#04252E"
+muted_foreground = "#D2DCE8"
+primary = "#38BDF8"
+primary_foreground = "#041A29"
+accent = "#A5F3FC"
+accent_foreground = "#04242E"
 success = "#34D399"
 warning = "#FBBF24"
 danger = "#FB7185"

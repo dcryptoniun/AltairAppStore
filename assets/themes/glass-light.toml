@@ -1,0 +1,20 @@
+name = "Glass Light"
+mode = "light"
+backdrop = "acrylic"
+
+# Inspired by RustyFiles frosted HyperGlass (Light): airy crystalline frosted glass
+# with bright specular hairline borders over Windows Acrylic blur.
+[colors]
+background = "#EEF4FA85"
+surface = "#FFFFFF70"
+surface_elevated = "#FFFFFF94"
+border = "#0F172A24"
+foreground = "#0F172A"
+muted_foreground = "#334155"
+primary = "#0284C7"
+primary_foreground = "#FFFFFF"
+accent = "#06B6D4"
+accent_foreground = "#04252E"
+success = "#059669"
+warning = "#D97706"
+danger = "#E11D48"
