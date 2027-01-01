@@ -33,6 +33,7 @@
     <a href="README.ja-JP.md">日本語</a> ·
     <a href="README.pt-BR.md">Português (BR)</a> ·
     <a href="README.zh-CN.md">简体中文</a> ·
+    <a href="README.zh-TW.md">繁體中文</a> ·
     <strong>ไทย</strong>
   </p>
 </div>
