@@ -170,30 +170,39 @@ impl AltairApp {
                 updates: Vec::new(),
             });
 
-            let mut snap = altair_pm::spawn_low_priority_blocking("altair-inv-merge", {
-                let partitions_m = partitions.clone();
-                let reg_m = reg.clone();
-                move || {
-                    let mut s = merge_provider_partitions(
-                        &partitions_m,
-                        reg_m,
-                        &curated,
-                        &prev_installed,
-                        &prev_updates,
-                    );
-                    altair_pm::preserve_last_successful_timestamps(
-                        &mut s.diagnostics,
-                        &prev_diagnostics,
-                    );
-                    s
-                }
-            })
-            .await
-            .unwrap_or_else(|_| altair_pm::MergedInventorySnapshot {
-                installed: Vec::new(),
-                updates: Vec::new(),
-                diagnostics: Vec::new(),
-            });
+            let prefer_portable_scoop = settings_snapshot.prefer_portable_scoop;
+            let (mut snap, duplicate_groups) =
+                altair_pm::spawn_low_priority_blocking("altair-inv-merge", {
+                    let partitions_m = partitions.clone();
+                    let reg_m = reg.clone();
+                    move || {
+                        let mut s = merge_provider_partitions(
+                            &partitions_m,
+                            reg_m,
+                            &curated,
+                            &prev_installed,
+                            &prev_updates,
+                        );
+                        altair_pm::preserve_last_successful_timestamps(
+                            &mut s.diagnostics,
+                            &prev_diagnostics,
+                        );
+                        let dups =
+                            altair_pm::find_duplicate_app_groups(&s.installed, prefer_portable_scoop);
+                        (s, dups)
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    (
+                        altair_pm::MergedInventorySnapshot {
+                            installed: Vec::new(),
+                            updates: Vec::new(),
+                            diagnostics: Vec::new(),
+                        },
+                        Vec::new(),
+                    )
+                });
             let known_for_fs = snap.installed.clone();
             let drives_for_fs = detected_drives.clone();
             let settings_for_fs = settings_snapshot.clone();
@@ -246,6 +255,7 @@ impl AltairApp {
                 partition_map,
                 detected_drives,
                 drive_scan_summary,
+                duplicate_groups,
             ));
         });
 
@@ -260,6 +270,7 @@ impl AltairApp {
                 partition_map,
                 detected_drives,
                 drive_scan_summary,
+                mut precomputed_dups,
             )) = rx.await
             {
                 let _ = this.update(cx, |app, cx| {
@@ -282,7 +293,10 @@ impl AltairApp {
                     app.state.set_running_processes(procs);
                     app.state.discover_refresh_seed =
                         app.state.discover_refresh_seed.wrapping_add(1).max(1);
-                    app.state.sync_installed_flags();
+                    precomputed_dups
+                        .retain(|g| !app.state.dismissed_duplicate_groups.contains(&g.group_key));
+                    app.state.duplicate_groups = precomputed_dups;
+                    app.state.sync_installed_flags_with_precomputed_dups();
                     app.state.scanning_inventory = false;
                     app.state.last_refresh_at = Some(Local::now().format("%H:%M:%S").to_string());
                     app.state.last_auto_check_at = Some(Utc::now());
@@ -535,7 +549,7 @@ impl AltairApp {
             }
 
             if !probes.is_empty() {
-                let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+                let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
                 let mut tasks = Vec::with_capacity(probes.len());
                 for probe in probes {
                     let permit_sem = sem.clone();
