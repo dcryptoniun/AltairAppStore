@@ -11,6 +11,7 @@ use altair_core::{
 use altair_pm::LeftoverSafety;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -340,32 +341,45 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                             cx,
                         ))
                         .when(!is_ignore_view && state.library_filter != LibraryFilter::Duplicates, |this| {
+                            let sort_options = [
+                                (LibrarySort::NameAsc, state.t("footprint-sort-name")),
+                                (LibrarySort::SizeDesc, state.t("footprint-sort-size-desc")),
+                                (LibrarySort::SizeAsc, state.t("footprint-sort-size-asc")),
+                                (LibrarySort::CacheDesc, state.t("footprint-sort-cache-desc")),
+                            ];
+                            let current_sort_lbl = sort_options
+                                .iter()
+                                .find(|(mode, _)| *mode == state.library_sort)
+                                .map(|(_, lbl)| lbl.clone())
+                                .unwrap_or_else(|| state.t("footprint-sort-name"));
+                            let current_sort = state.library_sort;
+                            let v_sort_menu = view.clone();
                             this.child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
-                                .children(
-                                    [
-                                        (LibrarySort::NameAsc, state.t("footprint-sort-name")),
-                                        (LibrarySort::SizeDesc, state.t("footprint-sort-size-desc")),
-                                        (LibrarySort::SizeAsc, state.t("footprint-sort-size-asc")),
-                                        (LibrarySort::CacheDesc, state.t("footprint-sort-cache-desc")),
-                                    ]
-                                    .into_iter()
-                                    .map(|(sort_mode, lbl)| {
-                                        let v_sort = view.clone();
-                                        filter_chip_with_hint(
-                                            &format!("lib-sort-{sort_mode:?}"),
-                                            &lbl,
-                                            state.library_sort == sort_mode,
-                                            None,
-                                            Some("Sort Library apps"),
-                                            cx,
-                                            move |_, cx| {
-                                                v_sort.update(cx, |app, cx| {
-                                                    app.state.library_sort = sort_mode;
-                                                    cx.notify();
-                                                });
-                                            },
-                                        )
-                                    }),
+                                .child(
+                                    Button::new("lib-sort-dropdown")
+                                        .outline()
+                                        .small()
+                                        .icon(IconName::ArrowUpDown)
+                                        .label(format!("{current_sort_lbl}  ▾"))
+                                        .tooltip("Sort Library apps")
+                                        .dropdown_menu(move |menu, _, _| {
+                                            let mut m = menu;
+                                            for (sort_mode, lbl) in &sort_options {
+                                                let mode = *sort_mode;
+                                                let v_pick = v_sort_menu.clone();
+                                                m = m.item(
+                                                    PopupMenuItem::new(lbl.clone())
+                                                        .checked(current_sort == mode)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_pick.update(cx, |app, cx| {
+                                                                app.state.library_sort = mode;
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                );
+                                            }
+                                            m
+                                        }),
                                 )
                                 .child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
                                 .children(

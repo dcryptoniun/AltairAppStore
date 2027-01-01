@@ -1,13 +1,15 @@
 mod hero;
 mod rails;
 
+pub use hero::render_pack_preview_modal;
+
 use crate::app::AltairApp;
 use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, badge_pill,
     filter_chip_with_hint, loading_banner, skeleton_discover_page, sticky_page,
 };
 use crate::state::{AltairState, Screen};
-use altair_core::{CardDensity, CatalogApp, DiscoverCollectionMeta};
+use altair_core::{BadgeKind, CardDensity, CatalogApp, DiscoverCollectionMeta};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
@@ -77,6 +79,37 @@ pub(crate) fn select_daily_featured_indices(
         .collect();
     ranked.sort_unstable_by_key(|&(score, ix)| (score, ix));
     ranked.into_iter().take(count).map(|(_, ix)| ix).collect()
+}
+
+/// Selects `count` distinct high-popularity / FOSS / portable spotlight apps for the
+/// Discover hero bento tiles, excluding indices already shown in Featured Today.
+pub(crate) fn select_hero_promo_indices(
+    curated: &[CatalogApp],
+    day_seed: u64,
+    excluded: &[usize],
+    count: usize,
+) -> Vec<usize> {
+    if curated.is_empty() || count == 0 {
+        return Vec::new();
+    }
+    let mut ranked: Vec<(u8, std::cmp::Reverse<u32>, u64, usize)> = curated
+        .iter()
+        .enumerate()
+        .filter(|(ix, app)| is_valid_discover_app(app) && !excluded.contains(ix))
+        .map(|(ix, app)| {
+            let preferred = app.has_badge(BadgeKind::Foss) || app.has_badge(BadgeKind::Portable);
+            let tier = if preferred { 0u8 } else { 1u8 };
+            let pop_bucket = std::cmp::Reverse(app.popularity_score / 20);
+            let mix = deterministic_mix(day_seed, 999, &app.slug);
+            (tier, pop_bucket, mix, ix)
+        })
+        .collect();
+    ranked.sort_unstable();
+    ranked
+        .into_iter()
+        .take(count)
+        .map(|(_, _, _, ix)| ix)
+        .collect()
 }
 
 #[cfg(test)]
@@ -170,6 +203,22 @@ pub(crate) fn select_discover_collections_excluding<'a>(
     out
 }
 
+/// Harmonious ambient glow tint per Discover category quick-chip (MS Store style).
+fn category_glow_color(slug: &str) -> Hsla {
+    match slug.to_ascii_lowercase().as_str() {
+        "media" | "video" | "photo" | "audio" => rgb(0x38_BD_F8).into(),
+        "productivity" | "office" => rgb(0x60_A5_FA).into(),
+        "utilities" | "system" => rgb(0xFB_71_85).into(),
+        "developer" | "development" | "dev" => rgb(0xA7_8B_FA).into(),
+        "security" | "privacy" => rgb(0x34_D3_99).into(),
+        "design" | "creativity" | "graphics" => rgb(0xFB_BF_24).into(),
+        "browsers" | "internet" | "networking" => rgb(0x22_D3_EE).into(),
+        "communication" | "social" => rgb(0x81_8C_F8).into(),
+        "gaming" | "games" => rgb(0xF4_72_B6).into(),
+        _ => rgb(0x63_66_F1).into(),
+    }
+}
+
 /// Screen 1: Discover (Curated Home Storefront).
 pub fn render_discover(
     state: &AltairState,
@@ -250,32 +299,42 @@ pub fn render_discover(
                         }),
                 ),
         )
-        // Sticky Category Quick-Chips Row
+        // Sticky Category Quick-Chips Row (with subtle MS Store-style ambient glow)
         .child(
             h_flex()
                 .gap_2()
                 .flex_wrap()
-                .child(filter_chip_with_hint(
-                    "disc-chip-all",
-                    &state.t("discover-browse-all"),
-                    false,
-                    Some(IconName::LayoutGrid),
-                    Some("Open full catalog across all categories in Browse"),
-                    cx,
-                    {
-                        let v = view.clone();
-                        move |_, cx| {
-                            v.update(cx, |app, cx| {
-                                app.state.browse_category = None;
-                                app.state.refresh_browse_results();
-                                app.navigate(Screen::Browse, cx);
-                            });
-                        }
-                    },
-                ))
+                .child({
+                    let glow = cx.theme().primary;
+                    filter_chip_with_hint(
+                        "disc-chip-all",
+                        &state.t("discover-browse-all"),
+                        false,
+                        Some(IconName::LayoutGrid),
+                        Some("Open full catalog across all categories in Browse"),
+                        cx,
+                        {
+                            let v = view.clone();
+                            move |_, cx| {
+                                v.update(cx, |app, cx| {
+                                    app.state.browse_category = None;
+                                    app.state.refresh_browse_results();
+                                    app.navigate(Screen::Browse, cx);
+                                });
+                            }
+                        },
+                    )
+                    .border_color(glow.opacity(0.32))
+                    .shadow(vec![
+                        BoxShadow::new(px(0.), px(2.), glow.opacity(0.24))
+                            .blur_radius(px(12.))
+                            .spread_radius(px(0.)),
+                    ])
+                })
                 .children(state.taxonomy.quick_categories().into_iter().map(|cat| {
                     let v = view.clone();
                     let cat_slug = cat.slug.clone();
+                    let glow = category_glow_color(&cat_slug);
                     let short_name = state.localized_category_short(&cat_slug);
                     let display_name = state.localized_category_name(&cat_slug);
                     let icon = AltairState::category_icon(&cat.icon);
@@ -295,6 +354,12 @@ pub fn render_discover(
                             });
                         },
                     )
+                    .border_color(glow.opacity(0.34))
+                    .shadow(vec![
+                        BoxShadow::new(px(0.), px(2.), glow.opacity(0.28))
+                            .blur_radius(px(14.))
+                            .spread_radius(px(0.)),
+                    ])
                 })),
         )
         .when(!state.selected_catalog_slugs.is_empty(), |this| {
@@ -367,10 +432,12 @@ pub fn render_discover(
             ))
         });
 
-    let daily_featured =
-        select_daily_featured_indices(&state.curated_apps, daily_featured_seed(), 4);
+    let day_seed = daily_featured_seed();
+    let daily_featured = select_daily_featured_indices(&state.curated_apps, day_seed, 4);
+    let hero_promo = select_hero_promo_indices(&state.curated_apps, day_seed, &daily_featured, 2);
     let has_discover_content = spotlight_pack.is_some()
         || !daily_featured.is_empty()
+        || !hero_promo.is_empty()
         || !state.discover_rails_cache.collections.is_empty();
     let v_browse_empty = view.clone();
     let v_sync_empty = view.clone();
@@ -446,7 +513,8 @@ pub fn render_discover(
                     state,
                     pack,
                     spotlight_idx,
-                    packs.len(),
+                    &hero_promo,
+                    content_width,
                     view.clone(),
                     cx,
                 ))
@@ -504,7 +572,7 @@ pub fn render_discover(
 mod tests {
     use super::{
         compute_discover_grid_cols, select_daily_featured_indices, select_discover_collections,
-        select_discover_collections_excluding,
+        select_discover_collections_excluding, select_hero_promo_indices,
     };
     use altair_core::{AppMedia, BadgeKind, CatalogApp, CatalogTaxonomy, PackageSources};
     use std::collections::HashSet;
@@ -671,6 +739,39 @@ mod tests {
                 assert!(!app.name.trim().is_empty());
                 assert!(!app.sources.all_entries().is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn hero_promo_excludes_daily_featured_and_prefers_foss_or_portable() {
+        let mut catalog: Vec<CatalogApp> = (0..10)
+            .map(|i| mock_app(&format!("prop-{i}"), "system-utilities", false))
+            .collect();
+        let mut foss_pop = mock_app("foss-star", "system-utilities", true);
+        foss_pop.popularity_score = 95;
+        let mut portable_pop = mock_app("portable-star", "system-utilities", false);
+        portable_pop.badges = vec![BadgeKind::Portable];
+        portable_pop.popularity_score = 80;
+        let mut invalid = mock_app("invalid-foss", "system-utilities", true);
+        invalid.sources = PackageSources::default();
+        catalog.push(foss_pop);
+        catalog.push(portable_pop);
+        catalog.push(invalid);
+
+        let featured = select_daily_featured_indices(&catalog, 20261223, 4);
+        let promo = select_hero_promo_indices(&catalog, 20261223, &featured, 2);
+        assert_eq!(promo.len(), 2);
+        for ix in &promo {
+            assert!(!featured.contains(ix));
+            assert!(!catalog[*ix].sources.all_entries().is_empty());
+        }
+        let promo_slugs: HashSet<&str> =
+            promo.iter().map(|&ix| catalog[ix].slug.as_str()).collect();
+        if !featured.contains(&10) {
+            assert!(promo_slugs.contains("foss-star"));
+        }
+        if !featured.contains(&11) {
+            assert!(promo_slugs.contains("portable-star"));
         }
     }
 

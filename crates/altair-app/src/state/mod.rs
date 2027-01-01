@@ -138,6 +138,10 @@ impl AltairState {
             spotlight_index: 0,
             spotlight_paused: false,
             spotlight_manual_interaction_at: None,
+            spotlight_slide_dir: 1,
+            spotlight_anim_gen: 0,
+            active_pack_preview_slug: None,
+            pack_preview_selected: HashSet::new(),
             shortcut_overlay_active: false,
             donation_banner_dismissed_session: false,
             command_palette_open: false,
@@ -654,13 +658,18 @@ impl AltairState {
             curated_installed_idx.push(matched);
         }
 
-        let daily_featured_indices = crate::views::discover::select_daily_featured_indices(
+        let day_seed = crate::views::discover::daily_featured_seed();
+        let daily_featured_indices =
+            crate::views::discover::select_daily_featured_indices(&self.curated_apps, day_seed, 4);
+        let hero_promo_indices = crate::views::discover::select_hero_promo_indices(
             &self.curated_apps,
-            crate::views::discover::daily_featured_seed(),
-            4,
+            day_seed,
+            &daily_featured_indices,
+            2,
         );
-        let daily_featured_slugs: std::collections::HashSet<&str> = daily_featured_indices
+        let excluded_slugs: std::collections::HashSet<&str> = daily_featured_indices
             .iter()
+            .chain(hero_promo_indices.iter())
             .filter_map(|&ix| self.curated_apps.get(ix).map(|a| a.slug.as_str()))
             .collect();
         let collections = crate::views::discover::select_discover_collections_excluding(
@@ -674,7 +683,7 @@ impl AltairState {
                     .is_some()
             },
             self.discover_refresh_seed,
-            &daily_featured_slugs,
+            &excluded_slugs,
         )
         .into_iter()
         .map(|(col_id, refs)| {
