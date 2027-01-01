@@ -639,5 +639,5 @@ onboarding-safety-recycle-bin = Mover los archivos del Limpiador a la Papelera e
 onboarding-ready-title = Actualizaciones y primer análisis
 onboarding-ready-subtitle = Elige cómo comprobar actualizaciones e inicia el primer escaneo local.
 onboarding-update-notify = Solo notificar (recomendado)
-onboarding-update-auto = Descargar y avisar
+onboarding-update-auto = Actualización automática
 onboarding-launch-login = Iniciar Altair al iniciar sesión en Windows

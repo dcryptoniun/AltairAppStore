@@ -639,5 +639,5 @@ onboarding-safety-recycle-bin = Переміщати файли Очищувач
 onboarding-ready-title = Оновлення та перше сканування
 onboarding-ready-subtitle = Виберіть режим перевірки оновлень і запустіть перше сканування системи.
 onboarding-update-notify = Лише сповіщати (рекомендовано)
-onboarding-update-auto = Завантажувати й запитувати
+onboarding-update-auto = Автоматичне оновлення
 onboarding-launch-login = Запускати Altair під час входу у Windows

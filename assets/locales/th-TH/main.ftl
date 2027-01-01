@@ -643,5 +643,5 @@ onboarding-safety-recycle-bin = ย้ายไฟล์ที่เลือก
 onboarding-ready-title = การอัปเดตและการสแกนครั้งแรก
 onboarding-ready-subtitle = เลือกวิธีที่ Altair ใช้ตรวจหาอัปเดต แล้วเริ่มสแกนรายการแอปในเครื่องเป็นครั้งแรก
 onboarding-update-notify = แจ้งเตือนเท่านั้น (แนะนำ)
-onboarding-update-auto = ดาวน์โหลดอัตโนมัติและแจ้งให้ยืนยัน
+onboarding-update-auto = อัปเดตอัตโนมัติ
 onboarding-launch-login = เปิด Altair เมื่อเข้าสู่ระบบ Windows

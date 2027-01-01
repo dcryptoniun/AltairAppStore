@@ -639,5 +639,5 @@ onboarding-safety-recycle-bin = クリーナーのファイルを完全削除せ
 onboarding-ready-title = 更新と初回スキャン
 onboarding-ready-subtitle = 更新確認方法を選択し、最初のローカルスキャンを開始します。
 onboarding-update-notify = 通知のみ（推奨）
-onboarding-update-auto = 自動ダウンロードして確認
+onboarding-update-auto = 自動更新
 onboarding-launch-login = Windows サインイン時に起動
