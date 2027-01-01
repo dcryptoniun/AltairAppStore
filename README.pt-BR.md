@@ -27,7 +27,8 @@
     <a href="README.hi-IN.md">हिन्दी</a> ·
     <a href="README.ja-JP.md">日本語</a> ·
     <strong>Português (BR)</strong> ·
-    <a href="README.zh-CN.md">简体中文</a>
+    <a href="README.zh-CN.md">简体中文</a> ·
+    <a href="README.zh-TW.md">繁體中文</a>
   </p>
 </div>
 
