@@ -13,8 +13,8 @@ pub mod safety;
 pub mod snapshot;
 
 pub use backend::{
-    DebloatBackend, InstalledAppxPackage, MockDebloatBackend, WindowsDebloatBackend,
-    parse_appx_packages_json, restart_windows_explorer,
+    BatchedWindowsDebloatBackend, DebloatBackend, InstalledAppxPackage, MockDebloatBackend,
+    WindowsDebloatBackend, parse_appx_packages_json, restart_windows_explorer,
 };
 pub use env::{SystemEnvironment, detect_system_environment};
 pub use planner::{

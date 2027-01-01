@@ -1,11 +1,12 @@
 //! Parallel, read-only preview scanner for all Altair Cleaner tiers and categories.
 
 use super::targets::{
-    CleanerEnv, CleanerTargetRoot, is_forbidden_cleaner_path, is_symlink_or_reparse,
-    resolve_category_roots,
+    CleanerEnv, CleanerTargetRoot, is_forbidden_cleaner_path, is_metadata_symlink_or_reparse,
+    is_symlink_or_reparse, resolve_category_roots,
 };
 use crate::cleanup::InstalledComponentRef;
 use crate::guards::running_process_names;
+use crate::process::lower_current_thread_priority;
 use crate::uninstaller::safety::OwnershipGraph;
 use crate::uninstaller::scanners::program_files_orphans::scan_program_files_orphans;
 use altair_core::{
@@ -15,12 +16,17 @@ use altair_core::{
 use chrono::Utc;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Maximum directory recursion depth when summing a single cleaner item size.
 const MAX_SCAN_DEPTH: usize = 12;
 
-/// Scans all 13 Cleaner categories concurrently across Tiers 1, 2, and 3.
+/// Bounded worker count so Storage Cleaner never saturates SSD queues or starves the app.
+const MAX_CLEANER_SCAN_WORKERS: usize = 3;
+
+/// Scans all 13 Cleaner categories across Tiers 1, 2, and 3 using a bounded pool of
+/// low-priority workers so disk I/O never slows down the UI or other app operations.
 ///
 /// Purely read-only: **never** deletes or modifies any files. Applies the age filter
 /// (`age_filter_hours`, `0` = no age filter; UI defaults to `DEFAULT_CLEANER_AGE_HOURS`)
@@ -37,34 +43,52 @@ pub fn scan_all_cleaner_targets(
         .then(|| SystemTime::now().checked_sub(Duration::from_secs(age_filter_hours * 3600)))
         .flatten();
 
-    let categories: Vec<CleanerCategoryScan> = std::thread::scope(|scope| {
-        let handles: Vec<_> = CleanerCategoryId::ALL
-            .iter()
-            .copied()
-            .map(|cat| {
-                let env_ref = &env;
-                let running_ref = &running;
-                scope.spawn(move || {
-                    scan_category_inner(
-                        cat,
+    let all_cats = CleanerCategoryId::ALL;
+    let next_idx = AtomicUsize::new(0);
+    let results: Vec<std::sync::Mutex<Option<CleanerCategoryScan>>> = (0..all_cats.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
+    let worker_count = MAX_CLEANER_SCAN_WORKERS.min(all_cats.len());
+
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let env_ref = &env;
+            let running_ref = &running;
+            let next_ref = &next_idx;
+            let results_ref = &results;
+            scope.spawn(move || {
+                lower_current_thread_priority();
+                loop {
+                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if idx >= all_cats.len() {
+                        break;
+                    }
+                    let scan = scan_category_inner(
+                        all_cats[idx],
                         env_ref,
                         app_paths,
                         installed_refs,
                         running_ref,
                         cutoff,
-                    )
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .enumerate()
-            .map(|(idx, h)| {
-                h.join()
-                    .unwrap_or_else(|_| CleanerCategoryScan::empty(CleanerCategoryId::ALL[idx]))
-            })
-            .collect()
+                    );
+                    if let Ok(mut slot) = results_ref[idx].lock() {
+                        *slot = Some(scan);
+                    }
+                }
+            });
+        }
     });
+
+    let categories: Vec<CleanerCategoryScan> = results
+        .into_iter()
+        .enumerate()
+        .map(|(idx, slot)| {
+            slot.into_inner()
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| CleanerCategoryScan::empty(all_cats[idx]))
+        })
+        .collect();
 
     CleanerScanReport {
         scanned_at: Utc::now(),
@@ -146,10 +170,6 @@ fn scan_root_list(
                     .contains(r"\microsoft\windows\explorer");
 
             for entry in entries.flatten() {
-                let path = entry.path();
-                if is_symlink_or_reparse(&path) || is_forbidden_cleaner_path(&path) {
-                    continue;
-                }
                 let fname = entry.file_name().to_string_lossy().into_owned();
                 if is_explorer_thumbs {
                     let low = fname.to_ascii_lowercase();
@@ -157,12 +177,22 @@ fn scan_root_list(
                         continue;
                     }
                 }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if is_metadata_symlink_or_reparse(&meta) {
+                    continue;
+                }
+                let path = entry.path();
+                if is_forbidden_cleaner_path(&path) {
+                    continue;
+                }
                 let dedup_key = path.to_string_lossy().to_ascii_lowercase();
                 if !seen_paths.insert(dedup_key.clone()) {
                     continue;
                 }
                 let (bytes, files, recent_count, recent_bytes) =
-                    measure_entry_with_age(&path, cutoff, 0);
+                    measure_entry_with_meta(&path, &meta, cutoff, 0);
                 scan.skipped_recent_count += recent_count;
                 scan.skipped_recent_bytes += recent_bytes;
                 if bytes == 0 && files == 0 {
@@ -252,12 +282,26 @@ fn measure_entry_with_age(
     cutoff: Option<SystemTime>,
     depth: usize,
 ) -> (u64, u64, u64, u64) {
-    if depth > MAX_SCAN_DEPTH || is_symlink_or_reparse(path) {
+    if depth > MAX_SCAN_DEPTH {
         return (0, 0, 0, 0);
     }
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return (0, 0, 0, 0);
     };
+    measure_entry_with_meta(path, &meta, cutoff, depth)
+}
+
+/// Measures a file or directory using already-fetched metadata to avoid redundant
+/// `symlink_metadata` syscalls during recursive Windows directory walks.
+fn measure_entry_with_meta(
+    path: &Path,
+    meta: &std::fs::Metadata,
+    cutoff: Option<SystemTime>,
+    depth: usize,
+) -> (u64, u64, u64, u64) {
+    if depth > MAX_SCAN_DEPTH || is_metadata_symlink_or_reparse(meta) {
+        return (0, 0, 0, 0);
+    }
     if meta.is_file() {
         let len = meta.len();
         if let Some(limit) = cutoff
@@ -277,11 +321,32 @@ fn measure_entry_with_age(
         let mut rec_count = 0u64;
         let mut rec_bytes = 0u64;
         for entry in entries.flatten() {
-            let (b, f, rc, rb) = measure_entry_with_age(&entry.path(), cutoff, depth + 1);
-            bytes += b;
-            files += f;
-            rec_count += rc;
-            rec_bytes += rb;
+            let Ok(child_meta) = entry.metadata() else {
+                continue;
+            };
+            if is_metadata_symlink_or_reparse(&child_meta) {
+                continue;
+            }
+            if child_meta.is_file() {
+                let len = child_meta.len();
+                if let Some(limit) = cutoff
+                    && let Ok(modified) = child_meta.modified()
+                    && modified > limit
+                {
+                    rec_count += 1;
+                    rec_bytes += len;
+                } else {
+                    bytes += len;
+                    files += 1;
+                }
+            } else if child_meta.is_dir() && depth < MAX_SCAN_DEPTH {
+                let (b, f, rc, rb) =
+                    measure_entry_with_meta(&entry.path(), &child_meta, cutoff, depth + 1);
+                bytes += b;
+                files += f;
+                rec_count += rc;
+                rec_bytes += rb;
+            }
         }
         return (bytes, files, rec_count, rec_bytes);
     }

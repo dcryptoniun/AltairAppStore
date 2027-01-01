@@ -138,7 +138,8 @@ pub use portable_backup::{
 };
 pub use powershell::{find_pwsh7_path, is_pwsh7_executable, resolve_powershell_exe};
 pub use process::{
-    ChildJobGuard, strip_ansi_escapes, validate_package_identifier, validate_scoop_target,
+    ChildJobGuard, lower_current_thread_priority, spawn_low_priority_blocking, strip_ansi_escapes,
+    validate_package_identifier, validate_scoop_target,
 };
 pub use provider::{
     InstallRequest, InventoryScanReport, PackageProvider, PackageUpdateInfo, ProgressEvent,

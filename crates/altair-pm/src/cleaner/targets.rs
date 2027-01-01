@@ -506,10 +506,9 @@ pub fn resolve_category_roots(
 }
 
 /// Checks whether a candidate path is a symlink or NTFS reparse point without following it.
-pub fn is_symlink_or_reparse(path: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return false;
-    };
+/// Returns `true` when already-fetched filesystem metadata represents a symlink or Windows reparse point.
+#[inline]
+pub fn is_metadata_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }
@@ -521,6 +520,13 @@ pub fn is_symlink_or_reparse(path: &Path) -> bool {
         }
     }
     false
+}
+
+pub fn is_symlink_or_reparse(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    is_metadata_symlink_or_reparse(&meta)
 }
 
 /// Returns `true` when `path` is strictly inside `root` (never equal to `root`).

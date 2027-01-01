@@ -4,12 +4,13 @@ use altair_core::{
     load_embedded_tweaks,
 };
 use altair_pm::debloat::{
-    DebloatApplyReport, DebloatBackend, OptionalFeatureSnapshotEntry, RegistrySnapshotEntry,
-    RemovedAppxSnapshotEntry, ServiceSnapshotEntry, TaskSnapshotEntry, WindowsDebloatBackend,
-    build_execution_plan, delete_snapshot, detect_profile_drift, list_snapshots, load_snapshot,
-    make_snapshot_id, parse_restore_point_sequence, planned_op_to_elevated, prune_old_snapshots,
-    restart_windows_explorer, rollback_snapshot_with_backend, save_snapshot, scan_debloat_state,
-    stage_preset, update_snapshot_restore_point_seq, verify_single_op,
+    BatchedWindowsDebloatBackend, DebloatApplyReport, DebloatBackend, OptionalFeatureSnapshotEntry,
+    RegistrySnapshotEntry, RemovedAppxSnapshotEntry, ServiceSnapshotEntry, TaskSnapshotEntry,
+    WindowsDebloatBackend, build_execution_plan, delete_snapshot, detect_profile_drift,
+    list_snapshots, load_snapshot, make_snapshot_id, parse_restore_point_sequence,
+    planned_op_to_elevated, prune_old_snapshots, restart_windows_explorer,
+    rollback_snapshot_with_backend, save_snapshot, scan_debloat_state, stage_preset,
+    update_snapshot_restore_point_seq, verify_single_op,
 };
 
 impl AltairApp {
@@ -22,25 +23,42 @@ impl AltairApp {
         let prefer_pwsh7 = self.state.settings.prefer_pwsh7;
         let snaps_root = self.state.paths.debloat_snapshots_dir();
         let saved_ids = self.state.settings.debloat_last_applied_tweak_ids.clone();
-        let rt = self.state.runtime.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-
-        rt.spawn(async move {
-            let outcome = tokio::task::spawn_blocking(move || {
-                let tweaks = load_embedded_tweaks().unwrap_or_default();
-                let rules = load_embedded_bloat_rules().unwrap_or_default();
-                let backend = WindowsDebloatBackend::new(prefer_pwsh7);
-                let scan = scan_debloat_state(&tweaks, &rules, &backend);
-                let snapshots = list_snapshots(&snaps_root);
-                let drift = detect_profile_drift(&saved_ids, &scan.tweaks);
-                (scan, snapshots, drift)
-            })
-            .await;
-            let _ = tx.send(outcome);
+        let rx = altair_pm::spawn_low_priority_blocking("altair-debloat-scan", move || {
+            let tweaks = load_embedded_tweaks().unwrap_or_default();
+            let rules = load_embedded_bloat_rules().unwrap_or_default();
+            let mut task_paths = Vec::new();
+            let mut feature_names = Vec::new();
+            for t in &tweaks {
+                for act in &t.actions {
+                    match act {
+                        altair_core::TweakAction::ScheduledTask { task_path, .. }
+                            if !task_paths
+                                .iter()
+                                .any(|p: &String| p.eq_ignore_ascii_case(task_path)) =>
+                        {
+                            task_paths.push(task_path.clone());
+                        }
+                        altair_core::TweakAction::OptionalFeature { feature_name, .. }
+                            if !feature_names
+                                .iter()
+                                .any(|f: &String| f.eq_ignore_ascii_case(feature_name)) =>
+                        {
+                            feature_names.push(feature_name.clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let backend =
+                BatchedWindowsDebloatBackend::prefetch(prefer_pwsh7, &task_paths, &feature_names);
+            let scan = scan_debloat_state(&tweaks, &rules, &backend);
+            let snapshots = list_snapshots(&snaps_root);
+            let drift = detect_profile_drift(&saved_ids, &scan.tweaks);
+            (scan, snapshots, drift)
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok((scan, snapshots, drift))) = rx.await {
+            if let Ok((scan, snapshots, drift)) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.debloat.scanning = false;
                     app.state.debloat.scan = Some(scan);
