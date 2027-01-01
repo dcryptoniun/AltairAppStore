@@ -27,11 +27,7 @@ fn render_language_section(app_root: &AltairApp, view: Entity<AltairApp>, cx: &A
     let v_lang_reload = view.clone();
     let v_lang_open = view.clone();
     let v_lang_menu = view;
-    let os_loc_lbl = state.os_locale.as_deref().unwrap_or("en-US");
-    let auto_lbl = state.tf(
-        "settings-language-auto",
-        &[("resolved", altair_core::FluentValue::from(os_loc_lbl))],
-    );
+    let auto_lbl = state.t("settings-language-auto");
     let locales = state.localizer.available_locales();
     let format_locale_label = |display_name: &str, coverage_percent: u8| -> String {
         if coverage_percent < 100 {
