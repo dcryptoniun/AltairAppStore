@@ -1306,6 +1306,25 @@ impl Render for AltairApp {
                     views::onboarding::render_onboarding_wizard(&self.state, view.clone(), cx);
                 this.child(animate_fade("onboarding-anim", reduced, overlay))
             })
+            .when_some(
+                self.state.active_pack_preview_slug.clone().and_then(|slug| {
+                    self.state
+                        .starter_packs
+                        .iter()
+                        .find(|p| p.slug == slug)
+                        .cloned()
+                }),
+                |this, pack| {
+                    let reduced = self.state.effective_reduced_motion();
+                    let overlay = views::discover::render_pack_preview_modal(
+                        &self.state,
+                        &pack,
+                        view.clone(),
+                        cx,
+                    );
+                    this.child(animate_fade("pack-preview-anim", reduced, overlay))
+                },
+            )
 ;
         self.attach_global_modals(root, view, cx)
     }

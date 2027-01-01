@@ -593,6 +593,10 @@ pub fn render_updates(
                             )
                             .children(state.scan_report.providers.iter().filter_map(|entry| {
                                 let prov_src = entry.source;
+                                // GitHub Releases has a dedicated icon chip immediately below so it is never shown twice.
+                                if prov_src == PackageSourceKind::GitHub {
+                                    return None;
+                                }
                                 let prov_cnt = all_updates
                                     .iter()
                                     .filter(|a| a.effective_update_source() == prov_src)
@@ -632,27 +636,59 @@ pub fn render_updates(
                                     },
                                 ))
                             }))
-                            .when(gh_upd_count > 0 || gh_filter_active, |row| {
-                                let v_gh_filt = view.clone();
-                                row.child(filter_chip_with_hint(
-                                    "upd-prov-GitHub",
-                                    &format!("GitHub Releases ({gh_upd_count})"),
-                                    gh_filter_active,
-                                    Some(IconName::Github),
-                                    Some("Filter to pending updates delivered via GitHub Releases"),
-                                    cx,
-                                    move |_, cx| {
-                                        v_gh_filt.update(cx, |app, cx| {
-                                            app.state.update_provider_filter = if gh_filter_active {
-                                                None
-                                            } else {
-                                                Some(PackageSourceKind::GitHub)
-                                            };
-                                            cx.notify();
+                            .when(
+                                {
+                                    let gh_failed = state.scan_report.providers.iter().any(|e| {
+                                        e.source == PackageSourceKind::GitHub
+                                            && (e.update_state == ProviderHealthState::ScanFailed
+                                                || e.inventory_state
+                                                    == ProviderHealthState::ScanFailed)
+                                    });
+                                    gh_upd_count > 0 || gh_filter_active || gh_failed
+                                },
+                                |row| {
+                                    let gh_entry = state
+                                        .scan_report
+                                        .providers
+                                        .iter()
+                                        .find(|e| e.source == PackageSourceKind::GitHub);
+                                    let gh_failed = gh_entry.is_some_and(|e| {
+                                        e.update_state == ProviderHealthState::ScanFailed
+                                            || e.inventory_state == ProviderHealthState::ScanFailed
+                                    });
+                                    let chip_label = if gh_failed {
+                                        format!("GitHub Releases ({gh_upd_count}) • Failed")
+                                    } else {
+                                        format!("GitHub Releases ({gh_upd_count})")
+                                    };
+                                    let tip = gh_entry
+                                        .and_then(|e| e.error_summary.clone())
+                                        .unwrap_or_else(|| {
+                                            "Filter to pending updates delivered via GitHub Releases"
+                                                .to_string()
                                         });
-                                    },
-                                ))
-                            }),
+                                    let v_gh_filt = view.clone();
+                                    row.child(filter_chip_with_hint(
+                                        "upd-prov-GitHub",
+                                        &chip_label,
+                                        gh_filter_active,
+                                        Some(IconName::Github),
+                                        Some(&tip),
+                                        cx,
+                                        move |_, cx| {
+                                            v_gh_filt.update(cx, |app, cx| {
+                                                app.state.update_provider_filter =
+                                                    if gh_filter_active {
+                                                        None
+                                                    } else {
+                                                        Some(PackageSourceKind::GitHub)
+                                                    };
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                },
+                            ),
                     )
                     .when(state.settings.enable_github_releases, |row| {
                         row.child(

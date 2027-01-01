@@ -484,6 +484,7 @@ impl AltairApp {
             return;
         }
         self.spotlight_timer_running = true;
+        // 8s cadence matches the GPU-driven 60fps circular pie timer inside Discover's hero card.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(8)).await;
@@ -498,9 +499,13 @@ impl AltairApp {
                             && !app.state.effective_reduced_motion()
                             && !app.state.spotlight_paused
                             && !recently_interacted
+                            && app.state.active_pack_preview_slug.is_none()
                             && len > 1
                         {
+                            app.state.spotlight_slide_dir = 1;
                             app.state.spotlight_index = (app.state.spotlight_index + 1) % len;
+                            app.state.spotlight_anim_gen =
+                                app.state.spotlight_anim_gen.wrapping_add(1);
                             cx.notify();
                         }
                         true

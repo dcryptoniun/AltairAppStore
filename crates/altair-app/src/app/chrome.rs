@@ -242,31 +242,21 @@ impl AltairApp {
                             self.state.t("nav-cleaner"),
                             IconName::Trash,
                             Screen::Cleaner,
-                            self.state
-                                .cleaner
-                                .scan
-                                .as_ref()
-                                .map(|s| s.selected_item_count())
-                                .filter(|&n| n > 0),
+                            None,
                             None,
                         ))
                         .child(nav_item(
                             self.state.t("nav-debloater"),
                             IconName::Sparkles,
                             Screen::Debloater,
-                            (!self.state.debloat.drift_items.is_empty())
-                                .then_some(self.state.debloat.drift_items.len()),
+                            None,
                             None,
                         ))
                         .child(nav_item(
                             self.state.t("nav-recovery"),
                             IconName::ShieldCheck,
                             Screen::Recovery,
-                            self.state
-                                .restore_points_status
-                                .as_ref()
-                                .map(|s| s.points.len())
-                                .filter(|&n| n > 0),
+                            None,
                             None,
                         )),
                 ),
@@ -423,12 +413,7 @@ impl AltairApp {
                                 SearchBarWidth::FullWidth => d.flex_1().min_w(px(240.0)),
                             })
                             .items_center()
-                            .gap_1()
-                            .p(px(2.0))
-                            .rounded(px(9.0))
-                            .bg(cx.theme().secondary.opacity(0.45))
-                            .border_1()
-                            .border_color(cx.theme().border)
+                            .gap_1p5()
                             .occlude()
                             .child(
                                 div()
@@ -446,7 +431,6 @@ impl AltairApp {
                             .child(
                                 Button::new("tb-palette")
                                     .outline()
-                                    .small()
                                     .icon(IconName::Terminal)
                                     .when(overlay_visible, |b| b.label(palette_shortcut_txt.clone()))
                                     .tooltip(palette_tooltip)
@@ -614,7 +598,7 @@ impl AltairApp {
                             })
                             .child(
                                 Button::new("tb-refresh")
-                                    .outline()
+                                    .ghost()
                                     .small()
                                     .icon(IconName::RefreshCw)
                                     .when(overlay_visible, |b| b.label(refresh_shortcut_txt))
