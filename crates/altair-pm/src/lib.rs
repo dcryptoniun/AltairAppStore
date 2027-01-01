@@ -167,8 +167,9 @@ pub use secrets::{
 };
 pub use self_update::{
     ALTAIR_GITHUB_REPO, AltairInstallChannel, SelfUpdateRelease, check_for_altair_update,
-    cleanup_self_update_leftovers, current_altair_install_channel, detect_altair_install_channel,
-    download_and_verify_self_update, install_downloaded_update_and_relaunch, is_newer_version,
+    cleanup_self_update_leftovers, current_altair_install_channel, current_scoop_altair_package,
+    detect_altair_install_channel, detect_scoop_altair_package, download_and_verify_self_update,
+    install_downloaded_update_and_relaunch, is_newer_version,
     launch_scoop_altair_update_and_relaunch, parse_semver, parse_semver_tuple,
     parse_sha256sums_for, pick_self_update_asset, validate_release_asset_url, verify_sha256_bytes,
 };

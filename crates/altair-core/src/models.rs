@@ -854,13 +854,18 @@ pub fn is_altair_package_id(package_id: &str) -> bool {
         && (lower.starts_with("dcryptoniun") || lower.starts_with("altair"))
 }
 
-/// Source-aware variant of [`is_altair_package_id`] that also matches Scoop's short `"altair"` manifest.
+/// Source-aware variant of [`is_altair_package_id`] that also matches Scoop's `"altair-app-store"`
+/// (Extras bucket) and `"altair"` (custom bucket) manifests.
 pub fn is_altair_target(source: Option<PackageSourceKind>, package_id: &str) -> bool {
     if is_altair_package_id(package_id) {
         return true;
     }
-    matches!(source, Some(PackageSourceKind::Scoop))
-        && package_id.trim().eq_ignore_ascii_case("altair")
+    if matches!(source, Some(PackageSourceKind::Scoop)) {
+        let lower = package_id.trim().to_ascii_lowercase();
+        return matches!(lower.as_str(), "altair" | "altair-app-store")
+            || lower.ends_with("/altair-app-store");
+    }
+    false
 }
 
 /// Type of package operation in the activity queue.

@@ -39,14 +39,50 @@ impl AltairInstallChannel {
     }
 }
 
-/// Detects whether an Altair executable lives inside Scoop, runs in portable mode, or uses Inno Setup.
-pub fn detect_altair_install_channel(exe_path: &Path, is_portable: bool) -> AltairInstallChannel {
+/// Detects the Scoop manifest name (`"altair-app-store"` or `"altair"`) managing an Altair executable.
+///
+/// Supports both Scoop Extras (`scoop/apps/altair-app-store/...`), the custom bucket
+/// (`scoop/apps/altair/...`), and Scoop shims (`altair.exe` / `altair-gui.exe`).
+pub fn detect_scoop_altair_package(exe_path: &Path) -> Option<&'static str> {
     let normalized = exe_path
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
-    if normalized.contains("/scoop/apps/altair/") || normalized.ends_with("/scoop/shims/altair.exe")
+    if normalized.contains("/scoop/apps/altair-app-store/") {
+        return Some("altair-app-store");
+    }
+    if normalized.contains("/scoop/apps/altair/") {
+        return Some("altair");
+    }
+    if normalized.ends_with("/scoop/shims/altair.exe")
+        || normalized.ends_with("/scoop/shims/altair-gui.exe")
     {
+        if let Some(scoop_root) = exe_path.parent().and_then(Path::parent)
+            && scoop_root
+                .join("apps")
+                .join("altair-app-store")
+                .join("current")
+                .join("altair.exe")
+                .exists()
+        {
+            return Some("altair-app-store");
+        }
+        return Some("altair");
+    }
+    None
+}
+
+/// Returns the Scoop package name managing the currently running executable, defaulting to `"altair"`.
+pub fn current_scoop_altair_package() -> &'static str {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| detect_scoop_altair_package(&p))
+        .unwrap_or("altair")
+}
+
+/// Detects whether an Altair executable lives inside Scoop, runs in portable mode, or uses Inno Setup.
+pub fn detect_altair_install_channel(exe_path: &Path, is_portable: bool) -> AltairInstallChannel {
+    if detect_scoop_altair_package(exe_path).is_some() {
         return AltairInstallChannel::Scoop;
     }
     if is_portable {
@@ -604,7 +640,7 @@ pub fn install_downloaded_update_and_relaunch(
     anyhow::bail!("Self-update installation is only supported on Windows")
 }
 
-/// Runs a detached `scoop update altair` helper after the current process exits, then relaunches Altair.
+/// Runs a detached `scoop update <pkg>` helper after the current process exits, then relaunches Altair.
 #[cfg(windows)]
 pub fn launch_scoop_altair_update_and_relaunch(prefer_pwsh7: bool) -> Result<()> {
     use crate::scoop::{ScoopCommand, ScoopProvider};
@@ -614,6 +650,7 @@ pub fn launch_scoop_altair_update_and_relaunch(prefer_pwsh7: bool) -> Result<()>
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let current_exe = std::env::current_exe().context("Could not resolve current altair.exe")?;
+    let scoop_pkg = detect_scoop_altair_package(&current_exe).unwrap_or("altair");
     let pid = std::process::id();
     let ps_exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
 
@@ -630,7 +667,7 @@ pub fn launch_scoop_altair_update_and_relaunch(prefer_pwsh7: bool) -> Result<()>
     let script_body = format!(
         "Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue\r\n\
          Start-Sleep -Milliseconds 300\r\n\
-         & $env:ALTAIR_SCOOP_TARGET update altair | Out-Null\r\n\
+         & $env:ALTAIR_SCOOP_TARGET update $env:ALTAIR_SCOOP_PKG | Out-Null\r\n\
          if (Test-Path -LiteralPath $env:ALTAIR_UPDATE_EXE) {{ Start-Process -FilePath $env:ALTAIR_UPDATE_EXE -ArgumentList '--open-window','--relaunch' }}\r\n\
          Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n"
     );
@@ -645,6 +682,7 @@ pub fn launch_scoop_altair_update_and_relaunch(prefer_pwsh7: bool) -> Result<()>
 
     Command::new(&ps_exe)
         .env("ALTAIR_SCOOP_TARGET", &scoop_target)
+        .env("ALTAIR_SCOOP_PKG", scoop_pkg)
         .env("ALTAIR_UPDATE_EXE", &current_exe)
         .args([
             "-NoProfile",
@@ -839,8 +877,38 @@ mod tests {
             AltairInstallChannel::Scoop
         );
         assert_eq!(
+            detect_scoop_altair_package(Path::new(
+                r"C:\Users\demo\scoop\apps\altair\current\altair.exe"
+            )),
+            Some("altair")
+        );
+        assert_eq!(
+            detect_altair_install_channel(
+                Path::new(r"C:\Users\demo\scoop\apps\altair-app-store\current\altair.exe"),
+                true,
+            ),
+            AltairInstallChannel::Scoop
+        );
+        assert_eq!(
+            detect_scoop_altair_package(Path::new(
+                r"C:\Users\demo\scoop\apps\altair-app-store\current\altair.exe"
+            )),
+            Some("altair-app-store")
+        );
+        assert_eq!(
+            detect_altair_install_channel(
+                Path::new(r"C:\Users\demo\scoop\shims\altair-gui.exe"),
+                true,
+            ),
+            AltairInstallChannel::Scoop
+        );
+        assert_eq!(
             detect_altair_install_channel(Path::new(r"D:\PortableApps\Altair\altair.exe"), true,),
             AltairInstallChannel::PortableZip
+        );
+        assert_eq!(
+            detect_scoop_altair_package(Path::new(r"D:\PortableApps\Altair\altair.exe")),
+            None
         );
         assert_eq!(
             detect_altair_install_channel(
@@ -849,6 +917,28 @@ mod tests {
             ),
             AltairInstallChannel::InnoSetup
         );
+    }
+
+    #[test]
+    fn scoop_shim_prefers_altair_app_store_when_installed() {
+        let root = std::env::temp_dir().join(format!(
+            "altair_scoop_shim_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let scoop_root = root.join("scoop");
+        let shim = scoop_root.join("shims").join("altair.exe");
+        let extras_exe = scoop_root
+            .join("apps")
+            .join("altair-app-store")
+            .join("current")
+            .join("altair.exe");
+        fs::create_dir_all(extras_exe.parent().unwrap()).unwrap();
+        fs::write(&extras_exe, b"").unwrap();
+        assert_eq!(detect_scoop_altair_package(&shim), Some("altair-app-store"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
