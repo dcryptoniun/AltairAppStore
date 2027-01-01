@@ -641,3 +641,22 @@ onboarding-ready-subtitle = Elige cómo comprobar actualizaciones e inicia el pr
 onboarding-update-notify = Solo notificar (recomendado)
 onboarding-update-auto = Actualización automática
 onboarding-launch-login = Iniciar Altair al iniciar sesión en Windows
+
+## Tooltips de filtros y tarjetas de Browse
+browse-tip-cat-all = Mostrar aplicaciones de todas las categor?as
+browse-tip-favorites = Mostrar solo tus aplicaciones favoritas
+browse-tip-favorites-first = Mantener tus favoritas al principio de los resultados
+browse-tip-foss = Mostrar solo paquetes de c?digo abierto
+browse-tip-portable = Aplicaciones disponibles como versiones portables o de Scoop, sin instalaci?n completa
+browse-tip-noadmin = Aplicaciones que se instalan para el usuario sin avisos de UAC
+browse-tip-verified = Mostrar solo entradas verificadas de sus publicadores oficiales
+browse-tip-notelemetry = Mostrar solo aplicaciones marcadas sin telemetr?a integrada
+browse-tip-selfupdate = Mostrar aplicaciones con actualizaci?n autom?tica integrada
+browse-tip-raw = Incluir source2.msix sin filtrar y paquetes de WinGet en directo, adem?s del cat?logo seleccionado
+browse-tip-status = Cambiar el filtro de instalaci?n: predeterminado / no instaladas / instaladas
+browse-tip-source = Cambiar el origen de paquetes, incluidos los proveedores globales de herramientas de desarrollo habilitados
+card-tip-update = Poner en cola la actualizaci?n de esta aplicaci?n instalada
+card-tip-install = Poner en cola la instalaci?n silenciosa de esta aplicaci?n
+card-tip-details = Ver detalles, iniciar o administrar opciones
+badge-foss = C?digo abierto
+badge-portable = Portable
