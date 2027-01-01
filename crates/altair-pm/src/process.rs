@@ -7,6 +7,42 @@ use tokio::process::Child;
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Lowers the calling thread's scheduling priority to `BELOW_NORMAL` on Windows so
+/// background maintenance scans never compete with UI rendering, WinGet, or network I/O.
+#[cfg(windows)]
+pub fn lower_current_thread_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: `GetCurrentThread` returns a pseudo-handle valid for the calling thread.
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn lower_current_thread_priority() {}
+
+/// Spawns a dedicated low-priority background OS thread outside Tokio's `spawn_blocking`
+/// pool so heavy disk/PowerShell maintenance scans never starve other app operations.
+pub fn spawn_low_priority_blocking<T, F>(
+    thread_name: &'static str,
+    f: F,
+) -> tokio::sync::oneshot::Receiver<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = std::thread::Builder::new()
+        .name(thread_name.to_string())
+        .spawn(move || {
+            lower_current_thread_priority();
+            let _ = tx.send(f());
+        });
+    rx
+}
+
 /// Maximum total captured stdout/stderr tail retained per provider command (`192 KiB`).
 pub const MAX_CAPTURED_LOG_BYTES: usize = 192 * 1024;
 

@@ -27,19 +27,12 @@ impl AltairApp {
             })
             .collect();
 
-        let rt = self.state.runtime.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        rt.spawn(async move {
-            let report = tokio::task::spawn_blocking(move || {
-                altair_pm::scan_all_cleaner_targets(&paths, &installed_refs, age_hours)
-            })
-            .await
-            .ok();
-            let _ = tx.send(report);
+        let rx = altair_pm::spawn_low_priority_blocking("altair-cleaner-scan", move || {
+            altair_pm::scan_all_cleaner_targets(&paths, &installed_refs, age_hours)
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(Some(report)) = rx.await {
+            if let Ok(report) = rx.await {
                 let _ = this.update(cx, |app, cx| {
                     let reclaim = format_bytes(report.total_reclaimable_bytes());
                     let ms = report.scan_duration_ms;
@@ -348,8 +341,18 @@ impl AltairApp {
 
     pub fn refresh_cleaner_receipts(&mut self, cx: &mut Context<Self>) {
         let dir = altair_pm::cleaner_receipts_dir(&self.state.paths);
-        self.state.cleaner.receipts = altair_pm::load_cleaner_receipts(&dir);
-        cx.notify();
+        let rx = altair_pm::spawn_low_priority_blocking("altair-cleaner-receipts", move || {
+            altair_pm::load_cleaner_receipts(&dir)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(receipts) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.cleaner.receipts = receipts;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn toggle_cleaner_receipt_expanded(&mut self, id: String, cx: &mut Context<Self>) {

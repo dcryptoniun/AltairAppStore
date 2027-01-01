@@ -607,8 +607,18 @@ impl AltairApp {
     /// Refreshes the list of uninstall backup / quarantine sessions shown in `Settings → Backup & Data`.
     pub fn refresh_uninstall_backup_sessions(&mut self, cx: &mut Context<Self>) {
         let q_root = self.state.paths.quarantine_dir();
-        self.state.uninstall_backup_sessions = list_backup_sessions(&q_root);
-        cx.notify();
+        let rx = altair_pm::spawn_low_priority_blocking("altair-backup-scan", move || {
+            list_backup_sessions(&q_root)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(sessions) = rx.await {
+                let _ = this.update(cx, |app, cx| {
+                    app.state.uninstall_backup_sessions = sessions;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Restores quarantined files from a previous uninstall session back to their original paths.
@@ -736,19 +746,30 @@ impl AltairApp {
         }
         self.state.loading_restore_points = true;
         let is_elevated = altair_pm::is_running_elevated();
+        let rx = if is_elevated {
+            Some(altair_pm::spawn_low_priority_blocking(
+                "altair-restore-scan",
+                altair_pm::uninstaller::list_restore_points,
+            ))
+        } else {
+            None
+        };
         let rt = self.state.runtime.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-
-        rt.spawn(async move {
-            let status = if is_elevated {
-                tokio::task::spawn_blocking(altair_pm::uninstaller::list_restore_points)
-                    .await
-                    .unwrap_or_else(|e| altair_pm::uninstaller::SystemRestoreStatus {
-                        error: Some(e.to_string()),
-                        ..Default::default()
-                    })
-            } else {
-                match altair_pm::elevated::run_elevated_restore_point_op(
+        let (tx, elev_rx) = tokio::sync::oneshot::channel();
+        if let Some(bg_rx) = rx {
+            rt.spawn(async move {
+                let status =
+                    bg_rx
+                        .await
+                        .unwrap_or_else(|e| altair_pm::uninstaller::SystemRestoreStatus {
+                            error: Some(e.to_string()),
+                            ..Default::default()
+                        });
+                let _ = tx.send(status);
+            });
+        } else {
+            rt.spawn(async move {
+                let status = match altair_pm::elevated::run_elevated_restore_point_op(
                     altair_pm::uninstaller::RestorePointBatchOp::List,
                 )
                 .await
@@ -765,13 +786,13 @@ impl AltairApp {
                         error: Some(concise_error(&err)),
                         ..Default::default()
                     },
-                }
-            };
-            let _ = tx.send(status);
-        });
+                };
+                let _ = tx.send(status);
+            });
+        }
 
         cx.spawn(async move |this, cx| {
-            if let Ok(status) = rx.await {
+            if let Ok(status) = elev_rx.await {
                 let _ = this.update(cx, |app, cx| {
                     app.state.loading_restore_points = false;
                     let count = status.points.len();

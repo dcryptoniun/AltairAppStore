@@ -63,8 +63,26 @@ impl AltairApp {
                 PackageSourceKind::Pip,
                 PackageSourceKind::Vcpkg,
             ];
-            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+            // Limit concurrent CLI provider scans to 2 so sync/refresh never starves UI or disk.
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
             let mut handles = Vec::with_capacity(sources_to_scan.len());
+
+            // Kick off Registry + Portable GitHub + Guards + Drives on a dedicated low-priority
+            // thread IN PARALLEL with CLI provider scans (instead of blocking serially afterward).
+            let settings_for_block = settings_snapshot.clone();
+            let reg_rx = altair_pm::spawn_low_priority_blocking("altair-reg-scan", move || {
+                let drives = altair_pm::list_available_drives();
+                let portable_roots =
+                    altair_pm::resolve_portable_roots(&settings_for_block, &drives);
+                (
+                    altair_pm::scan_registry_installed_apps(),
+                    altair_pm::scan_registry_github_hints(),
+                    altair_pm::scan_portable_github_apps_in_roots(&portable_roots),
+                    altair_pm::evaluate_guards(&settings_for_block),
+                    altair_pm::running_process_names(),
+                    drives,
+                )
+            });
 
             for source in sources_to_scan {
                 let enabled = settings_snapshot.is_source_enabled(source);
@@ -106,27 +124,13 @@ impl AltairApp {
             }
 
             let enable_github = settings_snapshot.enable_github_releases;
-            let settings_for_block = settings_snapshot.clone();
-            let blocking_res = tokio::task::spawn_blocking(move || {
-                let drives = altair_pm::list_available_drives();
-                let portable_roots =
-                    altair_pm::resolve_portable_roots(&settings_for_block, &drives);
-                (
-                    altair_pm::scan_registry_installed_apps(),
-                    altair_pm::scan_registry_github_hints(),
-                    altair_pm::scan_portable_github_apps_in_roots(&portable_roots),
-                    altair_pm::evaluate_guards(&settings_for_block),
-                    altair_pm::running_process_names(),
-                    drives,
-                )
-            })
-            .await;
+            let blocking_res = reg_rx.await;
 
             let (reg, reg_hints, portable_gh, guards, procs, detected_drives, reg_error) =
                 match blocking_res {
                     Ok(data) => (data.0, data.1, data.2, data.3, data.4, data.5, None),
-                    Err(join_err) => {
-                        tracing::error!(error = %join_err, "Registry & system scan task failed");
+                    Err(recv_err) => {
+                        tracing::error!(error = %recv_err, "Registry & system scan thread failed");
                         (
                             prev_reg_apps,
                             prev_reg_hints,
@@ -134,11 +138,7 @@ impl AltairApp {
                             prev_guards,
                             prev_procs,
                             Vec::new(),
-                            Some(if join_err.is_panic() {
-                                "Windows Registry scan panicked".to_string()
-                            } else {
-                                "Windows Registry scan cancelled".to_string()
-                            }),
+                            Some("Windows Registry scan interrupted".to_string()),
                         )
                     }
                 };
@@ -170,21 +170,34 @@ impl AltairApp {
                 updates: Vec::new(),
             });
 
-            let mut snap = merge_provider_partitions(
-                &partitions,
-                reg.clone(),
-                &curated,
-                &prev_installed,
-                &prev_updates,
-            );
-            altair_pm::preserve_last_successful_timestamps(
-                &mut snap.diagnostics,
-                &prev_diagnostics,
-            );
+            let mut snap = altair_pm::spawn_low_priority_blocking("altair-inv-merge", {
+                let partitions_m = partitions.clone();
+                let reg_m = reg.clone();
+                move || {
+                    let mut s = merge_provider_partitions(
+                        &partitions_m,
+                        reg_m,
+                        &curated,
+                        &prev_installed,
+                        &prev_updates,
+                    );
+                    altair_pm::preserve_last_successful_timestamps(
+                        &mut s.diagnostics,
+                        &prev_diagnostics,
+                    );
+                    s
+                }
+            })
+            .await
+            .unwrap_or_else(|_| altair_pm::MergedInventorySnapshot {
+                installed: Vec::new(),
+                updates: Vec::new(),
+                diagnostics: Vec::new(),
+            });
             let known_for_fs = snap.installed.clone();
             let drives_for_fs = detected_drives.clone();
             let settings_for_fs = settings_snapshot.clone();
-            let fs_res = tokio::task::spawn_blocking(move || {
+            let fs_res = altair_pm::spawn_low_priority_blocking("altair-drive-scan", move || {
                 altair_pm::scan_custom_and_drive_apps_with_report(
                     &settings_for_fs,
                     &drives_for_fs,
@@ -192,8 +205,8 @@ impl AltairApp {
                 )
             })
             .await
-            .unwrap_or_else(|join_err| {
-                tracing::error!(error = %join_err, "Multi-drive custom-folder scan task failed");
+            .unwrap_or_else(|recv_err| {
+                tracing::error!(error = %recv_err, "Multi-drive custom-folder scan thread failed");
                 altair_pm::DriveScanResult::default()
             });
             let fs_apps = fs_res.apps;

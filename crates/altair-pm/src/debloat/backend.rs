@@ -695,6 +695,211 @@ impl DebloatBackend for WindowsDebloatBackend {
     }
 }
 
+/// Batched read-only wrapper around [`WindowsDebloatBackend`] that fetches installed AppX packages,
+/// scheduled task states, and Windows optional feature states in **one** PowerShell invocation
+/// instead of spawning a separate PowerShell process per tweak during Debloater scans.
+pub struct BatchedWindowsDebloatBackend {
+    inner: WindowsDebloatBackend,
+    appx_cache: Option<Vec<InstalledAppxPackage>>,
+    task_cache: HashMap<String, Option<bool>>,
+    feature_cache: HashMap<String, Option<bool>>,
+}
+
+impl BatchedWindowsDebloatBackend {
+    pub fn prefetch(prefer_pwsh7: bool, task_paths: &[String], feature_names: &[String]) -> Self {
+        let inner = WindowsDebloatBackend::new(prefer_pwsh7);
+        let mut appx_cache: Option<Vec<InstalledAppxPackage>> = None;
+        let mut task_cache: HashMap<String, Option<bool>> = HashMap::new();
+        let mut feature_cache: HashMap<String, Option<bool>> = HashMap::new();
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            use std::process::{Command, Stdio};
+
+            let valid_tasks: Vec<String> = task_paths
+                .iter()
+                .filter(|p| validate_scheduled_task_path(p).is_ok())
+                .cloned()
+                .collect();
+            let valid_features: Vec<String> = feature_names
+                .iter()
+                .filter(|f| validate_optional_feature_name(f).is_ok())
+                .cloned()
+                .collect();
+
+            let tasks_json =
+                serde_json::to_string(&valid_tasks).unwrap_or_else(|_| "[]".to_string());
+            let features_json =
+                serde_json::to_string(&valid_features).unwrap_or_else(|_| "[]".to_string());
+
+            // Single constant PowerShell script reading strictly validated JSON arrays from env vars.
+            const BATCH_SCRIPT: &str = "\
+$appx = @(Get-AppxPackage -ErrorAction SilentlyContinue | Select-Object Name,PackageFullName,PackageFamilyName,Publisher,Version,NonRemovable,IsFramework,@{n='SignatureKind';e={$_.SignatureKind.ToString()}}); \
+$taskStates = @{}; \
+$taskList = if ($env:ALTAIR_TASK_PATHS_JSON) { @($env:ALTAIR_TASK_PATHS_JSON | ConvertFrom-Json) } else { @() }; \
+foreach ($p in $taskList) { \
+  if (-not $p) { continue }; \
+  $idx = $p.LastIndexOf('\\'); \
+  if ($idx -lt 0) { continue }; \
+  $folder = $p.Substring(0, $idx + 1); \
+  $name = $p.Substring($idx + 1); \
+  $t = Get-ScheduledTask -TaskPath $folder -TaskName $name -ErrorAction SilentlyContinue; \
+  if ($t) { $taskStates[$p] = $t.State.ToString() } \
+}; \
+$featStates = @{}; \
+$featList = if ($env:ALTAIR_OPT_FEATURES_JSON) { @($env:ALTAIR_OPT_FEATURES_JSON | ConvertFrom-Json) } else { @() }; \
+foreach ($f in $featList) { \
+  if (-not $f) { continue }; \
+  $fo = Get-WindowsOptionalFeature -Online -FeatureName $f -ErrorAction SilentlyContinue; \
+  if ($fo) { $featStates[$f] = $fo.State.ToString() } \
+}; \
+[PSCustomObject]@{ appx = $appx; tasks = $taskStates; features = $featStates } | ConvertTo-Json -Depth 4 -Compress";
+
+            let exe = crate::powershell::resolve_powershell_exe(prefer_pwsh7);
+            match Command::new(exe)
+                .args(["-NoProfile", "-NonInteractive", "-Command", BATCH_SCRIPT])
+                .env("ALTAIR_TASK_PATHS_JSON", tasks_json)
+                .env("ALTAIR_OPT_FEATURES_JSON", features_json)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .creation_flags(crate::process::CREATE_NO_WINDOW)
+                .output()
+            {
+                Ok(out) if out.status.success() => {
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(stdout.trim()) {
+                        if let Some(appx_val) = val.get("appx") {
+                            appx_cache = Some(parse_appx_packages_json(&appx_val.to_string()));
+                        }
+                        if let Some(tasks_obj) = val.get("tasks").and_then(|v| v.as_object()) {
+                            for p in &valid_tasks {
+                                let state = tasks_obj
+                                    .get(p)
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| !s.trim().eq_ignore_ascii_case("disabled"));
+                                task_cache.insert(p.to_ascii_lowercase(), state);
+                            }
+                        }
+                        if let Some(feats_obj) = val.get("features").and_then(|v| v.as_object()) {
+                            for f in &valid_features {
+                                let state = feats_obj
+                                    .get(f)
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.trim().eq_ignore_ascii_case("enabled"));
+                                feature_cache.insert(f.to_ascii_lowercase(), state);
+                            }
+                        }
+                    } else {
+                        tracing::warn!("Failed to parse batched Debloater scan JSON output");
+                    }
+                }
+                Ok(out) => {
+                    tracing::warn!("Batched Debloater scan exited with {}", out.status);
+                }
+                Err(err) => {
+                    tracing::warn!("Failed to spawn batched Debloater PowerShell scan: {err}");
+                }
+            }
+            // Ensure absent tasks/features from the batch don't trigger fallback cold-starts.
+            if appx_cache.is_some() {
+                for p in &valid_tasks {
+                    task_cache.entry(p.to_ascii_lowercase()).or_insert(None);
+                }
+                for f in &valid_features {
+                    feature_cache.entry(f.to_ascii_lowercase()).or_insert(None);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (task_paths, feature_names);
+            appx_cache = Some(Vec::new());
+            let _ = (&mut task_cache, &mut feature_cache);
+        }
+
+        Self {
+            inner,
+            appx_cache,
+            task_cache,
+            feature_cache,
+        }
+    }
+}
+
+impl DebloatBackend for BatchedWindowsDebloatBackend {
+    fn read_registry(&self, hive: RegHive, path: &str, name: &str) -> Result<Option<RegValue>> {
+        self.inner.read_registry(hive, path, name)
+    }
+
+    fn write_registry(
+        &self,
+        hive: RegHive,
+        path: &str,
+        name: &str,
+        value: &RegValue,
+    ) -> Result<()> {
+        self.inner.write_registry(hive, path, name, value)
+    }
+
+    fn delete_registry_value(&self, hive: RegHive, path: &str, name: &str) -> Result<()> {
+        self.inner.delete_registry_value(hive, path, name)
+    }
+
+    fn read_service_start(&self, name: &str) -> Result<Option<ServiceStartMode>> {
+        self.inner.read_service_start(name)
+    }
+
+    fn set_service_start(&self, name: &str, mode: ServiceStartMode) -> Result<()> {
+        self.inner.set_service_start(name, mode)
+    }
+
+    fn list_appx_packages(&self) -> Result<Vec<InstalledAppxPackage>> {
+        if let Some(cached) = &self.appx_cache {
+            return Ok(cached.clone());
+        }
+        self.inner.list_appx_packages()
+    }
+
+    fn remove_appx_package(
+        &self,
+        full_name: &str,
+        family_name: &str,
+        all_users: bool,
+    ) -> Result<()> {
+        self.inner
+            .remove_appx_package(full_name, family_name, all_users)
+    }
+
+    fn read_scheduled_task_enabled(&self, task_path: &str) -> Result<Option<bool>> {
+        if let Some(cached) = self.task_cache.get(&task_path.to_ascii_lowercase()) {
+            return Ok(*cached);
+        }
+        self.inner.read_scheduled_task_enabled(task_path)
+    }
+
+    fn set_scheduled_task_enabled(&self, task_path: &str, enabled: bool) -> Result<()> {
+        self.inner.set_scheduled_task_enabled(task_path, enabled)
+    }
+
+    fn read_optional_feature_enabled(&self, feature_name: &str) -> Result<Option<bool>> {
+        if let Some(cached) = self.feature_cache.get(&feature_name.to_ascii_lowercase()) {
+            return Ok(*cached);
+        }
+        self.inner.read_optional_feature_enabled(feature_name)
+    }
+
+    fn set_optional_feature_enabled(&self, feature_name: &str, enabled: bool) -> Result<()> {
+        self.inner
+            .set_optional_feature_enabled(feature_name, enabled)
+    }
+
+    fn system_environment(&self) -> SystemEnvironment {
+        self.inner.system_environment()
+    }
+}
+
 /// Deterministic in-memory backend for unit testing planning, diffing, drift detection,
 /// partial-failure recovery, and exact rollback without touching the host OS.
 #[derive(Default)]
