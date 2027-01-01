@@ -646,15 +646,111 @@ impl AltairState {
     }
 
     /// Recomputes cached Discover rail indices and O(1) curated installed/slug lookup maps.
+    /// Uses single-pass O(I) HashMap indexes over `self.installed` instead of an O(C*I) scan
+    /// so post-scan UI updates never stall the GPUI thread.
     pub fn refresh_discover_cache(&mut self) {
+        let mut by_catalog_slug: HashMap<&str, usize> = HashMap::new();
+        let mut by_dev_source_id: HashMap<(PackageSourceKind, String), usize> = HashMap::new();
+        let mut by_scoop_id: HashMap<String, usize> = HashMap::new();
+        let mut by_choco_id: HashMap<String, usize> = HashMap::new();
+        let mut by_github_id: HashMap<String, usize> = HashMap::new();
+        let mut by_winget_id: HashMap<String, usize> = HashMap::new();
+        let mut by_msstore_id: HashMap<String, usize> = HashMap::new();
+        let mut by_id_lower: HashMap<String, usize> = HashMap::new();
+        let mut by_synthetic_slug: HashMap<String, usize> = HashMap::new();
+        let mut by_norm_name: HashMap<String, usize> = HashMap::new();
+
+        for (idx, inst) in self.installed.iter().enumerate() {
+            if inst.source.is_dev_tool() {
+                by_dev_source_id
+                    .entry((inst.source, inst.id.to_ascii_lowercase()))
+                    .or_insert(idx);
+                continue;
+            }
+            if let Some(slug) = inst.catalog_slug.as_deref() {
+                by_catalog_slug.entry(slug).or_insert(idx);
+            }
+            let id_lower = inst.id.to_ascii_lowercase();
+            by_id_lower.entry(id_lower.clone()).or_insert(idx);
+            by_synthetic_slug
+                .entry(installed_synthetic_slug(inst))
+                .or_insert(idx);
+            match inst.source {
+                PackageSourceKind::Scoop => {
+                    by_scoop_id.entry(id_lower).or_insert(idx);
+                }
+                PackageSourceKind::Chocolatey => {
+                    by_choco_id.entry(id_lower).or_insert(idx);
+                }
+                PackageSourceKind::GitHub => {
+                    by_github_id.entry(id_lower).or_insert(idx);
+                }
+                PackageSourceKind::MsStore => {
+                    by_msstore_id.entry(id_lower).or_insert(idx);
+                    if let Some(iw) = inst.winget_id.as_deref() {
+                        by_winget_id.entry(iw.to_ascii_lowercase()).or_insert(idx);
+                    }
+                }
+                _ => {
+                    if let Some(iw) = inst.winget_id.as_deref() {
+                        by_winget_id.entry(iw.to_ascii_lowercase()).or_insert(idx);
+                    }
+                }
+            }
+            if inst.winget_id.is_none()
+                || matches!(
+                    inst.source,
+                    PackageSourceKind::MsStore | PackageSourceKind::Unknown
+                )
+            {
+                let norm = altair_pm::normalize_app_name(&inst.name);
+                if norm.len() >= 3 {
+                    by_norm_name.entry(norm).or_insert(idx);
+                }
+            }
+        }
+
         let mut curated_by_slug = HashMap::with_capacity(self.curated_apps.len());
         let mut curated_installed_idx = Vec::with_capacity(self.curated_apps.len());
         for (ix, app) in self.curated_apps.iter().enumerate() {
             curated_by_slug.insert(app.slug.clone(), ix);
-            let matched = self
-                .installed
-                .iter()
-                .position(|inst| catalog_app_matches_installed(app, inst));
+            let matched = if let Some((dev_src, dev_id)) = dev_tool_source_and_id(app) {
+                by_dev_source_id
+                    .get(&(dev_src, dev_id.to_ascii_lowercase()))
+                    .copied()
+            } else {
+                let mut best: Option<usize> = None;
+                let mut consider = |cand: Option<usize>| {
+                    if let Some(c) = cand {
+                        best = Some(best.map_or(c, |b| b.min(c)));
+                    }
+                };
+                consider(by_catalog_slug.get(app.slug.as_str()).copied());
+                consider(by_id_lower.get(&app.slug.to_ascii_lowercase()).copied());
+                consider(by_synthetic_slug.get(&app.slug).copied());
+                if let Some(wg) = app.sources.winget.as_deref() {
+                    let wg_lower = wg.to_ascii_lowercase();
+                    consider(by_winget_id.get(&wg_lower).copied());
+                    consider(by_msstore_id.get(&wg_lower).copied());
+                }
+                if let Some(sc) = app.sources.scoop.as_deref() {
+                    consider(by_scoop_id.get(&sc.to_ascii_lowercase()).copied());
+                    if let Some(bare) = sc.rsplit('/').next() {
+                        consider(by_scoop_id.get(&bare.to_ascii_lowercase()).copied());
+                    }
+                }
+                if let Some(ch) = app.sources.choco.as_deref() {
+                    consider(by_choco_id.get(&ch.to_ascii_lowercase()).copied());
+                }
+                if let Some(gh) = app.sources.github_repo.as_deref() {
+                    consider(by_github_id.get(&gh.to_ascii_lowercase()).copied());
+                }
+                let app_norm = altair_pm::normalize_app_name(&app.name);
+                if app_norm.len() >= 3 {
+                    consider(by_norm_name.get(&app_norm).copied());
+                }
+                best
+            };
             curated_installed_idx.push(matched);
         }
 
@@ -1406,6 +1502,14 @@ impl AltairState {
     }
 
     pub fn sync_installed_flags(&mut self) {
+        self.sync_installed_flags_inner(true);
+    }
+
+    pub fn sync_installed_flags_with_precomputed_dups(&mut self) {
+        self.sync_installed_flags_inner(false);
+    }
+
+    fn sync_installed_flags_inner(&mut self, refresh_dups: bool) {
         let now = Instant::now();
         self.recently_completed_updates
             .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(45));
@@ -1451,7 +1555,9 @@ impl AltairState {
                 .any(|p| aliases.iter().any(|a| a.eq_ignore_ascii_case(p)));
         }
         self.recompute_running_app_keys();
-        self.refresh_duplicate_groups();
+        if refresh_dups {
+            self.refresh_duplicate_groups();
+        }
         self.refresh_discover_cache();
         self.refresh_browse_results();
     }
