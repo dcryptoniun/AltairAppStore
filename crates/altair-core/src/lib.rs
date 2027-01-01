@@ -159,6 +159,27 @@ mod tests {
     }
 
     #[test]
+    fn altair_target_matches_scoop_extras_and_custom_bucket_without_graphql_collision() {
+        assert!(is_altair_target(
+            Some(PackageSourceKind::Scoop),
+            "altair-app-store"
+        ));
+        assert!(is_altair_target(
+            Some(PackageSourceKind::Scoop),
+            "extras/altair-app-store"
+        ));
+        assert!(is_altair_target(Some(PackageSourceKind::Scoop), "altair"));
+        assert!(!is_altair_target(
+            Some(PackageSourceKind::Scoop),
+            "extras/altair"
+        ));
+        assert!(!is_altair_target(
+            Some(PackageSourceKind::Winget),
+            "altair-app-store"
+        ));
+    }
+
+    #[test]
     fn bundle_roundtrip_toml() {
         let installed = vec![InstalledApp {
             id: "VideoLAN.VLC".into(),

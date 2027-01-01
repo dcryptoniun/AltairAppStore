@@ -128,6 +128,7 @@ pub(crate) fn render_self_update_actions(
                             v_inst.update(cx, |app, cx| app.cancel_deferred_self_update(cx));
                         })
                 } else if is_scoop {
+                    let scoop_pkg = altair_pm::current_scoop_altair_package();
                     Button::new("self-upd-scoop-relaunch")
                         .primary()
                         .icon(IconName::Rocket)
@@ -136,7 +137,9 @@ pub(crate) fn render_self_update_actions(
                         } else {
                             state.t("self-upd-scoop-restart")
                         })
-                        .tooltip("Exits Altair cleanly after queue finishes, runs `scoop update altair`, and relaunches")
+                        .tooltip(format!(
+                            "Exits Altair cleanly after queue finishes, runs `scoop update {scoop_pkg}`, and relaunches"
+                        ))
                         .on_click(move |_, window, cx| {
                             v_inst.update(cx, |app, cx| {
                                 app.apply_self_update_and_restart(window, cx)

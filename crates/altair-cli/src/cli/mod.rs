@@ -711,7 +711,7 @@ where
                         } else {
                             println!(
                                 "Skipping self-update for running Altair executable ({id}). \
-                                 Run `winget upgrade Mayank.Altair` / `scoop update altair` directly or update from the Altair GUI."
+                                 Run `winget upgrade Mayank.Altair` / `scoop update altair-app-store` (or `scoop update altair` for custom bucket) directly or update from the Altair GUI."
                             );
                         }
                         continue;
