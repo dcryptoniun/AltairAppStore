@@ -14,6 +14,7 @@
   <p>
     <a href="https://github.com/dcryptoniun/AltairAppStore/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dcryptoniun/AltairAppStore/ci.yml?branch=main&label=CI" alt="Статус CI" /></a>
     <a href="https://github.com/dcryptoniun/AltairAppStore/releases"><img src="https://img.shields.io/github/downloads/dcryptoniun/AltairAppStore/total?label=downloads&color=6366f1" alt="Загальна кількість завантажень" /></a>
+    <a href="https://sourceforge.net/projects/altairappstore/files/latest/download"><img src="https://img.shields.io/sourceforge/dt/altairappstore.svg" alt="Download AltairAppStore" /></a>
     <a href="https://github.com/dcryptoniun/AltairAppStore/stargazers"><img src="https://img.shields.io/github/stars/dcryptoniun/AltairAppStore?label=stars&color=f59e0b" alt="Зірки на GitHub" /></a>
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4" alt="Windows 10 та 11" />
     <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-orange" alt="Створено на Rust та GPUI" />
@@ -22,10 +23,11 @@
   </p>
   <p>
     <a href="https://www.producthunt.com/products/altair-app-store?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-altair-app-store" target="_blank" rel="noopener noreferrer"><img alt="Altair App Store — нативний магазин програм для Windows на чистому Rust | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1388975&amp;theme=light&amp;t=1798546574707"></a>
+    <a href="https://sourceforge.net/projects/altairappstore/files/latest/download"><img alt="Download AltairAppStore" src="https://a.fsdn.com/con/app/sf-download-button" /></a>
   </p>
   <p>
-    <a href="README.md">English</a> ·
     <strong>Українська</strong> ·
+    <a href="README.md">English</a> ·
     <a href="README.de-DE.md">Deutsch</a> ·
     <a href="README.es-ES.md">Español</a> ·
     <a href="README.fr-FR.md">Français</a> ·
@@ -33,7 +35,8 @@
     <a href="README.ja-JP.md">日本語</a> ·
     <a href="README.pt-BR.md">Português (BR)</a> ·
     <a href="README.zh-CN.md">简体中文</a> ·
-    <a href="README.zh-TW.md">繁體中文</a>
+    <a href="README.zh-TW.md">繁體中文</a> ·
+    <a href="README.th-TH.md">ไทย</a>
   </p>
 </div>
 
