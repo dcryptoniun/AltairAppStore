@@ -26,8 +26,8 @@
     <a href="https://sourceforge.net/projects/altairappstore/files/latest/download"><img alt="Download AltairAppStore" src="https://a.fsdn.com/con/app/sf-download-button" /></a>
   </p>
   <p>
-    <a href="README.md">English</a> ·
     <strong>Українська</strong> ·
+    <a href="README.md">English</a> ·
     <a href="README.de-DE.md">Deutsch</a> ·
     <a href="README.es-ES.md">Español</a> ·
     <a href="README.fr-FR.md">Français</a> ·
@@ -35,7 +35,8 @@
     <a href="README.ja-JP.md">日本語</a> ·
     <a href="README.pt-BR.md">Português (BR)</a> ·
     <a href="README.zh-CN.md">简体中文</a> ·
-    <a href="README.zh-TW.md">繁體中文</a>
+    <a href="README.zh-TW.md">繁體中文</a> ·
+    <a href="README.th-TH.md">ไทย</a>
   </p>
 </div>
 
