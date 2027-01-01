@@ -401,6 +401,32 @@ pub(super) fn build_elevated_command_spec(
         prefer_portable: false,
     };
     match task.source {
+        PackageSourceKind::Unknown if task.kind == QueueTaskKind::Uninstall => {
+            if let Some(raw_guid) = task.package_id.strip_prefix("msi::")
+                && let Some(guid) =
+                    altair_pm::extract_msi_product_guid(&format!("msiexec.exe /X{raw_guid}"))
+            {
+                let args = vec![
+                    format!("/X{guid}"),
+                    "/qn".to_string(),
+                    "/norestart".to_string(),
+                ];
+                return Ok(ElevatedCommandSpec {
+                    display_cmd: format!("msiexec.exe {}", args.join(" ")),
+                    program: "msiexec.exe".to_string(),
+                    args,
+                    machine_fallback_args: None,
+                    follow_up_args: None,
+                    note: None,
+                    skip_desktop_shortcut: false,
+                    skip_start_menu_shortcuts: false,
+                });
+            }
+            Err(format!(
+                "No safe elevated uninstall command available for {}.",
+                task.app_name
+            ))
+        }
         PackageSourceKind::Chocolatey => {
             let choco_exe = altair_pm::resolve_elevated_choco_program()
                 .map(|p| p.to_string_lossy().into_owned())

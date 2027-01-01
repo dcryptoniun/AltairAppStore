@@ -213,9 +213,51 @@ fn is_companion_msix_stub(app: &InstalledApp, has_managed_sibling: bool) -> bool
         && app.uninstall_command.is_none()
 }
 
+/// Extracts a normalized lowercase MSI ProductCode GUID (`"{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}"`)
+/// from an `msiexec` uninstall/install command string.
+pub fn extract_msi_product_guid(raw_cmd: &str) -> Option<String> {
+    let lower = raw_cmd.trim().to_ascii_lowercase();
+    if !lower.contains("msiexec") {
+        return None;
+    }
+    let mut start = 0usize;
+    while let Some(rel) = lower[start..].find('{') {
+        let open = start + rel;
+        if let Some(end_rel) = lower[open + 1..].find('}') {
+            let inner = &lower[open + 1..open + 1 + end_rel];
+            let parts: Vec<&str> = inner.split('-').collect();
+            if parts.len() == 5
+                && [8, 4, 4, 4, 12]
+                    .iter()
+                    .zip(parts.iter())
+                    .all(|(len, p)| p.len() == *len && p.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Some(format!("{{{inner}}}"));
+            }
+            start = open + 1 + end_rel + 1;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+/// Returns the MSI ProductCode GUID attached to an installed entry's uninstall commands, if any.
+pub fn installed_msi_product_guid(app: &InstalledApp) -> Option<String> {
+    app.uninstall_command
+        .as_deref()
+        .and_then(extract_msi_product_guid)
+        .or_else(|| {
+            app.quiet_uninstall_command
+                .as_deref()
+                .and_then(extract_msi_product_guid)
+        })
+}
+
 /// Ensures at least two copies have distinct uninstall targets so `winget uninstall --id X`
 /// cannot accidentally wipe every multi-architecture MSIX entry sharing a single package ID,
 /// nor treat an un-uninstallable companion stub or two pointers to the same folder as duplicates.
+/// Separate MSI registrations with distinct ProductCode GUIDs are treated as removable duplicates.
 fn has_distinct_uninstall_targets(members: &[&InstalledApp]) -> bool {
     let mut keys: HashSet<String> = HashSet::new();
     let mut non_empty_locs: HashSet<String> = HashSet::new();
@@ -230,28 +272,33 @@ fn has_distinct_uninstall_targets(members: &[&InstalledApp]) -> bool {
         } else {
             any_missing_loc = true;
         }
-        let key = match m.source {
-            PackageSourceKind::Unknown => {
-                // An unmanaged entry with neither an ARP uninstall command nor a distinct install
-                // location cannot be uninstalled independently from a managed sibling.
-                if has_managed && m.uninstall_command.is_none() && m.install_location.is_none() {
-                    continue;
+        let key = if let Some(guid) = installed_msi_product_guid(m) {
+            format!("msi-guid|{guid}")
+        } else {
+            match m.source {
+                PackageSourceKind::Unknown => {
+                    // An unmanaged entry with neither an ARP uninstall command nor a distinct install
+                    // location cannot be uninstalled independently from a managed sibling.
+                    if has_managed && m.uninstall_command.is_none() && m.install_location.is_none()
+                    {
+                        continue;
+                    }
+                    let scope = m
+                        .install_scope
+                        .map(|s| format!("{s:?}"))
+                        .unwrap_or_default();
+                    let loc = normalize_install_location_cmp(m.install_location.as_deref())
+                        .unwrap_or_default();
+                    let uninst = m
+                        .uninstall_command
+                        .as_deref()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    format!("arp|{}|{scope}|{loc}|{uninst}", m.id.to_ascii_lowercase())
                 }
-                let scope = m
-                    .install_scope
-                    .map(|s| format!("{s:?}"))
-                    .unwrap_or_default();
-                let loc = normalize_install_location_cmp(m.install_location.as_deref())
-                    .unwrap_or_default();
-                let uninst = m
-                    .uninstall_command
-                    .as_deref()
-                    .unwrap_or("")
-                    .trim()
-                    .to_ascii_lowercase();
-                format!("arp|{}|{scope}|{loc}|{uninst}", m.id.to_ascii_lowercase())
+                src => format!("{src:?}|{}", m.effective_package_id().to_ascii_lowercase()),
             }
-            src => format!("{src:?}|{}", m.effective_package_id().to_ascii_lowercase()),
         };
         keys.insert(key);
     }
@@ -931,5 +978,48 @@ mod tests {
         ];
 
         assert!(find_duplicate_app_groups(&installed, false).is_empty());
+    }
+
+    #[test]
+    fn detects_same_winget_id_msi_duplicates_with_distinct_guids_and_recommends_newer() {
+        let mut newer = make_app(
+            "ArtCraft Launcher",
+            "ArtCraft.CraftLauncher",
+            "0.21.2",
+            PackageSourceKind::Winget,
+            Some(InstallScope::Machine),
+            None,
+            None,
+        );
+        newer.uninstall_command =
+            Some("MsiExec.exe /X{84AB84DB-3FD6-4EFA-A91D-1D8EB9D51495}".into());
+        let mut older = make_app(
+            "ArtCraft Launcher",
+            "ArtCraft.CraftLauncher",
+            "0.13.0",
+            PackageSourceKind::Winget,
+            Some(InstallScope::Machine),
+            None,
+            None,
+        );
+        older.uninstall_command =
+            Some("MsiExec.exe /X{59BD8798-B842-4890-8A6F-CB33CB5A242E}".into());
+
+        assert_eq!(
+            extract_msi_product_guid("MsiExec.exe /X{59BD8798-B842-4890-8A6F-CB33CB5A242E}"),
+            Some("{59bd8798-b842-4890-8a6f-cb33cb5a242e}".into())
+        );
+        assert_eq!(extract_msi_product_guid("C:\\app\\unins000.exe"), None);
+
+        let installed = vec![older, newer];
+        let groups = find_duplicate_app_groups(&installed, false);
+        assert_eq!(groups.len(), 1);
+        assert!(
+            groups[0]
+                .reasons
+                .contains(&DuplicateReason::DifferentVersions)
+        );
+        let keep_idx = groups[0].member_indices[groups[0].recommended_member_pos];
+        assert_eq!(installed[keep_idx].installed_version, "0.21.2");
     }
 }
