@@ -639,5 +639,5 @@ onboarding-safety-recycle-bin = Dateien im Speicher-Cleaner in den Papierkorb ve
 onboarding-ready-title = Updates & Erster Scan
 onboarding-ready-subtitle = Wähle, wie Altair nach Updates sucht, und starte deinen ersten Inventar-Scan.
 onboarding-update-notify = Nur benachrichtigen (empfohlen)
-onboarding-update-auto = Automatisch laden & fragen
+onboarding-update-auto = Auto-Update
 onboarding-launch-login = Altair bei Windows-Anmeldung starten

@@ -639,5 +639,5 @@ onboarding-safety-recycle-bin = Déplacer les fichiers du Nettoyeur vers la Corb
 onboarding-ready-title = Mises à jour et première analyse
 onboarding-ready-subtitle = Choisissez comment Altair vérifie les mises à jour et lancez la première analyse locale.
 onboarding-update-notify = Notifier uniquement (recommandé)
-onboarding-update-auto = Télécharger et demander
+onboarding-update-auto = Mise à jour automatique
 onboarding-launch-login = Lancer Altair à l’ouverture de session Windows

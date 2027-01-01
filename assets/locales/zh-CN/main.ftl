@@ -639,5 +639,5 @@ onboarding-safety-recycle-bin = 将清理器文件移至回收站而不是永久
 onboarding-ready-title = 更新与首次扫描
 onboarding-ready-subtitle = 选择更新检查方式并开始首次本地软件扫描。
 onboarding-update-notify = 仅通知（推荐）
-onboarding-update-auto = 自动下载并提示
+onboarding-update-auto = 自动更新
 onboarding-launch-login = 随 Windows 登录启动 Altair

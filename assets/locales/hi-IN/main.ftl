@@ -639,5 +639,5 @@ onboarding-safety-recycle-bin = स्टोरेज क्लीनर फ़�
 onboarding-ready-title = अपडेट और पहला स्कैन
 onboarding-ready-subtitle = चुनें कि Altair अपडेट की जाँच कैसे करे और अपना पहला लोकल स्कैन शुरू करें।
 onboarding-update-notify = केवल सूचना दें (सुझाया गया)
-onboarding-update-auto = ऑटो-डाउनलोड और पूछें
+onboarding-update-auto = ऑटो-अपडेट
 onboarding-launch-login = Windows साइन-इन पर Altair शुरू करें
