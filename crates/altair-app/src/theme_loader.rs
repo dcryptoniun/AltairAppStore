@@ -11,13 +11,13 @@ const BUILTIN_THEMES: &[&str] = &[
     include_str!("../../../assets/themes/fluent-mica-dark.toml"),
     include_str!("../../../assets/themes/fluent-mica-light.toml"),
     include_str!("../../../assets/themes/glass.toml"),
+    include_str!("../../../assets/themes/glass-light.toml"),
     include_str!("../../../assets/themes/catppuccin-mocha.toml"),
     include_str!("../../../assets/themes/tokyo-night.toml"),
     include_str!("../../../assets/themes/nord.toml"),
     include_str!("../../../assets/themes/milk.toml"),
     include_str!("../../../assets/themes/chai.toml"),
     include_str!("../../../assets/themes/coffee.toml"),
-    include_str!("../../../assets/themes/retro.toml"),
     include_str!("../../../assets/themes/crt.toml"),
     include_str!("../../../assets/themes/cyberpunk.toml"),
     include_str!("../../../assets/themes/hacker.toml"),
@@ -130,11 +130,51 @@ pub fn apply_theme(
     } else {
         def.backdrop
     };
-    // For Mica/Acrylic, slightly lower the root background opacity so desktop tint shows through
-    let window_bg = match backdrop {
-        BackdropMode::Mica => bg.opacity(0.86),
-        BackdropMode::Acrylic => bg.opacity(0.76),
-        BackdropMode::Solid => bg,
+    // Layered frosted transparency inspired by RustyFiles HyperGlass: Acrylic lets the
+    // blurred desktop wallpaper breathe visibly through dark/light panes while keeping
+    // menus/popovers legible. Mica uses a gentler tint; Solid stays fully opaque.
+    let is_light = mode == ThemeMode::Light;
+    let (window_bg, sidebar_bg, title_bar_bg, popover_bg, secondary_bg, muted_bg) = match backdrop {
+        BackdropMode::Acrylic if is_light => (
+            bg.opacity(0.50),
+            surface.opacity(0.38),
+            surface.opacity(0.44),
+            surface.opacity(0.86),
+            elevated.opacity(0.52),
+            surface.opacity(0.42),
+        ),
+        BackdropMode::Acrylic => (
+            bg.opacity(0.36),
+            surface.opacity(0.26),
+            surface.opacity(0.32),
+            surface.opacity(0.80),
+            elevated.opacity(0.40),
+            surface.opacity(0.32),
+        ),
+        BackdropMode::Mica if is_light => (
+            bg.opacity(0.76),
+            surface.opacity(0.68),
+            surface.opacity(0.74),
+            surface.opacity(0.94),
+            elevated,
+            surface.opacity(0.82),
+        ),
+        BackdropMode::Mica => (
+            bg.opacity(0.70),
+            surface.opacity(0.60),
+            surface.opacity(0.66),
+            surface.opacity(0.92),
+            elevated,
+            surface.opacity(0.78),
+        ),
+        BackdropMode::Solid => (
+            bg,
+            surface.opacity(0.92),
+            surface.opacity(0.94),
+            surface,
+            elevated,
+            surface,
+        ),
     };
 
     let scale = settings.sanitized_font_scale();
@@ -147,12 +187,16 @@ pub fn apply_theme(
         theme.notification.placement = placement;
         theme.colors.background = window_bg;
         theme.colors.foreground = fg;
-        theme.colors.popover = surface;
+        theme.colors.popover = popover_bg;
         theme.colors.popover_foreground = fg;
-        theme.colors.secondary = elevated;
-        theme.colors.secondary_hover = elevated.opacity(0.85);
+        theme.colors.secondary = secondary_bg;
+        theme.colors.secondary_hover = elevated.opacity(if backdrop == BackdropMode::Acrylic {
+            0.62
+        } else {
+            0.85
+        });
         theme.colors.secondary_foreground = fg;
-        theme.colors.muted = surface;
+        theme.colors.muted = muted_bg;
         theme.colors.muted_foreground = muted_fg;
         theme.colors.border = border;
         theme.colors.input = border;
@@ -162,14 +206,14 @@ pub fn apply_theme(
         theme.colors.primary_foreground = primary_fg;
         theme.colors.accent = accent;
         theme.colors.accent_foreground = accent_fg;
-        theme.colors.sidebar = surface.opacity(0.92);
+        theme.colors.sidebar = sidebar_bg;
         theme.colors.sidebar_foreground = fg;
         theme.colors.sidebar_border = border;
         theme.colors.sidebar_primary = primary;
         theme.colors.sidebar_primary_foreground = primary_fg;
-        theme.colors.sidebar_accent = elevated;
+        theme.colors.sidebar_accent = secondary_bg;
         theme.colors.sidebar_accent_foreground = fg;
-        theme.colors.title_bar = surface.opacity(0.94);
+        theme.colors.title_bar = title_bar_bg;
         theme.colors.title_bar_border = border;
         theme.colors.success = success;
         theme.colors.warning = warning;

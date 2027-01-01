@@ -144,7 +144,7 @@ pub(super) fn render_appearance_tab(
                                 )
                             })),
                     )
-                    .when(local_custom_theme.is_some(), |box_el| {
+                    .when(is_custom_active && local_custom_theme.is_some(), |box_el| {
                         let v_save = view.clone();
                         let v_exp_c = view.clone();
                         let v_reset = view.clone();
