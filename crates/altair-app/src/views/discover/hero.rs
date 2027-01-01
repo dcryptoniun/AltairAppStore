@@ -88,7 +88,8 @@ fn circular_progress_pie(
 }
 
 /// Renders an MS Store-style bento hero: large auto-rotating pack carousel with smooth slide
-/// transition + 60fps circular pie timer + dots on the left, and side promo cards on the right.
+/// transition + 60fps circular pie timer + dots on the left, and Favorite Apps + 2 rotating
+/// distinct spotlight tiles on the right.
 pub(super) fn render_hero_banner(
     state: &AltairState,
     pack: &StarterPack,
@@ -99,7 +100,7 @@ pub(super) fn render_hero_banner(
     cx: &App,
 ) -> Div {
     let total_packs = state.starter_packs.len();
-    let show_side_bento = content_width >= 960.0 && (total_packs >= 2 || !hero_promo.is_empty());
+    let show_side_bento = content_width >= 960.0;
 
     let primary_card =
         render_primary_carousel_card(state, pack, active_idx, total_packs, view.clone(), cx);
@@ -119,23 +120,11 @@ pub(super) fn render_hero_banner(
             });
     }
 
-    let side_top_pack = (total_packs >= 2)
-        .then(|| state.starter_packs.get((active_idx + 1) % total_packs))
-        .flatten();
-    let side_top_app = side_top_pack
-        .is_none()
-        .then(|| {
-            hero_promo
-                .first()
-                .and_then(|&ix| state.curated_apps.get(ix))
-        })
-        .flatten();
-
-    // Two distinct high-popularity / FOSS / portable spotlight apps excluded from Featured Today and rails.
+    // Two distinct high-popularity / FOSS / portable spotlight apps rotated daily and on refresh,
+    // excluded from Featured Today and the collection rails below.
     let promo_apps: Vec<&CatalogApp> = hero_promo
         .iter()
         .filter_map(|&ix| state.curated_apps.get(ix))
-        .filter(|a| side_top_app.is_none_or(|top| top.slug != a.slug))
         .take(2)
         .collect();
 
@@ -144,12 +133,7 @@ pub(super) fn render_hero_banner(
             .w(px(360.0))
             .flex_shrink_0()
             .gap_3()
-            .when_some(side_top_pack, |col, sp| {
-                col.child(render_side_pack_card(state, sp, view.clone(), cx))
-            })
-            .when_some(side_top_app, |col, app| {
-                col.child(render_side_app_card(state, app, view.clone(), cx))
-            })
+            .child(render_side_favorites_card(state, view.clone(), cx))
             .when(!promo_apps.is_empty(), |col| {
                 let accent_pairs = [
                     (rgb(0x1D_4E_D8).into(), rgb(0x0E_A5_E9).into()),
@@ -511,181 +495,205 @@ fn render_primary_carousel_card(
         )
 }
 
-fn render_side_pack_card(
-    state: &AltairState,
-    pack: &StarterPack,
-    view: Entity<AltairApp>,
-    cx: &App,
-) -> Stateful<Div> {
-    let v_open = view.clone();
-    let v_inst = view;
-    let pack_slug = pack.slug.clone();
-    let slugs = pack.app_slugs.clone();
-    let icon_app = pack
-        .app_slugs
-        .first()
-        .and_then(|s| state.curated_app_by_slug(s));
-    let c1: Hsla = rgb(0x02_84_C7).into();
-    let c2: Hsla = rgb(0x38_BD_F8).into();
+fn render_side_favorites_card(state: &AltairState, view: Entity<AltairApp>, cx: &App) -> Div {
+    let fav_count = state.favorite_count();
+    let fav_items: Vec<altair_core::FavoriteAppEntry> = state
+        .settings
+        .favorite_apps
+        .iter()
+        .take(4)
+        .cloned()
+        .collect();
+    let v_all = view.clone();
+    let v_browse = view.clone();
+    let warn = cx.theme().warning;
+    let primary = cx.theme().primary;
 
-    div()
-        .id("disc-side-pack")
+    v_flex()
         .w_full()
         .h(px(166.0))
-        .p_5()
+        .p_4()
         .rounded(px(14.0))
-        .cursor_pointer()
+        .justify_between()
+        .gap_2p5()
         .bg(linear_gradient(
             135.0,
-            linear_color_stop(c1.opacity(0.42), 0.0),
-            linear_color_stop(c2.opacity(0.22), 1.0),
+            linear_color_stop(warn.opacity(0.18), 0.0),
+            linear_color_stop(primary.opacity(0.10), 1.0),
         ))
         .border_1()
-        .border_color(c2.opacity(0.32))
-        .hover(move |s| s.border_color(c2.opacity(0.65)).shadow_md())
-        .on_click(move |_, _, cx| {
-            let slug = pack_slug.clone();
-            v_open.update(cx, |app, cx| {
-                let preselected = app
-                    .state
-                    .starter_packs
-                    .iter()
-                    .find(|p| p.slug == slug)
-                    .map(|p| {
-                        p.app_slugs
-                            .iter()
-                            .filter(|s| {
-                                app.state
-                                    .curated_app_by_slug(s)
-                                    .is_some_and(|a| app.state.find_installed_for_app(a).is_none())
-                            })
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                app.state.pack_preview_selected = preselected;
-                app.state.active_pack_preview_slug = Some(slug);
-                cx.notify();
-            });
-        })
+        .border_color(warn.opacity(0.32))
+        .hover(move |s| s.border_color(warn.opacity(0.55)).shadow_md())
         .child(
             h_flex()
-                .h_full()
+                .w_full()
                 .justify_between()
                 .items_center()
-                .gap_3()
+                .gap_2()
                 .child(
-                    v_flex()
-                        .flex_1()
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
                         .min_w(px(0.0))
-                        .h_full()
-                        .justify_between()
-                        .items_start()
+                        .child(div().text_sm().font_bold().text_color(warn).child("★"))
                         .child(
-                            v_flex()
-                                .gap_1()
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .truncate()
+                                .child("Favorite Apps"),
+                        )
+                        .when(fav_count > 0, |row| {
+                            row.child(badge_pill(&fav_count.to_string(), warn, warn.opacity(0.18)))
+                        }),
+                )
+                .child(
+                    Button::new("disc-side-fav-all")
+                        .ghost()
+                        .xsmall()
+                        .label("Show All")
+                        .tooltip(state.t("discover-favorites-view-all"))
+                        .on_click(move |_, _, cx| {
+                            v_all.update(cx, |app, cx| {
+                                app.state.browse_favorites_only = true;
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        }),
+                ),
+        )
+        .child(if fav_items.is_empty() {
+            v_flex()
+                .flex_1()
+                .justify_between()
+                .items_start()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Star apps to pin them here for quick access and reinstall."),
+                )
+                .child(
+                    Button::new("disc-side-fav-browse")
+                        .outline()
+                        .xsmall()
+                        .icon(IconName::LayoutGrid)
+                        .label("Browse Apps")
+                        .on_click(move |_, _, cx| {
+                            v_browse.update(cx, |app, cx| {
+                                app.state.browse_favorites_only = false;
+                                app.state.refresh_browse_results();
+                                app.navigate(Screen::Browse, cx);
+                            });
+                        }),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .grid()
+                .grid_cols(2)
+                .gap_2()
+                .children(fav_items.into_iter().map(|fav| {
+                    let is_inst = state.is_favorite_installed(&fav);
+                    let catalog_app = fav
+                        .catalog_slug
+                        .as_deref()
+                        .and_then(|s| state.curated_app_by_slug(s));
+                    let slug_open = fav.catalog_slug.clone();
+                    let v_open = view.clone();
+                    let initial = fav
+                        .display_name
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_else(|| "★".to_string());
+                    let dot_color = if is_inst {
+                        cx.theme().success
+                    } else {
+                        cx.theme().muted_foreground.opacity(0.45)
+                    };
+                    let icon_el: AnyElement = match catalog_app {
+                        Some(app) => app_squircle_icon_with_cache(
+                            app,
+                            state.icon_paths.get(&app.slug).map(|p| p.as_path()),
+                            26.0,
+                        )
+                        .into_any_element(),
+                        None => div()
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded(px(7.0))
+                            .flex_shrink_0()
+                            .bg(warn.opacity(0.20))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_bold()
+                            .text_color(warn)
+                            .child(initial)
+                            .into_any_element(),
+                    };
+
+                    div()
+                        .id(SharedString::from(format!(
+                            "disc-side-fav-{}",
+                            fav.canonical_key
+                        )))
+                        .w_full()
+                        .h_full()
+                        .px_2()
+                        .py_1p5()
+                        .rounded(px(9.0))
+                        .cursor_pointer()
+                        .bg(cx.theme().background.opacity(0.45))
+                        .border_1()
+                        .border_color(cx.theme().border.opacity(0.75))
+                        .hover(move |s| s.border_color(warn.opacity(0.55)))
+                        .on_click(move |_, _, cx| {
+                            let s = slug_open.clone();
+                            v_open.update(cx, |app, cx| {
+                                if let Some(slug) = s {
+                                    app.open_app_detail(&slug, cx);
+                                } else {
+                                    app.state.browse_favorites_only = true;
+                                    app.state.refresh_browse_results();
+                                    app.navigate(Screen::Browse, cx);
+                                }
+                            });
+                        })
+                        .child(
+                            h_flex()
+                                .h_full()
+                                .items_center()
+                                .gap_2()
+                                .child(icon_el)
                                 .child(
                                     div()
-                                        .text_base()
-                                        .font_bold()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_xs()
+                                        .font_medium()
                                         .text_color(cx.theme().foreground)
                                         .truncate()
-                                        .child(state.localized_pack_name(pack)),
+                                        .child(fav.display_name.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!("{} curated apps", slugs.len())),
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(dot_color),
                                 ),
                         )
-                        .child(
-                            Button::new("disc-side-pack-btn")
-                                .primary()
-                                .small()
-                                .icon(IconName::Download)
-                                .label(state.t("action-install"))
-                                .on_click(move |_, window, cx| {
-                                    let s = slugs.clone();
-                                    v_inst.update(cx, |app, cx| {
-                                        app.install_pack(&s, window, cx);
-                                    });
-                                }),
-                        ),
-                )
-                .when_some(icon_app, |row, a| {
-                    row.child(app_squircle_icon_with_cache(
-                        a,
-                        state.icon_paths.get(&a.slug).map(|p| p.as_path()),
-                        54.0,
-                    ))
-                }),
-        )
-}
-
-fn render_side_app_card(
-    state: &AltairState,
-    app: &CatalogApp,
-    view: Entity<AltairApp>,
-    cx: &App,
-) -> Stateful<Div> {
-    let slug = app.slug.clone();
-    let v_open = view;
-    let c1: Hsla = rgb(0x02_84_C7).into();
-    let c2: Hsla = rgb(0x38_BD_F8).into();
-
-    div()
-        .id("disc-side-app")
-        .w_full()
-        .h(px(166.0))
-        .p_5()
-        .rounded(px(14.0))
-        .cursor_pointer()
-        .bg(linear_gradient(
-            135.0,
-            linear_color_stop(c1.opacity(0.42), 0.0),
-            linear_color_stop(c2.opacity(0.22), 1.0),
-        ))
-        .border_1()
-        .border_color(c2.opacity(0.32))
-        .hover(move |s| s.border_color(c2.opacity(0.65)).shadow_md())
-        .on_click(move |_, _, cx| {
-            let s = slug.clone();
-            v_open.update(cx, |a, cx| a.open_app_detail(&s, cx));
+                }))
+                .into_any_element()
         })
-        .child(
-            h_flex()
-                .h_full()
-                .justify_between()
-                .items_center()
-                .gap_3()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .text_base()
-                                .font_bold()
-                                .text_color(cx.theme().foreground)
-                                .truncate()
-                                .child(app.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child(app.publisher.clone()),
-                        ),
-                )
-                .child(app_squircle_icon_with_cache(
-                    app,
-                    state.icon_paths.get(&app.slug).map(|p| p.as_path()),
-                    54.0,
-                )),
-        )
 }
 
 fn render_compact_promo_tile(

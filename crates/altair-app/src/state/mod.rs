@@ -659,11 +659,12 @@ impl AltairState {
         }
 
         let day_seed = crate::views::discover::daily_featured_seed();
+        let promo_seed = day_seed ^ self.discover_refresh_seed;
         let daily_featured_indices =
             crate::views::discover::select_daily_featured_indices(&self.curated_apps, day_seed, 4);
         let hero_promo_indices = crate::views::discover::select_hero_promo_indices(
             &self.curated_apps,
-            day_seed,
+            promo_seed,
             &daily_featured_indices,
             2,
         );

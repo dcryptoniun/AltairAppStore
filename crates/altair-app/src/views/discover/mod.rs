@@ -433,8 +433,10 @@ pub fn render_discover(
         });
 
     let day_seed = daily_featured_seed();
+    let promo_seed = day_seed ^ state.discover_refresh_seed;
     let daily_featured = select_daily_featured_indices(&state.curated_apps, day_seed, 4);
-    let hero_promo = select_hero_promo_indices(&state.curated_apps, day_seed, &daily_featured, 2);
+    let hero_promo = select_hero_promo_indices(&state.curated_apps, promo_seed, &daily_featured, 2);
+    let side_bento_visible = content_width >= 960.0 && spotlight_pack.is_some();
     let has_discover_content = spotlight_pack.is_some()
         || !daily_featured.is_empty()
         || !hero_promo.is_empty()
@@ -500,7 +502,7 @@ pub fn render_discover(
         v_flex()
             .gap_6()
             .w_full()
-            .when(state.favorite_count() > 0, |this| {
+            .when(state.favorite_count() > 0 && !side_bento_visible, |this| {
                 this.child(rails::render_favorites_shelf(
                     state,
                     view.clone(),
