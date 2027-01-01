@@ -570,6 +570,120 @@ impl AltairApp {
         queued
     }
 
+    /// Computes a safe uninstall target for a duplicate copy.
+    /// When `other` shares the same `(source, effective_package_id)` as a surviving sibling,
+    /// routes removal through its distinct MSI ProductCode GUID (`msiexec /X{GUID}`) instead of
+    /// calling `winget uninstall --id`, guaranteeing the surviving copy is never removed.
+    fn resolve_duplicate_uninstall_target(
+        other: &InstalledApp,
+        siblings: &[&InstalledApp],
+    ) -> Result<(String, PackageSourceKind, Option<String>, bool), String> {
+        if other.source == PackageSourceKind::Unknown {
+            return Ok((other.id.clone(), PackageSourceKind::Unknown, None, false));
+        }
+        let shares_id = siblings.iter().any(|sib| {
+            sib.source == other.source
+                && sib
+                    .effective_package_id()
+                    .eq_ignore_ascii_case(other.effective_package_id())
+        });
+        if shares_id {
+            let Some(guid) = altair_pm::installed_msi_product_guid(other) else {
+                return Err(format!(
+                    "Cannot safely remove duplicate {} ({}) without a distinct MSI product code — both copies share package ID {}.",
+                    other.name,
+                    other.installed_version,
+                    other.effective_package_id()
+                ));
+            };
+            let sibling_shares_guid = siblings
+                .iter()
+                .any(|sib| altair_pm::installed_msi_product_guid(sib).as_deref() == Some(&guid));
+            if sibling_shares_guid {
+                return Err(format!(
+                    "Cannot safely remove duplicate {} ({}) because both copies share MSI product code {guid}.",
+                    other.name, other.installed_version
+                ));
+            }
+            return Ok((
+                format!("msi::{guid}"),
+                PackageSourceKind::Unknown,
+                Some(format!("MsiExec.exe /X{guid}")),
+                true,
+            ));
+        }
+        Ok((
+            other.effective_package_id().to_string(),
+            other.source,
+            None,
+            false,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_safe_duplicate_removal(
+        &mut self,
+        other: &InstalledApp,
+        pkg_id: String,
+        source: PackageSourceKind,
+        uninstall_cmd_override: Option<String>,
+        force_preserve_appdata: bool,
+        multi: bool,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let preserve = self.state.duplicate_preserve_appdata || force_preserve_appdata;
+        if uninstall_cmd_override.is_none() {
+            return self.enqueue_uninstall_targets_with_cleanup(
+                vec![(
+                    other.catalog_slug.clone(),
+                    other.name.clone(),
+                    pkg_id,
+                    source,
+                )],
+                true,
+                preserve,
+                cx,
+            );
+        }
+        let is_elevated = altair_pm::is_running_elevated();
+        let auto_elevate = self.state.settings.auto_elevate_admin_packages;
+        if auto_elevate && !is_elevated && other.likely_requires_admin() {
+            let task = QueueTask {
+                id: 0,
+                app_slug: other.catalog_slug.clone(),
+                app_name: other.name.clone(),
+                package_id: pkg_id,
+                source,
+                kind: QueueTaskKind::Uninstall,
+                status: QueueTaskStatus::Queued,
+                cancelling: false,
+                progress: 0.0,
+                speed_mbps: None,
+                logs: Vec::new(),
+                error: None,
+                previous_version: None,
+                created_at: Utc::now(),
+                finished_at: None,
+            };
+            return self.enqueue_tasks_elevated_with_feedback(vec![task], !multi, cx);
+        }
+        usize::from(self.enqueue_package_op_with_options(
+            other.catalog_slug.clone(),
+            other.name.clone(),
+            pkg_id,
+            source,
+            QueueTaskKind::Uninstall,
+            false,
+            PackageOpOptions {
+                skip_leftover_scan: preserve,
+                quiet_queued_toast: multi,
+                uninstall_command_override: uninstall_cmd_override,
+                ..Default::default()
+            },
+            cx,
+        ))
+    }
+
     /// Keeps one selected duplicate installation and queues uninstalls for every other copy in that
     /// group, respecting `state.duplicate_preserve_appdata` so shared AppData stays safe when chosen.
     pub fn resolve_duplicate_keep_copy(
@@ -592,26 +706,29 @@ impl AltairApp {
             return;
         };
 
-        let mut targets: Vec<(Option<String>, String, String, PackageSourceKind)> = Vec::new();
+        let mut safe_targets = Vec::new();
         for &idx in &group.member_indices {
             if idx == keep_installed_idx {
                 continue;
             }
-            if let Some(other) = self.state.installed.get(idx) {
-                let target_id = if other.source == PackageSourceKind::Unknown {
-                    other.id.clone()
-                } else {
-                    other.effective_package_id().to_string()
-                };
-                targets.push((
-                    other.catalog_slug.clone(),
-                    other.name.clone(),
-                    target_id,
-                    other.source,
-                ));
+            if let Some(other) = self.state.installed.get(idx).cloned() {
+                match Self::resolve_duplicate_uninstall_target(&other, &[&keep_app]) {
+                    Ok((pkg_id, source, cmd_override, force_preserve)) => {
+                        safe_targets.push((other, pkg_id, source, cmd_override, force_preserve));
+                    }
+                    Err(err) => {
+                        self.set_status_banner(err.clone(), cx);
+                        self.push_toast(
+                            Some("Duplicate Removal Blocked"),
+                            err,
+                            Some(ToastLevel::Warning),
+                            cx,
+                        );
+                    }
+                }
             }
         }
-        if targets.is_empty() {
+        if safe_targets.is_empty() {
             return;
         }
 
@@ -655,9 +772,23 @@ impl AltairApp {
             self.state.sync_installed_flags();
         }
 
-        let preserve = self.state.duplicate_preserve_appdata;
-        let remove_cnt = targets.len();
-        let queued = self.enqueue_uninstall_targets_with_cleanup(targets, true, preserve, cx);
+        let multi = safe_targets.len() > 1;
+        let remove_cnt = safe_targets.len();
+        let mut queued = 0usize;
+        let mut any_forced_preserve = false;
+        for (other, pkg_id, source, cmd_override, force_preserve) in safe_targets {
+            any_forced_preserve |= force_preserve;
+            queued += self.enqueue_safe_duplicate_removal(
+                &other,
+                pkg_id,
+                source,
+                cmd_override,
+                force_preserve,
+                multi,
+                cx,
+            );
+        }
+        let preserve = self.state.duplicate_preserve_appdata || any_forced_preserve;
         if queued > 0 {
             let mode_note = if preserve {
                 "AppData & settings preserved"
@@ -702,23 +833,44 @@ impl AltairApp {
         let Some(app) = self.state.installed.get(installed_idx).cloned() else {
             return;
         };
-        let target_id = if app.source == PackageSourceKind::Unknown {
-            app.id.clone()
-        } else {
-            app.effective_package_id().to_string()
-        };
-        let preserve = self.state.duplicate_preserve_appdata;
-        self.enqueue_uninstall_targets_with_cleanup(
-            vec![(
-                app.catalog_slug.clone(),
-                app.name.clone(),
-                target_id,
-                app.source,
-            )],
-            true,
-            preserve,
-            cx,
-        );
+        let siblings: Vec<InstalledApp> = self
+            .state
+            .duplicate_groups
+            .iter()
+            .find(|g| g.member_indices.contains(&installed_idx))
+            .map(|g| {
+                g.member_indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| i != installed_idx)
+                    .filter_map(|i| self.state.installed.get(i).cloned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sibling_refs: Vec<&InstalledApp> = siblings.iter().collect();
+        match Self::resolve_duplicate_uninstall_target(&app, &sibling_refs) {
+            Ok((pkg_id, source, cmd_override, force_preserve)) => {
+                self.enqueue_safe_duplicate_removal(
+                    &app,
+                    pkg_id,
+                    source,
+                    cmd_override,
+                    force_preserve,
+                    false,
+                    cx,
+                );
+            }
+            Err(err) => {
+                self.set_status_banner(err.clone(), cx);
+                self.push_toast(
+                    Some("Duplicate Removal Blocked"),
+                    err,
+                    Some(ToastLevel::Warning),
+                    cx,
+                );
+                cx.notify();
+            }
+        }
     }
 
     /// Dismisses a duplicate group in the current session when two separate tools share a name.

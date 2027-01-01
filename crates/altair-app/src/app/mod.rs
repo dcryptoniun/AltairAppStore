@@ -160,6 +160,7 @@ pub(super) struct PackageOpOptions {
     pub(super) elevate: bool,
     pub(super) skip_leftover_scan: bool,
     pub(super) quiet_queued_toast: bool,
+    pub(super) uninstall_command_override: Option<String>,
 }
 
 impl AltairApp {

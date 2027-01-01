@@ -69,7 +69,10 @@ pub use drive_scanner::{
     scan_custom_and_drive_apps_with_report, scan_roots_for_apps, scan_roots_for_apps_with_report,
     validate_custom_folder_path,
 };
-pub use duplicates::{DuplicateAppGroup, DuplicateReason, find_duplicate_app_groups};
+pub use duplicates::{
+    DuplicateAppGroup, DuplicateReason, extract_msi_product_guid, find_duplicate_app_groups,
+    installed_msi_product_guid,
+};
 pub use elevated::{
     ElevatedBatchEvent, ElevatedCleanerOp, ElevatedCleanupOp, ElevatedCommandSpec,
     ElevatedDebloatOp, ElevatedStartupOp, ElevatedStartupSpec, find_elevator_executable,
@@ -360,48 +363,102 @@ pub fn merge_installed_inventory(
     registry_installed: Vec<InstalledApp>,
     curated_apps: &[CatalogApp],
 ) -> Vec<InstalledApp> {
-    let mut updates_by_id: HashMap<String, &PackageUpdateInfo> = HashMap::new();
+    let mut updates_by_id: HashMap<String, Vec<&PackageUpdateInfo>> = HashMap::new();
     let mut updates_by_source_id: HashMap<
         (altair_core::PackageSourceKind, String),
-        &PackageUpdateInfo,
+        Vec<&PackageUpdateInfo>,
     > = HashMap::new();
     for upd in &winget_updates {
         if upd.source == altair_core::PackageSourceKind::Winget {
-            updates_by_id.insert(upd.package_id.to_ascii_lowercase(), upd);
+            updates_by_id
+                .entry(upd.package_id.to_ascii_lowercase())
+                .or_default()
+                .push(upd);
         }
-        updates_by_source_id.insert((upd.source, upd.package_id.to_ascii_lowercase()), upd);
+        updates_by_source_id
+            .entry((upd.source, upd.package_id.to_ascii_lowercase()))
+            .or_default()
+            .push(upd);
     }
 
-    fn insert_reg_prefer_higher<'a>(
-        map: &mut HashMap<String, &'a InstalledApp>,
+    fn pick_matching_update<'a>(
+        candidates: &[&'a PackageUpdateInfo],
+        installed_version: &str,
+    ) -> Option<&'a PackageUpdateInfo> {
+        let inst_is_placeholder = altair_core::is_placeholder_version(installed_version);
+        if !inst_is_placeholder
+            && let Some(exact) = candidates.iter().rev().copied().find(|u| {
+                is_valid_upgrade(installed_version, &u.available_version)
+                    && !altair_core::is_placeholder_version(&u.current_version)
+                    && altair_core::versions_match_clean(installed_version, &u.current_version)
+            })
+        {
+            return Some(exact);
+        }
+        // Only fall back when either side lacks a concrete version; never attach a 0.21.2 -> 0.21.3
+        // update onto a stale 0.13.0 duplicate registration sharing the same package ID.
+        candidates.iter().rev().copied().find(|u| {
+            is_valid_upgrade(installed_version, &u.available_version)
+                && (inst_is_placeholder || altair_core::is_placeholder_version(&u.current_version))
+        })
+    }
+
+    fn insert_reg_entry<'a>(
+        map: &mut HashMap<String, Vec<&'a InstalledApp>>,
         key: String,
         reg: &'a InstalledApp,
     ) {
-        map.entry(key)
-            .and_modify(|existing| {
+        map.entry(key).or_default().push(reg);
+    }
+
+    fn pick_matching_reg<'a>(
+        candidates: &[&'a InstalledApp],
+        app: &InstalledApp,
+    ) -> Option<&'a InstalledApp> {
+        let inst_is_placeholder = altair_core::is_placeholder_version(&app.installed_version);
+        if !inst_is_placeholder
+            && let Some(exact) = candidates.iter().copied().find(|reg| {
+                !altair_core::is_placeholder_version(&reg.installed_version)
+                    && altair_core::versions_match_clean(
+                        &app.installed_version,
+                        &reg.installed_version,
+                    )
+                    && matches_physical_install(app, reg)
+            })
+        {
+            return Some(exact);
+        }
+        // Prefer the highest-version matching physical registration only when no exact version
+        // match exists (e.g. WinGet omitted version or reports a placeholder).
+        candidates
+            .iter()
+            .copied()
+            .filter(|reg| matches_physical_install(app, reg))
+            .reduce(|best, reg| {
                 let winner = altair_core::prefer_higher_version(
-                    &existing.installed_version,
+                    &best.installed_version,
                     &reg.installed_version,
                 );
                 if winner == reg.installed_version.trim()
                     && !altair_core::versions_match_clean(
-                        &existing.installed_version,
+                        &best.installed_version,
                         &reg.installed_version,
                     )
                 {
-                    *existing = reg;
+                    reg
+                } else {
+                    best
                 }
             })
-            .or_insert(reg);
     }
 
-    let mut reg_by_norm_name: HashMap<String, &InstalledApp> = HashMap::new();
-    let mut reg_by_base_name: HashMap<String, &InstalledApp> = HashMap::new();
+    let mut reg_by_norm_name: HashMap<String, Vec<&InstalledApp>> = HashMap::new();
+    let mut reg_by_base_name: HashMap<String, Vec<&InstalledApp>> = HashMap::new();
     for reg in &registry_installed {
-        insert_reg_prefer_higher(&mut reg_by_norm_name, normalize_app_name(&reg.name), reg);
+        insert_reg_entry(&mut reg_by_norm_name, normalize_app_name(&reg.name), reg);
         let base = strip_trailing_version_norm(&reg.name);
         if base.len() >= 4 {
-            insert_reg_prefer_higher(&mut reg_by_base_name, base, reg);
+            insert_reg_entry(&mut reg_by_base_name, base, reg);
         }
     }
 
@@ -605,7 +662,12 @@ pub fn merge_installed_inventory(
 
         if let Some(reg) = reg_by_norm_name
             .get(&norm)
-            .or_else(|| reg_by_base_name.get(&base_norm))
+            .and_then(|cands| pick_matching_reg(cands, &app))
+            .or_else(|| {
+                reg_by_base_name
+                    .get(&base_norm)
+                    .and_then(|cands| pick_matching_reg(cands, &app))
+            })
         {
             let should_take_reg_version =
                 !altair_core::is_placeholder_version(&reg.installed_version)
@@ -662,7 +724,9 @@ pub fn merge_installed_inventory(
             }
         }
 
-        if let Some(upd) = updates_by_source_id.get(&(app.source, app.id.to_ascii_lowercase()))
+        if let Some(upd) = updates_by_source_id
+            .get(&(app.source, app.id.to_ascii_lowercase()))
+            .and_then(|cands| pick_matching_update(cands, &app.installed_version))
             && is_valid_upgrade(&app.installed_version, &upd.available_version)
         {
             app.available_version = Some(upd.available_version.clone());
@@ -736,7 +800,9 @@ pub fn merge_installed_inventory(
             .map(|s| s.to_ascii_lowercase())
         {
             if app.available_version.is_none()
-                && let Some(upd) = updates_by_id.get(&wg_id)
+                && let Some(upd) = updates_by_id
+                    .get(&wg_id)
+                    .and_then(|cands| pick_matching_update(cands, &app.installed_version))
                 && is_valid_upgrade(&app.installed_version, &upd.available_version)
             {
                 app.available_version = Some(upd.available_version.clone());
@@ -851,7 +917,9 @@ pub fn merge_installed_inventory(
             if reg.source == altair_core::PackageSourceKind::Winget
                 && reg.available_version.is_none()
                 && let Some(wg_id) = reg.winget_id.as_ref().map(|s| s.to_ascii_lowercase())
-                && let Some(upd) = updates_by_id.get(&wg_id)
+                && let Some(upd) = updates_by_id
+                    .get(&wg_id)
+                    .and_then(|cands| pick_matching_update(cands, &reg.installed_version))
                 && is_valid_upgrade(&reg.installed_version, &upd.available_version)
             {
                 reg.available_version = Some(upd.available_version.clone());
@@ -1661,5 +1729,108 @@ mod tests {
         let alt = merged.iter().find(|a| a.name == "Alt Tool").unwrap();
         assert_eq!(alt.source, PackageSourceKind::GitHub);
         assert_eq!(alt.catalog_slug.as_deref(), Some("alt-tool"));
+    }
+
+    #[test]
+    fn merge_scopes_updates_and_msi_guids_to_matching_version_rows() {
+        let mk_wg = |ver: &str| InstalledApp {
+            id: "ArtCraft.CraftLauncher".into(),
+            name: "ArtCraft Launcher".into(),
+            publisher: "Learning Machines LLC".into(),
+            installed_version: ver.into(),
+            available_version: None,
+            source: PackageSourceKind::Winget,
+            update_source: None,
+            winget_id: Some("ArtCraft.CraftLauncher".into()),
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: None,
+            quiet_uninstall_command: None,
+            registry_key_path: None,
+            bundle_provider_key: None,
+            windows_installer: false,
+            no_remove: false,
+            is_update: false,
+            is_64bit: None,
+            install_scope: None,
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+        let mk_reg = |ver: &str, guid: &str| InstalledApp {
+            id: guid.into(),
+            name: "ArtCraft Launcher".into(),
+            publisher: "Learning Machines LLC".into(),
+            installed_version: ver.into(),
+            available_version: None,
+            source: PackageSourceKind::Unknown,
+            update_source: None,
+            winget_id: None,
+            catalog_slug: None,
+            install_location: None,
+            uninstall_command: Some(format!("MsiExec.exe /X{guid}")),
+            quiet_uninstall_command: None,
+            registry_key_path: None,
+            bundle_provider_key: None,
+            windows_installer: true,
+            no_remove: false,
+            is_update: false,
+            is_64bit: None,
+            install_scope: Some(InstallScope::Machine),
+            is_pinned: false,
+            is_ignored: false,
+            is_self_updating: false,
+            estimated_size_kb: None,
+            install_date: None,
+        };
+
+        let updates = vec![PackageUpdateInfo {
+            package_id: "ArtCraft.CraftLauncher".into(),
+            name: "ArtCraft Launcher".into(),
+            current_version: "0.21.2".into(),
+            available_version: "0.21.3".into(),
+            source: PackageSourceKind::Winget,
+        }];
+        let merged = merge_installed_inventory(
+            vec![mk_wg("0.21.2"), mk_wg("0.13.0")],
+            updates,
+            vec![
+                mk_reg("0.13.0", "{59BD8798-B842-4890-8A6F-CB33CB5A242E}"),
+                mk_reg("0.21.2", "{84AB84DB-3FD6-4EFA-A91D-1D8EB9D51495}"),
+            ],
+            &[],
+        );
+
+        assert_eq!(merged.len(), 2);
+        let newer = merged
+            .iter()
+            .find(|a| a.installed_version == "0.21.2")
+            .unwrap();
+        let older = merged
+            .iter()
+            .find(|a| a.installed_version == "0.13.0")
+            .unwrap();
+        assert_eq!(newer.available_version.as_deref(), Some("0.21.3"));
+        assert_eq!(older.available_version, None);
+        assert_eq!(
+            installed_msi_product_guid(newer).as_deref(),
+            Some("{84ab84db-3fd6-4efa-a91d-1d8eb9d51495}")
+        );
+        assert_eq!(
+            installed_msi_product_guid(older).as_deref(),
+            Some("{59bd8798-b842-4890-8a6f-cb33cb5a242e}")
+        );
+
+        let groups = find_duplicate_app_groups(&merged, false);
+        assert_eq!(groups.len(), 1);
+        assert!(
+            groups[0]
+                .reasons
+                .contains(&DuplicateReason::DifferentVersions)
+        );
+        let keep_idx = groups[0].member_indices[groups[0].recommended_member_pos];
+        assert_eq!(merged[keep_idx].installed_version, "0.21.2");
     }
 }

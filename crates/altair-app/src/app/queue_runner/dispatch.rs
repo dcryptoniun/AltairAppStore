@@ -76,6 +76,7 @@ impl AltairApp {
             elevate,
             skip_leftover_scan,
             quiet_queued_toast,
+            uninstall_command_override,
         } = opts;
 
         let resolved_slug = app_slug.or_else(|| {
@@ -209,16 +210,18 @@ impl AltairApp {
         let skip_hash_check = effective_opts.skip_hash_check;
         let prefer_portable = effective_opts.prefer_portable;
         let effective_interactive = interactive || effective_opts.interactive;
-        let inst_uninstall_cmd = inst_rec.as_ref().and_then(|i| {
-            if effective_interactive {
-                i.uninstall_command
-                    .clone()
-                    .or_else(|| i.quiet_uninstall_command.clone())
-            } else {
-                i.quiet_uninstall_command
-                    .clone()
-                    .or_else(|| i.uninstall_command.clone())
-            }
+        let inst_uninstall_cmd = uninstall_command_override.or_else(|| {
+            inst_rec.as_ref().and_then(|i| {
+                if effective_interactive {
+                    i.uninstall_command
+                        .clone()
+                        .or_else(|| i.quiet_uninstall_command.clone())
+                } else {
+                    i.quiet_uninstall_command
+                        .clone()
+                        .or_else(|| i.uninstall_command.clone())
+                }
+            })
         });
         let effective_scope_override = scope_override.or(effective_opts.scope);
         let effective_custom_args = custom_args.or(effective_opts.custom_args);
