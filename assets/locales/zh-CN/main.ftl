@@ -641,3 +641,10 @@ onboarding-ready-subtitle = 选择更新检查方式并开始首次本地软件�
 onboarding-update-notify = 仅通知（推荐）
 onboarding-update-auto = 自动更新
 onboarding-launch-login = 随 Windows 登录启动 Altair
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = 队列已暂停 — 点击“继续队列”以继续执行。
+queue-subtitle-tip = 点击任意行即可查看其控制台输出。
+queue-console-toggle = 控制台
+queue-console-title = 实时控制台
+queue-console-task-output = 任务输出

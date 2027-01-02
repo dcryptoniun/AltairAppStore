@@ -89,6 +89,8 @@ pub struct AltairApp {
     pub audit_search_input: Entity<InputState>,
     pub settings_search_input: Entity<InputState>,
     pub debloat_search_input: Entity<InputState>,
+    pub updates_filter_input: Entity<InputState>,
+    pub terminal_search_input: Entity<InputState>,
     pub github_pat_input: Entity<InputState>,
     pub backup_gist_pat_input: Entity<InputState>,
     pub dev_tool_exact_input: Entity<InputState>,
@@ -106,6 +108,7 @@ pub struct AltairApp {
     pub browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
     pub last_browse_scroll_seq: std::cell::Cell<u64>,
     pub library_scroll_handle: gpui_kit::component::VirtualListScrollHandle,
+    pub queue_list_scroll_handle: ScrollHandle,
     pub queue_terminal_scroll_handle: ScrollHandle,
     pub terminal_last_log_sig: std::cell::Cell<(usize, Option<u64>, bool, bool)>,
     pub terminal_last_set_y: std::cell::Cell<Option<f32>>,
@@ -389,6 +392,10 @@ impl AltairApp {
             InputState::new(window, cx)
                 .placeholder("Search tweaks, apps, registry keys, or services...")
         });
+        let updates_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter updates..."));
+        let terminal_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search logs..."));
         let github_pat_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
@@ -448,6 +455,26 @@ impl AltairApp {
             |this, state_entity, event, _, cx| {
                 if let InputEvent::Change = event {
                     this.state.debloat.search_query = state_entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &updates_filter_input,
+            window,
+            |this, state_entity, event, _, cx| {
+                if let InputEvent::Change = event {
+                    this.state.updates_filter_text = state_entity.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &terminal_search_input,
+            window,
+            |this, state_entity, event, _, cx| {
+                if let InputEvent::Change = event {
+                    this.state.terminal_search_text = state_entity.read(cx).value().to_string();
                     cx.notify();
                 }
             },
@@ -756,6 +783,8 @@ impl AltairApp {
             audit_search_input,
             settings_search_input,
             debloat_search_input,
+            updates_filter_input,
+            terminal_search_input,
             github_pat_input,
             backup_gist_pat_input,
             dev_tool_exact_input,
@@ -773,6 +802,7 @@ impl AltairApp {
             browse_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
             last_browse_scroll_seq: std::cell::Cell::new(0),
             library_scroll_handle: gpui_kit::component::VirtualListScrollHandle::new(),
+            queue_list_scroll_handle: ScrollHandle::new(),
             queue_terminal_scroll_handle: ScrollHandle::new(),
             terminal_last_log_sig: std::cell::Cell::new((0, None, false, false)),
             terminal_last_set_y: std::cell::Cell::new(None),
@@ -1181,6 +1211,7 @@ impl Render for AltairApp {
                                                 format!("scr-updates-{anim_gen}"),
                                                 views::updates::render_updates(
                                                     &self.state,
+                                                    &self.updates_filter_input,
                                                     view.clone(),
                                                     window,
                                                     cx,

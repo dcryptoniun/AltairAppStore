@@ -1,13 +1,15 @@
 use crate::app::AltairApp;
 use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, badge_pill, filter_chip_with_hint,
-    loading_banner, selectable_hover_row, skeleton_row_list, sticky_page,
+    kpi_stat_card, loading_banner, segmented_bar, skeleton_row_list, sticky_page, table_col_header,
+    table_data_row, table_header_row, table_shell,
 };
 use crate::state::{AltairState, StartupFilter, StartupSortMode};
 use altair_core::CardDensity;
 use altair_pm::StartupAppEntry;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -83,7 +85,14 @@ pub fn render_startup_section(
     let v_hidden = view.clone();
     let v_sort = view.clone();
     let v_dir = view.clone();
+    let total_entries = state.startup_apps.len();
     let enabled_total = state.startup_apps.iter().filter(|e| e.enabled).count();
+    let disabled_total = total_entries.saturating_sub(enabled_total);
+    let admin_total = state
+        .startup_apps
+        .iter()
+        .filter(|e| e.requires_admin())
+        .count();
     let hidden_count = state.startup_apps.iter().filter(|e| e.is_hidden).count();
     let missing_removable_count = state
         .startup_apps
@@ -91,6 +100,94 @@ pub fn render_startup_section(
         .filter(|e| (state.startup_show_hidden || !e.is_hidden) && e.is_removable_missing())
         .count();
     let v_clean_missing = view.clone();
+    let v_clean_kpi = view.clone();
+    let v_en_bulk = view.clone();
+    let v_dis_bulk = view.clone();
+    let v_del_bulk = view.clone();
+    let v_clr_bulk = view.clone();
+    let sel_count = state.selected_startup_ids.len();
+    let removable_sel_count = state
+        .startup_apps
+        .iter()
+        .filter(|e| state.selected_startup_ids.contains(&e.id) && e.can_delete())
+        .count();
+
+    let st_kpi_strip = h_flex()
+        .w_full()
+        .gap_3()
+        .flex_wrap()
+        .child(kpi_stat_card(
+            "Total Entries",
+            &if total_entries == 1 {
+                "1 Entry".to_string()
+            } else {
+                format!("{total_entries} Entries")
+            },
+            Some(&format!(
+                "{} shown • {hidden_count} hidden/system",
+                entries.len()
+            )),
+            None,
+            None,
+            None,
+            cx,
+        ))
+        .child(kpi_stat_card(
+            "Enabled at Sign-In",
+            &format!("{enabled_total} Active"),
+            Some(&format!("{disabled_total} paused")),
+            (enabled_total > 0).then_some(cx.theme().success),
+            None,
+            Some(
+                segmented_bar(
+                    &[
+                        (enabled_total as f32, cx.theme().success),
+                        (
+                            disabled_total as f32,
+                            cx.theme().muted_foreground.opacity(0.5),
+                        ),
+                        (missing_removable_count as f32, cx.theme().danger),
+                    ],
+                    6.0,
+                    cx,
+                )
+                .into_any_element(),
+            ),
+            cx,
+        ))
+        .child(kpi_stat_card(
+            "Admin Scope",
+            &format!("{admin_total} System"),
+            Some("HKLM / Common / Machine tasks"),
+            (admin_total > 0).then_some(cx.theme().warning),
+            None,
+            None,
+            cx,
+        ))
+        .child(kpi_stat_card(
+            "Missing Targets",
+            &format!("{missing_removable_count} Broken"),
+            Some(if missing_removable_count == 0 {
+                "No orphaned entries"
+            } else {
+                "Executables no longer on disk"
+            }),
+            (missing_removable_count > 0).then_some(cx.theme().danger),
+            (missing_removable_count > 0).then(|| {
+                Button::new("st-kpi-clean")
+                    .outline()
+                    .xsmall()
+                    .label("Clean")
+                    .on_click(move |_, _, cx| {
+                        v_clean_kpi.update(cx, |app, cx| {
+                            app.request_cleanup_missing_startup(cx);
+                        });
+                    })
+                    .into_any_element()
+            }),
+            None,
+            cx,
+        ));
 
     let header = v_flex()
         .gap_3()
@@ -126,19 +223,139 @@ pub fn render_startup_section(
                         .gap_2()
                         .flex_wrap()
                         .child(
+                            Button::new("startup-refresh")
+                                .primary()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .loading(state.loading_startup_apps)
+                                .label(state.t("startup-rescan"))
+                                .tooltip("Re-scan Registry Run keys, Startup folders, Scheduled Tasks, and MSIX apps")
+                                .on_click(move |_, _, cx| {
+                                    v_refresh.update(cx, |app, cx| app.refresh_startup_apps(cx));
+                                }),
+                        )
+                        .when(missing_removable_count > 0, |row| {
+                            row.child(
+                                Button::new("startup-clean-missing")
+                                    .danger()
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::Trash)
+                                    .label(format!(
+                                        "Clean Missing ({missing_removable_count})"
+                                    ))
+                                    .tooltip("Safely review and remove orphaned startup registrations whose target executable no longer exists on disk")
+                                    .on_click(move |_, _, cx| {
+                                        v_clean_missing.update(cx, |app, cx| {
+                                            app.request_cleanup_missing_startup(cx);
+                                        });
+                                    }),
+                            )
+                        }),
+                ),
+        )
+        // 4-card KPI Summary Strip
+        .child(st_kpi_strip)
+        // Filter Tabs & Toolbar
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .children(
+                            [
+                                ("All", StartupFilter::All, "Show discovered Windows startup items"),
+                                ("Enabled", StartupFilter::Enabled, "Entries currently allowed at sign-in"),
+                                ("Disabled", StartupFilter::Disabled, "Entries disabled via StartupApproved / Task Scheduler"),
+                                ("Admin Scope", StartupFilter::Admin, "All-users HKLM, Common Folder, or Machine Tasks (auto-elevates via UAC)"),
+                            ]
+                            .into_iter()
+                            .map(|(lbl, filt, hint)| (lbl.to_string(), filt, hint))
+                            .chain(std::iter::once((
+                                if missing_removable_count > 0 {
+                                    format!("Missing Target ({missing_removable_count})")
+                                } else {
+                                    "Missing Target".to_string()
+                                },
+                                StartupFilter::Missing,
+                                "Orphan entries whose target executable no longer exists on disk",
+                            )))
+                            .map(|(lbl, filt, hint)| {
+                                let v = view.clone();
+                                filter_chip_with_hint(
+                                    &format!("st-filt-{filt:?}"),
+                                    &lbl,
+                                    state.startup_filter == filt,
+                                    None,
+                                    Some(hint),
+                                    cx,
+                                    move |_, cx| {
+                                        v.update(cx, |app, cx| {
+                                            app.state.startup_filter = filt;
+                                            cx.notify();
+                                        });
+                                    },
+                                )
+                            }),
+                        )
+                        .child(filter_chip_with_hint(
+                            "st-show-hidden",
+                            &format!("Hidden & System ({hidden_count})"),
+                            state.startup_show_hidden,
+                            Some(IconName::EyeOff),
+                            Some("Include hidden Windows scheduled tasks, system components, and broken target entries"),
+                            cx,
+                            move |_, cx| {
+                                v_hidden.update(cx, |app, cx| {
+                                    app.state.startup_show_hidden = !app.state.startup_show_hidden;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .flex_wrap()
+                        .child({
+                            let current_sort = state.startup_sort;
+                            let sort_options = [
+                                (StartupSortMode::Name, "Name"),
+                                (StartupSortMode::Status, "Status"),
+                                (StartupSortMode::Scope, "Scope"),
+                                (StartupSortMode::Location, "Source"),
+                            ];
                             Button::new("startup-sort-mode")
                                 .outline()
                                 .small()
                                 .icon(IconName::ArrowUpDown)
-                                .label(state.startup_sort.label())
-                                .tooltip("Cycle startup sort column (Pinned items stay first)")
-                                .on_click(move |_, _, cx| {
-                                    v_sort.update(cx, |app, cx| {
-                                        app.state.startup_sort = app.state.startup_sort.next();
-                                        cx.notify();
-                                    });
-                                }),
-                        )
+                                .label(format!("{}  ▾", current_sort.label()))
+                                .tooltip("Choose startup sort column (Pinned items stay first)")
+                                .dropdown_menu(move |menu, _, _| {
+                                    let mut m = menu;
+                                    for (mode, lbl) in sort_options {
+                                        let v_pick = v_sort.clone();
+                                        m = m.item(
+                                            PopupMenuItem::new(lbl)
+                                                .checked(current_sort == mode)
+                                                .on_click(move |_, _, cx| {
+                                                    v_pick.update(cx, |app, cx| {
+                                                        app.state.startup_sort = mode;
+                                                        cx.notify();
+                                                    });
+                                                }),
+                                        );
+                                    }
+                                    m
+                                })
+                        })
                         .child(
                             Button::new("startup-sort-dir")
                                 .outline()
@@ -157,246 +374,90 @@ pub fn render_startup_section(
                                 }),
                         )
                         .child(
-                            Button::new("startup-refresh")
-                                .outline()
+                            Button::new("st-bulk-actions")
+                                .when(sel_count > 0, |b| b.primary())
+                                .when(sel_count == 0, |b| b.outline())
                                 .small()
-                                .icon(IconName::RefreshCw)
-                                .loading(state.loading_startup_apps)
-                                .label(state.t("startup-rescan"))
-                                .tooltip("Re-scan Registry Run keys, Startup folders, Scheduled Tasks, and MSIX apps")
-                                .on_click(move |_, _, cx| {
-                                    v_refresh.update(cx, |app, cx| app.refresh_startup_apps(cx));
+                                .disabled(sel_count == 0)
+                                .label(format!("Bulk Actions ({sel_count})  ▾"))
+                                .tooltip("Enable, disable, or delete selected startup entries")
+                                .dropdown_menu(move |menu, _, _| {
+                                    let v1 = v_en_bulk.clone();
+                                    let v2 = v_dis_bulk.clone();
+                                    let v3 = v_del_bulk.clone();
+                                    let v4 = v_clr_bulk.clone();
+                                    let mut m = menu
+                                        .min_w(px(200.0))
+                                        .item(
+                                            PopupMenuItem::new("Enable Selected")
+                                                .icon(IconName::Check)
+                                                .on_click(move |_, _, cx| {
+                                                    v1.update(cx, |app, cx| {
+                                                        app.set_selected_startup_enabled(true, cx);
+                                                    });
+                                                }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new("Disable Selected")
+                                                .icon(IconName::Pause)
+                                                .on_click(move |_, _, cx| {
+                                                    v2.update(cx, |app, cx| {
+                                                        app.set_selected_startup_enabled(false, cx);
+                                                    });
+                                                }),
+                                        );
+                                    if removable_sel_count > 0 {
+                                        m = m.separator().item(
+                                            PopupMenuItem::new(format!(
+                                                "Delete Selected ({removable_sel_count})"
+                                            ))
+                                            .icon(IconName::Trash)
+                                            .on_click(move |_, _, cx| {
+                                                v3.update(cx, |app, cx| {
+                                                    app.request_delete_selected_startup(cx);
+                                                });
+                                            }),
+                                        );
+                                    }
+                                    m.separator().item(
+                                        PopupMenuItem::new("Clear Selection")
+                                            .icon(IconName::X)
+                                            .on_click(move |_, _, cx| {
+                                                v4.update(cx, |app, cx| {
+                                                    app.state.selected_startup_ids.clear();
+                                                    cx.notify();
+                                                });
+                                            }),
+                                    )
                                 }),
-                        )
-                        .when(missing_removable_count > 0, |row| {
-                            row.child(
-                                Button::new("startup-clean-missing")
-                                    .danger()
-                                    .outline()
-                                    .small()
-                                    .icon(IconName::Trash)
-                                    .label(format!(
-                                        "Clean Missing Targets ({missing_removable_count})"
-                                    ))
-                                    .tooltip("Safely review and remove orphaned startup registrations whose target executable no longer exists on disk")
-                                    .on_click(move |_, _, cx| {
-                                        v_clean_missing.update(cx, |app, cx| {
-                                            app.request_cleanup_missing_startup(cx);
-                                        });
-                                    }),
-                            )
-                        }),
+                        ),
                 ),
         )
         .child(
             h_flex()
                 .gap_2()
-                .flex_wrap()
-                .children(
-                    [
-                        ("All", StartupFilter::All, "Show discovered Windows startup items"),
-                        ("Enabled", StartupFilter::Enabled, "Entries currently allowed at sign-in"),
-                        ("Disabled", StartupFilter::Disabled, "Entries disabled via StartupApproved / Task Scheduler"),
-                        ("Admin Scope", StartupFilter::Admin, "All-users HKLM, Common Folder, or Machine Tasks (auto-elevates via UAC)"),
-                    ]
-                    .into_iter()
-                    .map(|(lbl, filt, hint)| (lbl.to_string(), filt, hint))
-                    .chain(std::iter::once((
-                        if missing_removable_count > 0 {
-                            format!("Missing Target ({missing_removable_count})")
-                        } else {
-                            "Missing Target".to_string()
-                        },
-                        StartupFilter::Missing,
-                        "Orphan entries whose target executable no longer exists on disk",
-                    )))
-                    .map(|(lbl, filt, hint)| {
-                        let v = view.clone();
-                        filter_chip_with_hint(
-                            &format!("st-filt-{filt:?}"),
-                            &lbl,
-                            state.startup_filter == filt,
-                            None,
-                            Some(hint),
-                            cx,
-                            move |_, cx| {
-                                v.update(cx, |app, cx| {
-                                    app.state.startup_filter = filt;
-                                    cx.notify();
-                                });
-                            },
-                        )
-                    }),
-                )
-                .child(filter_chip_with_hint(
-                    "st-show-hidden",
-                    &format!("Show Hidden & System ({hidden_count})"),
-                    state.startup_show_hidden,
-                    Some(IconName::EyeOff),
-                    Some("Include hidden Windows scheduled tasks, system components, and broken target entries"),
-                    cx,
-                    move |_, cx| {
-                        v_hidden.update(cx, |app, cx| {
-                            app.state.startup_show_hidden = !app.state.startup_show_hidden;
-                            cx.notify();
-                        });
-                    },
-                ))
-                .when(!entries.is_empty(), |this| {
-                    let v_sel_vis = view.clone();
-                    let visible_ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
-                    this.child(
-                        Button::new("st-sel-visible")
-                            .outline()
-                            .xsmall()
-                            .icon(IconName::Check)
-                            .label("Select Visible")
-                            .tooltip("Select all visible startup entries for batch enable/disable")
-                            .on_click(move |_, _, cx| {
-                                let ids = visible_ids.clone();
-                                v_sel_vis.update(cx, |app, cx| {
-                                    for id in ids {
-                                        app.state.selected_startup_ids.insert(id);
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                }),
-        )
-        .child(
-            h_flex()
-                .gap_2p5()
-                .items_start()
-                .px_3p5()
-                .py_2p5()
-                .rounded(px(10.0))
+                .items_center()
+                .px_3()
+                .py_1p5()
+                .rounded(px(9.0))
                 .bg(cx.theme().warning.opacity(0.08))
                 .border_1()
-                .border_color(cx.theme().warning.opacity(0.32))
+                .border_color(cx.theme().warning.opacity(0.28))
                 .child(
                     Icon::new(IconName::TriangleAlert)
-                        .small()
+                        .xsmall()
                         .text_color(cx.theme().warning),
                 )
                 .child(
-                    v_flex()
+                    div()
                         .flex_1()
                         .min_w_0()
-                        .w_full()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("Startup Safety & Windows Protection Guide"),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("• Protected OS & Store tasks (\\Microsoft\\Windows\\* & MSIX StartupTask) are sandbox-protected or Windows-managed; core OS sign-in tasks remain read-only for stability."),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("• All Users (HKLM / System Scheduled Tasks) prompt UAC Administrator permission when toggled or removed."),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("• Missing Target marks orphaned autostart entries whose executable was uninstalled or moved — Altair moves deleted entries safely to Recycle Bin / backup history before removal."),
-                        ),
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                        .child("Protected OS & MSIX tasks stay read-only • All-Users entries prompt UAC • Deleted shortcuts move safely to Recycle Bin / backup."),
                 ),
-        )
-        .when(!state.selected_startup_ids.is_empty(), |this| {
-            let count = state.selected_startup_ids.len();
-            let removable_sel_count = state
-                .startup_apps
-                .iter()
-                .filter(|e| state.selected_startup_ids.contains(&e.id) && e.can_delete())
-                .count();
-            let v_en = view.clone();
-            let v_dis = view.clone();
-            let v_del_sel = view.clone();
-            let v_clr = view.clone();
-            this.child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .items_center()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(10.0))
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().primary.opacity(0.45))
-                    .child(badge_pill(
-                        &format!("{count} selected"),
-                        cx.theme().primary,
-                        cx.theme().primary.opacity(0.16),
-                    ))
-                    .child(
-                        Button::new("st-sel-enable")
-                            .primary()
-                            .small()
-                            .label("Enable Selected")
-                            .on_click(move |_, _, cx| {
-                                v_en.update(cx, |app, cx| {
-                                    app.set_selected_startup_enabled(true, cx);
-                                });
-                            }),
-                    )
-                    .child(
-                        Button::new("st-sel-disable")
-                            .outline()
-                            .small()
-                            .label("Disable Selected")
-                            .on_click(move |_, _, cx| {
-                                v_dis.update(cx, |app, cx| {
-                                    app.set_selected_startup_enabled(false, cx);
-                                });
-                            }),
-                    )
-                    .when(removable_sel_count > 0, |row| {
-                        row.child(
-                            Button::new("st-sel-delete")
-                                .danger()
-                                .outline()
-                                .small()
-                                .icon(IconName::Trash)
-                                .label(format!("Delete Selected ({removable_sel_count})"))
-                                .tooltip("Safely remove selected non-protected startup registrations (moves shortcuts to Recycle Bin)")
-                                .on_click(move |_, _, cx| {
-                                    v_del_sel.update(cx, |app, cx| {
-                                        app.request_delete_selected_startup(cx);
-                                    });
-                                }),
-                        )
-                    })
-                    .child(
-                        Button::new("st-sel-clr")
-                            .outline()
-                            .small()
-                            .label("Clear")
-                            .on_click(move |_, _, cx| {
-                                v_clr.update(cx, |app, cx| {
-                                    app.state.selected_startup_ids.clear();
-                                    cx.notify();
-                                });
-                            }),
-                    ),
-            )
-        });
+        );
 
     let reduced_motion = state.effective_reduced_motion();
     let body = if state.loading_startup_apps && state.startup_apps.is_empty() {
@@ -487,9 +548,82 @@ pub fn render_startup_section(
             .render(cx)
         }
     } else {
-        v_flex()
-            .gap_2()
-            .w_full()
+        const ST_COL_CHK: f32 = 28.0;
+        const ST_COL_SRC: f32 = 148.0;
+        const ST_COL_STATUS: f32 = 112.0;
+        const ST_COL_TOGGLE: f32 = 56.0;
+        const ST_COL_ACTION: f32 = 96.0;
+
+        let visible_ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let all_selected = !visible_ids.is_empty()
+            && visible_ids
+                .iter()
+                .all(|id| state.selected_startup_ids.contains(id));
+        let v_sel_all = view.clone();
+        let v_hdr_name = view.clone();
+
+        let table_hdr = table_header_row(cx)
+            .child(
+                h_flex()
+                    .w(px(ST_COL_CHK))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .child(
+                        Button::new("st-hdr-sel-all")
+                            .ghost()
+                            .xsmall()
+                            .icon(if all_selected {
+                                IconName::Check
+                            } else {
+                                IconName::Square
+                            })
+                            .tooltip(if all_selected {
+                                "Clear selection"
+                            } else {
+                                "Select all visible entries"
+                            })
+                            .on_click(move |_, _, cx| {
+                                let ids = visible_ids.clone();
+                                v_sel_all.update(cx, |app, cx| {
+                                    if all_selected {
+                                        app.state.selected_startup_ids.clear();
+                                    } else {
+                                        for id in ids {
+                                            app.state.selected_startup_ids.insert(id);
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("st-hdr-sort-name")
+                    .flex_1()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(cx.theme().foreground))
+                    .on_click(move |_, _, cx| {
+                        v_hdr_name.update(cx, |app, cx| {
+                            if app.state.startup_sort == StartupSortMode::Name {
+                                app.state.startup_sort_desc = !app.state.startup_sort_desc;
+                            } else {
+                                app.state.startup_sort = StartupSortMode::Name;
+                                app.state.startup_sort_desc = false;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .child(table_col_header("Entry & Command", None, false)),
+            )
+            .child(table_col_header("Source & Scope", Some(ST_COL_SRC), false))
+            .child(table_col_header("Status", Some(ST_COL_STATUS), false))
+            .child(table_col_header("On", Some(ST_COL_TOGGLE), false))
+            .child(table_col_header("Action", Some(ST_COL_ACTION), true));
+
+        table_shell(cx)
+            .child(table_hdr)
             .children(entries.into_iter().enumerate().map(|(idx, entry)| {
                 let cloned_toggle = entry.clone();
                 let cloned_del = entry.clone();
@@ -512,198 +646,245 @@ pub fn render_startup_section(
 
                 let row_py = match state.settings.card_density {
                     CardDensity::Compact => px(6.0),
-                    CardDensity::Comfortable => px(12.0),
-                    CardDensity::Spacious => px(16.0),
+                    CardDensity::Comfortable => px(10.0),
+                    CardDensity::Spacious => px(14.0),
                 };
-                selectable_hover_row(SharedString::from(format!("st-row-{idx}")), is_selected, cx)
-                    .px_4()
-                    .py(row_py)
-                    .rounded(px(10.0))
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                Button::new(SharedString::from(format!("st-chk-{idx}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(if is_selected {
-                                        IconName::Check
-                                    } else {
-                                        IconName::Square
-                                    })
-                                    .on_click(move |_, _, cx| {
-                                        let id = id_sel.clone();
-                                        v_sel.update(cx, |app, cx| {
-                                            if !app.state.selected_startup_ids.remove(&id) {
-                                                app.state.selected_startup_ids.insert(id);
-                                            }
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(
-                                        h_flex()
-                                            .gap_1p5()
-                                            .items_center()
-                                            .flex_wrap()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .truncate()
-                                                    .child(entry.name.clone()),
-                                            )
-                                            .child(badge_pill(
-                                                if entry.enabled { "Enabled" } else { "Disabled" },
-                                                if entry.enabled {
-                                                    cx.theme().success
-                                                } else {
-                                                    cx.theme().muted_foreground
-                                                },
-                                                if entry.enabled {
-                                                    cx.theme().success.opacity(0.16)
-                                                } else {
-                                                    cx.theme().secondary
-                                                },
-                                            ))
-                                            .child(badge_pill(
-                                                entry.location.short_badge(),
-                                                cx.theme().primary,
-                                                cx.theme().secondary,
-                                            ))
-                                            .child(badge_pill(
-                                                entry.location.scope_label(),
-                                                if entry.requires_admin() {
-                                                    cx.theme().warning
-                                                } else {
-                                                    cx.theme().muted_foreground
-                                                },
-                                                if entry.requires_admin() {
-                                                    cx.theme().warning.opacity(0.16)
-                                                } else {
-                                                    cx.theme().secondary
-                                                },
-                                            ))
-                                            .when(!entry.target_exists, |b| {
-                                                b.child(badge_pill(
-                                                    "Missing Target",
-                                                    cx.theme().danger,
-                                                    cx.theme().danger.opacity(0.16),
-                                                ))
-                                            })
-                                            .when(entry.is_hidden, |b| {
-                                                b.child(badge_pill(
-                                                    "Hidden",
-                                                    cx.theme().muted_foreground,
-                                                    cx.theme().secondary,
-                                                ))
-                                            })
-                                            .when(!entry.can_delete(), |b| {
-                                                b.child(badge_pill(
-                                                    "Protected",
-                                                    cx.theme().info,
-                                                    cx.theme().info.opacity(0.15),
-                                                ))
-                                            }),
-                                    )
-                                    .when(!subtitle.is_empty(), |b| {
-                                        b.child(
+                table_data_row(
+                    SharedString::from(format!("st-row-{idx}")),
+                    is_selected,
+                    idx % 2 == 1,
+                    cx,
+                )
+                .px_4()
+                .py(row_py)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap_3()
+                        // Col 1: Checkbox
+                        .child(
+                            h_flex()
+                                .w(px(ST_COL_CHK))
+                                .flex_shrink_0()
+                                .justify_center()
+                                .child(
+                                    Button::new(SharedString::from(format!("st-chk-{idx}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(if is_selected {
+                                            IconName::Check
+                                        } else {
+                                            IconName::Square
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            let id = id_sel.clone();
+                                            v_sel.update(cx, |app, cx| {
+                                                if !app.state.selected_startup_ids.remove(&id) {
+                                                    app.state.selected_startup_ids.insert(id);
+                                                }
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
+                        )
+                        // Col 2: Entry & Command
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .min_w_0()
+                                        .child(
                                             div()
-                                                .text_xs()
-                                                .text_color(cx.theme().accent)
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
                                                 .truncate()
-                                                .child(subtitle),
+                                                .child(entry.name.clone()),
                                         )
-                                    })
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .truncate()
-                                            .child(entry.command.clone()),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap_1p5()
-                                    .items_center()
-                                    .child(
-                                        Button::new(SharedString::from(format!("st-pin-{idx}")))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Star)
-                                            .tooltip(if pinned_item {
-                                                "Unpin from top of Startup list"
-                                            } else {
-                                                "Pin entry to top of Startup list"
-                                            })
-                                            .when(pinned_item, |b| b.primary())
-                                            .on_click(move |_, _, cx| {
-                                                let id = id_pin.clone();
-                                                v_pin.update(cx, |app, cx| {
-                                                    app.toggle_pin_startup_entry(id, cx);
-                                                });
-                                            }),
+                                        .when(pinned_item, |row| {
+                                            row.child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_bold()
+                                                    .text_color(cx.theme().warning)
+                                                    .child("★"),
+                                            )
+                                        })
+                                        .when(!subtitle.is_empty(), |row| {
+                                            row.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().accent)
+                                                    .truncate()
+                                                    .child(format!("• {subtitle}")),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .truncate()
+                                        .child(entry.command.clone()),
+                                ),
+                        )
+                        // Col 3: Source & Scope
+                        .child(
+                            h_flex()
+                                .w(px(ST_COL_SRC))
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_1()
+                                .flex_wrap()
+                                .child(badge_pill(
+                                    entry.location.short_badge(),
+                                    cx.theme().primary,
+                                    cx.theme().primary.opacity(0.14),
+                                ))
+                                .child(badge_pill(
+                                    entry.location.scope_label(),
+                                    if entry.requires_admin() {
+                                        cx.theme().warning
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    },
+                                    if entry.requires_admin() {
+                                        cx.theme().warning.opacity(0.15)
+                                    } else {
+                                        cx.theme().secondary
+                                    },
+                                )),
+                        )
+                        // Col 4: Status
+                        .child(
+                            h_flex()
+                                .w(px(ST_COL_STATUS))
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_1()
+                                .flex_wrap()
+                                .child(if !entry.target_exists {
+                                    badge_pill(
+                                        "Missing",
+                                        cx.theme().danger,
+                                        cx.theme().danger.opacity(0.16),
                                     )
-                                    .child(
-                                        Button::new(SharedString::from(format!("st-open-{idx}")))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::FolderOpen)
-                                            .tooltip("Open target executable folder in Explorer")
-                                            .on_click(move |_, _, cx| {
-                                                let target = cloned_open.clone();
-                                                v_open.update(cx, |app, cx| {
-                                                    app.open_startup_target_location(&target, cx);
-                                                });
-                                            }),
+                                } else if !entry.can_delete() {
+                                    badge_pill(
+                                        "Protected",
+                                        cx.theme().info,
+                                        cx.theme().info.opacity(0.15),
                                     )
-                                    .child(
-                                        Switch::new(SharedString::from(format!("st-toggle-{idx}")))
-                                            .checked(entry.enabled)
-                                            .tooltip(if entry.requires_admin() {
-                                                "Toggle machine startup entry (prompts Administrator UAC automatically)"
-                                            } else if entry.enabled {
-                                                "Disable auto-start at sign-in"
-                                            } else {
-                                                "Re-enable auto-start at sign-in"
-                                            })
-                                            .on_click(move |checked, _, cx| {
-                                                let target = cloned_toggle.clone();
-                                                let desired = *checked;
-                                                v_toggle.update(cx, |app, cx| {
-                                                    app.toggle_startup_entry(target, desired, cx);
-                                                });
-                                            }),
+                                } else if entry.is_hidden {
+                                    badge_pill(
+                                        "Hidden",
+                                        cx.theme().muted_foreground,
+                                        cx.theme().secondary,
                                     )
-                                    .child(
-                                        Button::new(SharedString::from(format!("st-del-{idx}")))
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::Trash)
-                                            .disabled(!entry.can_delete())
-                                            .tooltip(if entry.can_delete() {
-                                                "Remove startup registration (with confirmation)"
-                                            } else {
-                                                "Protected system/MSIX startup entries cannot be deleted"
-                                            })
-                                            .on_click(move |_, _, cx| {
-                                                let target = cloned_del.clone();
-                                                v_del.update(cx, |app, cx| {
-                                                    app.request_delete_startup_entry(target, cx);
-                                                });
-                                            }),
-                                    ),
-                            ),
-                    )
+                                } else if entry.enabled {
+                                    badge_pill(
+                                        "Enabled",
+                                        cx.theme().success,
+                                        cx.theme().success.opacity(0.15),
+                                    )
+                                } else {
+                                    badge_pill(
+                                        "Disabled",
+                                        cx.theme().muted_foreground,
+                                        cx.theme().secondary,
+                                    )
+                                }),
+                        )
+                        // Col 5: Toggle Switch
+                        .child(
+                            h_flex()
+                                .w(px(ST_COL_TOGGLE))
+                                .flex_shrink_0()
+                                .items_center()
+                                .child(
+                                    Switch::new(SharedString::from(format!("st-toggle-{idx}")))
+                                        .checked(entry.enabled)
+                                        .tooltip(if entry.requires_admin() {
+                                            "Toggle machine startup entry (prompts Administrator UAC automatically)"
+                                        } else if entry.enabled {
+                                            "Disable auto-start at sign-in"
+                                        } else {
+                                            "Re-enable auto-start at sign-in"
+                                        })
+                                        .on_click(move |checked, _, cx| {
+                                            let target = cloned_toggle.clone();
+                                            let desired = *checked;
+                                            v_toggle.update(cx, |app, cx| {
+                                                app.toggle_startup_entry(target, desired, cx);
+                                            });
+                                        }),
+                                ),
+                        )
+                        // Col 6: Actions
+                        .child(
+                            h_flex()
+                                .w(px(ST_COL_ACTION))
+                                .flex_shrink_0()
+                                .justify_end()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new(SharedString::from(format!("st-pin-{idx}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Star)
+                                        .tooltip(if pinned_item {
+                                            "Unpin from top of Startup list"
+                                        } else {
+                                            "Pin entry to top of Startup list"
+                                        })
+                                        .when(pinned_item, |b| b.primary())
+                                        .on_click(move |_, _, cx| {
+                                            let id = id_pin.clone();
+                                            v_pin.update(cx, |app, cx| {
+                                                app.toggle_pin_startup_entry(id, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!("st-open-{idx}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::FolderOpen)
+                                        .tooltip("Open target executable folder in Explorer")
+                                        .on_click(move |_, _, cx| {
+                                            let target = cloned_open.clone();
+                                            v_open.update(cx, |app, cx| {
+                                                app.open_startup_target_location(&target, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!("st-del-{idx}")))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Trash)
+                                        .disabled(!entry.can_delete())
+                                        .tooltip(if entry.can_delete() {
+                                            "Remove startup registration (with confirmation)"
+                                        } else {
+                                            "Protected system/MSIX startup entries cannot be deleted"
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            let target = cloned_del.clone();
+                                            v_del.update(cx, |app, cx| {
+                                                app.request_delete_startup_entry(target, cx);
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
             }))
             .into_any_element()
     };

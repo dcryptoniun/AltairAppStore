@@ -335,15 +335,36 @@ impl StartupSortMode {
             Self::Location => "Sort: Source",
         }
     }
+}
 
-    pub const fn next(self) -> Self {
+/// Sort order for the Updates screen table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateSortMode {
+    #[default]
+    Priority,
+    Name,
+    SizeDesc,
+    Source,
+}
+
+impl UpdateSortMode {
+    pub const fn label(self) -> &'static str {
         match self {
-            Self::Name => Self::Status,
-            Self::Status => Self::Scope,
-            Self::Scope => Self::Location,
-            Self::Location => Self::Name,
+            Self::Priority => "Priority",
+            Self::Name => "Name A–Z",
+            Self::SizeDesc => "Size ↓",
+            Self::Source => "Source",
         }
     }
+}
+
+/// Interactive UAC elevation filter toggled from the Updates summary strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateElevationFilter {
+    #[default]
+    All,
+    SilentOnly,
+    AdminOnly,
 }
 
 /// Sub-tabs on the App Detail page.
@@ -424,7 +445,6 @@ pub struct AltairState {
     pub onboarding_open: bool,
     pub onboarding_step: u8,
     pub terminal_drawer_open: bool,
-    pub terminal_drawer_expanded: bool,
     pub terminal_task_filter: Option<u64>,
     pub queue_filter: QueueFilter,
     pub discover_refresh_seed: u64,
@@ -446,6 +466,9 @@ pub struct AltairState {
     pub browse_raw_sources: bool,
     pub update_provider_filter: Option<PackageSourceKind>,
     pub update_scope_filter: SourceScopeFilter,
+    pub update_elevation_filter: UpdateElevationFilter,
+    pub update_sort_mode: UpdateSortMode,
+    pub updates_filter_text: String,
 
     // App Detail & Updates UI state
     pub detail_tab: AppDetailTab,
@@ -638,11 +661,17 @@ pub struct AltairState {
 
     // Queue & logs
     pub queue: Vec<QueueTask>,
+    pub queue_history: Vec<QueueTask>,
+    pub queue_history_expanded: bool,
     pub next_task_id: u64,
     pub queue_paused: bool,
     pub queue_gate: Arc<QueueConcurrencyGate>,
     pub terminal_auto_scroll: bool,
     pub terminal_active_only: bool,
+    pub terminal_errors_only: bool,
+    pub terminal_search_text: String,
+    pub terminal_scope_selected: bool,
+    pub terminal_resize_drag_start: Option<(f32, f32)>,
 }
 
 #[derive(Debug)]
@@ -788,6 +817,7 @@ pub enum QueueFilter {
     #[default]
     All,
     Active,
+    Completed,
     Failed,
 }
 

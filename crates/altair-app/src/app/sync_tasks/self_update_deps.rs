@@ -379,6 +379,7 @@ impl AltairApp {
                                 logs: Vec::new(),
                                 error: None,
                                 previous_version: prev_ver,
+                                target_version: None,
                                 created_at: Utc::now(),
                                 finished_at: None,
                             });

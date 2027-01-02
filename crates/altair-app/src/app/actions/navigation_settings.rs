@@ -44,8 +44,8 @@ impl AltairApp {
                 .collect();
             self.start_footprint_scan(false, viewport_keys, cx);
         }
-        if matches!(next, Screen::Queue) && self.state.settings.always_show_queue_terminal {
-            self.state.terminal_drawer_open = true;
+        if matches!(next, Screen::Queue) {
+            self.state.terminal_drawer_open = self.state.settings.always_show_queue_terminal;
         }
         if matches!(next, Screen::Debloater) && self.state.debloat.scan.is_none() {
             self.refresh_debloat_scan(cx);

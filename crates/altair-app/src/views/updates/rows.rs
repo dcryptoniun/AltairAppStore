@@ -1,9 +1,10 @@
 use crate::app::AltairApp;
 use crate::components::{
-    badge_pill, installed_app_icon_with_cache, overflow_menu_button, selectable_hover_row,
+    badge_pill, ecosystem_pill, installed_app_icon_with_cache, overflow_menu_button,
+    table_col_header, table_data_row, table_header_row, table_shell,
 };
 use crate::state::AltairState;
-use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind};
+use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, format_bytes};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -11,6 +12,42 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+const UPD_COL_CHK: f32 = 28.0;
+const UPD_COL_VER: f32 = 216.0;
+const UPD_COL_FLAGS: f32 = 140.0;
+const UPD_COL_SRC: f32 = 102.0;
+const UPD_COL_SIZE: f32 = 82.0;
+const UPD_COL_ACTION: f32 = 128.0;
+
+/// Returns estimated bytes for an update row from `footprint_cache` or registry `estimated_size_kb`.
+pub(super) fn update_row_bytes(state: &AltairState, app: &InstalledApp) -> u64 {
+    let key = app.effective_package_id().to_ascii_lowercase();
+    if let Some(fp) = state.footprint_cache.get(&key) {
+        let b = fp.total_bytes();
+        if b > 0 {
+            return b;
+        }
+    }
+    app.estimated_size_kb
+        .map(|kb| kb.saturating_mul(1024))
+        .unwrap_or(0)
+}
+
+/// Formats a rough human-readable download/install ETA for a batch of updates.
+pub(super) fn format_update_eta(total_bytes: u64, count: usize) -> String {
+    if count == 0 {
+        return "—".to_string();
+    }
+    let dl_secs = (total_bytes as f64 / (15.0 * 1024.0 * 1024.0)).ceil() as u64;
+    let total_secs = dl_secs + (count as u64) * 8;
+    if total_secs < 60 {
+        format!("~{total_secs}s")
+    } else {
+        let mins = total_secs.div_ceil(60);
+        format!("~{mins} min")
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn build_update_row_menu(
@@ -21,11 +58,12 @@ fn build_update_row_menu(
     avail_disp: &str,
     eff_src: PackageSourceKind,
     is_self_altair: bool,
+    is_running: bool,
     expanded_notes: bool,
     is_location_locked: bool,
     view: &Entity<AltairApp>,
 ) -> PopupMenu {
-    let mut menu = menu.min_w(px(210.0));
+    let mut menu = menu.min_w(px(215.0));
 
     // Primary update action also accessible via context menu
     {
@@ -36,6 +74,8 @@ fn build_update_row_menu(
             "Self-Update Altair".to_string()
         } else if avail_disp.is_empty() {
             "Update Now".to_string()
+        } else if is_running {
+            format!("Update to v{avail_disp} (Close App First)")
         } else {
             format!("Update to v{avail_disp}")
         };
@@ -125,7 +165,7 @@ fn build_update_row_menu(
         let lbl = if avail_disp.is_empty() {
             "Skip This Version".to_string()
         } else {
-            format!("Skip Version v{avail_disp}")
+            format!("Skip v{avail_disp}")
         };
         menu = menu.item(
             PopupMenuItem::new(lbl)
@@ -140,7 +180,23 @@ fn build_update_row_menu(
         );
     }
 
-    // Ignore application
+    // Pin current version
+    {
+        let p = pkg_id.to_string();
+        let v = view.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Pin Current Version")
+                .icon(IconName::Pin)
+                .on_click(move |_, _, cx| {
+                    let p = p.clone();
+                    v.update(cx, |this, cx| {
+                        this.toggle_pin(&p, cx);
+                    });
+                }),
+        );
+    }
+
+    // Ignore Application
     {
         let p = pkg_id.to_string();
         let v = view.clone();
@@ -166,9 +222,164 @@ pub(super) fn render_update_rows(
     cx: &App,
 ) -> AnyElement {
     let can_elevate = !altair_pm::is_running_elevated();
-    v_flex()
+    let all_keys: Vec<String> = updates
+        .iter()
+        .map(|a| a.effective_package_id().to_string())
+        .collect();
+    let all_selected = !all_keys.is_empty()
+        && all_keys
+            .iter()
+            .all(|k| state.selected_update_ids.contains(k));
+    let selected_rows: Vec<&InstalledApp> = updates
+        .iter()
+        .copied()
+        .filter(|a| state.selected_update_ids.contains(a.effective_package_id()))
+        .collect();
+    let selected_count = selected_rows.len();
+    let footer_rows: &[&InstalledApp] = if selected_count > 0 {
+        &selected_rows
+    } else {
+        updates
+    };
+    let footer_bytes: u64 = footer_rows.iter().map(|a| update_row_bytes(state, a)).sum();
+    let silent_count = updates
+        .iter()
+        .filter(|a| !a.likely_requires_admin())
+        .count();
+    let eta_text = format_update_eta(footer_bytes, footer_rows.len());
+
+    let v_sel_all = view.clone();
+    let v_footer_silent = view.clone();
+    let v_footer_clear = view.clone();
+
+    let hdr = table_header_row(cx)
+        .child(
+            h_flex()
+                .w(px(UPD_COL_CHK))
+                .flex_shrink_0()
+                .justify_center()
+                .child(
+                    Button::new("upd-hdr-sel-all")
+                        .ghost()
+                        .xsmall()
+                        .icon(if all_selected {
+                            IconName::Check
+                        } else {
+                            IconName::Square
+                        })
+                        .tooltip(if all_selected {
+                            "Clear selection"
+                        } else {
+                            "Select all visible updates"
+                        })
+                        .on_click(move |_, _, cx| {
+                            let keys = all_keys.clone();
+                            v_sel_all.update(cx, |app, cx| {
+                                if all_selected {
+                                    app.state.selected_update_ids.clear();
+                                } else {
+                                    for k in keys {
+                                        app.state.selected_update_ids.insert(k);
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        }),
+                ),
+        )
+        .child(table_col_header("App & Package ID", None, false))
+        .child(table_col_header("Version Change", Some(UPD_COL_VER), false))
+        .child(table_col_header(
+            "Requirements & Badges",
+            Some(UPD_COL_FLAGS),
+            false,
+        ))
+        .child(table_col_header("Source", Some(UPD_COL_SRC), false))
+        .child(table_col_header("Size", Some(UPD_COL_SIZE), true))
+        .child(table_col_header("Action", Some(UPD_COL_ACTION), true));
+
+    let footer = h_flex()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .flex_wrap()
         .gap_2()
-        .children(updates.iter().map(|&app| {
+        .px_4()
+        .py_2()
+        .bg(cx.theme().secondary.opacity(0.45))
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(cx.theme().foreground)
+                        .child(if selected_count > 0 {
+                            format!("{selected_count} selected")
+                        } else if updates.len() == 1 {
+                            "1 update ready".to_string()
+                        } else {
+                            format!("{} updates ready", updates.len())
+                        }),
+                )
+                .when(footer_bytes > 0, |r| {
+                    r.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("•  ~{} total download", format_bytes(footer_bytes))),
+                    )
+                })
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("•  Est. {eta_text}")),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .when(selected_count > 0, |r| {
+                    r.child(
+                        Button::new("upd-foot-clear")
+                            .ghost()
+                            .xsmall()
+                            .label("Clear Selection")
+                            .on_click(move |_, _, cx| {
+                                v_footer_clear.update(cx, |app, cx| {
+                                    app.state.selected_update_ids.clear();
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                })
+                .when(selected_count == 0 && silent_count > 0, |r| {
+                    r.child(
+                        Button::new("upd-foot-silent")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ShieldCheck)
+                            .label(format!("Update Silent Only ({silent_count})"))
+                            .tooltip("Update only user-scope apps that don't require a UAC prompt")
+                            .on_click(move |_, _, cx| {
+                                v_footer_silent.update(cx, |app, cx| {
+                                    app.open_update_plan_silent(cx);
+                                });
+                            }),
+                    )
+                }),
+        );
+
+    table_shell(cx)
+        .child(hdr)
+        .children(updates.iter().enumerate().map(|(row_idx, &app)| {
             let pkg_id = app.effective_package_id().to_string();
             let is_self_altair = app.is_altair_app();
             let avail = app.available_version.clone().unwrap_or_default();
@@ -189,11 +400,14 @@ pub(super) fn render_update_rows(
             let is_running = !is_self_altair && state.is_installed_app_running(app);
             let v_upd = view.clone();
             let v_admin = view.clone();
+            let v_notes = view.clone();
             let pkg1 = pkg_id.clone();
+            let pkg_notes = pkg_id.clone();
             let expanded_notes = state.expanded_update_notes.contains(&pkg_id);
             let notes_text = state.update_release_notes.get(&pkg_id).cloned();
             let loading_notes = state.loading_update_notes.as_deref() == Some(&pkg_id);
             let host_change = state.installer_host_change_for(&pkg_id).cloned();
+            let has_host_change = host_change.is_some();
             let is_location_locked = state
                 .settings
                 .package_options_for(&pkg_id)
@@ -217,6 +431,12 @@ pub(super) fn render_update_rows(
             } else {
                 src.display_name().to_string()
             };
+            let row_bytes = update_row_bytes(state, app);
+            let size_text = if row_bytes > 0 {
+                format_bytes(row_bytes)
+            } else {
+                "—".to_string()
+            };
 
             let app_menu_overflow = app.clone();
             let pkg_menu_overflow = pkg_id.clone();
@@ -231,40 +451,95 @@ pub(super) fn render_update_rows(
             let view_menu_ctx = view.clone();
 
             let row_py = match state.settings.card_density {
-                CardDensity::Compact => px(6.0),
-                CardDensity::Comfortable => px(12.0),
-                CardDensity::Spacious => px(16.0),
+                CardDensity::Compact => px(7.0),
+                CardDensity::Comfortable => px(10.0),
+                CardDensity::Spacious => px(14.0),
             };
-            selectable_hover_row(SharedString::from(format!("upd-row-{pkg_id}")), is_selected, cx)
-                .px_4()
-                .py(row_py)
-                .rounded(px(10.0))
-                .child(
-                    v_flex()
-                        .gap_2()
-                        .child(
-                            h_flex()
-                                .justify_between()
-                                .items_center()
-                                .gap_3()
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "upd-chk-{pkg_id}"
-                                    )))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(if is_selected {
-                                        IconName::Check
-                                    } else {
-                                        IconName::Square
-                                    })
-                                    .tooltip(if is_selected {
-                                        "Deselect from batch updates"
-                                    } else {
-                                        "Select for batch update or ignore"
-                                    })
-                                    .on_click(
-                                        move |_, _, cx| {
+
+            // Stack long 4-part version strings vertically so they never overlap flags.
+            let ver_single = format!("v{inst_disp} → v{avail_disp}");
+            let ver_is_long = ver_single.chars().count() > 24;
+            let ver_pill = if ver_is_long {
+                v_flex()
+                    .px_2()
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(cx.theme().accent.opacity(0.15))
+                    .border_1()
+                    .border_color(cx.theme().accent.opacity(0.28))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(cx.theme().accent)
+                            .truncate()
+                            .child(format!("v{inst_disp}")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().accent)
+                            .truncate()
+                            .child(format!("→ v{avail_disp}")),
+                    )
+                    .into_any_element()
+            } else {
+                badge_pill(
+                    &ver_single,
+                    cx.theme().accent,
+                    cx.theme().accent.opacity(0.15),
+                )
+                .into_any_element()
+            };
+
+            let needs_admin = can_elevate && app.likely_requires_admin();
+            let admin_tip = if app.install_scope == Some(InstallScope::User) {
+                "Installer is registered per-user, but its package manifest or install path requires Administrator privileges (UAC) during upgrade."
+            } else {
+                "Machine-wide / All-Users installer — Altair will run this update through altair-elevator.exe (UAC)."
+            };
+            let running_tip = "This app is currently running. Close it before upgrading, or open the ••• menu for update options.";
+
+            table_data_row(
+                SharedString::from(format!("upd-row-{pkg_id}")),
+                is_selected,
+                row_idx % 2 == 1,
+                cx,
+            )
+            .px_4()
+            .py(row_py)
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap_3()
+                            // Col 1: Checkbox
+                            .child(
+                                h_flex()
+                                    .w(px(UPD_COL_CHK))
+                                    .flex_shrink_0()
+                                    .justify_center()
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "upd-chk-{pkg_id}"
+                                        )))
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(if is_selected {
+                                            IconName::Check
+                                        } else {
+                                            IconName::Square
+                                        })
+                                        .tooltip(if is_selected {
+                                            "Deselect from batch updates"
+                                        } else {
+                                            "Select for batch update, skip, pin, or ignore"
+                                        })
+                                        .on_click(move |_, _, cx| {
                                             let k = pkg_chk.clone();
                                             v_chk.update(cx, |app, cx| {
                                                 if !app.state.selected_update_ids.remove(&k) {
@@ -272,255 +547,335 @@ pub(super) fn render_update_rows(
                                                 }
                                                 cx.notify();
                                             });
-                                        },
+                                        }),
                                     ),
-                                )
-                                .child(installed_app_icon_with_cache(
-                                    &app.name, icon_path, 32.0,
-                                ))
-                                .child({
-                                    let v_title = view.clone();
-                                    let inst_title = app.clone();
-                                    v_flex()
-                                        .id(SharedString::from(format!("upd-info-{pkg_id}")))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap_0p5()
-                                        .cursor_pointer()
-                                        .on_click(move |_, _, cx| {
-                                            let inst = inst_title.clone();
-                                            v_title.update(cx, |this, cx| {
-                                                this.open_installed_app_detail(&inst, cx);
-                                            });
-                                        })
-                                        .child(
-                                            h_flex()
-                                                .gap_1p5()
-                                                .items_center()
-                                                .flex_wrap()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_semibold()
-                                                        .text_color(cx.theme().foreground)
-                                                        .truncate()
-                                                        .child(app.name.clone()),
-                                                )
-                                                .child(badge_pill(
-                                                    &format!("v{inst_disp} → v{avail_disp}"),
-                                                    cx.theme().accent,
-                                                    cx.theme().accent.opacity(0.16),
-                                                ))
-                                                .child(badge_pill(
-                                                    &source_label,
-                                                    if dual_source {
-                                                        cx.theme().primary
-                                                    } else {
-                                                        cx.theme().muted_foreground
-                                                    },
-                                                    if dual_source {
-                                                        cx.theme().primary.opacity(0.14)
-                                                    } else {
-                                                        cx.theme().secondary
-                                                    },
-                                                ))
-                                                .when_some(host_change, |this, hc| {
-                                                    let warn_color = cx.theme().warning;
-                                                    let tip = SharedString::from(format!(
-                                                        "Installer host changed since the installed version.\nOld: {}\nNew: {}\n\nThis is usually harmless (the publisher moved hosting), but can also indicate a hijacked package manifest. Verify the new source before upgrading.",
-                                                        hc.old_host, hc.new_host
-                                                    ));
-                                                    this.child(
-                                                        div()
-                                                            .id(SharedString::from(format!(
-                                                                "upd-host-warn-{pkg_id}"
-                                                            )))
-                                                            .px_1p5()
-                                                            .py(px(2.0))
-                                                            .rounded(px(6.0))
-                                                            .bg(warn_color.opacity(0.22))
-                                                            .border_1()
-                                                            .border_color(warn_color.opacity(0.65))
-                                                            .text_color(warn_color)
-                                                            .text_xs()
-                                                            .font_bold()
-                                                            .tooltip(move |window, cx| {
-                                                                Tooltip::new(tip.clone())
-                                                                    .build(window, cx)
-                                                            })
-                                                            .child("! Host Changed"),
-                                                    )
-                                                })
-                                                .when(is_running, |this| {
-                                                    this.child(badge_pill(
-                                                        "Running",
-                                                        cx.theme().danger,
-                                                        cx.theme().danger.opacity(0.16),
-                                                    ))
-                                                })
-                                                .when(
-                                                    can_elevate && app.likely_requires_admin(),
-                                                    |this| {
-                                                        this.child(badge_pill(
-                                                            "Needs Admin",
-                                                            cx.theme().warning,
-                                                            cx.theme().warning.opacity(0.16),
-                                                        ))
-                                                    },
-                                                )
-                                                .when(is_self_altair, |this| {
-                                                    this.child(badge_pill(
-                                                        "Self-Update Handoff",
-                                                        cx.theme().primary,
-                                                        cx.theme().primary.opacity(0.16),
-                                                    ))
-                                                })
-                                                .when(app.is_self_updating && !is_self_altair, |this| {
-                                                    this.child(badge_pill(
-                                                        "Self-Updater",
-                                                        cx.theme().warning,
-                                                        cx.theme().warning.opacity(0.16),
-                                                    ))
-                                                })
-                                                .when_some(
-                                                    app.is_non_system_drive()
-                                                        .then(|| app.drive_letter())
-                                                        .flatten(),
-                                                    |this, drv| {
-                                                        this.child(badge_pill(
-                                                            &format!("{drv}\\"),
-                                                            cx.theme().accent,
-                                                            cx.theme().accent.opacity(0.14),
-                                                        ))
-                                                    },
-                                                )
-                                                .when(is_location_locked, |this| {
-                                                    this.child(badge_pill(
-                                                        "Locked",
-                                                        cx.theme().success,
-                                                        cx.theme().success.opacity(0.16),
-                                                    ))
-                                                }),
-                                        )
-                                        .child(
+                            )
+                            // Col 2: App & Package ID (flex_1)
+                            .child({
+                                let v_title = view.clone();
+                                let inst_title = app.clone();
+                                let drv_suffix = app
+                                    .is_non_system_drive()
+                                    .then(|| app.drive_letter())
+                                    .flatten()
+                                    .map(|d| format!(" • {d}\\"))
+                                    .unwrap_or_default();
+                                h_flex()
+                                    .id(SharedString::from(format!("upd-info-{pkg_id}")))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_3()
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| {
+                                        let inst = inst_title.clone();
+                                        v_title.update(cx, |this, cx| {
+                                            this.open_installed_app_detail(&inst, cx);
+                                        });
+                                    })
+                                    .child(installed_app_icon_with_cache(
+                                        &app.name, icon_path, 32.0,
+                                    ))
+                                    .child(
+                                        v_flex()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .truncate()
+                                                    .child(app.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .truncate()
+                                                    .child(format!(
+                                                        "{pkg_id} • {} • {scope_part}{drv_suffix}",
+                                                        app.installer_tech().display_label()
+                                                    )),
+                                            ),
+                                    )
+                            })
+                            // Col 3: Version Change + Release Notes trigger
+                            .child(
+                                v_flex()
+                                    .w(px(UPD_COL_VER))
+                                    .flex_shrink_0()
+                                    .min_w_0()
+                                    .items_start()
+                                    .gap_1()
+                                    .child(ver_pill)
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "upd-notes-link-{pkg_id}"
+                                            )))
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .text_color(if expanded_notes {
+                                                cx.theme().primary
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            })
+                                            .hover(|s| s.text_color(cx.theme().primary))
+                                            .on_click(move |_, _, cx| {
+                                                let p = pkg_notes.clone();
+                                                v_notes.update(cx, |this, cx| {
+                                                    this.toggle_update_notes(&p, cx);
+                                                });
+                                            })
+                                            .child(if expanded_notes {
+                                                "− Hide Release Notes"
+                                            } else {
+                                                "+ Release Notes"
+                                            }),
+                                    ),
+                            )
+                            // Col 4: Requirements & Badges (stacked cleanly, never collides)
+                            .child(
+                                v_flex()
+                                    .w(px(UPD_COL_FLAGS))
+                                    .flex_shrink_0()
+                                    .items_start()
+                                    .gap_1()
+                                    .when_some(host_change, |col, hc| {
+                                        let warn_color = cx.theme().warning;
+                                        let tip = SharedString::from(format!(
+                                            "Installer host changed since the installed version.\nOld: {}\nNew: {}\n\nThis is usually harmless (the publisher moved hosting), but can also indicate a hijacked package manifest. Verify before upgrading.",
+                                            hc.old_host, hc.new_host
+                                        ));
+                                        col.child(
                                             div()
+                                                .id(SharedString::from(format!(
+                                                    "upd-host-warn-{pkg_id}"
+                                                )))
+                                                .px_2()
+                                                .py(px(2.0))
+                                                .rounded(px(6.0))
+                                                .bg(warn_color.opacity(0.20))
+                                                .border_1()
+                                                .border_color(warn_color.opacity(0.55))
+                                                .text_color(warn_color)
                                                 .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .truncate()
-                                                .child(format!(
-                                                    "{pkg_id} • {} • {scope_part}",
-                                                    app.installer_tech().display_label()
+                                                .font_semibold()
+                                                .tooltip(move |window, cx| {
+                                                    Tooltip::new(tip.clone()).build(window, cx)
+                                                })
+                                                .child("! Host Changed"),
+                                        )
+                                    })
+                                    .when(is_running, |col| {
+                                        let tip = SharedString::from(running_tip);
+                                        col.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "upd-run-flag-{pkg_id}"
+                                                )))
+                                                .tooltip(move |window, cx| {
+                                                    Tooltip::new(tip.clone()).build(window, cx)
+                                                })
+                                                .child(badge_pill(
+                                                    "Running",
+                                                    cx.theme().danger,
+                                                    cx.theme().danger.opacity(0.16),
                                                 )),
                                         )
-                                })
-                                .child(
-                                    h_flex()
-                                        .gap_1p5()
-                                        .items_center()
-                                        .flex_shrink_0()
-                                        .when_some(
-                                            failed_task_id.filter(|_| can_elevate),
-                                            |this, ftid| {
-                                                this.child(
-                                                    Button::new(SharedString::from(format!(
-                                                        "upd-admin-{pkg_id}"
-                                                    )))
-                                                    .outline()
-                                                    .small()
-                                                    .icon(IconName::ShieldCheck)
-                                                    .label("Retry Admin")
-                                                    .tooltip("Retry failed update with Administrator privileges")
-                                                    .on_click(move |_, window, cx| {
-                                                        v_admin.update(cx, |app, cx| {
-                                                            app.retry_task_as_admin(
-                                                                ftid, window, cx,
-                                                            );
-                                                        });
-                                                    }),
-                                                )
-                                            },
+                                    })
+                                    .when(needs_admin, |col| {
+                                        let tip = SharedString::from(admin_tip);
+                                        col.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "upd-adm-flag-{pkg_id}"
+                                                )))
+                                                .tooltip(move |window, cx| {
+                                                    Tooltip::new(tip.clone()).build(window, cx)
+                                                })
+                                                .child(badge_pill(
+                                                    "Needs Admin",
+                                                    cx.theme().warning,
+                                                    cx.theme().warning.opacity(0.16),
+                                                )),
                                         )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "upd-go-{pkg_id}"
-                                            )))
-                                            .primary()
-                                            .small()
-                                            .icon(IconName::ArrowUp)
-                                            .label(if is_self_altair {
-                                                "Self-Update"
-                                            } else {
-                                                "Update"
-                                            })
-                                            .tooltip(if is_self_altair {
-                                                "Uses Altair's safe verified self-updater (or Scoop detached handoff) instead of an in-process overwrite"
-                                            } else {
-                                                "Move to Activity Queue and apply this update"
-                                            })
-                                            .on_click(move |_, window, cx| {
-                                                let p = pkg1.clone();
-                                                let n = name.clone();
-                                                v_upd.update(cx, |this, cx| {
-                                                    this.enqueue_upgrade_raw(
-                                                        &n, &p, eff_src, window, cx,
-                                                    )
-                                                });
-                                            }),
-                                        )
-                                        .child(overflow_menu_button(
-                                            SharedString::from(format!("upd-more-{pkg_id}")),
-                                            "More actions (Release Notes, Details, Skip Version, Ignore)",
-                                            move |menu, _, _| {
-                                                build_update_row_menu(
-                                                    menu,
-                                                    &app_menu_overflow,
-                                                    &pkg_menu_overflow,
-                                                    &avail_menu_overflow,
-                                                    &avail_disp_overflow,
-                                                    eff_src,
-                                                    is_self_altair,
-                                                    expanded_notes,
-                                                    is_location_locked,
-                                                    &view_menu_overflow,
-                                                )
-                                            },
-                                        )),
-                                ),
-                        )
-                        .when(expanded_notes, |this| {
-                            this.child(
-                                div()
-                                    .p_3()
-                                    .rounded(px(8.0))
-                                    .bg(cx.theme().secondary)
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(if loading_notes {
-                                        "Loading release notes...".to_string()
-                                    } else {
-                                        notes_text.unwrap_or_else(|| {
-                                            "No changelog notes published for this release."
-                                                .to_string()
-                                        })
-                                    }),
+                                    })
+                                    .when(is_self_altair, |col| {
+                                        col.child(badge_pill(
+                                            "Self-Update",
+                                            cx.theme().primary,
+                                            cx.theme().primary.opacity(0.15),
+                                        ))
+                                    })
+                                    .when(app.is_self_updating && !is_self_altair, |col| {
+                                        col.child(badge_pill(
+                                            "Self-Updater",
+                                            cx.theme().warning,
+                                            cx.theme().warning.opacity(0.15),
+                                        ))
+                                    })
+                                    .when(is_location_locked, |col| {
+                                        col.child(badge_pill(
+                                            "Locked",
+                                            cx.theme().success,
+                                            cx.theme().success.opacity(0.15),
+                                        ))
+                                    })
+                                    .when(
+                                        !has_host_change
+                                            && !is_running
+                                            && !needs_admin
+                                            && !is_self_altair
+                                            && !app.is_self_updating
+                                            && !is_location_locked,
+                                        |col| {
+                                            col.child(badge_pill(
+                                                "Silent",
+                                                cx.theme().success,
+                                                cx.theme().success.opacity(0.14),
+                                            ))
+                                        },
+                                    ),
                             )
-                        }),
-                )
-                .context_menu(move |menu, _, _| {
-                    build_update_row_menu(
-                        menu,
-                        &app_menu_ctx,
-                        &pkg_menu_ctx,
-                        &avail_menu_ctx,
-                        &avail_disp_ctx,
-                        eff_src,
-                        is_self_altair,
-                        expanded_notes,
-                        is_location_locked,
-                        &view_menu_ctx,
+                            // Col 5: Source badge
+                            .child(
+                                h_flex()
+                                    .w(px(UPD_COL_SRC))
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .child(ecosystem_pill(&source_label, eff_src, dual_source, cx)),
+                            )
+                            // Col 6: Size (right-aligned)
+                            .child(
+                                div()
+                                    .w(px(UPD_COL_SIZE))
+                                    .flex_shrink_0()
+                                    .text_right()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(if row_bytes > 0 {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .truncate()
+                                    .child(size_text),
+                            )
+                            // Col 7: Demoted secondary Update button + Overflow
+                            .child(
+                                h_flex()
+                                    .w(px(UPD_COL_ACTION))
+                                    .flex_shrink_0()
+                                    .justify_end()
+                                    .items_center()
+                                    .gap_1()
+                                    .when_some(
+                                        failed_task_id.filter(|_| can_elevate),
+                                        |this, ftid| {
+                                            this.child(
+                                                Button::new(SharedString::from(format!(
+                                                    "upd-admin-{pkg_id}"
+                                                )))
+                                                .outline()
+                                                .xsmall()
+                                                .icon(IconName::ShieldCheck)
+                                                .label("Retry")
+                                                .tooltip("Retry failed update with Administrator privileges")
+                                                .on_click(move |_, window, cx| {
+                                                    v_admin.update(cx, |app, cx| {
+                                                        app.retry_task_as_admin(ftid, window, cx);
+                                                    });
+                                                }),
+                                            )
+                                        },
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "upd-go-{pkg_id}"
+                                        )))
+                                        .outline()
+                                        .xsmall()
+                                        .icon(IconName::ArrowUp)
+                                        .label(if is_self_altair {
+                                            "Self-Update"
+                                        } else {
+                                            "Update"
+                                        })
+                                        .tooltip(if is_self_altair {
+                                            "Uses Altair's safe verified self-updater (or Scoop detached handoff)"
+                                        } else {
+                                            "Move to Activity Queue and apply this update"
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            let p = pkg1.clone();
+                                            let n = name.clone();
+                                            v_upd.update(cx, |this, cx| {
+                                                this.enqueue_upgrade_raw(
+                                                    &n, &p, eff_src, window, cx,
+                                                )
+                                            });
+                                        }),
+                                    )
+                                    .child(overflow_menu_button(
+                                        SharedString::from(format!("upd-more-{pkg_id}")),
+                                        "More actions (Release Notes, Details, Skip Version, Pin, Ignore)",
+                                        move |menu, _, _| {
+                                            build_update_row_menu(
+                                                menu,
+                                                &app_menu_overflow,
+                                                &pkg_menu_overflow,
+                                                &avail_menu_overflow,
+                                                &avail_disp_overflow,
+                                                eff_src,
+                                                is_self_altair,
+                                                is_running,
+                                                expanded_notes,
+                                                is_location_locked,
+                                                &view_menu_overflow,
+                                            )
+                                        },
+                                    )),
+                            ),
                     )
-                })
+                    .when(expanded_notes, |this| {
+                        this.child(
+                            div()
+                                .p_3()
+                                .rounded(px(8.0))
+                                .bg(cx.theme().secondary.opacity(0.65))
+                                .border_1()
+                                .border_color(cx.theme().border.opacity(0.6))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(if loading_notes {
+                                    "Loading release notes...".to_string()
+                                } else {
+                                    notes_text.unwrap_or_else(|| {
+                                        "No changelog notes published for this release.".to_string()
+                                    })
+                                }),
+                        )
+                    }),
+            )
+            .context_menu(move |menu, _, _| {
+                build_update_row_menu(
+                    menu,
+                    &app_menu_ctx,
+                    &pkg_menu_ctx,
+                    &avail_menu_ctx,
+                    &avail_disp_ctx,
+                    eff_src,
+                    is_self_altair,
+                    is_running,
+                    expanded_notes,
+                    is_location_locked,
+                    &view_menu_ctx,
+                )
+            })
         }))
+        .child(footer)
         .into_any_element()
 }

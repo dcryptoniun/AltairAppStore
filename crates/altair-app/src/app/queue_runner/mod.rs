@@ -309,6 +309,7 @@ impl AltairApp {
                         logs: Vec::new(),
                         error: None,
                         previous_version: item.previous_version.clone(),
+                        target_version: None,
                         created_at: Utc::now(),
                         finished_at: None,
                     });
@@ -532,6 +533,7 @@ impl AltairApp {
                     logs: Vec::new(),
                     error: None,
                     previous_version: None,
+                    target_version: None,
                     created_at: Utc::now(),
                     finished_at: None,
                 });
@@ -662,6 +664,7 @@ impl AltairApp {
                 logs: Vec::new(),
                 error: None,
                 previous_version: None,
+                target_version: None,
                 created_at: Utc::now(),
                 finished_at: None,
             };
@@ -998,6 +1001,23 @@ impl AltairApp {
         cx.notify();
     }
 
+    /// Moves a queued task to the front of the queue list (above other queued tasks).
+    pub fn move_queue_task_to_top(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        let Some(pos) = self
+            .state
+            .queue
+            .iter()
+            .position(|t| t.id == task_id && t.status == QueueTaskStatus::Queued)
+        else {
+            return;
+        };
+        if pos > 0 {
+            let task = self.state.queue.remove(pos);
+            self.state.queue.insert(0, task);
+            cx.notify();
+        }
+    }
+
     /// Clears captured terminal log lines for a single queue task.
     pub fn clear_task_logs(&mut self, task_id: u64, cx: &mut Context<Self>) {
         if let Some(t) = self.state.queue.iter_mut().find(|q| q.id == task_id) {
@@ -1136,6 +1156,7 @@ impl AltairApp {
             progress: 0.0,
             speed_mbps: None,
             previous_version: None,
+            target_version: None,
             logs: Vec::new(),
             error: None,
             created_at: Utc::now(),

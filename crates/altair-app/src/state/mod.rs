@@ -119,6 +119,7 @@ impl AltairState {
         );
 
         let terminal_drawer_open = settings.always_show_queue_terminal;
+        let queue_history = load_queue_history(&paths.queue_history_path());
         let onboarding_open = !settings.onboarding_completed;
         let discover_refresh_seed = Utc::now().timestamp_millis().max(1) as u64;
 
@@ -148,7 +149,6 @@ impl AltairState {
             onboarding_open,
             onboarding_step: 0,
             terminal_drawer_open,
-            terminal_drawer_expanded: false,
             terminal_task_filter: None,
             queue_filter: QueueFilter::All,
             discover_refresh_seed,
@@ -168,6 +168,9 @@ impl AltairState {
             browse_raw_sources,
             update_provider_filter: None,
             update_scope_filter: SourceScopeFilter::All,
+            update_elevation_filter: UpdateElevationFilter::All,
+            update_sort_mode: UpdateSortMode::Priority,
+            updates_filter_text: String::new(),
             detail_tab: AppDetailTab::Overview,
             release_notes: HashMap::new(),
             release_notes_errors: HashMap::new(),
@@ -353,11 +356,17 @@ impl AltairState {
             toasts: Vec::new(),
             next_toast_id: 1,
             queue: Vec::new(),
+            queue_history,
+            queue_history_expanded: false,
             next_task_id: 1,
             queue_paused: false,
             queue_gate,
             terminal_auto_scroll: true,
             terminal_active_only: false,
+            terminal_errors_only: false,
+            terminal_search_text: String::new(),
+            terminal_scope_selected: false,
+            terminal_resize_drag_start: None,
         };
         state.rebuild_favorite_keys();
         state.sync_installed_flags();
@@ -1329,6 +1338,19 @@ impl AltairState {
             self.selected_update_ids
                 .retain(|sel| !sel.eq_ignore_ascii_case(&eff) && !sel.eq_ignore_ascii_case(&raw));
         }
+        let target_version = (kind == QueueTaskKind::Update)
+            .then(|| {
+                self.updates
+                    .iter()
+                    .find(|u| u.package_id.eq_ignore_ascii_case(&package_id))
+                    .map(|u| u.available_version.clone())
+                    .or_else(|| {
+                        self.find_installed_by_source_and_id(source, &package_id)
+                            .or_else(|| self.find_installed_by_package_id(&package_id))
+                            .and_then(|i| i.available_version.clone())
+                    })
+            })
+            .flatten();
         self.queue.insert(
             0,
             QueueTask {
@@ -1343,6 +1365,7 @@ impl AltairState {
                 progress: 0.0,
                 speed_mbps: None,
                 previous_version,
+                target_version,
                 logs: Vec::new(),
                 error: None,
                 created_at: Utc::now(),
@@ -1350,6 +1373,47 @@ impl AltairState {
             },
         );
         id
+    }
+
+    /// Records a finished queue task into persistent `queue-history.json` (most recent first,
+    /// capped to 50 entries and 7 days, with logs trimmed to keep file size small).
+    pub fn record_queue_history(&mut self, task: &QueueTask) {
+        if task.status.is_active() {
+            return;
+        }
+        let mut entry = task.clone();
+        const MAX_HISTORY_LOGS: usize = 120;
+        if entry.logs.len() > MAX_HISTORY_LOGS {
+            let skip = entry.logs.len() - MAX_HISTORY_LOGS;
+            entry.logs = entry.logs.into_iter().skip(skip).collect();
+        }
+        // Replace an existing history item for the same package completed within 10s, or prepend.
+        self.queue_history.retain(|h| {
+            !(h.package_id.eq_ignore_ascii_case(&entry.package_id)
+                && h.kind == entry.kind
+                && h.finished_at == entry.finished_at)
+        });
+        self.queue_history.insert(0, entry);
+        let cutoff = Utc::now() - chrono::Duration::days(7);
+        self.queue_history
+            .retain(|h| h.finished_at.unwrap_or(h.created_at) >= cutoff);
+        self.queue_history.truncate(50);
+        self.save_queue_history();
+    }
+
+    /// Persists `queue_history` to `queue-history.json`.
+    pub fn save_queue_history(&self) {
+        let path = self.paths.queue_history_path();
+        if let Ok(json) = serde_json::to_string_pretty(&self.queue_history) {
+            let _ = std::fs::write(&path, json);
+        }
+    }
+
+    /// Clears all persisted Activity Queue history entries.
+    pub fn clear_queue_history(&mut self) {
+        self.queue_history.clear();
+        let path = self.paths.queue_history_path();
+        let _ = std::fs::remove_file(path);
     }
 
     /// Applies user pin/ignore flags from `settings` onto `self.installed`.
@@ -1677,3 +1741,18 @@ impl AltairState {
 
 #[cfg(test)]
 mod tests;
+
+fn load_queue_history(path: &std::path::Path) -> Vec<QueueTask> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut items: Vec<QueueTask> = serde_json::from_str(&raw).unwrap_or_default();
+    let cutoff = Utc::now() - chrono::Duration::days(7);
+    items.retain(|h| !h.status.is_active() && h.finished_at.unwrap_or(h.created_at) >= cutoff);
+    items.truncate(50);
+    // Assign high distinct IDs so history rows never collide with live session task IDs.
+    for (idx, item) in items.iter_mut().enumerate() {
+        item.id = 1_000_000_000 + idx as u64;
+    }
+    items
+}

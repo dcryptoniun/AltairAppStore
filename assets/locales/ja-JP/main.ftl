@@ -641,3 +641,10 @@ onboarding-ready-subtitle = 更新確認方法を選択し、最初のローカ�
 onboarding-update-notify = 通知のみ（推奨）
 onboarding-update-auto = 自動更新
 onboarding-launch-login = Windows サインイン時に起動
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = キューは一時停止中です — 続行するには再開をクリックしてください。
+queue-subtitle-tip = 任意の行をクリックするとコンソール出力を確認できます。
+queue-console-toggle = コンソール
+queue-console-title = ライブコンソール
+queue-console-task-output = タスク出力

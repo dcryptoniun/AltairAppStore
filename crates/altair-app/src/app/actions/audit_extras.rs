@@ -688,6 +688,82 @@ impl AltairApp {
         cx.notify();
     }
 
+    pub fn skip_selected_update_rows(&mut self, cx: &mut Context<Self>) {
+        let targets: Vec<(String, String)> = self
+            .state
+            .actionable_updates()
+            .into_iter()
+            .filter_map(|app| {
+                let k = app.effective_package_id().to_string();
+                let v = app.available_version.clone()?;
+                self.state
+                    .selected_update_ids
+                    .contains(&k)
+                    .then_some((k, v))
+            })
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let mut count = 0usize;
+        for (pkg_id, ver) in targets {
+            let trimmed = ver.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !self
+                .state
+                .settings
+                .skipped_versions
+                .iter()
+                .any(|(p, v)| p.eq_ignore_ascii_case(&pkg_id) && v == trimmed)
+            {
+                self.state
+                    .settings
+                    .skipped_versions
+                    .push((pkg_id, trimmed.to_string()));
+                count += 1;
+            }
+        }
+        self.state.selected_update_ids.clear();
+        self.state.sync_installed_flags();
+        self.state.save_settings();
+        self.sync_tray_status();
+        let noun = if count == 1 { "version" } else { "versions" };
+        self.set_status_banner(format!("Skipped {count} pending update {noun}."), cx);
+        cx.notify();
+    }
+
+    pub fn pin_selected_update_rows(&mut self, cx: &mut Context<Self>) {
+        let keys: Vec<String> = self.state.selected_update_ids.iter().cloned().collect();
+        if keys.is_empty() {
+            return;
+        }
+        let mut added = 0usize;
+        for key in &keys {
+            if !self
+                .state
+                .settings
+                .pinned_packages
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(key))
+            {
+                self.state.settings.pinned_packages.push(key.clone());
+                added += 1;
+            }
+        }
+        self.state.selected_update_ids.clear();
+        self.state.sync_installed_flags();
+        self.state.save_settings();
+        self.sync_tray_status();
+        let noun = if added == 1 { "package" } else { "packages" };
+        self.set_status_banner(
+            format!("Pinned {added} {noun} at their current version."),
+            cx,
+        );
+        cx.notify();
+    }
+
     pub fn set_selected_startup_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let targets: Vec<StartupAppEntry> = self
             .state

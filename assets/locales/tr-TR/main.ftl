@@ -641,3 +641,10 @@ onboarding-ready-subtitle = Altair'in güncellemeleri nasıl denetleyeceğini se
 onboarding-update-notify = Yalnızca bildir (önerilir)
 onboarding-update-auto = Otomatik güncelle
 onboarding-launch-login = Windows'ta oturum açıldığında Altair'i başlat
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = Sıra duraklatıldı — devam etmek için Sırayı Sürdür'e tıklayın.
+queue-subtitle-tip = Konsol çıktısını incelemek için herhangi bir satıra tıklayın.
+queue-console-toggle = Konsol
+queue-console-title = Canlı Konsol
+queue-console-task-output = Görev Çıktısı
