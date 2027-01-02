@@ -21,6 +21,7 @@ fn sample_task(
         progress: 0.0,
         speed_mbps: None,
         previous_version: None,
+        target_version: None,
         logs: Vec::new(),
         error: Some("failed".to_string()),
         created_at: Utc::now(),

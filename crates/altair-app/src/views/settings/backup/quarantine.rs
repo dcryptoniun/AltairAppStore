@@ -195,7 +195,14 @@ pub(super) fn render_uninstall_quarantine_section(
                                                     .child(sess.app_name.clone()),
                                             )
                                             .child(badge_pill(
-                                                &format!("{} item(s) • {mb:.2} MB", sess.item_count),
+                                                &format!(
+                                                    "{} • {mb:.2} MB",
+                                                    crate::components::pluralize(
+                                                        sess.item_count,
+                                                        "item",
+                                                        "items"
+                                                    )
+                                                ),
                                                 cx.theme().muted_foreground,
                                                 cx.theme().secondary,
                                             )),

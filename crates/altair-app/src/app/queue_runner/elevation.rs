@@ -250,10 +250,10 @@ impl AltairApp {
                                         app.state.queue.iter_mut().find(|q| q.id == *tid)
                                 {
                                     t.status = QueueTaskStatus::Installing;
-                                    t.logs.push(
+                                    t.logs.push(stamp_log_line(
                                         "[admin] Running with Administrator privileges..."
                                             .to_string(),
-                                    );
+                                    ));
                                 }
                             }
                             ElevatedBatchEvent::Output(idx, pev) => {
@@ -305,6 +305,16 @@ impl AltairApp {
                                             t.error = Some(e.to_string());
                                         }
                                     }
+                                }
+                                if let Some((_, _, _)) = meta.get(index)
+                                    && let Some(finished) = app
+                                        .state
+                                        .queue
+                                        .iter()
+                                        .find(|q| q.id == meta[index].0)
+                                        .cloned()
+                                {
+                                    app.state.record_queue_history(&finished);
                                 }
                                 if let Some((pkg_id, kind)) = completed_pkg {
                                     app.state.mark_package_completed_for_updates(&pkg_id, kind);
@@ -575,7 +585,23 @@ pub(super) fn apply_progress_event_to_task(task: &mut QueueTask, ev: ProgressEve
                     QueueTaskStatus::Downloading
                 };
             }
-            task.logs.push(line);
+            task.logs.push(stamp_log_line(line));
         }
+    }
+}
+
+/// Prefixes a log line with a local wall-clock `[HH:MM:SS]` timestamp when not already stamped.
+pub(super) fn stamp_log_line(line: String) -> String {
+    let b = line.as_bytes();
+    let already_stamped = b.len() >= 11
+        && b[0] == b'['
+        && b[3] == b':'
+        && b[6] == b':'
+        && b[9] == b']'
+        && b[10] == b' ';
+    if already_stamped {
+        line
+    } else {
+        format!("[{}] {line}", chrono::Local::now().format("%H:%M:%S"))
     }
 }

@@ -616,3 +616,10 @@ share-tooltip-smart = Copia link intelligente — si apre in Altair se installat
 share-copied-toast = Link intelligente per { $app } copiato — si apre in Altair o sul web
 about-contributors-maintainer = Manutentore
 about-contributors-prs = { $count } PR
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = Coda in pausa — fai clic su Riprendi coda per continuare.
+queue-subtitle-tip = Fai clic su qualsiasi riga per ispezionare l'output della console.
+queue-console-toggle = Console
+queue-console-title = Console live
+queue-console-task-output = Output attività

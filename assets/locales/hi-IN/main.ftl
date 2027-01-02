@@ -641,3 +641,10 @@ onboarding-ready-subtitle = चुनें कि Altair अपडेट की
 onboarding-update-notify = केवल सूचना दें (सुझाया गया)
 onboarding-update-auto = ऑटो-अपडेट
 onboarding-launch-login = Windows साइन-इन पर Altair शुरू करें
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = कतार रोकी गई है — जारी रखने के लिए कतार फिर से शुरू करें पर क्लिक करें।
+queue-subtitle-tip = किसी भी पंक्ति का कंसोल आउटपुट देखने के लिए उस पर क्लिक करें।
+queue-console-toggle = कंसोल
+queue-console-title = लाइव कंसोल
+queue-console-task-output = कार्य आउटपुट

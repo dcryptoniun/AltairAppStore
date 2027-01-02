@@ -645,3 +645,10 @@ onboarding-ready-subtitle = เลือกวิธีที่ Altair ใช�
 onboarding-update-notify = แจ้งเตือนเท่านั้น (แนะนำ)
 onboarding-update-auto = อัปเดตอัตโนมัติ
 onboarding-launch-login = เปิด Altair เมื่อเข้าสู่ระบบ Windows
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = คิวถูกหยุดชั่วคราว — คลิกดำเนินการคิวต่อเพื่อทำงานต่อ
+queue-subtitle-tip = คลิกแถวใดก็ได้เพื่อดูเอาต์พุตคอนโซลของงานนั้น
+queue-console-toggle = คอนโซล
+queue-console-title = คอนโซลสด
+queue-console-task-output = เอาต์พุตงาน

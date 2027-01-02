@@ -388,6 +388,7 @@ mod tests {
             progress: 0.45,
             speed_mbps: Some(12.3),
             previous_version: None,
+            target_version: None,
             logs: vec!["line".into()],
             error: None,
             created_at: now,

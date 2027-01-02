@@ -639,3 +639,10 @@ onboarding-ready-subtitle = Pilih cara Altair memeriksa pembaruan, lalu mulai pe
 onboarding-update-notify = Beri tahu saja (disarankan)
 onboarding-update-auto = Perbarui otomatis
 onboarding-launch-login = Jalankan Altair saat masuk ke Windows
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = Antrean dijeda — klik Lanjutkan Antrean untuk meneruskan.
+queue-subtitle-tip = Klik baris mana saja untuk melihat keluaran konsolnya.
+queue-console-toggle = Konsol
+queue-console-title = Konsol Langsung
+queue-console-task-output = Keluaran Tugas

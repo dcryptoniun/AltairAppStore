@@ -1,10 +1,11 @@
 use crate::app::AltairApp;
 use crate::components::{
     EmptyState, EmptyStateTone, EmptyStateVariant, animate_pop_in, attach_smooth_scroll,
-    badge_pill, filter_chip_with_hint, loading_banner, skeleton_row_list, sticky_page,
-    sticky_page_viewport,
+    badge_pill, filter_chip_with_hint, kpi_stat_card, loading_banner, segmented_bar,
+    skeleton_row_list, sticky_page, sticky_page_viewport, table_col_header, table_header_row,
+    table_shell,
 };
-use crate::state::{AltairState, LibraryFilter, LibrarySort, SourceScopeFilter};
+use crate::state::{AltairState, LibraryFilter, LibrarySort, Screen, SourceScopeFilter};
 use altair_core::{
     CardDensity, FootprintSummary, InstalledApp, PackageSourceKind, QueueTaskStatus, format_bytes,
 };
@@ -36,7 +37,11 @@ use folders::render_library_folders_panel;
 use footprint_drawer::render_footprint_drawer;
 use ignore_list::render_ignore_list_body;
 use orphans::render_program_files_orphans_panel;
-use row::{LibraryRowProps, render_library_row};
+use row::{
+    LIB_COL_ACTION, LIB_COL_CHK, LIB_COL_ECO, LIB_COL_SIZE, LIB_COL_TAGS, LibraryRowProps,
+    render_library_row,
+};
+use std::collections::BTreeMap;
 
 pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -> impl IntoElement {
     let state = &app_root.state;
@@ -45,26 +50,166 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
     let exclusion_count = state.suppressed_updates_count();
     let is_ignore_view = state.library_filter == LibraryFilter::Ignored;
     let mut fp_summary = FootprintSummary::default();
+    let mut per_drive_bytes: BTreeMap<String, u64> = BTreeMap::new();
     for app in &state.installed {
         fp_summary.app_count += 1;
         let key = app.effective_package_id().to_ascii_lowercase();
-        if let Some(fp) = state.footprint_cache.get(&key) {
+        let app_bytes = if let Some(fp) = state.footprint_cache.get(&key) {
             fp_summary.scanned_count += 1;
             fp_summary.total_bytes = fp_summary.total_bytes.saturating_add(fp.total_bytes());
             fp_summary.cache_bytes = fp_summary.cache_bytes.saturating_add(fp.cache_bytes);
             if fp.has_large_cache() {
                 fp_summary.large_cache_count += 1;
             }
+            fp.total_bytes()
         } else if let Some(kb) = app.estimated_size_kb {
-            fp_summary.total_bytes = fp_summary
-                .total_bytes
-                .saturating_add(kb.saturating_mul(1024));
+            let b = kb.saturating_mul(1024);
+            fp_summary.total_bytes = fp_summary.total_bytes.saturating_add(b);
+            b
+        } else {
+            0
+        };
+        if app_bytes > 0
+            && let Some(drv) = app.drive_letter()
+        {
+            *per_drive_bytes.entry(drv).or_default() += app_bytes;
         }
     }
+    let updates_ready_count = state.actionable_updates_count();
+    let mut available_drives: Vec<String> = state
+        .installed
+        .iter()
+        .filter_map(InstalledApp::drive_letter)
+        .collect();
+    available_drives.sort();
+    available_drives.dedup();
+    let mut drive_sizes_sorted: Vec<(String, u64)> = per_drive_bytes.into_iter().collect();
+    drive_sizes_sorted.sort_by_key(|a| std::cmp::Reverse(a.1));
+
     let v_rescan = view.clone();
     let v_export = view.clone();
     let v_export_wg = view.clone();
     let v_export_ps1 = view.clone();
+    let v_upd_all_kpi = view.clone();
+    let v_clean_kpi = view.clone();
+    let v_fp_rescan_tb = view.clone();
+    let v_open_cleaner_tb = view.clone();
+
+    let kpi_strip = {
+        let drive_palette = [
+            cx.theme().warning,
+            cx.theme().accent,
+            cx.theme().success,
+            cx.theme().primary,
+        ];
+        let drive_segs: Vec<(f32, Hsla)> = drive_sizes_sorted
+            .iter()
+            .take(4)
+            .enumerate()
+            .map(|(i, (_, b))| (*b as f32, drive_palette[i % drive_palette.len()]))
+            .collect();
+        let drive_text = if drive_sizes_sorted.is_empty() {
+            "No disk data yet".to_string()
+        } else {
+            drive_sizes_sorted
+                .iter()
+                .take(3)
+                .map(|(d, b)| format!("{d} {}", format_bytes(*b)))
+                .collect::<Vec<_>>()
+                .join("  •  ")
+        };
+        let total_size_sub = format!("{} total space", format_bytes(fp_summary.total_bytes));
+        let updates_sub = if updates_ready_count == 0 {
+            "All apps up to date".to_string()
+        } else {
+            "Ready to install".to_string()
+        };
+        let cache_sub = if fp_summary.large_cache_count > 0 {
+            let w = if fp_summary.large_cache_count == 1 {
+                "app"
+            } else {
+                "apps"
+            };
+            format!("{} large cache {w}", fp_summary.large_cache_count)
+        } else {
+            format!(
+                "{} / {} scanned",
+                fp_summary.scanned_count, fp_summary.app_count
+            )
+        };
+        h_flex()
+            .w_full()
+            .gap_3()
+            .flex_wrap()
+            .child(kpi_stat_card(
+                "Total Installed",
+                &if fp_summary.app_count == 1 {
+                    "1 App".to_string()
+                } else {
+                    format!("{} Apps", fp_summary.app_count)
+                },
+                Some(&total_size_sub),
+                None,
+                None,
+                None,
+                cx,
+            ))
+            .child(kpi_stat_card(
+                "Updates Available",
+                &if updates_ready_count == 1 {
+                    "1 Update".to_string()
+                } else {
+                    format!("{updates_ready_count} Updates")
+                },
+                Some(&updates_sub),
+                (updates_ready_count > 0).then_some(cx.theme().warning),
+                (updates_ready_count > 0).then(|| {
+                    Button::new("lib-kpi-upd-all")
+                        .outline()
+                        .xsmall()
+                        .label("Update All")
+                        .tooltip("Open Updates & review all pending updates")
+                        .on_click(move |_, _, cx| {
+                            v_upd_all_kpi.update(cx, |app, cx| {
+                                app.navigate(Screen::Updates, cx);
+                            });
+                        })
+                        .into_any_element()
+                }),
+                None,
+                cx,
+            ))
+            .child(kpi_stat_card(
+                "Cleanable Cache",
+                &format_bytes(fp_summary.cache_bytes),
+                Some(&cache_sub),
+                None,
+                Some(
+                    Button::new("lib-kpi-clean")
+                        .outline()
+                        .xsmall()
+                        .label("Clean Cache")
+                        .tooltip("Open Storage Cleaner to review & reclaim cache safely")
+                        .on_click(move |_, _, cx| {
+                            v_clean_kpi.update(cx, |app, cx| {
+                                app.navigate(Screen::Cleaner, cx);
+                            });
+                        })
+                        .into_any_element(),
+                ),
+                None,
+                cx,
+            ))
+            .child(kpi_stat_card(
+                "Storage Drives",
+                &drive_text,
+                None,
+                None,
+                None,
+                Some(segmented_bar(&drive_segs, 6.0, cx).into_any_element()),
+                cx,
+            ))
+    };
 
     let header = v_flex()
         .gap_3()
@@ -97,9 +242,19 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if is_ignore_view {
                                     format!(
-                                        "{} ignored app(s) • {} skipped version(s) • Managed in Library",
+                                        "{} ignored {} • {} skipped {} • Managed in Library",
                                         state.settings.ignored_packages.len(),
+                                        if state.settings.ignored_packages.len() == 1 {
+                                            "app"
+                                        } else {
+                                            "apps"
+                                        },
                                         state.settings.skipped_versions.len(),
+                                        if state.settings.skipped_versions.len() == 1 {
+                                            "version"
+                                        } else {
+                                            "versions"
+                                        },
                                     )
                                 } else {
                                     format!(
@@ -135,42 +290,59 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                         .gap_2()
                         .flex_wrap()
                         .child(
-                            Button::new("lib-export")
+                            Button::new("lib-rescan")
+                                .primary()
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .disabled(state.scanning_inventory)
+                                .label(state.t("library-rescan"))
+                                .tooltip(
+                                    "Rescan Windows Registry, WinGet, Scoop, Chocolatey, enabled drives, custom folders, and dev tools (F5)",
+                                )
+                                .on_click(move |_, _, cx| {
+                                    v_rescan.update(cx, |app, cx| {
+                                        app.refresh_installed_inventory(true, cx)
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("lib-export-menu")
                                 .outline()
                                 .small()
                                 .icon(IconName::Download)
-                                .label(state.t("library-export-bundle"))
-                                .tooltip("Save your installed apps as a shareable .toml snapshot")
-                                .on_click(move |_, window, cx| {
-                                    v_export.update(cx, |app, cx| {
-                                        app.export_pc_bundle(false, window, cx)
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("lib-export-wg")
-                                .outline()
-                                .small()
-                                .icon(IconName::FileCode)
-                                .label("WinGet JSON")
-                                .tooltip("Export detected WinGet apps as a native winget import JSON file")
-                                .on_click(move |_, window, cx| {
-                                    v_export_wg.update(cx, |app, cx| {
-                                        app.export_winget_json(false, window, cx)
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("lib-export-ps1")
-                                .outline()
-                                .small()
-                                .icon(IconName::Terminal)
-                                .label(".ps1 Script")
-                                .tooltip("Export a standalone PowerShell bootstrap install script")
-                                .on_click(move |_, window, cx| {
-                                    v_export_ps1.update(cx, |app, cx| {
-                                        app.export_powershell_script(false, window, cx)
-                                    });
+                                .label("Export  ▾")
+                                .tooltip("Export installed apps as .toml bundle, WinGet JSON, or PowerShell script")
+                                .dropdown_menu(move |menu, _, _| {
+                                    let v1 = v_export.clone();
+                                    let v2 = v_export_wg.clone();
+                                    let v3 = v_export_ps1.clone();
+                                    menu.item(
+                                        PopupMenuItem::new("Export .toml Bundle")
+                                            .icon(IconName::Package)
+                                            .on_click(move |_, window, cx| {
+                                                v1.update(cx, |app, cx| {
+                                                    app.export_pc_bundle(false, window, cx)
+                                                });
+                                            }),
+                                    )
+                                    .item(
+                                        PopupMenuItem::new("WinGet JSON")
+                                            .icon(IconName::FileCode)
+                                            .on_click(move |_, window, cx| {
+                                                v2.update(cx, |app, cx| {
+                                                    app.export_winget_json(false, window, cx)
+                                                });
+                                            }),
+                                    )
+                                    .item(
+                                        PopupMenuItem::new("PowerShell .ps1 Script")
+                                            .icon(IconName::Terminal)
+                                            .on_click(move |_, window, cx| {
+                                                v3.update(cx, |app, cx| {
+                                                    app.export_powershell_script(false, window, cx)
+                                                });
+                                            }),
+                                    )
                                 }),
                         )
                         .child({
@@ -226,141 +398,238 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                         cx.notify();
                                     });
                                 })
-                        })
-                        .child(
-                            Button::new("lib-rescan")
-                                .primary()
-                                .small()
-                                .icon(IconName::RefreshCw)
-                                .disabled(state.scanning_inventory)
-                                .label(state.t("library-rescan"))
-                                .tooltip(
-                                    "Rescan Windows Registry, WinGet, Scoop, Chocolatey, enabled drives, custom folders, and dev tools (F5)",
-                                )
-                                .on_click(move |_, _, cx| {
-                                    v_rescan.update(cx, |app, cx| {
-                                        app.refresh_installed_inventory(true, cx)
-                                    });
-                                }),
-                        ),
+                        }),
                 ),
         )
-        // Sticky filter pills & bulk selection bar
+        // 4-card KPI Summary Strip
+        .when(!is_ignore_view, |this| this.child(kpi_strip))
+        // Filter Tabs Row
         .child(
             h_flex()
-                .justify_between()
-                .items_center()
-                .flex_wrap()
                 .gap_2()
-                .child(
+                .flex_wrap()
+                .items_center()
+                .child(lib_filter_chip(
+                    "All",
+                    "Show all detected installed Windows apps",
+                    LibraryFilter::All,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    &format!("★ Favorites ({})", state.favorite_count()),
+                    "Show your starred favorite apps",
+                    LibraryFilter::Favorites,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    "Managed",
+                    "Apps managed by WinGet, Scoop, Chocolatey, GitHub, or enabled global dev tools",
+                    LibraryFilter::Managed,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    "Unmanaged / Adoptable",
+                    "Apps found in Windows Registry without package-manager tracking",
+                    LibraryFilter::Unmanaged,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    "Version Pinned",
+                    "Apps whose current version is held so automatic updates are skipped",
+                    LibraryFilter::Pinned,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    &if exclusion_count > 0 {
+                        format!("Ignore List ({exclusion_count})")
+                    } else {
+                        "Ignore List".to_string()
+                    },
+                    "Manage ignored applications and skipped update versions",
+                    LibraryFilter::Ignored,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    "Self-Updating",
+                    "Apps that update themselves (e.g., Discord, VS Code)",
+                    LibraryFilter::SelfUpdating,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    &format!("Duplicates ({dup_group_count})"),
+                    "Inspect duplicate installs (Setup vs Portable, different versions, folders, or scopes) and safely remove unwanted copies",
+                    LibraryFilter::Duplicates,
+                    state,
+                    view.clone(),
+                    cx,
+                ))
+                .child(lib_filter_chip(
+                    &if fp_summary.large_cache_count > 0 {
+                        format!(
+                            "{} ({})",
+                            state.t("footprint-filter-large-cache"),
+                            fp_summary.large_cache_count
+                        )
+                    } else {
+                        state.t("footprint-filter-large-cache")
+                    },
+                    "Show apps whose rebuildable cache exceeds 250 MB or 30% of total footprint",
+                    LibraryFilter::LargeCache,
+                    state,
+                    view.clone(),
+                    cx,
+                )),
+        )
+        // Unified Single-Line Toolbar (Drives, Sources, Sort, Rescan Sizes, Open Cleaner, Bulk Actions)
+        .when(
+            !is_ignore_view && state.library_filter != LibraryFilter::Duplicates,
+            |this| {
+                let current_drive_lbl = state
+                    .library_drive_filter
+                    .clone()
+                    .unwrap_or_else(|| "All Drives".to_string());
+                let current_drive = state.library_drive_filter.clone();
+                let drives_for_menu = available_drives.clone();
+                let v_drv_menu = view.clone();
+
+                let scope_options = [
+                    (SourceScopeFilter::All, "All Sources"),
+                    (SourceScopeFilter::Desktop, "Desktop & Store"),
+                    (SourceScopeFilter::DevTools, "Dev Tools"),
+                ];
+                let current_scope_lbl = scope_options
+                    .iter()
+                    .find(|(m, _)| *m == state.library_scope_filter)
+                    .map(|(_, l)| *l)
+                    .unwrap_or("All Sources");
+                let current_scope = state.library_scope_filter;
+                let v_scope_menu = view.clone();
+
+                let sort_options = [
+                    (LibrarySort::NameAsc, state.t("footprint-sort-name")),
+                    (LibrarySort::SizeDesc, state.t("footprint-sort-size-desc")),
+                    (LibrarySort::SizeAsc, state.t("footprint-sort-size-asc")),
+                    (LibrarySort::CacheDesc, state.t("footprint-sort-cache-desc")),
+                ];
+                let current_sort_lbl = sort_options
+                    .iter()
+                    .find(|(mode, _)| *mode == state.library_sort)
+                    .map(|(_, lbl)| lbl.clone())
+                    .unwrap_or_else(|| state.t("footprint-sort-name"));
+                let current_sort = state.library_sort;
+                let v_sort_menu = view.clone();
+
+                let sel_count = state.selected_library_ids.len();
+                let v_bupd = view.clone();
+                let v_bexp = view.clone();
+                let v_bexp_wg = view.clone();
+                let v_bexp_ps1 = view.clone();
+                let v_bign = view.clone();
+                let v_buninst = view.clone();
+                let v_deep_sel = view.clone();
+                let v_clr = view.clone();
+
+                this.child(
                     h_flex()
-                        .gap_2()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
                         .flex_wrap()
-                        .child(lib_filter_chip(
-                            "All",
-                            "Show all detected installed Windows apps",
-                            LibraryFilter::All,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            &format!("★ Favorites ({})", state.favorite_count()),
-                            "Show your starred favorite apps",
-                            LibraryFilter::Favorites,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            "Managed",
-                            "Apps managed by WinGet, Scoop, Chocolatey, GitHub, or enabled global dev tools",
-                            LibraryFilter::Managed,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            "Unmanaged / Adoptable",
-                            "Apps found in Windows Registry without package-manager tracking",
-                            LibraryFilter::Unmanaged,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            "Version Pinned",
-                            "Apps whose current version is held so automatic updates are skipped",
-                            LibraryFilter::Pinned,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            &if exclusion_count > 0 {
-                                format!("Ignore List ({exclusion_count})")
-                            } else {
-                                "Ignore List".to_string()
-                            },
-                            "Manage ignored applications and skipped update versions",
-                            LibraryFilter::Ignored,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            "Self-Updating",
-                            "Apps that update themselves (e.g., Discord, VS Code)",
-                            LibraryFilter::SelfUpdating,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            &format!("Duplicates ({dup_group_count})"),
-                            "Inspect duplicate installs (Setup vs Portable, different versions, folders, or scopes) and safely remove unwanted copies",
-                            LibraryFilter::Duplicates,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .child(lib_filter_chip(
-                            &if fp_summary.large_cache_count > 0 {
-                                format!(
-                                    "{} ({})",
-                                    state.t("footprint-filter-large-cache"),
-                                    fp_summary.large_cache_count
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .items_center()
+                                .when(available_drives.len() > 1, |row| {
+                                    row.child(
+                                        Button::new("lib-drive-dropdown")
+                                            .outline()
+                                            .small()
+                                            .icon(IconName::HardDrive)
+                                            .label(format!("{current_drive_lbl}  ▾"))
+                                            .tooltip("Filter Library apps by drive")
+                                            .dropdown_menu(move |menu, _, _| {
+                                                let v_all = v_drv_menu.clone();
+                                                let mut m = menu.item(
+                                                    PopupMenuItem::new("All Drives")
+                                                        .checked(current_drive.is_none())
+                                                        .on_click(move |_, _, cx| {
+                                                            v_all.update(cx, |app, cx| {
+                                                                app.state.library_drive_filter =
+                                                                    None;
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                );
+                                                for drv in &drives_for_menu {
+                                                    let d = drv.clone();
+                                                    let checked = current_drive
+                                                        .as_deref()
+                                                        .is_some_and(|c| c.eq_ignore_ascii_case(&d));
+                                                    let v_pick = v_drv_menu.clone();
+                                                    m = m.item(
+                                                        PopupMenuItem::new(d.clone())
+                                                            .checked(checked)
+                                                            .on_click(move |_, _, cx| {
+                                                                let dd = d.clone();
+                                                                v_pick.update(cx, |app, cx| {
+                                                                    app.state.library_drive_filter =
+                                                                        Some(dd);
+                                                                    cx.notify();
+                                                                });
+                                                            }),
+                                                    );
+                                                }
+                                                m
+                                            }),
+                                    )
+                                })
+                                .child(
+                                    Button::new("lib-scope-dropdown")
+                                        .outline()
+                                        .small()
+                                        .label(format!("{current_scope_lbl}  ▾"))
+                                        .tooltip("Filter by source (Desktop & Store vs global Dev Tools)")
+                                        .dropdown_menu(move |menu, _, _| {
+                                            let mut m = menu;
+                                            for (mode, lbl) in scope_options {
+                                                let v_pick = v_scope_menu.clone();
+                                                m = m.item(
+                                                    PopupMenuItem::new(lbl)
+                                                        .checked(current_scope == mode)
+                                                        .on_click(move |_, _, cx| {
+                                                            v_pick.update(cx, |app, cx| {
+                                                                app.state.library_scope_filter =
+                                                                    mode;
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                );
+                                            }
+                                            m
+                                        }),
                                 )
-                            } else {
-                                state.t("footprint-filter-large-cache")
-                            },
-                            "Show apps whose rebuildable cache exceeds 250 MB or 30% of total footprint",
-                            LibraryFilter::LargeCache,
-                            state,
-                            view.clone(),
-                            cx,
-                        ))
-                        .when(!is_ignore_view && state.library_filter != LibraryFilter::Duplicates, |this| {
-                            let sort_options = [
-                                (LibrarySort::NameAsc, state.t("footprint-sort-name")),
-                                (LibrarySort::SizeDesc, state.t("footprint-sort-size-desc")),
-                                (LibrarySort::SizeAsc, state.t("footprint-sort-size-asc")),
-                                (LibrarySort::CacheDesc, state.t("footprint-sort-cache-desc")),
-                            ];
-                            let current_sort_lbl = sort_options
-                                .iter()
-                                .find(|(mode, _)| *mode == state.library_sort)
-                                .map(|(_, lbl)| lbl.clone())
-                                .unwrap_or_else(|| state.t("footprint-sort-name"));
-                            let current_sort = state.library_sort;
-                            let v_sort_menu = view.clone();
-                            this.child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
                                 .child(
                                     Button::new("lib-sort-dropdown")
                                         .outline()
                                         .small()
                                         .icon(IconName::ArrowUpDown)
-                                        .label(format!("{current_sort_lbl}  ▾"))
+                                        .label(format!("Sort: {current_sort_lbl}  ▾"))
                                         .tooltip("Sort Library apps")
                                         .dropdown_menu(move |menu, _, _| {
                                             let mut m = menu;
@@ -381,234 +650,178 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                             m
                                         }),
                                 )
-                                .child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
-                                .children(
-                                    [
-                                        (
-                                            SourceScopeFilter::All,
-                                            "All Ecosystems",
-                                            "Include both Desktop/Store apps and Global Dev Tools",
+                                .when(state.footprint_scanning, |row| {
+                                    let (done, total) = state.footprint_progress;
+                                    row.child(badge_pill(
+                                        &state.tf(
+                                            "footprint-scanning-progress",
+                                            &[
+                                                (
+                                                    "done",
+                                                    altair_core::FluentValue::from(done as i64),
+                                                ),
+                                                (
+                                                    "total",
+                                                    altair_core::FluentValue::from(total as i64),
+                                                ),
+                                            ],
                                         ),
-                                        (
-                                            SourceScopeFilter::Desktop,
-                                            "Desktop & Store",
-                                            "Show WinGet, Microsoft Store, Scoop, Chocolatey, GitHub, and Registry apps",
-                                        ),
-                                        (
-                                            SourceScopeFilter::DevTools,
-                                            "Dev Tools",
-                                            "Show global npm, pipx, uv, .NET, Cargo, PSGallery, Bun, pip, and vcpkg tools",
-                                        ),
-                                    ]
-                                    .into_iter()
-                                    .map(|(scope_f, lbl, hint)| {
-                                        let v_sc = view.clone();
-                                        filter_chip_with_hint(
-                                            &format!("lib-scope-{scope_f:?}"),
-                                            lbl,
-                                            state.library_scope_filter == scope_f,
-                                            None,
-                                            Some(hint),
-                                            cx,
-                                            move |_, cx| {
-                                                v_sc.update(cx, |app, cx| {
-                                                    app.state.library_scope_filter = scope_f;
-                                                    cx.notify();
-                                                });
-                                            },
-                                        )
-                                    }),
-                                )
-                        })
-                        .when(
-                            !is_ignore_view && state.library_filter != LibraryFilter::Duplicates,
-                            |this| {
-                                let mut drives: Vec<String> = state
-                                    .installed
-                                    .iter()
-                                    .filter_map(InstalledApp::drive_letter)
-                                    .collect();
-                                drives.sort();
-                                drives.dedup();
-                                if drives.len() <= 1 {
-                                    return this;
-                                }
-                                let v_all_drv = view.clone();
-                                this.child(div().w(px(1.0)).h(px(18.0)).bg(cx.theme().border))
-                                    .child(filter_chip_with_hint(
-                                        "lib-drv-all",
-                                        "All Drives",
-                                        state.library_drive_filter.is_none(),
-                                        None,
-                                        Some("Show apps from every detected drive"),
-                                        cx,
-                                        move |_, cx| {
-                                            v_all_drv.update(cx, |app, cx| {
-                                                app.state.library_drive_filter = None;
-                                                cx.notify();
-                                            });
-                                        },
+                                        cx.theme().primary,
+                                        cx.theme().primary.opacity(0.14),
                                     ))
-                                    .children(drives.into_iter().map(|drv| {
-                                        let active = state
-                                            .library_drive_filter
-                                            .as_deref()
-                                            .is_some_and(|d| d.eq_ignore_ascii_case(&drv));
-                                        let drv_click = drv.clone();
-                                        let v_drv = view.clone();
-                                        filter_chip_with_hint(
-                                            &format!("lib-drv-{drv}"),
-                                            &drv,
-                                            active,
-                                            None,
-                                            Some("Filter Library apps installed on this drive"),
-                                            cx,
-                                            move |_, cx| {
-                                                let d = drv_click.clone();
-                                                v_drv.update(cx, |app, cx| {
-                                                    if app
-                                                        .state
-                                                        .library_drive_filter
-                                                        .as_deref()
-                                                        .is_some_and(|cur| {
-                                                            cur.eq_ignore_ascii_case(&d)
-                                                        })
-                                                    {
-                                                        app.state.library_drive_filter = None;
-                                                    } else {
-                                                        app.state.library_drive_filter = Some(d);
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            },
-                                        )
-                                    }))
-                            },
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .flex_wrap()
+                                .child(
+                                    Button::new("lib-fp-rescan")
+                                        .outline()
+                                        .small()
+                                        .disabled(state.footprint_scanning)
+                                        .icon(IconName::RefreshCw)
+                                        .label(state.t("footprint-rescan-all"))
+                                        .tooltip("Force a full background rescan of every installed app's 3-bucket disk footprint")
+                                        .on_click(move |_, _, cx| {
+                                            v_fp_rescan_tb.update(cx, |app, cx| {
+                                                let keys: Vec<String> = app
+                                                    .state
+                                                    .installed
+                                                    .iter()
+                                                    .take(40)
+                                                    .map(|a| a.effective_package_id().to_string())
+                                                    .collect();
+                                                app.start_footprint_scan(true, keys, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("lib-fp-open-cleaner")
+                                        .outline()
+                                        .small()
+                                        .icon(IconName::Trash)
+                                        .label(state.t("footprint-open-cleaner"))
+                                        .on_click(move |_, _, cx| {
+                                            v_open_cleaner_tb.update(cx, |app, cx| {
+                                                app.navigate(Screen::Cleaner, cx);
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("lib-bulk-actions")
+                                        .when(sel_count > 0, |b| b.primary())
+                                        .when(sel_count == 0, |b| b.outline())
+                                        .small()
+                                        .disabled(sel_count == 0)
+                                        .label(format!("Bulk Actions ({sel_count})  ▾"))
+                                        .tooltip("Run batch actions on checked Library apps")
+                                        .dropdown_menu(move |menu, _, _| {
+                                            let v1 = v_bupd.clone();
+                                            let v2 = v_bexp.clone();
+                                            let v3 = v_bexp_wg.clone();
+                                            let v4 = v_bexp_ps1.clone();
+                                            let v5 = v_bign.clone();
+                                            let v6 = v_buninst.clone();
+                                            let v7 = v_deep_sel.clone();
+                                            let v8 = v_clr.clone();
+                                            menu.min_w(px(210.0))
+                                                .item(
+                                                    PopupMenuItem::new("Update Selected")
+                                                        .icon(IconName::ArrowUp)
+                                                        .on_click(move |_, window, cx| {
+                                                            v1.update(cx, |app, cx| {
+                                                                app.enqueue_selected_updates(
+                                                                    window, cx,
+                                                                )
+                                                            });
+                                                        }),
+                                                )
+                                                .separator()
+                                                .item(
+                                                    PopupMenuItem::new("Export Selected (.toml)")
+                                                        .icon(IconName::Package)
+                                                        .on_click(move |_, window, cx| {
+                                                            v2.update(cx, |app, cx| {
+                                                                app.export_pc_bundle(
+                                                                    true, window, cx,
+                                                                )
+                                                            });
+                                                        }),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new("Export WinGet JSON")
+                                                        .icon(IconName::FileCode)
+                                                        .on_click(move |_, window, cx| {
+                                                            v3.update(cx, |app, cx| {
+                                                                app.export_winget_json(
+                                                                    true, window, cx,
+                                                                )
+                                                            });
+                                                        }),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new("Export .ps1 Script")
+                                                        .icon(IconName::Terminal)
+                                                        .on_click(move |_, window, cx| {
+                                                            v4.update(cx, |app, cx| {
+                                                                app.export_powershell_script(
+                                                                    true, window, cx,
+                                                                )
+                                                            });
+                                                        }),
+                                                )
+                                                .separator()
+                                                .item(
+                                                    PopupMenuItem::new("Ignore Selected")
+                                                        .icon(IconName::EyeOff)
+                                                        .on_click(move |_, _, cx| {
+                                                            v5.update(cx, |app, cx| {
+                                                                app.ignore_selected_library(cx)
+                                                            });
+                                                        }),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new("Uninstall Selected")
+                                                        .icon(IconName::Trash)
+                                                        .on_click(move |_, window, cx| {
+                                                            v6.update(cx, |app, cx| {
+                                                                app.enqueue_selected_uninstalls(
+                                                                    window, cx,
+                                                                )
+                                                            });
+                                                        }),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new(format!(
+                                                        "Deep Uninstall ({sel_count})"
+                                                    ))
+                                                    .icon(IconName::TriangleAlert)
+                                                    .on_click(move |_, _, cx| {
+                                                        v7.update(cx, |app, cx| {
+                                                            app.open_deep_uninstall_for_selected(cx)
+                                                        });
+                                                    }),
+                                                )
+                                                .separator()
+                                                .item(
+                                                    PopupMenuItem::new("Clear Selection")
+                                                        .icon(IconName::X)
+                                                        .on_click(move |_, _, cx| {
+                                                            v8.update(cx, |app, cx| {
+                                                                app.state
+                                                                    .selected_library_ids
+                                                                    .clear();
+                                                                cx.notify();
+                                                            });
+                                                        }),
+                                                )
+                                        }),
+                                ),
                         ),
                 )
-                .when(!is_ignore_view && !state.selected_library_ids.is_empty(), |this| {
-                    let count = state.selected_library_ids.len();
-                    let v_clr = view.clone();
-                    let v_bupd = view.clone();
-                    let v_bexp = view.clone();
-                    let v_bexp_wg = view.clone();
-                    let v_bexp_ps1 = view.clone();
-                    let v_bign = view.clone();
-                    let v_buninst = view.clone();
-                    this.child(animate_pop_in(
-                        "lib-sel-bar-anim",
-                        state.effective_reduced_motion(),
-                        h_flex()
-                            .gap_1p5()
-                            .flex_wrap()
-                            .items_center()
-                            .child(badge_pill(
-                                &format!("{count} selected"),
-                                cx.theme().primary,
-                                cx.theme().primary.opacity(0.16),
-                            ))
-                            .child(
-                                Button::new("lib-sel-upd")
-                                    .primary()
-                                    .xsmall()
-                                    .label("Update Selected")
-                                    .tooltip("Queue updates for all selected apps")
-                                    .on_click(move |_, window, cx| {
-                                        v_bupd.update(cx, |app, cx| {
-                                            app.enqueue_selected_updates(window, cx)
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("lib-sel-export")
-                                    .outline()
-                                    .xsmall()
-                                    .label("Export Selected")
-                                    .tooltip("Export only checked apps into a custom .toml bundle")
-                                    .on_click(move |_, window, cx| {
-                                        v_bexp.update(cx, |app, cx| {
-                                            app.export_pc_bundle(true, window, cx)
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("lib-sel-wg")
-                                    .outline()
-                                    .small()
-                                    .label("WinGet JSON")
-                                    .tooltip("Export selected WinGet apps as a native winget import JSON")
-                                    .on_click(move |_, window, cx| {
-                                        v_bexp_wg.update(cx, |app, cx| {
-                                            app.export_winget_json(true, window, cx)
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("lib-sel-ps1")
-                                    .outline()
-                                    .small()
-                                    .label(".ps1 Script")
-                                    .tooltip("Export selected apps as a PowerShell bootstrap script")
-                                    .on_click(move |_, window, cx| {
-                                        v_bexp_ps1.update(cx, |app, cx| {
-                                            app.export_powershell_script(true, window, cx)
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("lib-sel-ign")
-                                    .outline()
-                                    .small()
-                                    .label("Ignore Selected")
-                                    .tooltip("Add selected apps to the Updates ignore list")
-                                    .on_click(move |_, _window, cx| {
-                                        v_bign.update(cx, |app, cx| {
-                                            app.ignore_selected_library(cx)
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("lib-sel-uninst")
-                                    .danger()
-                                    .outline()
-                                    .small()
-                                    .label("Uninstall Selected")
-                                    .tooltip("Queue uninstalls for all selected apps")
-                                    .on_click(move |_, window, cx| {
-                                        v_buninst.update(cx, |app, cx| {
-                                            app.enqueue_selected_uninstalls(window, cx)
-                                        });
-                                    }),
-                            )
-                            .child({
-                                let v_deep_sel = view.clone();
-                                Button::new("lib-sel-deep-uninst")
-                                    .danger()
-                                    .small()
-                                    .icon(IconName::TriangleAlert)
-                                    .label(format!("Deep Uninstall ({count})"))
-                                    .tooltip("Open pre-uninstall wizard with Restore Point, dry-run, and deep leftover options")
-                                    .on_click(move |_, _, cx| {
-                                        v_deep_sel.update(cx, |app, cx| {
-                                            app.open_deep_uninstall_for_selected(cx)
-                                        });
-                                    })
-                            })
-                            .child(
-                                Button::new("lib-sel-clear")
-                                    .outline()
-                                    .small()
-                                    .label("Clear")
-                                    .tooltip("Clear current selection")
-                                    .on_click(move |_, _, cx| {
-                                        v_clr.update(cx, |app, cx| {
-                                            app.state.selected_library_ids.clear();
-                                            cx.notify();
-                                        });
-                                    }),
-                            ),
-                    ))
-                }),
+            },
         );
 
     let cleanup_panel: Option<AnyElement> = state.cleanup_preview.as_ref().map(|(app_name, entries)| {
@@ -899,9 +1112,9 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         .any(|t| t.status == QueueTaskStatus::Failed);
     let can_elevate = has_failed_queue && !altair_pm::is_running_elevated();
     let base_row_h: f32 = match state.settings.card_density {
-        CardDensity::Compact => 62.0,
-        CardDensity::Comfortable => 70.0,
-        CardDensity::Spacious => 78.0,
+        CardDensity::Compact => 48.0,
+        CardDensity::Comfortable => 56.0,
+        CardDensity::Spacious => 64.0,
     };
 
     let reduced_motion = state.effective_reduced_motion();
@@ -1007,13 +1220,115 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         let reduced_motion = state.effective_reduced_motion();
         let unmanaged_tip = state.unmanaged_explanation();
 
-        div()
-            .relative()
+        let all_visible_keys: Vec<String> = filtered
+            .iter()
+            .take(visible_count)
+            .map(|a| a.effective_package_id().to_string())
+            .collect();
+        let all_selected = !all_visible_keys.is_empty()
+            && all_visible_keys
+                .iter()
+                .all(|k| state.selected_library_ids.contains(k));
+        let v_sel_all_hdr = view.clone();
+        let v_sort_name_hdr = view.clone();
+        let v_sort_size_hdr = view.clone();
+        let sort_name_lbl = if state.library_sort == LibrarySort::NameAsc {
+            "App Name & Developer  ↑"
+        } else {
+            "App Name & Developer"
+        };
+        let sort_size_lbl = match state.library_sort {
+            LibrarySort::SizeDesc => "Size  ↓",
+            LibrarySort::SizeAsc => "Size  ↑",
+            LibrarySort::CacheDesc => "Size (Cache ↓)",
+            _ => "Size",
+        };
+        let table_hdr = table_header_row(cx)
+            .flex_shrink_0()
+            .child(
+                h_flex()
+                    .w(px(LIB_COL_CHK))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .child(
+                        Button::new("lib-hdr-sel-all")
+                            .ghost()
+                            .xsmall()
+                            .icon(if all_selected {
+                                IconName::Check
+                            } else {
+                                IconName::Square
+                            })
+                            .tooltip(if all_selected {
+                                "Clear selection"
+                            } else {
+                                "Select all visible apps"
+                            })
+                            .on_click(move |_, _, cx| {
+                                let keys = all_visible_keys.clone();
+                                v_sel_all_hdr.update(cx, |app, cx| {
+                                    if all_selected {
+                                        app.state.selected_library_ids.clear();
+                                    } else {
+                                        for k in keys {
+                                            app.state.selected_library_ids.insert(k);
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("lib-hdr-sort-name")
+                    .flex_1()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(cx.theme().foreground))
+                    .on_click(move |_, _, cx| {
+                        v_sort_name_hdr.update(cx, |app, cx| {
+                            app.state.library_sort = LibrarySort::NameAsc;
+                            cx.notify();
+                        });
+                    })
+                    .child(table_col_header(sort_name_lbl, None, false)),
+            )
+            .child(table_col_header("Type / Tags", Some(LIB_COL_TAGS), false))
+            .child(
+                div()
+                    .id("lib-hdr-sort-size")
+                    .w(px(LIB_COL_SIZE))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(cx.theme().foreground))
+                    .on_click(move |_, _, cx| {
+                        v_sort_size_hdr.update(cx, |app, cx| {
+                            app.state.library_sort = match app.state.library_sort {
+                                LibrarySort::SizeDesc => LibrarySort::SizeAsc,
+                                LibrarySort::SizeAsc => LibrarySort::CacheDesc,
+                                _ => LibrarySort::SizeDesc,
+                            };
+                            cx.notify();
+                        });
+                    })
+                    .child(table_col_header(sort_size_lbl, Some(LIB_COL_SIZE), true)),
+            )
+            .child(table_col_header("Source", Some(LIB_COL_ECO), false))
+            .child(table_col_header("Action", Some(LIB_COL_ACTION), true));
+
+        table_shell(cx)
             .flex_1()
             .min_h_0()
-            .w_full()
+            .child(table_hdr)
             .child(
-                v_virtual_list(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        v_virtual_list(
                     view.clone(),
                     "library-vlist",
                     item_sizes,
@@ -1079,12 +1394,12 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                 let row_el = div()
                                     .id(SharedString::from(format!("lib-vrow-{row_idx}")))
                                     .w_full()
-                                    .pb_1p5()
                                     .child(render_library_row(
                                         LibraryRowProps {
                                             app,
                                             icon_path,
                                             selected,
+                                            is_odd: row_idx % 2 == 1,
                                             favorited: is_fav,
                                             active_task,
                                             failed_task_id,
@@ -1115,16 +1430,14 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                 let footer_el = div()
                                     .id("lib-vrow-footer")
                                     .w_full()
-                                    .pt_1()
                                     .child(
                                         h_flex()
                                             .justify_between()
                                             .items_center()
                                             .px_4()
                                             .py_2p5()
-                                            .rounded(px(10.0))
-                                            .bg(cx.theme().popover)
-                                            .border_1()
+                                            .bg(cx.theme().secondary.opacity(0.42))
+                                            .border_t_1()
                                             .border_color(cx.theme().border)
                                             .child(
                                                 div()
@@ -1176,8 +1489,9 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                 )
                 .track_scroll(&scroll_handle),
             )
-            .vertical_scrollbar(&scroll_handle)
-            .into_any_element()
+            .vertical_scrollbar(&scroll_handle),
+        )
+        .into_any_element()
     };
 
     if state.library_filter == LibraryFilter::Ignored {
@@ -1232,7 +1546,12 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
                                     .child(format!(
-                                        "{missing_n} favorited app(s) are not installed on this PC"
+                                        "{} not installed on this PC",
+                                        crate::components::pluralize(
+                                            missing_n,
+                                            "favorited app is",
+                                            "favorited apps are"
+                                        )
                                     )),
                             )
                             .child(
@@ -1381,105 +1700,6 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         None
     };
 
-    let v_fp_rescan = view.clone();
-    let v_open_cleaner = view.clone();
-    let footprint_summary_strip = h_flex()
-        .justify_between()
-        .items_center()
-        .flex_wrap()
-        .gap_2()
-        .px_3p5()
-        .py_2()
-        .rounded(px(10.0))
-        .bg(cx.theme().secondary.opacity(0.45))
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .flex_wrap()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_medium()
-                        .text_color(cx.theme().foreground)
-                        .child(state.tf(
-                            "footprint-summary-strip",
-                            &[
-                                (
-                                    "apps",
-                                    altair_core::FluentValue::from(fp_summary.app_count as i64),
-                                ),
-                                (
-                                    "total",
-                                    altair_core::FluentValue::from(format_bytes(
-                                        fp_summary.total_bytes,
-                                    )),
-                                ),
-                                (
-                                    "cache",
-                                    altair_core::FluentValue::from(format_bytes(
-                                        fp_summary.cache_bytes,
-                                    )),
-                                ),
-                            ],
-                        )),
-                )
-                .when(state.footprint_scanning, |r| {
-                    let (done, total) = state.footprint_progress;
-                    r.child(badge_pill(
-                        &state.tf(
-                            "footprint-scanning-progress",
-                            &[
-                                ("done", altair_core::FluentValue::from(done as i64)),
-                                ("total", altair_core::FluentValue::from(total as i64)),
-                            ],
-                        ),
-                        cx.theme().primary,
-                        cx.theme().primary.opacity(0.14),
-                    ))
-                }),
-        )
-        .child(
-            h_flex()
-                .gap_1p5()
-                .items_center()
-                .child(
-                    Button::new("lib-fp-rescan")
-                        .outline()
-                        .xsmall()
-                        .disabled(state.footprint_scanning)
-                        .icon(IconName::RefreshCw)
-                        .label(state.t("footprint-rescan-all"))
-                        .tooltip("Force a full background rescan of every installed app's 3-bucket disk footprint")
-                        .on_click(move |_, _, cx| {
-                            v_fp_rescan.update(cx, |app, cx| {
-                                let keys: Vec<String> = app
-                                    .state
-                                    .installed
-                                    .iter()
-                                    .take(40)
-                                    .map(|a| a.effective_package_id().to_string())
-                                    .collect();
-                                app.start_footprint_scan(true, keys, cx);
-                            });
-                        }),
-                )
-                .child(
-                    Button::new("lib-fp-open-cleaner")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Trash)
-                        .label(state.t("footprint-open-cleaner"))
-                        .on_click(move |_, _, cx| {
-                            v_open_cleaner.update(cx, |app, cx| {
-                                app.navigate(crate::state::Screen::Cleaner, cx);
-                            });
-                        }),
-                ),
-        );
-
     let footprint_drawer = render_footprint_drawer(state, view.clone(), cx);
     let deep_cleanup_panel = render_deep_cleanup_panel(state, view.clone(), cx);
     let folders_panel = render_library_folders_panel(state, view.clone(), cx);
@@ -1490,12 +1710,6 @@ pub fn render_library(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App) -
         .size_full()
         .min_h_0()
         .gap_3()
-        .child(
-            div()
-                .flex_shrink_0()
-                .w_full()
-                .child(footprint_summary_strip),
-        )
         .when_some(footprint_drawer, |this, el| {
             this.child(div().flex_shrink_0().w_full().child(el))
         })

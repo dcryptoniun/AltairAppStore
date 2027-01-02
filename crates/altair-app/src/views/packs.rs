@@ -540,7 +540,14 @@ fn render_pack_builder(app: &AltairApp, view: Entity<AltairApp>, cx: &App) -> An
                                 }),
                         )
                         .child(badge_pill(
-                            &format!("{} app(s) selected", state.pack_draft_apps.len()),
+                            &format!(
+                                "{} selected",
+                                crate::components::pluralize(
+                                    state.pack_draft_apps.len(),
+                                    "app",
+                                    "apps"
+                                )
+                            ),
                             cx.theme().accent,
                             cx.theme().accent.opacity(0.16),
                         )),

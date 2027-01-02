@@ -641,3 +641,10 @@ onboarding-ready-subtitle = Elige cómo comprobar actualizaciones e inicia el pr
 onboarding-update-notify = Solo notificar (recomendado)
 onboarding-update-auto = Actualización automática
 onboarding-launch-login = Iniciar Altair al iniciar sesión en Windows
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = Cola en pausa — haz clic en Reanudar cola para continuar.
+queue-subtitle-tip = Haz clic en cualquier fila para inspeccionar su salida de consola.
+queue-console-toggle = Consola
+queue-console-title = Consola en vivo
+queue-console-task-output = Salida de tarea

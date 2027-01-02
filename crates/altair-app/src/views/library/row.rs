@@ -1,7 +1,7 @@
 use crate::app::AltairApp;
 use crate::components::{
-    active_task_pill, badge_pill, installed_app_icon_with_cache, overflow_menu_button,
-    selectable_hover_row,
+    active_task_pill, badge_pill, ecosystem_pill, installed_app_icon_with_cache,
+    overflow_menu_button, table_data_row,
 };
 use altair_core::{CardDensity, InstallScope, InstalledApp, PackageSourceKind, QueueTask};
 use gpui_kit::assets::IconName;
@@ -14,10 +14,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::path::Path;
 
+pub(super) const LIB_COL_CHK: f32 = 28.0;
+pub(super) const LIB_COL_TAGS: f32 = 176.0;
+pub(super) const LIB_COL_SIZE: f32 = 104.0;
+pub(super) const LIB_COL_ECO: f32 = 112.0;
+pub(super) const LIB_COL_ACTION: f32 = 148.0;
+
 pub(super) struct LibraryRowProps<'a> {
     pub app: &'a InstalledApp,
     pub icon_path: Option<&'a Path>,
     pub selected: bool,
+    pub is_odd: bool,
     pub favorited: bool,
     pub active_task: Option<&'a QueueTask>,
     pub failed_task_id: Option<u64>,
@@ -349,6 +356,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
         app,
         icon_path,
         selected,
+        is_odd,
         favorited,
         active_task,
         failed_task_id,
@@ -382,8 +390,8 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
 
     let row_pad_y = match density {
         CardDensity::Compact => px(6.0),
-        CardDensity::Comfortable => px(10.0),
-        CardDensity::Spacious => px(14.0),
+        CardDensity::Comfortable => px(9.0),
+        CardDensity::Spacious => px(13.0),
     };
 
     let row_id = SharedString::from(format!("lib-row-{key}"));
@@ -395,46 +403,225 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
     let menu_linked_ctx = linked_github_repo.map(str::to_string);
     let menu_view_ctx = view.clone();
 
-    selectable_hover_row(row_id, selected, cx)
+    // Build concise single-line Type / Tags summary for the dedicated column.
+    let mut tags: Vec<String> = Vec::with_capacity(4);
+    if is_running {
+        tags.push("Running".to_string());
+    }
+    let tech = app.installer_tech();
+    if matches!(
+        tech,
+        altair_core::InstallerTech::Msi
+            | altair_core::InstallerTech::InnoSetup
+            | altair_core::InstallerTech::Nsis
+            | altair_core::InstallerTech::Msix
+            | altair_core::InstallerTech::Portable
+    ) {
+        tags.push(tech.display_label().to_string());
+    }
+    if app.is_self_updating {
+        tags.push("Self-Updating".to_string());
+    }
+    if app.is_pinned {
+        tags.push("Pinned".to_string());
+    }
+    if app.is_ignored {
+        tags.push("Ignored".to_string());
+    }
+    if app.no_remove {
+        tags.push("NoRemove".to_string());
+    }
+    if is_location_locked {
+        tags.push("Locked".to_string());
+    }
+    if is_pinned_custom {
+        tags.push("Pinned Folder".to_string());
+    } else if app.id.starts_with("folder::") {
+        tags.push(app.detection_origin().display_label().to_string());
+    }
+    if let Some(drv) = app
+        .is_non_system_drive()
+        .then(|| app.drive_letter())
+        .flatten()
+    {
+        tags.push(format!("{drv}\\"));
+    }
+    let tags_summary = if tags.is_empty() {
+        "—".to_string()
+    } else {
+        tags.join(" • ")
+    };
+    let tags_color = if is_running || app.is_ignored || app.no_remove {
+        cx.theme().warning
+    } else if app.is_pinned || is_location_locked {
+        cx.theme().accent
+    } else {
+        cx.theme().muted_foreground
+    };
+
+    let (size_label, size_is_muted) = if let Some(fp) = footprint {
+        if fp.partial_access {
+            (
+                format!("{}*", altair_core::format_bytes(fp.total_bytes())),
+                false,
+            )
+        } else {
+            (altair_core::format_bytes(fp.total_bytes()), false)
+        }
+    } else if let Some(kb) = app.estimated_size_kb {
+        (
+            format!("~{}", altair_core::format_bytes(kb.saturating_mul(1024))),
+            true,
+        )
+    } else {
+        ("—".to_string(), true)
+    };
+    let size_cache_bytes = footprint
+        .filter(|fp| fp.has_large_cache())
+        .map(|fp| fp.cache_bytes);
+    let size_tip = if let Some(fp) = footprint {
+        format!(
+            "Click for Storage Breakdown — App: {}, Data: {}, Cache: {}{}",
+            altair_core::format_bytes(fp.install_bytes),
+            altair_core::format_bytes(fp.data_bytes),
+            altair_core::format_bytes(fp.cache_bytes),
+            if fp.partial_access {
+                " (Partial — Admin for full size)"
+            } else {
+                ""
+            }
+        )
+    } else {
+        "Click to inspect true 3-bucket Storage Breakdown (App, Data, Cache)".to_string()
+    };
+    let size_tip = SharedString::from(size_tip);
+
+    let subtitle_str = {
+        let pub_str = if app.publisher.is_empty() {
+            "Unknown publisher"
+        } else {
+            &app.publisher
+        };
+        let inst_v = altair_core::normalize_display_version(&app.installed_version);
+        let inst_disp = if inst_v.is_empty() { "—" } else { &inst_v };
+        let id_str = app.effective_package_id();
+        let scope_part = match app.install_scope {
+            Some(InstallScope::Machine) => " • All Users",
+            Some(InstallScope::User) => " • Per-User",
+            None => "",
+        };
+        let eff_src = app.effective_update_source();
+        let upd_via = if has_upd && eff_src != src {
+            format!(" (via {})", eff_src.display_name())
+        } else {
+            String::new()
+        };
+        if has_upd {
+            let avail_v = altair_core::normalize_display_version(
+                app.available_version.as_deref().unwrap_or(""),
+            );
+            let avail_disp = if avail_v.is_empty() { "—" } else { &avail_v };
+            format!("v{inst_disp} → v{avail_disp}{upd_via} • {pub_str}{scope_part} • {id_str}")
+        } else if inst_v.is_empty() {
+            format!("{pub_str}{scope_part} • {id_str}")
+        } else {
+            format!("v{inst_v} • {pub_str}{scope_part} • {id_str}")
+        }
+    };
+
+    let eco_el: AnyElement = if app.is_altair_app() && app.source == PackageSourceKind::GitHub {
+        let tip = SharedString::from(
+            "Altair App Store — managed via built-in GitHub Releases self-updater",
+        );
+        h_flex()
+            .id(SharedString::from(format!("lib-gh-tip-{key}")))
+            .child(ecosystem_pill(
+                app.source.display_name(),
+                app.source,
+                true,
+                cx,
+            ))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .into_any_element()
+    } else if let Some(repo) = linked_github_repo
+        && (app.source == PackageSourceKind::Unknown
+            || app.effective_update_source() == PackageSourceKind::GitHub)
+    {
+        let owner_label = if app.source == PackageSourceKind::Unknown {
+            "GitHub".to_string()
+        } else {
+            format!("{} → GitHub", app.source.display_name())
+        };
+        let repo_tip =
+            SharedString::from(format!("Tracked via GitHub Releases ({repo}) — HTTPS API"));
+        h_flex()
+            .id(SharedString::from(format!("lib-gh-tip-{key}")))
+            .child(ecosystem_pill(&owner_label, app.source, true, cx))
+            .tooltip(move |window, cx| Tooltip::new(repo_tip.clone()).build(window, cx))
+            .into_any_element()
+    } else if app.source == PackageSourceKind::Unknown {
+        let why = SharedString::from(unmanaged_tip);
+        h_flex()
+            .id(SharedString::from(format!("lib-unm-tip-{key}")))
+            .child(ecosystem_pill(
+                app.source.display_name(),
+                app.source,
+                false,
+                cx,
+            ))
+            .tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx))
+            .into_any_element()
+    } else {
+        ecosystem_pill(app.source.display_name(), app.source, false, cx).into_any_element()
+    };
+
+    table_data_row(row_id, selected, is_odd, cx)
         .px_4()
         .py(row_pad_y)
-        .rounded(px(10.0))
         .child(
             h_flex()
-                .justify_between()
+                .w_full()
                 .items_center()
                 .gap_3()
+                // Col 1: Checkbox
                 .child(
-                    Button::new(SharedString::from(format!("lib-chk-{key}")))
-                        .ghost()
-                        .xsmall()
-                        .icon(if selected {
-                            IconName::Check
-                        } else {
-                            IconName::Square
-                        })
-                        .tooltip(if selected {
-                            "Deselect from batch actions"
-                        } else {
-                            "Select for batch update, export, ignore, or uninstall"
-                        })
-                        .on_click(move |_, _, cx| {
-                            let k = key_sel.clone();
-                            v_sel.update(cx, |app, cx| {
-                                if !app.state.selected_library_ids.remove(&k) {
-                                    app.state.selected_library_ids.insert(k);
-                                }
-                                cx.notify();
-                            });
-                        }),
+                    h_flex()
+                        .w(px(LIB_COL_CHK))
+                        .flex_shrink_0()
+                        .justify_center()
+                        .child(
+                            Button::new(SharedString::from(format!("lib-chk-{key}")))
+                                .ghost()
+                                .xsmall()
+                                .icon(if selected {
+                                    IconName::Check
+                                } else {
+                                    IconName::Square
+                                })
+                                .tooltip(if selected {
+                                    "Deselect from batch actions"
+                                } else {
+                                    "Select for batch update, export, ignore, or uninstall"
+                                })
+                                .on_click(move |_, _, cx| {
+                                    let k = key_sel.clone();
+                                    v_sel.update(cx, |app, cx| {
+                                        if !app.state.selected_library_ids.remove(&k) {
+                                            app.state.selected_library_ids.insert(k);
+                                        }
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
                 )
-                .child(installed_app_icon_with_cache(&app.name, icon_path, 34.0))
+                // Col 2: App Name & Developer (flex_1)
                 .child(
-                    v_flex()
+                    h_flex()
                         .id(SharedString::from(format!("lib-info-{key}")))
                         .flex_1()
                         .min_w_0()
-                        .gap_0p5()
+                        .items_center()
+                        .gap_3()
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
                             let inst = inst_for_title.clone();
@@ -442,339 +629,117 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                 this.open_installed_app_detail(&inst, cx);
                             });
                         })
+                        .child(installed_app_icon_with_cache(&app.name, icon_path, 32.0))
                         .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
+                            v_flex()
+                                .flex_1()
                                 .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .truncate()
+                                                .child(app.name.clone()),
+                                        )
+                                        .when(favorited, |this| {
+                                            this.child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_bold()
+                                                    .text_color(cx.theme().warning)
+                                                    .child("★"),
+                                            )
+                                        })
+                                        .when(has_upd && !task_active, |this| {
+                                            let avail_v = altair_core::normalize_display_version(
+                                                app.available_version.as_deref().unwrap_or(""),
+                                            );
+                                            this.child(badge_pill(
+                                                &format!("v{avail_v}"),
+                                                cx.theme().accent,
+                                                cx.theme().accent.opacity(0.16),
+                                            ))
+                                        }),
+                                )
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
                                         .truncate()
-                                        .child(app.name.clone()),
-                                )
-                                .when(favorited, |this| {
-                                    this.child(
-                                        div()
-                                            .text_xs()
-                                            .font_bold()
-                                            .text_color(cx.theme().warning)
-                                            .child("★"),
-                                    )
-                                })
-                                .when(has_upd && !task_active, |this| {
-                                    let avail_v = altair_core::normalize_display_version(
-                                        app.available_version.as_deref().unwrap_or(""),
-                                    );
-                                    this.child(badge_pill(
-                                        &format!("Update v{avail_v}"),
-                                        cx.theme().accent,
-                                        cx.theme().accent.opacity(0.16),
-                                    ))
-                                })
-                                .when(is_running, |this| {
-                                    this.child(badge_pill(
-                                        "Running",
-                                        cx.theme().warning,
-                                        cx.theme().warning.opacity(0.16),
-                                    ))
-                                })
-                                .when(app.is_pinned, |this| {
-                                    this.child(badge_pill(
-                                        "Version Pinned",
-                                        cx.theme().accent,
-                                        cx.theme().accent.opacity(0.16),
-                                    ))
-                                })
-                                .when(app.is_ignored, |this| {
-                                    this.child(badge_pill(
-                                        "Ignored",
-                                        cx.theme().warning,
-                                        cx.theme().warning.opacity(0.16),
-                                    ))
-                                })
-                                .when(app.no_remove, |this| {
-                                    this.child(badge_pill(
-                                        "NoRemove",
-                                        cx.theme().warning,
-                                        cx.theme().warning.opacity(0.14),
-                                    ))
-                                })
-                                .when(app.is_self_updating, |this| {
-                                    this.child(badge_pill(
-                                        "Self-Updating",
-                                        cx.theme().muted_foreground,
-                                        cx.theme().secondary,
-                                    ))
-                                })
-                                .when(
-                                    matches!(
-                                        app.installer_tech(),
-                                        altair_core::InstallerTech::Msi
-                                            | altair_core::InstallerTech::InnoSetup
-                                            | altair_core::InstallerTech::Nsis
-                                            | altair_core::InstallerTech::Msix
-                                            | altair_core::InstallerTech::Portable
-                                    ),
-                                    |this| {
-                                        this.child(badge_pill(
-                                            app.installer_tech().display_label(),
-                                            cx.theme().muted_foreground,
-                                            cx.theme().secondary.opacity(0.7),
-                                        ))
-                                    },
-                                )
-                                .when_some(
-                                    app.estimated_size_kb.filter(|&kb| kb >= 1024),
-                                    |this, kb| {
-                                        let mb = kb as f64 / 1024.0;
-                                        this.child(badge_pill(
-                                            &format!("{mb:.0} MB"),
-                                            cx.theme().muted_foreground,
-                                            cx.theme().secondary.opacity(0.55),
-                                        ))
-                                    },
-                                )
-                                .when_some(
-                                    app.is_non_system_drive()
-                                        .then(|| app.drive_letter())
-                                        .flatten(),
-                                    |this, drv| {
-                                        this.child(badge_pill(
-                                            &format!("{drv}\\"),
-                                            cx.theme().accent,
-                                            cx.theme().accent.opacity(0.14),
-                                        ))
-                                    },
-                                )
-                                .when(is_location_locked, |this| {
-                                    this.child(badge_pill(
-                                        "Locked",
-                                        cx.theme().success,
-                                        cx.theme().success.opacity(0.16),
-                                    ))
-                                })
-                                .when(is_pinned_custom || app.id.starts_with("folder::"), |this| {
-                                    let (label, fg, bg) = if is_pinned_custom {
-                                        (
-                                            "Pinned Folder".to_string(),
-                                            cx.theme().accent,
-                                            cx.theme().accent.opacity(0.14),
-                                        )
-                                    } else {
-                                        let orig = app.detection_origin();
-                                        let conf = app.detection_confidence();
-                                        let fg = match conf {
-                                            altair_core::DetectionConfidence::High => {
-                                                cx.theme().success
-                                            }
-                                            altair_core::DetectionConfidence::Medium => {
-                                                cx.theme().muted_foreground
-                                            }
-                                            altair_core::DetectionConfidence::Low => {
-                                                cx.theme().warning
-                                            }
-                                        };
-                                        (
-                                            format!(
-                                                "{} • {}",
-                                                orig.display_label(),
-                                                conf.display_label()
-                                            ),
-                                            fg,
-                                            fg.opacity(0.14),
-                                        )
-                                    };
-                                    this.child(badge_pill(&label, fg, bg))
-                                }),
-                        )
+                                        .child(subtitle_str),
+                                ),
+                        ),
+                )
+                // Col 3: Type / Tags
+                .child(
+                    div()
+                        .w(px(LIB_COL_TAGS))
+                        .flex_shrink_0()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(tags_color)
+                        .truncate()
+                        .child(tags_summary),
+                )
+                // Col 4: Size (right-aligned, clickable for Storage Breakdown)
+                .child(
+                    v_flex()
+                        .id(SharedString::from(format!("lib-fp-{key}")))
+                        .w(px(LIB_COL_SIZE))
+                        .flex_shrink_0()
+                        .items_end()
+                        .gap_0p5()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().secondary.opacity(0.8)))
+                        .tooltip(move |window, cx| Tooltip::new(size_tip.clone()).build(window, cx))
+                        .on_click(move |_, _, cx| {
+                            let k = key_fp.clone();
+                            v_fp.update(cx, |this, cx| {
+                                this.open_footprint_drawer(k, cx);
+                            });
+                        })
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child({
-                                    let pub_str = if app.publisher.is_empty() {
-                                        "Unknown publisher"
-                                    } else {
-                                        &app.publisher
-                                    };
-                                    let inst_v = altair_core::normalize_display_version(
-                                        &app.installed_version,
-                                    );
-                                    let inst_disp = if inst_v.is_empty() { "—" } else { &inst_v };
-                                    let id_str = app.effective_package_id();
-                                    let scope_part = match app.install_scope {
-                                        Some(InstallScope::Machine) => " • All Users",
-                                        Some(InstallScope::User) => " • Per-User",
-                                        None => "",
-                                    };
-                                    let eff_src = app.effective_update_source();
-                                    let upd_via = if has_upd && eff_src != src {
-                                        format!(" (via {})", eff_src.display_name())
-                                    } else {
-                                        String::new()
-                                    };
-                                    if has_upd {
-                                        let avail_v = altair_core::normalize_display_version(
-                                            app.available_version.as_deref().unwrap_or(""),
-                                        );
-                                        let avail_disp = if avail_v.is_empty() {
-                                            "—"
-                                        } else {
-                                            &avail_v
-                                        };
-                                        format!(
-                                            "{pub_str} • v{inst_disp} → v{avail_disp}{upd_via}{scope_part} • {id_str}"
-                                        )
-                                    } else if inst_v.is_empty() {
-                                        format!("{pub_str} • —{scope_part} • {id_str}")
-                                    } else {
-                                        format!("{pub_str} • v{inst_v}{scope_part} • {id_str}")
-                                    }
-                                }),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .flex_shrink_0()
-                        .when_some(
-                            footprint
-                                .filter(|fp| fp.has_large_cache())
-                                .map(|fp| fp.cache_bytes),
-                            |row, cb| {
-                                let amber = Hsla::from(rgb(0xD9_77_06));
-                                row.child(badge_pill(
-                                    &format!("{} cache", altair_core::format_bytes(cb)),
-                                    amber,
-                                    amber.opacity(0.14),
-                                ))
-                            },
-                        )
-                        .child({
-                            let (label, is_muted) = if let Some(fp) = footprint {
-                                if fp.partial_access {
-                                    (format!("{}*", altair_core::format_bytes(fp.total_bytes())), false)
-                                } else {
-                                    (altair_core::format_bytes(fp.total_bytes()), false)
-                                }
-                            } else if let Some(kb) = app.estimated_size_kb {
-                                (
-                                    format!("~{}", altair_core::format_bytes(kb.saturating_mul(1024))),
-                                    true,
-                                )
-                            } else {
-                                ("—".to_string(), true)
-                            };
-                            let tip_text = if let Some(fp) = footprint {
-                                format!(
-                                    "Click for Storage Breakdown — App: {}, Data: {}, Cache: {}{}",
-                                    altair_core::format_bytes(fp.install_bytes),
-                                    altair_core::format_bytes(fp.data_bytes),
-                                    altair_core::format_bytes(fp.cache_bytes),
-                                    if fp.partial_access {
-                                        " (Partial — Admin for full size)"
-                                    } else {
-                                        ""
-                                    }
-                                )
-                            } else {
-                                "Click to inspect true 3-bucket Storage Breakdown (App, Data, Cache)"
-                                    .to_string()
-                            };
-                            let tip = SharedString::from(tip_text);
-                            div()
-                                .id(SharedString::from(format!("lib-fp-{key}")))
-                                .min_w(px(68.0))
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded(px(6.0))
-                                .cursor_pointer()
-                                .text_xs()
-                                .font_medium()
-                                .text_right()
-                                .text_color(if is_muted {
+                                .font_semibold()
+                                .text_color(if size_is_muted {
                                     cx.theme().muted_foreground
                                 } else {
                                     cx.theme().foreground
                                 })
-                                .hover(|s| s.bg(cx.theme().secondary))
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(tip.clone()).build(window, cx)
-                                })
-                                .on_click(move |_, _, cx| {
-                                    let k = key_fp.clone();
-                                    v_fp.update(cx, |this, cx| {
-                                        this.open_footprint_drawer(k, cx);
-                                    });
-                                })
-                                .child(label)
-                        })
-                        .child(
-                            if app.is_altair_app() && app.source == PackageSourceKind::GitHub {
-                                let tip = SharedString::from(
-                                    "Altair App Store — managed via built-in GitHub Releases self-updater",
-                                );
-                                h_flex()
-                                    .id(SharedString::from(format!("lib-gh-tip-{key}")))
-                                    .child(badge_pill(
-                                        app.source.display_name(),
-                                        cx.theme().primary,
-                                        cx.theme().secondary,
-                                    ))
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(tip.clone()).build(window, cx)
-                                    })
-                                    .into_any_element()
-                            } else if let Some(repo) = linked_github_repo
-                                && (app.source == PackageSourceKind::Unknown
-                                    || app.effective_update_source() == PackageSourceKind::GitHub)
-                            {
-                                let owner_label = if app.source == PackageSourceKind::Unknown {
-                                    "GitHub".to_string()
-                                } else {
-                                    format!("{} → GitHub", app.source.display_name())
-                                };
-                                let repo_tip = SharedString::from(format!(
-                                    "Tracked via GitHub Releases ({repo}) — HTTPS API"
-                                ));
-                                h_flex()
-                                    .id(SharedString::from(format!("lib-gh-tip-{key}")))
-                                    .child(badge_pill(
-                                        &owner_label,
-                                        cx.theme().accent,
-                                        cx.theme().secondary,
-                                    ))
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(repo_tip.clone()).build(window, cx)
-                                    })
-                                    .into_any_element()
-                            } else if app.source == PackageSourceKind::Unknown {
-                                let why = SharedString::from(unmanaged_tip);
-                                h_flex()
-                                    .id(SharedString::from(format!("lib-unm-tip-{key}")))
-                                    .child(badge_pill(
-                                        app.source.display_name(),
-                                        cx.theme().warning,
-                                        cx.theme().secondary,
-                                    ))
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(why.clone()).build(window, cx)
-                                    })
-                                    .into_any_element()
-                            } else {
-                                badge_pill(
-                                    app.source.display_name(),
-                                    cx.theme().primary,
-                                    cx.theme().secondary,
-                                )
-                                .into_any_element()
-                            },
+                                .truncate()
+                                .child(size_label),
                         )
+                        .when_some(size_cache_bytes, |col, cb| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().warning)
+                                    .truncate()
+                                    .child(format!("{} cache", altair_core::format_bytes(cb))),
+                            )
+                        }),
+                )
+                // Col 5: Ecosystem badge
+                .child(h_flex().w(px(LIB_COL_ECO)).flex_shrink_0().child(eco_el))
+                // Col 6: Primary Action + Overflow
+                .child(
+                    h_flex()
+                        .w(px(LIB_COL_ACTION))
+                        .flex_shrink_0()
+                        .justify_end()
+                        .items_center()
+                        .gap_1()
                         .child(if let Some(task) = active_task {
                             active_task_pill(task, cx).into_any_element()
                         } else if let Some(ftid) = failed_task_id {
@@ -782,8 +747,10 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                 .outline()
                                 .xsmall()
                                 .icon(IconName::ShieldCheck)
-                                .label("Retry Admin")
-                                .tooltip("Retry last failed operation with Administrator privileges")
+                                .label("Retry")
+                                .tooltip(
+                                    "Retry last failed operation with Administrator privileges",
+                                )
                                 .on_click(move |_, window, cx| {
                                     v_admin.update(cx, |app, cx| {
                                         app.retry_task_as_admin(ftid, window, cx);
@@ -804,7 +771,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                 .primary()
                                 .xsmall()
                                 .icon(IconName::ArrowUp)
-                                .label(format!("Update v{avail_v}"))
+                                .label("Update")
                                 .tooltip(format!(
                                     "Update from v{inst_disp} to v{avail_v} via {}",
                                     eff_upd_src.display_name()
@@ -817,7 +784,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
                                 .into_any_element()
                         } else {
                             Button::new(SharedString::from(format!("lib-launch-{key}")))
-                                .outline()
+                                .primary()
                                 .xsmall()
                                 .icon(IconName::ExternalLink)
                                 .label("Launch")
@@ -853,7 +820,7 @@ pub(super) fn render_library_row(props: LibraryRowProps<'_>, cx: &App) -> impl I
         )
         .when_some(active_task, |this, task| {
             this.child(
-                div().pt_2().child(
+                div().pt_1p5().child(
                     Progress::new(SharedString::from(format!("lib-prog-{key}")))
                         .loading(task.progress <= 0.5)
                         .value(task.progress),

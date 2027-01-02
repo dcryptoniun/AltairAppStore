@@ -744,6 +744,8 @@ impl AltairApp {
                                             }
                                         }
                                     }
+                                    let snapshot = t.clone();
+                                    app.state.record_queue_history(&snapshot);
                                 }
                                 if !was_cancelled {
                                     match &result {
@@ -923,6 +925,7 @@ mod tests {
             progress: 18.0,
             speed_mbps: Some(5.0),
             previous_version: None,
+            target_version: None,
             logs: Vec::new(),
             error: None,
             created_at: Utc::now(),
@@ -965,6 +968,7 @@ mod tests {
             progress: 0.0,
             speed_mbps: None,
             previous_version: Some("2.47.0".into()),
+            target_version: None,
             logs: Vec::new(),
             error: None,
             created_at: Utc::now(),

@@ -616,3 +616,10 @@ share-tooltip-smart = 複製智慧連結 — 已安裝則在 Altair 中開啟，
 share-copied-toast = 已複製 { $app } 的智慧連結 — 可在 Altair 或網頁開啟
 about-contributors-maintainer = 維護者
 about-contributors-prs = { $count } 個 PR
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = 佇列已暫停 — 點擊「繼續佇列」以繼續執行。
+queue-subtitle-tip = 點擊任一列即可檢視其主控台輸出。
+queue-console-toggle = 主控台
+queue-console-title = 即時主控台
+queue-console-task-output = 工作輸出

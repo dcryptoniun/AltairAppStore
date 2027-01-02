@@ -357,7 +357,7 @@ pub fn render_debloater(app_root: &AltairApp, view: Entity<AltairApp>, cx: &App)
                     })
                     .when(app_count > 0, |this| {
                         this.child(badge_pill(
-                            &format!("{app_count} app(s)"),
+                            &crate::components::pluralize(app_count, "app", "apps"),
                             cx.theme().primary,
                             cx.theme().primary.opacity(0.14),
                         ))

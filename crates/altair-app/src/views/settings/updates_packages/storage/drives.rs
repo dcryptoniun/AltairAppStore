@@ -209,17 +209,19 @@ pub(in crate::views::settings::updates_packages) fn render_drives_section(
             };
             let msg = if sum.complete {
                 format!(
-                    "Last scan complete: {} root(s) scanned, {} dir(s), {} app(s) discovered",
-                    sum.roots_scanned, sum.dirs_visited, sum.apps_discovered
+                    "Last scan complete: {} scanned, {}, {} discovered",
+                    crate::components::pluralize(sum.roots_scanned, "root", "roots"),
+                    crate::components::pluralize(sum.dirs_visited, "dir", "dirs"),
+                    crate::components::pluralize(sum.apps_discovered, "app", "apps")
                 )
             } else {
                 format!(
-                    "Last scan partial: {} scanned, {} unavailable, {} limited, {} access error(s) • {} app(s)",
+                    "Last scan partial: {} scanned, {} unavailable, {} limited, {} • {}",
                     sum.roots_scanned,
                     sum.roots_unavailable,
                     sum.roots_limited,
-                    sum.access_errors,
-                    sum.apps_discovered
+                    crate::components::pluralize(sum.access_errors, "access error", "access errors"),
+                    crate::components::pluralize(sum.apps_discovered, "app", "apps")
                 )
             };
             box_el.child(badge_pill(&msg, fg, fg.opacity(0.14)))

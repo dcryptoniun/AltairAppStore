@@ -119,6 +119,10 @@ const fn default_status_banner_duration() -> u8 {
     6
 }
 
+const fn default_queue_terminal_height() -> f32 {
+    220.0
+}
+
 const fn default_audit_log_retention_days() -> u16 {
     15
 }
@@ -359,6 +363,8 @@ pub struct AltairSettings {
     pub status_banner_duration_secs: u8,
     #[serde(default = "default_true")]
     pub always_show_queue_terminal: bool,
+    #[serde(default = "default_queue_terminal_height")]
+    pub queue_terminal_height: f32,
     #[serde(default)]
     pub queue_auto_clear_minutes: u32,
     #[serde(default)]
@@ -555,6 +561,7 @@ impl Default for AltairSettings {
             notification_duration_secs: 5,
             status_banner_duration_secs: 6,
             always_show_queue_terminal: true,
+            queue_terminal_height: default_queue_terminal_height(),
             queue_auto_clear_minutes: 0,
             queue_auto_clear_scope: QueueAutoClearScope::CompletedOnly,
             audit_log_retention_days: default_audit_log_retention_days(),

@@ -104,7 +104,7 @@ queue-subtitle = Real-time package operations, sticky terminal stream, and auto-
 queue-empty = Queue is idle. Install or update any app to watch live progress and command output here.
 queue-clear-completed = Clear Completed
 queue-copy-diag = Copy Diagnostics
-queue-terminal-title = POWER-USER TERMINAL STREAM
+queue-terminal-title = LIVE CONSOLE
 
 ## Startup Apps
 startup-title = Windows Startup Apps
@@ -346,8 +346,8 @@ empty-queue-filtered-cta = Show all tasks
 empty-updates-clean-title = You're all caught up.
 empty-updates-clean-desc = Your installed apps are looking good. We'll let you know when updates are available.
 empty-updates-clean-cta = Check for updates
-empty-updates-filtered-desc = Clear the active provider or ecosystem filter to view all available updates.
-empty-updates-filtered-cta = Show all providers
+empty-updates-filtered-desc = Clear the active source filter to view all available updates.
+empty-updates-filtered-cta = Show all sources
 empty-updates-queued-title = All pending updates are in Activity Queue
 empty-updates-queued-desc = Progress for active downloads and installs is shown in the Activity Queue.
 empty-updates-queued-cta = Open Activity Queue
@@ -646,3 +646,10 @@ onboarding-ready-subtitle = Choose how Altair checks for updates and launch your
 onboarding-update-notify = Notify only (recommended)
 onboarding-update-auto = Auto-update
 onboarding-launch-login = Start Altair at Windows sign-in
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = Queue paused — click Resume Queue to continue.
+queue-subtitle-tip = Click any row to inspect its console output.
+queue-console-toggle = Console
+queue-console-title = Live Console
+queue-console-task-output = Task Output

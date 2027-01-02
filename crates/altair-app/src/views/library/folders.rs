@@ -54,9 +54,17 @@ pub(super) fn render_library_folders_panel(
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
                                             .child(format!(
-                                                "Drives & Custom Folders ({} folder(s), {} pinned app(s))",
-                                                s.custom_scan_folders.len(),
-                                                s.custom_apps.len()
+                                                "Drives & Custom Folders ({}, {})",
+                                                crate::components::pluralize(
+                                                    s.custom_scan_folders.len(),
+                                                    "folder",
+                                                    "folders"
+                                                ),
+                                                crate::components::pluralize(
+                                                    s.custom_apps.len(),
+                                                    "pinned app",
+                                                    "pinned apps"
+                                                ),
                                             )),
                                     ),
                             )

@@ -641,3 +641,10 @@ onboarding-ready-subtitle = Виберіть режим перевірки он�
 onboarding-update-notify = Лише сповіщати (рекомендовано)
 onboarding-update-auto = Автоматичне оновлення
 onboarding-launch-login = Запускати Altair під час входу у Windows
+
+# Activity Queue Console & Ergonomics
+queue-subtitle-paused = Чергу призупинено — натисніть Продовжити чергу.
+queue-subtitle-tip = Натисніть будь-який рядок, щоб переглянути вивід консолі.
+queue-console-toggle = Консоль
+queue-console-title = Жива консоль
+queue-console-task-output = Вивід завдання

@@ -212,9 +212,13 @@ pub(in crate::views::settings::updates_packages) fn render_custom_folders_sectio
                                             };
                                             let label = if rep.status == RootScanStatus::Completed {
                                                 format!(
-                                                    "{} • {} app(s)",
+                                                    "{} • {}",
                                                     rep.status.display_label(),
-                                                    rep.apps_found
+                                                    crate::components::pluralize(
+                                                        rep.apps_found,
+                                                        "app",
+                                                        "apps"
+                                                    )
                                                 )
                                             } else {
                                                 rep.status.display_label().to_string()

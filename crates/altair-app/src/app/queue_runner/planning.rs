@@ -60,6 +60,17 @@ impl AltairApp {
         self.open_update_plan_from_apps(apps, cx);
     }
 
+    pub fn open_update_plan_silent(&mut self, cx: &mut Context<Self>) {
+        let apps: Vec<altair_core::InstalledApp> = self
+            .state
+            .actionable_updates()
+            .into_iter()
+            .filter(|a| !a.likely_requires_admin())
+            .cloned()
+            .collect();
+        self.open_update_plan_from_apps(apps, cx);
+    }
+
     pub fn open_update_plan_selected(&mut self, cx: &mut Context<Self>) {
         let apps: Vec<altair_core::InstalledApp> = self
             .state
@@ -491,6 +502,7 @@ impl AltairApp {
                         logs: Vec::new(),
                         error: None,
                         previous_version: item.version,
+                        target_version: None,
                         created_at: Utc::now(),
                         finished_at: None,
                     });

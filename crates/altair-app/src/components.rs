@@ -1,4 +1,7 @@
-use altair_core::{BadgeKind, CatalogApp, InstalledApp, QueueTask, QueueTaskKind, QueueTaskStatus};
+use altair_core::{
+    BadgeKind, CatalogApp, InstalledApp, PackageSourceKind, QueueTask, QueueTaskKind,
+    QueueTaskStatus,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::animation::{EffectTransition, ease_out_cubic};
@@ -852,6 +855,208 @@ pub fn selectable_hover_row(
             .shadow_sm()
         })
         .active(move |s| s.opacity(0.95).border_color(primary.opacity(0.85)))
+}
+
+/// Theme-adaptive KPI summary card used in the 4-card header strip on Library, Updates, Startup, and Queue.
+pub fn kpi_stat_card(
+    label: &str,
+    value: &str,
+    subtitle: Option<&str>,
+    accent: Option<Hsla>,
+    action: Option<AnyElement>,
+    footer: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    let primary = cx.theme().primary;
+    let val_color = accent.unwrap_or(cx.theme().foreground);
+    v_flex()
+        .flex_1()
+        .min_w(px(160.0))
+        .px_4()
+        .py_3()
+        .rounded(px(12.0))
+        .justify_between()
+        .gap_1p5()
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .hover(move |s| s.border_color(primary.opacity(0.42)))
+        .child(
+            div()
+                .text_xs()
+                .font_medium()
+                .text_color(cx.theme().muted_foreground)
+                .truncate()
+                .child(label.to_string()),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .gap_2()
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_bold()
+                                .text_color(val_color)
+                                .truncate()
+                                .child(value.to_string()),
+                        )
+                        .when_some(subtitle, |col, sub| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(sub.to_string()),
+                            )
+                        }),
+                )
+                .when_some(action, |row, el| row.child(el)),
+        )
+        .when_some(footer, |col, el| col.child(el))
+}
+
+/// Sleek theme-adaptive proportional segmented bar (for drive usage, enabled/disabled ratios, etc.).
+pub fn segmented_bar(segments: &[(f32, Hsla)], height_px: f32, cx: &App) -> Div {
+    let total: f32 = segments.iter().map(|(v, _)| (*v).max(0.0)).sum();
+    let track = cx.theme().secondary.opacity(0.85);
+    h_flex()
+        .w_full()
+        .h(px(height_px))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(track)
+        .gap(px(1.5))
+        .when(total > 0.0, |bar| {
+            bar.children(segments.iter().filter(|(v, _)| *v > 0.0).map(|(v, color)| {
+                let frac = (*v / total).max(0.03);
+                div().h_full().w(relative(frac)).bg(*color)
+            }))
+        })
+}
+
+/// Outer container wrapping a column-header row and hairline-divided table rows.
+pub fn table_shell(cx: &App) -> Div {
+    v_flex()
+        .w_full()
+        .rounded(px(12.0))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .overflow_hidden()
+}
+
+/// Crisp column header strip sitting directly atop hairline-divided rows.
+pub fn table_header_row(cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .px_4()
+        .py_2()
+        .gap_3()
+        .items_center()
+        .bg(cx.theme().secondary.opacity(0.60))
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .text_xs()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
+}
+
+/// Fixed-width or flexible column header label with optional right alignment.
+pub fn table_col_header(label: &str, width: Option<f32>, align_right: bool) -> Div {
+    let d = div().text_xs().font_semibold().truncate();
+    let d = if let Some(w) = width {
+        d.w(px(w)).flex_shrink_0()
+    } else {
+        d.flex_1().min_w_0()
+    };
+    let d = if align_right { d.text_right() } else { d };
+    d.child(label.to_string())
+}
+
+/// Seamless hairline-divided table row adapting cleanly to every light/dark/glass theme.
+pub fn table_data_row(
+    id: impl Into<SharedString>,
+    selected: bool,
+    is_odd: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let base_bg = if selected {
+        cx.theme().primary.opacity(0.12)
+    } else if is_odd {
+        cx.theme().secondary.opacity(0.16)
+    } else {
+        cx.theme().popover.opacity(0.0)
+    };
+    let hover_bg = if selected {
+        cx.theme().primary.opacity(0.18)
+    } else {
+        cx.theme().secondary.opacity(0.52)
+    };
+    div()
+        .id(id.into())
+        .w_full()
+        .bg(base_bg)
+        .border_b_1()
+        .border_color(cx.theme().border.opacity(0.65))
+        .hover(move |s| s.bg(hover_bg))
+}
+
+/// Formats a count with proper singular/plural grammar (`1 app`, `2 apps`).
+pub fn pluralize(count: usize, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+/// Semantic theme-adaptive pill colors for package sources across Library and Updates tables.
+pub fn ecosystem_badge_colors(
+    source: PackageSourceKind,
+    github_linked: bool,
+    cx: &App,
+) -> (Hsla, Hsla) {
+    if github_linked && source == PackageSourceKind::Unknown {
+        return (cx.theme().accent, cx.theme().accent.opacity(0.15));
+    }
+    match source {
+        PackageSourceKind::Winget => (cx.theme().primary, cx.theme().primary.opacity(0.15)),
+        PackageSourceKind::Scoop => (cx.theme().success, cx.theme().success.opacity(0.15)),
+        PackageSourceKind::Chocolatey => (cx.theme().warning, cx.theme().warning.opacity(0.15)),
+        PackageSourceKind::GitHub => (cx.theme().accent, cx.theme().accent.opacity(0.15)),
+        PackageSourceKind::MsStore => (cx.theme().info, cx.theme().info.opacity(0.15)),
+        PackageSourceKind::Unknown => (cx.theme().muted_foreground, cx.theme().secondary),
+        _ => (cx.theme().accent, cx.theme().secondary),
+    }
+}
+
+/// Reusable themed badge pill for table Source columns with optional subtle border.
+pub fn ecosystem_pill(
+    label: &str,
+    source: PackageSourceKind,
+    github_linked: bool,
+    cx: &App,
+) -> Div {
+    let (fg, bg) = ecosystem_badge_colors(source, github_linked, cx);
+    div()
+        .px_2()
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .bg(bg)
+        .border_1()
+        .border_color(fg.opacity(0.28))
+        .text_color(fg)
+        .text_xs()
+        .font_semibold()
+        .truncate()
+        .child(label.to_string())
 }
 
 /// Applies a pure opacity fade-in transition without altering layout coordinates.

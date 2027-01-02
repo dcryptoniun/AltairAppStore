@@ -923,6 +923,8 @@ pub struct QueueTask {
     pub speed_mbps: Option<f32>,
     #[serde(default)]
     pub previous_version: Option<String>,
+    #[serde(default)]
+    pub target_version: Option<String>,
     pub logs: Vec<String>,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,

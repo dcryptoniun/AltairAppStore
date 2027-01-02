@@ -213,7 +213,14 @@ pub(super) fn render_preview_modal(
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!("Skipped {} item(s) for safety/compatibility:", plan.skipped.len())),
+                                    .child(format!(
+                                        "Skipped {} for safety/compatibility:",
+                                        crate::components::pluralize(
+                                            plan.skipped.len(),
+                                            "item",
+                                            "items"
+                                        )
+                                    )),
                             )
                             .child(
                                 v_flex()

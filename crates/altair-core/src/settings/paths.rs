@@ -122,6 +122,10 @@ impl AppPaths {
         self.logs_dir().join("audit.jsonl")
     }
 
+    pub fn queue_history_path(&self) -> PathBuf {
+        self.data_dir.join("queue-history.json")
+    }
+
     pub fn self_update_dir(&self) -> PathBuf {
         self.cache_dir.join("self-update")
     }
